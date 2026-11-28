@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.7 — 2026-11-28
 
 ### Changed
 - **`:reload-config` reloads the whole configuration.** It used to rebuild `init.rs` and pick up new `[plugins]` only, so any other edit to `lattice.toml` needed a restart. Now it re-reads `lattice.toml` and the project's `.lattice/config.toml` first, then `[plugins]`, then `init.rs`, the same order as startup. An option whose line you deleted goes back to its default, unless you changed it since with `:set`; `*messages*` lists each one. LLM providers and profiles (`[llm]`) are re-read too; MCP servers already running keep their settings until restart, and the reload says so if they changed. A language server whose `[lsp.<server>]` settings changed is told so, without a restart, and snippet packs are read again. A setting that is only read at startup (the GUI window's decorations, the terminal's key reporting) is named in `*messages*` as taking effect at the next start.

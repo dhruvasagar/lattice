@@ -327,6 +327,31 @@ The fourth-`:diffthis` case (would push G's arity to 4) returns
 `MembershipError::EngineRejected` which dispatch surfaces as
 "diffthis: v1 supports up to 3 buffers in a diff group".
 
+**When g itself leaves.** A session is found under its key as well as
+by its participants, so one that stays keyed by a buffer outside the
+group lets `dq` or `:diffoff` there end the others' diff. It also
+occupies the key that buffer's `HEAD` comparison needs. When g leaves
+and others remain, the session is dropped and registered again, with
+the same remaining sources, under the first of them, and G follows.
+The pane group and the fillers are rebuilt, because a filler's id
+includes the key. Participants could have been given a session id of
+their own instead of a buffer's. That was not done, because every
+other diff is keyed by a buffer, and this is the only one whose key
+can leave.
+
+**`HEAD` comparisons step aside.** A tracked file's `HEAD` comparison
+is not a diff (`diff-system.md` §3.4.7), so it does not stop the file
+from joining. It is yielded when the file joins, under the same
+`VcsHold` as every other diff, and reclaimed when the file leaves or
+is refused.
+
+**G ends with its session.** Tearing the session down (`dq`,
+`:diffoff!`) also clears G. A session can also be dropped without a
+teardown, as when its key buffer is closed, so each `:diffthis` first
+clears a G that no longer names a diff. It asks `lookup_diff_for`:
+the `HEAD` comparison that takes over the key would otherwise pass for
+the group.
+
 Whether A also participates in OTHER sessions (e.g. it's the local
 side of a separate `:diffsplit base remote`) is irrelevant to
 `:diffthis` — those sessions are not even looked up.

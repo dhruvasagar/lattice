@@ -911,6 +911,16 @@ impl DiffModeBridge {
         }
     }
 
+    /// True when `session_key` is open with the [`SessionRole::Gutter`]
+    /// role: a tracked file's comparison against HEAD, not a diff.
+    pub fn is_gutter_session(&self, session_key: BufferId) -> bool {
+        self.state
+            .lock()
+            .expect("DiffModeBridge mutex poisoned")
+            .gutter_sessions
+            .contains(&session_key)
+    }
+
     /// Drain every pending change. Callers (the dispatch tail)
     /// apply them via the mode registry, which mutates the
     /// per-buffer `ActiveModes`.

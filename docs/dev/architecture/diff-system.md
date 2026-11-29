@@ -458,6 +458,14 @@ is: a gutter session's file is not being diffed, so it gets only
 diff. With a single mode for both, every tracked file opened in a
 repository resolved `foldmethod=diff` and lost its own folds.
 
+The role decides which lookup a caller uses. Anything that ends,
+edits or joins a diff (`:diffoff`, `dq`, a verdict, `do` / `dp`,
+conflict resolution, `:diffthis`) asks `lookup_diff_for` or
+`all_diffs_for`, which leave gutter sessions out. Showing hunks and
+moving between them (the signs, `]c` / `[c`) means either role and
+asks `lookup_session_for`. Asked the wrong way, `:diffoff` removed a
+file's gutter, and `:diffget` replaced the user's change with `HEAD`.
+
 The toggle lives inside the subsystem
 (`register_with_sources` / `drop_session`) so every present
 and future `:diff*` ex-command (`:diff <buf>`, `:diffthis`,
@@ -497,7 +505,7 @@ registry (D.4.d.2.1.a), per-buffer `ActiveModes`. The
 single global table (K.1.b) — that's correct because the
 operator implementation is shared while the operator's
 target session and peer buffer are resolved at execution
-time from `lookup_session_for(active_buffer)`.
+time from `lookup_diff_for(active_buffer)`.
 
 Scratch / unsaved buffers are full citizens by construction:
 the diff layer takes no `Path` dependency (`§3.4.1`'s
@@ -671,7 +679,7 @@ code path — the edit invalidates and recomputes uniformly.
 |---|---|
 | `:diff <buf>` | Open side-by-side diff of current buffer vs `<buf>` |
 | `:diffthis` | Mark current buffer as participating; combine with peer buffers via additional `:diffthis` calls |
-| `:diffoff` | Drop diff state on current buffer |
+| `:diffoff[!]` | Take the current buffer out of its `:diffthis` group, or end the diff it is in; `!` ends every diff it is in. Never touches its `HEAD` comparison (§3.4.7) |
 | `:diff-close[!]` | End the diff, close its other panes and keep the main file (below) |
 | `:diffsplit <file>` | Split-load `<file>` and run `:diff` against it. D.6.c: optional 2nd arg ⇒ `:diffsplit <base> <remote>` opens a three-way merge with the current pane as local. |
 | `:diffput [bufnr]` | Push hunk under cursor; `bufnr` mandatory in three-way |

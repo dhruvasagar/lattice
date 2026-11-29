@@ -22,10 +22,11 @@ vim's familiar `vimdiff` vocabulary (`]c` / `[c`, `do` / `dp`).
 | Command / keystroke         | Meaning                                                                 |
 |-----------------------------|-------------------------------------------------------------------------|
 | `:diff`                     | Diff the active document against its **on-disk** content (inline session) |
-| `:diffthis`                 | Stage the active pane for a diff; run it again in another pane to pair them |
+| `:diffthis`                 | Mark this file for a diff; run it in another pane to diff the two, and in a third for a three-way. Run it again in a marked file to take that file out |
 | `:diffsplit <base>`         | Open `<base>` in a vertical split and diff it against the current buffer |
 | `:diffsplit <base> <remote>` | Three-way: open `<base>` (common ancestor) and `<remote>` as splits; the current pane is *local* |
-| `:diffoff` / `:diffoff!`    | End the active diff session (tear down the pairing); `!` forces         |
+| `:diffoff`                  | Take this file out of its `:diffthis` group; in any other diff, end the diff |
+| `:diffoff!`                 | End every diff this file is in, a whole `:diffthis` group included      |
 | `dq` / `:diff-close[!]`     | End the diff, close its other panes and **keep the main file**; `!` discards changes to a generated copy |
 | `]c` / `[c`                 | Jump to the next / previous changed **hunk** (wraps)                    |
 | `do`                        | **Diff get** — pull the hunk under the cursor from the other side       |
@@ -50,9 +51,12 @@ Two ways in:
 
 1. **Pair two open panes.** Put the cursor in one pane, `:diffthis`;
    move to another pane, `:diffthis` again. The two are now diffed
-   against each other. A third `:diffthis` in the same pair, or
-   `:diffoff`, tears it down. Closing either pane also ends the
-   session.
+   against each other, and a third file can join the same way.
+   `:diffoff`, or `:diffthis` again, takes the file you are in out of
+   the group: the rest stay diffed while there are two of them, and a
+   file left on its own stays marked, ready for another to join it.
+   `:diffoff!` ends the whole group. Closing a pane does not end the
+   diff; `:diffoff` or `dq` does.
 
 2. **Diff against a file.** `:diffsplit path/to/other.rs` opens that
    file in a vertical split and starts a two-way diff immediately.
@@ -68,10 +72,17 @@ editable *local* side), in vim's `vimdiff a b c` ordering.
 
 ## Ending a diff
 
-`:diffoff` ends the diff and leaves your panes as they are. `dq` (or
-`:diff-close`) also cleans up: it closes the diff's other panes and puts
-you back in the **main file**, with its own folds and gutter. It works
-from any pane of the diff, and panes that are not part of the diff stay.
+`:diffoff` ends the diff and leaves your panes as they are. In a
+`:diffthis` group it takes out only the file you are in, the opposite of
+the `:diffthis` that added it, and `:diffoff!` ends the diff for all of
+them. A tracked file gets its [gutter](help:diff-gutter-mode) back when
+it leaves a diff. Outside a diff these commands do nothing, so they never
+remove that gutter.
+
+`dq` (or `:diff-close`) also cleans up: it closes the diff's other panes
+and puts you back in the **main file**, with its own folds and gutter. It
+works from any pane of the diff, and panes that are not part of the diff
+stay.
 
 The main file is the one you started from:
 
@@ -79,7 +90,7 @@ The main file is the one you started from:
 |-----------------------------------|-------------------------------------|
 | `:diffsplit <base>`               | the file you ran it from            |
 | `:diffsplit <base> <remote>`      | the *local* side                    |
-| `:diffthis`                       | the first file you marked           |
+| `:diffthis`                       | the first file you marked, of those still in the diff |
 | magit's `dv`, or a git conflict   | the working file                    |
 
 The other **files** only lose their pane: they stay open in `:ls`, with

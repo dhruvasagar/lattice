@@ -172,7 +172,8 @@ fn register_diff_ex_commands(registry: &mut CommandRegistry) {
     );
     registry.register_ex_command(
         "diffoff",
-        "Close the active pane's diff session, if any (`:diffoff[!]`).",
+        "Take this buffer out of its `:diffthis` group, or end the diff it is in \
+         (`:diffoff[!]`). `!` ends every diff it is in.",
         ExCommandSpec {
             latency_class: LatencyClass::Display,
             accepts_bang: true,

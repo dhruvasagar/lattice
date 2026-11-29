@@ -32,9 +32,14 @@ sets `foldmethod=diff`. If a tracked file had it, that file would lose
 its own folds (its headings, its syntax) whenever it was open. So the
 gutter's part is this mode, and `diff-mode` only comes on with a diff.
 
-When a tracked file joins a diff (`:diffsplit`, magit's `dd`), it gets
-`diff-mode` for as long as the diff lasts. `:diffoff` gives the file back
-to its gutter, with its own folds.
+When a tracked file joins a diff (`:diffsplit`, `:diffthis`, magit's
+`dd`), it gets `diff-mode` until it leaves. `:diffoff` or `dq` gives the
+file back to its gutter, with its own folds.
+
+Commands for diffs leave the gutter alone. Outside a diff `:diffoff` has
+nothing to end, and `:diffget` and `:diffput` say the buffer is not in a
+diff: the other side here is `HEAD`, and getting from it would undo your
+change.
 
 ## See also
 

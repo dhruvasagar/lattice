@@ -136,7 +136,7 @@ fn reclaim_in(
     let Some(tracked) = sessions.get_mut(&buffer_id) else {
         return;
     };
-    if !tracked.yielded || diff_subsystem.lookup_session_for(buffer_id).is_some() {
+    if !tracked.yielded || diff_subsystem.lookup_diff_for(buffer_id).is_some() {
         return;
     }
     tracked.yielded = false;
@@ -302,7 +302,9 @@ impl VcsSubsystem {
                         // time this event lands. Registering here would
                         // replace that session's descriptor with HEAD's, so
                         // the file is tracked as stepped aside instead, and
-                        // re-armed once the explicit diff ends.
+                        // re-armed once the explicit diff ends. Its own HEAD
+                        // session does not count: a second open event only
+                        // registers that again.
                         //
                         // Decided and registered under the lock, so an
                         // explicit diff's claim ([`VcsHold`]) sees either
@@ -310,7 +312,7 @@ impl VcsSubsystem {
                         let Ok(mut sessions) = this.sessions.lock() else {
                             continue;
                         };
-                        let yielded = diff_subsystem.lookup_session_for(buffer_id).is_some();
+                        let yielded = diff_subsystem.lookup_diff_for(buffer_id).is_some();
                         if !yielded {
                             diff_subsystem.register_gutter_with_sources(
                                 buffer_id,

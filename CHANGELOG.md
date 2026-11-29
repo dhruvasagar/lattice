@@ -7,6 +7,9 @@
 
 ### Fixed
 - **Change signs appear without pressing a key.** The signs for an edit to a tracked file, the gutter that comes back when a diff ends, and a `:diffthis` diff were worked out in the background, but nothing redrew the screen when they were ready, so they waited for your next key.
+- **Diff commands leave a tracked file's gutter alone.** The comparison against `HEAD` behind the gutter was treated as a diff you had opened. Outside a diff, `:diffoff` removed the gutter, and `:diffget` replaced your change with the version in `HEAD`. Now `:diffoff` has nothing to end there, and `:diffget` / `:diffput` say the buffer is not in a diff. `]c` / `[c` still move between the gutter's changes.
+- **`:diffthis` works on tracked files.** It refused a file in a git repository, saying it already had a diff. The file now joins, and gets its gutter back when it leaves.
+- **The first file can leave a `:diffthis` group.** When it did, the others' diff was still tied to it: `:diffoff` or `dq` in the file that had left ended their diff. After `:diffoff!`, the next `:diffthis` always starts a new group.
 - **`:diffsplit` keeps your place.** The file you ran it from could jump back to where its cursor was when its pane last lost focus, because the split did not save the cursor first.
 - **Git's copy of a file no longer counts as modified when it opens.** Magit fills the file-at-a-revision buffer itself, and that fill was counted as your unsaved change.
 - **A file opened from the command line shows its changes in the gutter.** `lattice notes.md` opened the file under the bare name you typed, which does not say which folder it is in, so it was never compared against `HEAD`; `lattice ./notes.md` was. The path is now made absolute when the editor starts, as `:e` does, so it no longer depends on the working directory, and a later `:cd` cannot change which file `:w` writes.

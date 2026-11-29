@@ -4537,7 +4537,7 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             // session (no-op if none registered). Handles both
             // the inline single-buffer session (D.3.a.1) and
             // the two-pane two-way session (D.4.d.3.a) via
-            // `DiffSubsystem::lookup_session_for(buffer_id)` —
+            // `DiffSubsystem::lookup_diff_for(buffer_id)` —
             // either side of a two-pane diff resolves to the
             // same session. Walks `descriptor.watch` for
             // participants; drops the linked pane group;
@@ -5081,7 +5081,7 @@ impl Editor {
             return;
         };
         let path = path.to_path_buf();
-        if self.holds_explicit_diff(buffer_id) {
+        if self.diff_subsystem.lookup_diff_for(buffer_id).is_some() {
             self.set_message(
                 EchoLevel::Info,
                 format!("Diff session already open for buffer {}", buffer_id.0),
@@ -5716,8 +5716,8 @@ impl Editor {
         }
     }
 
-    /// D.3.a.1 / D.4.d.3.a / D.6.g / **D.8.f (2026-05-31)** —
-    /// close diff state for the active buffer.
+    /// Close diff state for the active buffer. Its comparison against
+    /// HEAD is not a diff to close: it keeps its gutter, or gets it back.
     ///
     /// **`force = false` (`:diffoff`):**
     /// - If the active buffer belongs to the singleton
@@ -5734,7 +5734,7 @@ impl Editor {
     ///   two remain.
     /// - Otherwise (inline `:diff <buf>` / `:diffsplit`):
     ///   tear down the *one* session resolved by
-    ///   [`DiffSubsystem::lookup_session_for`] for the
+    ///   [`DiffSubsystem::lookup_diff_for`] for the
     ///   active buffer. These shapes are user-explicit
     ///   fixed-arity sessions — collapsing the whole session
     ///   on one-side removal is the right semantic. (The
@@ -5743,10 +5743,9 @@ impl Editor {
     ///   user-visible shape stable for `:diffsplit`-style
     ///   commands.)
     ///
-    /// **`force = true` (`:diffoff!`, D.6.g cascade):**
-    /// preserved unchanged. Tears down *every* session the
+    /// **`force = true` (`:diffoff!`):** tears down *every* diff the
     /// active buffer participates in via
-    /// [`DiffSubsystem::all_sessions_for`].
+    /// [`DiffSubsystem::all_diffs_for`].
     pub fn do_diff_off(&mut self, force: bool) {
         if !force {
             let active_buf = self.document_buffer_id;
@@ -5779,12 +5778,7 @@ impl Editor {
     ///   read-only). `force` discards it.
     pub fn do_diff_close(&mut self, force: bool) {
         let active = self.document_buffer_id;
-        // A tracked file's comparison against HEAD is not a diff to end.
-        let session = self
-            .holds_explicit_diff(active)
-            .then(|| self.diff_subsystem.lookup_session_for(active))
-            .flatten();
-        let Some(session) = session else {
+        let Some(session) = self.diff_subsystem.lookup_diff_for(active) else {
             self.set_message(EchoLevel::Info, "No active diff session");
             return;
         };
@@ -5879,10 +5873,6 @@ impl Editor {
         }
 
         self.tear_down_single_diff_session(&session, None);
-        if is_diffthis {
-            self.diffthis_group = None;
-            self.diffthis_members.clear();
-        }
 
         // Focus main first, so the pane that stays carries the live cursor
         // and scroll through the closes. `close_active` focuses the first
@@ -6023,10 +6013,7 @@ impl Editor {
         // No pending review — treat accept/reject as a close of the FOCUSED
         // diff view (`:diffsplit` / `:Gdiff`), preserving the historical force
         // semantics. No-op `finish_programmatic_diff_panes` (not programmatic).
-        if let Some(session) = self
-            .diff_subsystem
-            .lookup_session_for(self.document_buffer_id)
-        {
+        if let Some(session) = self.diff_subsystem.lookup_diff_for(self.document_buffer_id) {
             let primary = session.buffer_id();
             self.tear_down_active_diff_session(force, Some(outcome), ok_message);
             self.finish_programmatic_diff_panes(primary);
@@ -6216,18 +6203,18 @@ impl Editor {
         }
     }
 
-    /// D.4.d.3.a / D.6.e / D.6.g shared teardown helper.
+    /// Shared teardown helper for the commands that end a diff.
     ///
-    /// **`force` semantics (D.6.g):**
+    /// **`force` semantics:**
     /// - `false` (no bang): tears down the *one* session
-    ///   resolved by [`DiffSubsystem::lookup_session_for`]
+    ///   resolved by [`DiffSubsystem::lookup_diff_for`]
     ///   for the active buffer. If the buffer participates
     ///   in multiple sessions (a shared baseline across
     ///   independent diffs), only the one the secondary
     ///   index currently points at is closed.
     /// - `true` (bang): cascades teardown across *every*
-    ///   session the active buffer participates in, via
-    ///   [`DiffSubsystem::all_sessions_for`]. Useful when a
+    ///   diff the active buffer participates in, via
+    ///   [`DiffSubsystem::all_diffs_for`]. Useful when a
     ///   shared buffer has accumulated multiple diff
     ///   sessions and the user wants a single command to
     ///   close them all.
@@ -6248,10 +6235,10 @@ impl Editor {
     ) {
         let active_buffer_id = self.document_buffer_id;
         let sessions: Vec<std::sync::Arc<crate::diff::subsystem::DiffSession>> = if force {
-            self.diff_subsystem.all_sessions_for(active_buffer_id)
+            self.diff_subsystem.all_diffs_for(active_buffer_id)
         } else {
             self.diff_subsystem
-                .lookup_session_for(active_buffer_id)
+                .lookup_diff_for(active_buffer_id)
                 .into_iter()
                 .collect()
         };
@@ -6409,6 +6396,12 @@ impl Editor {
         // watcher buckets, descriptor, secondary index, and
         // debouncer in one shot.
         self.diff_subsystem.drop_session(primary);
+        // However a `:diffthis` group ends, it is no longer the one to
+        // join. The HEAD session handed back below can take its key.
+        if self.diffthis_group == Some(primary) {
+            self.diffthis_group = None;
+            self.diffthis_members.clear();
+        }
         // Hand each file's diff against HEAD back, now the explicit
         // diff no longer holds it.
         self.reclaim_head_diffs(&watch);
@@ -6432,20 +6425,8 @@ impl Editor {
         }
     }
 
-    /// `buffer` is in a diff the user opened: any session but its own diff
-    /// against HEAD, which an explicit diff takes over.
-    fn holds_explicit_diff(&self, buffer: lattice_core::BufferId) -> bool {
-        self.diff_subsystem.lookup_session_for(buffer).is_some()
-            && !self
-                .vcs_subscription_guard
-                .as_ref()
-                .is_some_and(|g| g.subsystem().holds_head_diff(buffer))
-    }
-
-    /// D.8.e (2026-05-31): `:diffthis` — per-buffer toggle on
-    /// the singleton diffthis group. Replaces the D.4.d.3.a
-    /// "stage first, complete on second" pattern with vim's
-    /// `:set diff` membership semantic.
+    /// `:diffthis` — per-buffer toggle on the singleton diffthis
+    /// group, vim's `:set diff` membership semantic.
     ///
     /// State transitions (see `n-way-diff-membership.md` §6.2):
     /// - `diffthis_group == None`: create an N=1 dormant
@@ -6455,17 +6436,18 @@ impl Editor {
     ///   remove it via `remove_participant_buffer`. Arity→0
     ///   auto-drops the session; arity→1 leaves it dormant
     ///   (no pane group / fillers); arity≥2 shrinks the
-    ///   pane group.
+    ///   pane group. When the buffer the group is keyed by
+    ///   leaves, the group moves to another key
+    ///   ([`Self::rekey_diffthis_group`]).
     /// - Active buffer is **not in** the diffthis group:
     ///   extend via `add_participant`. Arity 1→2 creates the
     ///   pane group + filler providers; 2→3 grows it
     ///   (drop-and-recreate).
     ///
-    /// Other sessions (`:diffsplit`, AI flows, future magit)
-    /// are entirely independent — `:diffthis` never touches
-    /// them. A buffer can be in `:diffsplit`'s session AND
-    /// the diffthis group simultaneously; the diff-mode
-    /// bridge handles the refcount.
+    /// Other diffs (`:diffsplit`, AI flows, magit) are entirely
+    /// independent — `:diffthis` never touches them. A tracked
+    /// file's comparison against HEAD is not a diff: it steps
+    /// aside while the file is in the group.
     ///
     /// Errors:
     /// - Active pane is not a Document leaf (file tree,
@@ -6504,7 +6486,10 @@ impl Editor {
         // (pane closed) are pruned too so subsequent
         // pane-group reconstruction uses live members only.
         if let Some(g) = self.diffthis_group
-            && self.diff_subsystem.lookup(g).is_none()
+            && self
+                .diff_subsystem
+                .lookup_diff_for(g)
+                .is_none_or(|s| s.buffer_id() != g)
         {
             self.diffthis_group = None;
             self.diffthis_members.clear();
@@ -6532,7 +6517,7 @@ impl Editor {
         // diffthis_group). v1 keeps "one session per buffer
         // at a time" through the `:diffthis` entry point so
         // the operator chord dispatch stays unambiguous.
-        let active_session = self.diff_subsystem.lookup_session_for(active_buf);
+        let active_session = self.diff_subsystem.lookup_diff_for(active_buf);
         let in_other_session = match (active_session, self.diffthis_group) {
             (Some(s), Some(g)) => s.buffer_id() != g,
             (Some(_), None) => true,
@@ -6574,6 +6559,15 @@ impl Editor {
                 active_buf,
             ));
 
+        // The file's diff against HEAD steps aside, as for every explicit
+        // diff, held until this one has the buffer (see `VcsHold`). It
+        // comes back when the buffer leaves the group.
+        let vcs = self.vcs_handle();
+        let mut hold = vcs.as_deref().and_then(crate::vcs::VcsSubsystem::hold);
+        if let Some(h) = hold.as_mut() {
+            h.yield_buffer(active_buf, &self.diff_subsystem);
+        }
+
         match self.diffthis_group {
             None => {
                 // 0 → 1: register a dormant 1-source session.
@@ -6601,11 +6595,18 @@ impl Editor {
             Some(group_key) => {
                 // N → N+1: extend via membership API. Reject
                 // engine-cap violations atomically.
-                let new_arity = match std::sync::Arc::clone(&self.diff_subsystem).add_participant(
+                let added = std::sync::Arc::clone(&self.diff_subsystem).add_participant(
                     group_key,
                     source,
                     Some(active_buf),
-                ) {
+                );
+                if added.is_err()
+                    && let Some(h) = hold.as_mut()
+                {
+                    h.reclaim(active_buf, &self.diff_subsystem);
+                }
+                drop(hold);
+                let new_arity = match added {
                     Ok(n) => n,
                     Err(crate::diff::subsystem::MembershipError::EngineRejected(
                         lattice_diff::DiffEngineError::Unsupported { n },
@@ -6689,6 +6690,11 @@ impl Editor {
             self.diffthis_members.clear();
             self.set_message(EchoLevel::Info, "diffthis: closed");
         } else {
+            let group_key = if active_buf == group_key {
+                self.rekey_diffthis_group(group_key)
+            } else {
+                group_key
+            };
             // Rebuild pane group + fillers for the
             // remaining arity. <2 ⇒ tear them down; ≥2 ⇒
             // recreate with the smaller member set.
@@ -6701,6 +6707,33 @@ impl Editor {
                 ),
             );
         }
+        self.reclaim_head_diffs(&[active_buf]);
+    }
+
+    /// Move the `:diffthis` group off `old_key`, the buffer that is
+    /// leaving it, to its first remaining file, and return the new key.
+    ///
+    /// A session is found under its key as well as by its participants.
+    /// Left under a buffer outside the group, `dq` and `:diffoff` there
+    /// would end the others' diff, and the buffer's own diff against HEAD
+    /// could not come back, since it takes the same key.
+    fn rekey_diffthis_group(&mut self, old_key: lattice_core::BufferId) -> lattice_core::BufferId {
+        let Some((session, descriptor)) = self
+            .diff_subsystem
+            .lookup(old_key)
+            .zip(self.diff_subsystem.lookup_descriptor(old_key))
+        else {
+            return old_key;
+        };
+        let Some(new_key) = descriptor.participants.first().copied() else {
+            return old_key;
+        };
+        self.unwire_diffthis_pane_group_and_fillers(old_key, &session);
+        self.diff_subsystem.drop_session(old_key);
+        self.diff_subsystem
+            .register_with_sources(new_key, session.algorithm(), descriptor);
+        self.diffthis_group = Some(new_key);
+        new_key
     }
 
     /// D.8.e (2026-05-31): (re)build the pane group +
@@ -6720,27 +6753,7 @@ impl Editor {
             return;
         };
 
-        // Tear down whatever pane group + fillers might be
-        // wired to this session today.
-        if let Some(pg_id) = session.pane_group_id() {
-            self.drop_pane_group(pg_id);
-        }
-        // Scrub fillers per known participant. We don't
-        // know in advance which Side a previous wiring
-        // used, so we try every variant; each unregister
-        // is safe-idempotent.
-        for member in &self.diffthis_members {
-            for side in [
-                crate::diff::filler::Side::Baseline,
-                crate::diff::filler::Side::Current,
-                crate::diff::filler::Side::Remote,
-            ] {
-                self.virtual_row_providers.unregister(
-                    member.buffer,
-                    crate::diff::filler::diff_filler_provider_id(group_key, side),
-                );
-            }
-        }
+        self.unwire_diffthis_pane_group_and_fillers(group_key, &session);
 
         // Arity < 2 is dormant; no scroll-bind / fillers
         // needed.
@@ -6805,6 +6818,32 @@ impl Editor {
         // Kick a recompute so the new arity publishes
         // promptly without waiting for the next edit.
         std::sync::Arc::clone(&self.diff_subsystem).note_buffer_edited(group_key);
+    }
+
+    /// Drop the pane group and fillers `session`, the `:diffthis` group
+    /// keyed by `group_key`, has in its members' panes. A filler's id
+    /// carries the group's key and the side it was built for, which the
+    /// member may since have moved from, so every side is tried.
+    fn unwire_diffthis_pane_group_and_fillers(
+        &mut self,
+        group_key: lattice_core::BufferId,
+        session: &crate::diff::subsystem::DiffSession,
+    ) {
+        if let Some(pg_id) = session.pane_group_id() {
+            self.drop_pane_group(pg_id);
+        }
+        for member in &self.diffthis_members {
+            for side in [
+                crate::diff::filler::Side::Baseline,
+                crate::diff::filler::Side::Current,
+                crate::diff::filler::Side::Remote,
+            ] {
+                self.virtual_row_providers.unregister(
+                    member.buffer,
+                    crate::diff::filler::diff_filler_provider_id(group_key, side),
+                );
+            }
+        }
     }
 
     /// D.4.d.3.a (2026-05-30): set up a two-pane two-way diff
@@ -7064,7 +7103,11 @@ impl Editor {
         // diff session — defence-in-depth so the user gets
         // a clear error before any split / open work
         // happens.
-        if self.holds_explicit_diff(active_member.buffer) {
+        if self
+            .diff_subsystem
+            .lookup_diff_for(active_member.buffer)
+            .is_some()
+        {
             self.set_message(
                 EchoLevel::Error,
                 format!(

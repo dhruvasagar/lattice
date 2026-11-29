@@ -153,11 +153,12 @@ The gutter shows change markers:
 ~  yellow   changed lines
 ```
 
-Run `:diffoff` to stop the diff on the current buffer, or `:diffoff!` on all.
+Run `:diffoff` to take the current buffer out of the diff, or `:diffoff!`
+to end the diff for all of them.
 
-**Exercise 1:** Run `:diffthis` in a modified buffer to see diff highlights.
+**Exercise 1:** Diff two files in splits: run `:diffthis` in each one.
 
----> Run :diffthis in a modified buffer to see diff highlights.
+---> Run :diffthis in one split, then in another, to diff the two.
 
 **Exercise 2:** Navigate diff hunks.
 

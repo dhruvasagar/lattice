@@ -1601,9 +1601,11 @@ impl DiffSubsystem {
     /// (`do_diff_off`) uses this so `:diffoff` from either
     /// pane of a two-way diff finds the same session.
     pub fn lookup_session_for(&self, buffer_id: BufferId) -> Option<Arc<DiffSession>> {
-        if let Some(session) = self.lookup(buffer_id) {
-            return Some(session);
-        }
+        self.lookup(buffer_id)
+            .or_else(|| self.lookup_as_secondary(buffer_id))
+    }
+
+    fn lookup_as_secondary(&self, buffer_id: BufferId) -> Option<Arc<DiffSession>> {
         let primary = self
             .secondary_index
             .lock()
@@ -1611,6 +1613,32 @@ impl DiffSubsystem {
             .get(&buffer_id)
             .copied()?;
         self.lookup(primary)
+    }
+
+    /// The diff `buffer_id` is in: [`Self::lookup_session_for`] without the
+    /// gutter's comparison against HEAD, which every tracked file has and
+    /// nobody opened.
+    ///
+    /// Anything that ends, edits or joins a diff asks this. Reading hunks
+    /// to show or to move between, as the signs and `]c` / `[c` do, means
+    /// either role and asks `lookup_session_for`.
+    pub fn lookup_diff_for(&self, buffer_id: BufferId) -> Option<Arc<DiffSession>> {
+        self.lookup(buffer_id)
+            .filter(|s| self.is_diff(s))
+            .or_else(|| self.lookup_as_secondary(buffer_id))
+            .filter(|s| self.is_diff(s))
+    }
+
+    fn is_diff(&self, session: &DiffSession) -> bool {
+        !self.mode_bridge.is_gutter_session(session.buffer_id())
+    }
+
+    /// Every diff `buffer_id` is in: [`Self::all_sessions_for`], with
+    /// [`Self::lookup_diff_for`]'s rule for what is a diff.
+    pub fn all_diffs_for(&self, buffer_id: BufferId) -> Vec<Arc<DiffSession>> {
+        let mut sessions = self.all_sessions_for(buffer_id);
+        sessions.retain(|s| self.is_diff(s));
+        sessions
     }
 
     /// D.6.g (2026-05-31): every session `buffer_id`
@@ -1748,7 +1776,9 @@ impl DiffSubsystem {
     /// chord would apply for `buffer_id` at `cursor_row`.
     ///
     /// Returns `None` (silent no-op) when:
-    /// - no session is registered for `buffer_id`,
+    /// - `buffer_id` is in no diff ([`Self::lookup_diff_for`]: never the
+    ///   gutter's comparison against HEAD, whose "other side" would
+    ///   replace the user's changes),
     /// - no descriptor is registered (sources-less test
     ///   registration — there's no baseline to read from),
     /// - no hunk covers `cursor_row` on the current side,
@@ -1802,7 +1832,7 @@ impl DiffSubsystem {
         cursor_row: u32,
         target: Option<BufferId>,
     ) -> DiffGetOutcome {
-        let Some(session) = self.lookup_session_for(active_buffer_id) else {
+        let Some(session) = self.lookup_diff_for(active_buffer_id) else {
             return DiffGetOutcome::Nothing;
         };
         let session_key = session.buffer_id();
@@ -1882,7 +1912,7 @@ impl DiffSubsystem {
         ours: BufferId,
         theirs: BufferId,
     ) -> DiffGetOutcome {
-        let Some(session) = self.lookup_session_for(active_buffer_id) else {
+        let Some(session) = self.lookup_diff_for(active_buffer_id) else {
             return DiffGetOutcome::Nothing;
         };
         let session_key = session.buffer_id();
@@ -1980,7 +2010,7 @@ impl DiffSubsystem {
         cursor_row: u32,
         target: Option<BufferId>,
     ) -> DiffPutOutcome {
-        let Some(session) = self.lookup_session_for(active_buffer_id) else {
+        let Some(session) = self.lookup_diff_for(active_buffer_id) else {
             return DiffPutOutcome::Nothing;
         };
         let session_key = session.buffer_id();
@@ -2053,7 +2083,8 @@ impl DiffSubsystem {
     ///   carrying the post-edit cursor row;
     /// - three-way without a disambiguating `target` → an error `Echo`
     ///   listing the available bufnrs;
-    /// - nothing under the cursor / no session → `None` (silent no-op).
+    /// - not in a diff → an error `Echo`;
+    /// - no hunk under the cursor → `None` (silent no-op).
     pub fn diff_get_effect(
         &self,
         active_buffer: BufferId,
@@ -2076,7 +2107,7 @@ impl DiffSubsystem {
             DiffGetOutcome::TargetRequired { available_targets } => {
                 Some(target_required_echo("diffget", &available_targets))
             }
-            DiffGetOutcome::Nothing => None,
+            DiffGetOutcome::Nothing => self.not_in_a_diff_echo("diffget", active_buffer),
         }
     }
 
@@ -2091,7 +2122,8 @@ impl DiffSubsystem {
     /// - inline baseline (no live peer buffer) → an error `Echo`
     ///   ("dp: baseline is not a buffer; use :write");
     /// - three-way without a `target` → an error `Echo` listing bufnrs;
-    /// - nothing under the cursor / no session → `None`.
+    /// - not in a diff → an error `Echo`;
+    /// - no hunk under the cursor → `None`.
     pub fn diff_put_effect(
         &self,
         active_buffer: BufferId,
@@ -2118,8 +2150,19 @@ impl DiffSubsystem {
             DiffPutOutcome::TargetRequired { available_targets } => {
                 Some(target_required_echo("diffput", &available_targets))
             }
-            DiffPutOutcome::Nothing => None,
+            DiffPutOutcome::Nothing => self.not_in_a_diff_echo("diffput", active_buffer),
         }
+    }
+
+    /// What `cmd` says when it found nothing to do: that `buffer` is not in
+    /// a diff, or nothing when it is and the cursor is off its hunks.
+    fn not_in_a_diff_echo(&self, cmd: &str, buffer: BufferId) -> Option<lattice_grammar::Effect> {
+        self.lookup_diff_for(buffer)
+            .is_none()
+            .then(|| lattice_grammar::Effect::Echo {
+                level: lattice_grammar::EchoLevel::Error,
+                text: format!("{cmd}: this buffer is not in a diff"),
+            })
     }
 
     /// CR.3 (2026-06-24): the participant buffers of the session keyed by
@@ -2147,7 +2190,7 @@ impl DiffSubsystem {
     /// `active_buffer`, by the session's [`ConflictLayout`]. `None` for a
     /// session that is not three-way.
     fn conflict_sides(&self, active_buffer: BufferId) -> Option<ConflictSides> {
-        let session = self.lookup_session_for(active_buffer)?;
+        let session = self.lookup_diff_for(active_buffer)?;
         let descriptor = self.lookup_descriptor(session.buffer_id())?;
         let p = &descriptor.participants;
         if p.len() < 3 {
@@ -2188,7 +2231,7 @@ impl DiffSubsystem {
     /// side? Gates the degenerate keep-ours / put-ours echoes so they
     /// only fire over an actual conflict region (off-hunk → silent).
     fn conflict_hunk_under_cursor(&self, active_buffer: BufferId, cursor_row: u32) -> bool {
-        let Some(session) = self.lookup_session_for(active_buffer) else {
+        let Some(session) = self.lookup_diff_for(active_buffer) else {
             return false;
         };
         let Some(descriptor) = self.lookup_descriptor(session.buffer_id()) else {

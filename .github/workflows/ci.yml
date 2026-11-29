@@ -384,7 +384,13 @@ jobs:
         # does not install. It was never run here; now it says so.
         #
         # `--no-fail-fast`: one panicking bench must not hide the rest.
-        run: cargo bench --workspace --exclude lattice-ui-gpui --bench '*' --locked --no-fail-fast -- --quick
+        #
+        # `--noplot`: criterion panics while plotting a bench whose samples
+        # are all equal. With no spread, the density it plots is 0 / 0.
+        # `--quick` takes few samples and the fastest benches take tens of
+        # nanoseconds, so it can happen on any run. The measurements
+        # uploaded below are JSON and don't need the plots.
+        run: cargo bench --workspace --exclude lattice-ui-gpui --bench '*' --locked --no-fail-fast -- --quick --noplot
       - name: Upload criterion results
         uses: actions/upload-artifact@v4
         with:

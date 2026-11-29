@@ -7,7 +7,7 @@ description = "Frequently asked questions about Lattice"
 
 ### Is Lattice stable?
 
-Lattice is in active development (Phase 1+). It is usable for daily editing but breaking changes happen. There is no 1.0 release yet. See the [implementation ledger](https://github.com/dhruvasagar/lattice/blob/main/docs/dev/operations/implementation.md) for the current state.
+Not yet. Lattice is an alpha: usable for daily editing, but expect rough edges, and breaking changes before 1.0. Vim editing, tree-sitter, both renderers and the plugin system are in place, and language server support covers everyday use. Accessibility support and a crash reporter are still to come before 1.0, along with more polish. See [known limitations](@/docs/start/known-limitations.md) for current gaps, and the [implementation ledger](https://github.com/dhruvasagar/lattice/blob/main/docs/dev/operations/implementation.md) for detailed progress.
 
 ### What platforms are supported?
 
@@ -69,11 +69,11 @@ All UI elements (file tree, terminal, search results, diagnostics, LSP logs) are
 
 ### How does the WASM plugin system work?
 
-Plugins are WebAssembly Component Model components compiled from any language with a component-model toolchain (Rust, Zig, Go, AssemblyScript, ...). They run in a `wasmtime::Store` with capability-gated access, fuel-limited execution, and process-level crash isolation.
+Plugins are WebAssembly Component Model components that use an API defined in WIT. Each one runs in its own WebAssembly sandbox inside the editor, with only the permissions you grant and a limited compute budget. If a plugin crashes, lattice shuts it off and keeps running.
 
 ### Can I write plugins in languages other than Rust?
 
-Yes — any language with WASM Component Model support. The [plugin authoring guide](@/dev/plugins/plugin-authoring.md) covers the WIT API and multi-language setup.
+In principle, yes. The API is defined in WIT, so any language that can build WebAssembly components can use it. Today's plugins, guides and SDK are all in Rust. The [plugin authoring guide](@/dev/plugins/plugin-authoring.md) covers the API.
 
 ### Why not Lua, vimscript, elisp, or embedded Scheme?
 

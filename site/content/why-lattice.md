@@ -1,52 +1,52 @@
 +++
 title = "Why Lattice?"
-description = "What makes Lattice different from Vim, Neovim, Emacs, Helix, and Zed"
+description = "What makes Lattice different from Vim, Neovim, Emacs, and Zed"
 +++
 
-Lattice starts from a simple observation: every existing editor makes a set of architectural trade-offs that are visible every time you use them. Lattice chooses differently.
+Lattice starts from a simple observation: every editor makes architectural trade-offs you can feel when you use it. Lattice makes different ones.
 
-## GPU-accelerated, not terminal-emulated
+## A GPU window and a full terminal UI
 
-Most "modern" editors are still terminals rendering a TUI. The terminal is a 1970s serial protocol — it doesn't know about fonts, sub-pixel positioning, ligatures, or smooth scrolling. Lattice renders directly to a GPU surface (via GPUI or wgpu), with a TUI renderer as a first-class peer (not a fallback).
+Lattice has two renderers running the same editor. The window draws on the GPU through GPUI, with ligatures, images and PDF pages. The terminal UI has the same modes, commands and plugins, so you can use it over SSH.
 
-**What this means for you:** ligatures that work, sub-pixel text positioning, smooth scrolling, no buffer-tearing, no "my terminal font doesn't support that glyph."
+**What this means for you:** you get a native window on your own machine, and the same editor over SSH. A few features work in only one of them; see [known limitations](@/docs/start/known-limitations.md).
 
 ## WASM plugins, not Lua/vimscript/elisp
 
 Every extensible editor embeds a scripting language. That language determines the ceiling on plugin performance, safety, and portability. Lattice uses the WebAssembly Component Model — not Lua, not vimscript, not elisp.
 
-| | Lattice (WASM) | Neovim (Lua) | Emacs (elisp) | Helix (no API) |
-|---|---|---|---|---|
-| **Performance** | Near-native compiled | Interpreted | Interpreted | N/A |
-| **Memory safety** | Sandboxed, fuel-limited | Host process | Host process | N/A |
-| **Language choice** | Any (Rust, Zig, Go, ...) | Lua only | elisp only | N/A |
-| **Crash isolation** | Process-level | None | None | N/A |
+| | Lattice (WASM) | Neovim (Lua) | Emacs (elisp) |
+|---|---|---|---|
+| **How it runs** | Compiled to native code | LuaJIT on most platforms | Byte-code, or native code where supported |
+| **Permissions** | Only what you grant | Same as the editor | Same as the editor |
+| **Compute limit** | Yes | No | No |
+| **Language** | API defined in WIT; plugins are in Rust today | Lua or vimscript, plus others in separate processes | elisp, plus native modules |
+| **If a plugin crashes** | Lattice shuts it off | Lua errors are caught, but native code can crash the editor | elisp errors are caught, but native code can crash the editor |
 
-Your `init.rs` compiles to WASM and runs with a defined capability set — no random file access, no network calls unless you grant them.
+Your `init.rs` compiles to WASM too, and uses the same plugin API.
 
 ## Everything is a buffer
 
 Open a file? It's a buffer. Open the file tree? Buffer. Run a search? Results buffer. Open a terminal? Terminal buffer. All composable in splits, all navigable with `:bn` / `:bp` / `:ls` / `:bd`. There is no "sidebar" concept — panes are whatever buffers you put in them.
 
 This means:
-- The file tree lives in a buffer you can edit, split, or close
-- Search results are a buffer you can edit and save
-- The terminal is a buffer you can navigate with normal vim keys
-- Everything is a first-class document
+- The file tree is a buffer you can search, split or close
+- Directory listings are buffers: edit the names, and `:w` renames the files
+- Search results are a buffer: edit them, and `:w` saves the changes to their files
+- The terminal's output is something you can search, select and yank with vim keys
 
 ## Async by construction, not by retrofit
 
-Lattice's core is built on three layers (UI / Core / Plugins) communicating via typed message passing over tokio. Nothing blocks the UI — enforced architecturally, not by discipline. LSP communication, plugin execution, file I/O all happen off the UI thread.
+Lattice's core is built on three layers (UI / Core / Plugins) communicating via typed message passing over tokio. The UI thread does no file access, parsing or text shaping. Language servers, plugins, searches and model requests all run off it.
 
 Compare:
-- **Vim/Neovim:** single-threaded; LSP is a separate process but UI blocks on event loop ticks
-- **Emacs:** single-threaded; `M-x compile` blocks the UI
-- **Helix:** async, but plugins don't exist yet
-- **Zed:** async by design (Rust + gpui); closest peer
+- **Vim and Neovim:** background jobs run separately, but most plugin code runs on the main thread, so a slow plugin holds up your typing
+- **Emacs:** processes such as `M-x compile` run in the background, but elisp mostly runs on the main thread, so slow elisp holds up your typing
+- **Zed:** multi-threaded by design, also written in Rust, and the closest to lattice. See the [detailed comparison](https://github.com/dhruvasagar/lattice/blob/main/docs/dev/architecture/comparison-zed.md)
 
 ## Extensible vim grammar
 
-Lattice implements strict vim semantics (operators, motions, text objects, registers, ranges, counts) but makes the grammar itself extensible. Adding a new motion, text object, or operator is a first-class API — including tree-sitter-driven variants.
+Lattice follows vim's grammar closely (operators, motions, text objects, registers, ranges, counts) and lets plugins extend it. Some vim commands and range forms are [still missing](@/docs/start/known-limitations.md). Adding a new motion, text object, or operator is a first-class API — including tree-sitter-driven variants.
 
 One deliberate deviation: the `:` command line and the functional API are unified into a single typed `CommandRegistry` with one dispatcher. Every ex-command, plugin contribution, and palette entry flows through the same `execute(...)` call.
 
@@ -66,11 +66,12 @@ Read the [language models guide](@/docs/llm/llm-guide.md).
 
 ## Where Lattice is not (yet) for you
 
-Honest caveats — Lattice is in active development (Phase 1+):
+Lattice is an alpha. Vim editing, tree-sitter, both renderers and the plugin system are in place, and language server support covers everyday use. Accessibility support and a crash reporter are still to come before 1.0, along with more polish. Until then:
 
-- **Stability:** breaking changes happen; there is no 1.0
+- **Stability:** expect rough edges, and breaking changes
 - **Plugin ecosystem:** the plugin API exists but the ecosystem is sparse
 - **Windows support:** CI runs the full test suite on Windows and release archives ship for it, but macOS and Linux are the primary development targets and have seen more daily-driver use
-- **GUI polish:** the TUI renderer is more mature than the GPUI renderer
+- **The window:** input methods, dead keys and inline completion ghost text only work in the terminal for now
+- **Accessibility:** there is no screen reader support yet
 
 If those sound fine, read the [getting started guide](@/docs/start/getting-started.md).

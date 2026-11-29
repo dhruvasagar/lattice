@@ -51,22 +51,80 @@
 
 <section class="features">
   <div class="container">
+    <h2 class="section-title">What Works Today</h2>
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-icon">✏️</div>
+        <h3>Vim editing</h3>
+        <p>Operators, motions, text objects, registers, macros and marks, plus <a href="{{ get_url(path='@/docs/editing/surround-mode.md') }}">surround</a>, <a href="{{ get_url(path='@/docs/code/folding.md') }}">folding</a> and a <a href="{{ get_url(path='@/docs/editing/yank-ring.md') }}">yank ring</a>.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">💡</div>
+        <h3>Code intelligence</h3>
+        <p><a href="{{ get_url(path='@/docs/code/lsp.md') }}">LSP</a> completion, diagnostics, rename, references and more. <code>:lsp-install</code> sets up <a href="{{ get_url(path='@/plugins/lighthouse.md') }}">12 common servers</a>. <a href="{{ get_url(path='@/docs/reference/snippet-mode.md') }}">Snippets</a> are built in.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🌳</div>
+        <h3>Syntax and refactoring</h3>
+        <p>Tree-sitter for <a href="{{ get_url(path='@/docs/code/languages.md') }}">20 languages</a>. <a href="{{ get_url(path='@/plugins/refactor.md') }}">Extract, inline, swap, split and join</a> from the syntax tree, without needing a language server.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🔎</div>
+        <h3>Find and edit</h3>
+        <p>A <a href="{{ get_url(path='@/docs/navigation/picker.md') }}">fuzzy picker</a> with previews. <a href="{{ get_url(path='@/docs/navigation/project-search-mode.md') }}">Project search</a> puts matches from many files in one buffer: edit them, and <code>:w</code> saves them to their files.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">📁</div>
+        <h3>Files</h3>
+        <p>Rename, create and delete files by editing a listing in <a href="{{ get_url(path='@/docs/navigation/oil-mode.md') }}">oil</a>. <a href="{{ get_url(path='@/docs/navigation/image-mode.md') }}">Images</a> and <a href="{{ get_url(path='@/docs/navigation/pdf-mode.md') }}">PDFs</a> open as buffers, drawn in the window.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🔀</div>
+        <h3>Git and diffs</h3>
+        <p><a href="{{ get_url(path='@/docs/git/magit.md') }}">Magit</a>: stage by hunk, commit, rebase, blame and stash. <a href="{{ get_url(path='@/docs/git/diff-mode.md') }}">Two- and three-way diffs</a>, with Git conflicts opened side by side.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🖥️</div>
+        <h3>Build and run</h3>
+        <p>A <a href="{{ get_url(path='@/docs/terminal/terminal-mode.md') }}">terminal</a> whose output you search and yank with vim keys, and <a href="{{ get_url(path='@/docs/code/compilation-mode.md') }}"><code>:compile</code></a>, with a list of errors to step through.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">📝</div>
+        <h3>Writing</h3>
+        <p>Markdown with readable links, and <a href="{{ get_url(path='@/docs/editing/table-mode.md') }}">table editing</a>. Add <a href="{{ get_url(path='@/docs/config/org.md') }}">org-mode</a> as a plugin with two lines of config.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🤖</div>
+        <h3>Models and agents</h3>
+        <p>Ask a <a href="{{ get_url(path='@/docs/llm/llm-guide.md') }}">language model</a> with a vim operator, and review its edits as diffs. Run <a href="{{ get_url(path='@/docs/terminal/claude-code-mode.md') }}">Claude Code</a> or <a href="{{ get_url(path='@/docs/terminal/opencode-mode.md') }}">opencode</a> in a terminal buffer.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🧭</div>
+        <h3>Help and themes</h3>
+        <p>Every command, option, mode and key <a href="{{ get_url(path='@/docs/start/help.md') }}">describes itself</a>. <a href="{{ get_url(path='@/docs/start/which-key-mode.md') }}">Which-key</a> shows what can come next, <code>:tutor</code> teaches by doing, and there are <a href="{{ get_url(path='@/docs/appearance/themes.md') }}">21 themes</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="features">
+  <div class="container">
     <h2 class="section-title">Four Paramount Goals</h2>
     <div class="feature-grid">
       <div class="feature-card">
         <div class="feature-icon">⚡</div>
         <h3>Performance</h3>
-        <p>Imperceptible keystroke→glyph latency — within one display frame under any load, ratcheted by CI.</p>
+        <p>You shouldn't notice any delay between pressing a key and seeing the result. The goal is to always draw within one display frame, even under load, and CI fails if typing gets slower.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">🧩</div>
         <h3>Extensibility</h3>
-        <p>WebAssembly Component Model plugin host. Any language (Rust, Zig, Go, …). Capability-gated, crash-isolated. Org-mode is a <a href="{{ get_url(path='/plugins/org/') }}">plugin</a>, not a feature &mdash; and the reference for writing your own.</p>
+        <p>Plugins are sandboxed WebAssembly components with only the permissions you grant. If one crashes, the editor keeps running. The API is defined in WIT; today's plugins are written in Rust. Org-mode is a <a href="{{ get_url(path='/plugins/org/') }}">plugin</a>, not a feature &mdash; and the reference for writing your own.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">⌨️</div>
         <h3>Vim Modal Editing</h3>
-        <p>Strict vim semantics. The grammar IS the public command API. Extensible motions, operators, and text objects.</p>
+        <p>Vim's grammar is the public command API. Plugins add motions, operators and text objects that combine with the built-in ones.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">⚙️</div>
@@ -83,7 +141,7 @@
     <div class="principles-list">
       <div class="principle">
         <h3>Everything is a buffer</h3>
-        <p>File tree, diagnostics, terminal, REPL — all are buffers placed by the user into panes via splits. No fixed sidebar or bottom-panel concept. <code>:bn</code>, <code>:bp</code>, <code>:ls</code>, <code>:bd</code> work uniformly across all kinds.</p>
+        <p>The file tree, search results, git status, terminal and AI chats are all buffers you place in splits. No fixed sidebar or bottom-panel concept. <code>:bn</code>, <code>:bp</code>, <code>:ls</code>, <code>:bd</code> work uniformly across all kinds.</p>
       </div>
       <div class="principle">
         <h3>Modes own their surface</h3>
@@ -103,18 +161,18 @@
     <div class="status-grid">
       <div class="status-card">
         <span class="status-badge status-active">v{{ version.latest }} — alpha</span>
-        <p>Vim modal grammar, LSP (completion, diagnostics, hover, rename, references, code actions), tree-sitter across 20 languages, a magit port, a WASM Component Model plugin host, and two renderers (terminal + GPU) — all shipped and usable today.</p>
+        <p>Vim editing, tree-sitter, the plugin system, and both the window and terminal UI are in place. Language server support covers everyday use. Accessibility support and a crash reporter are still to come before 1.0, along with more polish.</p>
         <a href="https://github.com/dhruvasagar/lattice/blob/main/docs/dev/operations/implementation.md" class="status-link">View implementation ledger →</a>
       </div>
       <div class="status-card">
         <span class="status-badge status-bench">~0.7ms p50</span>
-        <p>Keystroke→glyph latency (TUI, debug build, 2300-line file). Ratcheted — CI fails on regression. Target: within one display frame.</p>
+        <p>Keystroke→glyph latency (TUI, debug build, 2300-line file). CI fails if it gets slower. Goal: always within one display frame.</p>
         <a href="https://github.com/dhruvasagar/lattice/blob/main/docs/dev/operations/benchmarks.md" class="status-link">View benchmarks →</a>
       </div>
       <div class="status-card">
-        <span class="status-badge status-milestone">v{{ version.latest }}</span>
-        <p>Pre-1.0 — breaking changes expected. The GPU renderer isn't at parity with the terminal one yet, syntax colours aren't fully themeable, and a few grammar/command corners (see known limitations) are still open.</p>
-        <a href="{{ get_url(path='/docs/start/known-limitations/') }}" class="status-link">Read the docs →</a>
+        <span class="status-badge status-milestone">Before 1.0</span>
+        <p>Expect breaking changes. Some vim commands and range forms are missing. Input methods, dead keys and inline completion ghost text only work in the terminal for now.</p>
+        <a href="{{ get_url(path='/docs/start/known-limitations/') }}" class="status-link">Known limitations →</a>
       </div>
     </div>
   </div>

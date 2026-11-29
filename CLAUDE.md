@@ -4,7 +4,7 @@ A modal, GPU-accelerated, plugin-first text editor written in Rust. Combines vim
 
 ## Status
 
-**Phase 1+ -- modal engine, ex-commands, async actor, snapshot model, completion, help, basic perf benches, CI.** The authoritative ledger is `docs/dev/operations/implementation.md` (read it whenever you need to know what's done vs. spec'd). The design spec is `docs/dev/architecture/design.md` (current revision: v0.4). Bench results are in `docs/dev/operations/benchmarks.md`. Do not assume any module, type, or symbol mentioned in the design doc is implemented -- check `docs/dev/operations/implementation.md` first.
+**Alpha, released since 0.9.0 and heading for 1.0.** Of the roadmap phases (design.md §13), 0-3 and 5-7 are done. Phase 4 (LSP) covers everyday use, with 11 protocol features deferred. For Phases 8 and 8b, plugin loading, plugin-declared modes and six bundled plugins have shipped. Phase 9 is retired from v1. Phase 10 (polish) is in progress: themes and packaging are done; accessibility, the crash reporter and `*scratch:rust*` live-eval have not started. The authoritative ledger is `docs/dev/operations/implementation.md` (read it whenever you need to know what's done vs. spec'd). The design spec is `docs/dev/architecture/design.md` (current revision: v0.6). Bench results are in `docs/dev/operations/benchmarks.md`. Do not assume any module, type, or symbol mentioned in the design doc is implemented -- check `docs/dev/operations/implementation.md` first.
 
 ## Paramount goals (in priority order when they conflict)
 

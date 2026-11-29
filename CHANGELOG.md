@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A file in a git repository keeps its folds.** Since 0.10.7 a file opened with `:e`, or from a picker, inside a git repository had no folds at all, whatever `foldmethod` said. The comparison against `HEAD` that draws a tracked file's gutter turned `diff-mode` on, as if the file were being diffed, and `diff-mode` now sets `foldmethod=diff`. `diff-mode` now comes on only in a diff you open (`:diffsplit`, `:diffthis`, magit's `dd`, a conflict). The gutter's signs, `]c` / `[c` and the `+N ~M` count are a mode of their own, [`diff-gutter-mode`](help:diff-gutter-mode), so a tracked file keeps them. `do` / `dp` are for diffs only, as in vim.
+
 ## 0.10.7 — 2026-11-28
 
 ### Changed

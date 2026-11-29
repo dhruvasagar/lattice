@@ -1,10 +1,14 @@
-//! `diff-mode` minor mode + the host-side bridge that toggles
-//! it on participating buffers as `DiffSession`s open and close.
+//! The diff minor modes + the host-side bridge that toggles them on
+//! participating buffers as `DiffSession`s open and close.
 //!
 //! ## The invariant
 //!
-//! A buffer participates in any [`DiffSession`] ⟺ `diff-mode`
-//! is active on that buffer. The toggle lives inside the
+//! A buffer participates in any [`DiffSession`] ⟺ `diff-gutter-mode`
+//! (its hunk signs and `]c` / `[c`) is active on it. A buffer
+//! participates in a diff session — one the user opened, not the
+//! gutter's comparison against HEAD ([`SessionRole`]) — ⟺ `diff-mode` is
+//! active on it. A tracked file that is not being diffed therefore never
+//! has `diff-mode`, and never its `foldmethod=diff`. The toggle lives inside the
 //! [`DiffSubsystem`] (`register_with_sources` /
 //! `drop_session`) so every present and future `:diff*`
 //! ex-command (`:diff <buf>`, `:diffthis`, `:diffsplit`,
@@ -130,10 +134,100 @@ pub fn diff_content(sign_map: &crate::overlay::DiffSignMap) -> ElementContent {
     )
 }
 
-/// `diff-mode` minor. Empty marker in v1 (D.5.a): the bit other
-/// layers consult. D.5.b/c land the `do`/`dp` chord bindings
-/// against the `MinorMode(ModeId::new("diff-mode"))` keymap
-/// layer (K.1.b shape).
+/// `diff-gutter-mode` minor: what any buffer with hunks has, whether it
+/// is in a diff or only compared against HEAD for its gutter. The hunk
+/// signs, and `]c` / `[c` between hunks. The `+N ~M` modeline count reads
+/// the same session (`sync_diff_modeline_element`), so it shows wherever
+/// this mode does.
+///
+/// Split from `diff-mode` so that a tracked file, which is not being
+/// diffed, gets these and nothing else. `diff-mode` carries what only a
+/// diff has: `do` / `dp`, the diff's folds and `foldmethod=diff`.
+pub struct DiffGutterMode;
+
+impl DiffGutterMode {
+    pub fn mode_id() -> ModeId {
+        ModeId::new("diff-gutter-mode")
+    }
+}
+
+impl Mode for DiffGutterMode {
+    type Guard = ();
+    fn id(&self) -> ModeId {
+        Self::mode_id()
+    }
+    fn kind(&self) -> ModeKind {
+        ModeKind::Minor
+    }
+    fn keymap(&self) -> Keymap {
+        Keymap::from_entries(diff_gutter_mode_keymap_entries())
+    }
+    /// `]c` / `[c`. Bound globally at boot by the host's
+    /// `register_mode_action_handlers` walk, as `diff-mode`'s are: the
+    /// mode is active on many buffers at once, and a per-buffer
+    /// registration would let one buffer's deactivation evict the handler
+    /// for the rest. The resolvers return a generic
+    /// `Effect::SelectionChange`; the host owns the cursor write.
+    fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
+        let next_hunk: ActionHandler = Arc::new(|ctx: &ActionContext<'_>| -> Option<Effect> {
+            let sub = ctx.services.get::<DiffSubsystemHandle>()?;
+            let active = lattice_core::BufferId(ctx.buffer_id.0 as u32);
+            sub.diff_next_hunk_effect(active, ctx.cursor.line)
+        });
+        let prev_hunk: ActionHandler = Arc::new(|ctx: &ActionContext<'_>| -> Option<Effect> {
+            let sub = ctx.services.get::<DiffSubsystemHandle>()?;
+            let active = lattice_core::BufferId(ctx.buffer_id.0 as u32);
+            sub.diff_prev_hunk_effect(active, ctx.cursor.line)
+        });
+        vec![
+            ActionHandlerContribution {
+                action_name: "action:hunk-next",
+                handler: next_hunk,
+            },
+            ActionHandlerContribution {
+                action_name: "action:hunk-prev",
+                handler: prev_hunk,
+            },
+        ]
+    }
+    /// The hunk signs, in the `diff` sign column.
+    fn gutter_decorations(&self, ctx: &DecorationCtx<'_>) -> Vec<GutterDecoration> {
+        use crate::overlay::DiffSignKind;
+        let Some(data) = ctx.service::<DiffDecorationData>() else {
+            return Vec::new();
+        };
+        // SG.4b: a hunk mark is a sign in the `diff` column now — same
+        // registry, same theme resolution, same priority rule as any other.
+        let Some(ids) = ctx.service::<lattice_mode::BuiltinSignIds>() else {
+            return Vec::new();
+        };
+        data.sign_map
+            .entries()
+            .iter()
+            .map(|(line, kind)| {
+                let gdk = match kind {
+                    DiffSignKind::Add => GutterDiffKind::Add,
+                    DiffSignKind::Remove => GutterDiffKind::Remove,
+                    DiffSignKind::Change => GutterDiffKind::Change,
+                    DiffSignKind::Conflict => GutterDiffKind::Conflict,
+                };
+                GutterDecoration::Sign {
+                    line: *line,
+                    sign: ids.for_diff(gdk),
+                }
+            })
+            .collect()
+    }
+
+    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// `diff-mode` minor: a buffer in a diff session the user opened. Carries
+/// `do` / `dp`, the diff's folds, and `foldmethod=diff` while it lasts.
+/// The hunk signs and `]c` / `[c` are [`DiffGutterMode`]'s, which every
+/// diffed buffer also has.
 pub struct DiffMode;
 
 impl DiffMode {
@@ -241,19 +335,6 @@ impl Mode for DiffMode {
             let active = lattice_core::BufferId(ctx.buffer_id.0 as u32);
             sub.diff_put_effect(active, ctx.cursor.line, None)
         });
-        // CR.6 (2026-06-24): `]c`/`[c` hunk-nav, now mode-owned (was the
-        // host's `do_next_hunk`/`do_prev_hunk`). The resolvers return a
-        // generic `Effect::SelectionChange`; the host owns the cursor write.
-        let next_hunk: ActionHandler = Arc::new(|ctx: &ActionContext<'_>| -> Option<Effect> {
-            let sub = ctx.services.get::<DiffSubsystemHandle>()?;
-            let active = lattice_core::BufferId(ctx.buffer_id.0 as u32);
-            sub.diff_next_hunk_effect(active, ctx.cursor.line)
-        });
-        let prev_hunk: ActionHandler = Arc::new(|ctx: &ActionContext<'_>| -> Option<Effect> {
-            let sub = ctx.services.get::<DiffSubsystemHandle>()?;
-            let active = lattice_core::BufferId(ctx.buffer_id.0 as u32);
-            sub.diff_prev_hunk_effect(active, ctx.cursor.line)
-        });
         vec![
             ActionHandlerContribution {
                 action_name: "action:diff-get",
@@ -263,47 +344,8 @@ impl Mode for DiffMode {
                 action_name: "action:diff-put",
                 handler: put,
             },
-            ActionHandlerContribution {
-                action_name: "action:hunk-next",
-                handler: next_hunk,
-            },
-            ActionHandlerContribution {
-                action_name: "action:hunk-prev",
-                handler: prev_hunk,
-            },
         ]
     }
-    // ML.3: the `+N ~M` summary moved off `status_line_items` to a
-    // registered modeline element (`register_diff_modeline_element` /
-    // `diff_content`), pushed via the actor's `sync_diff_modeline_element`.
-    fn gutter_decorations(&self, ctx: &DecorationCtx<'_>) -> Vec<GutterDecoration> {
-        use crate::overlay::DiffSignKind;
-        let Some(data) = ctx.service::<DiffDecorationData>() else {
-            return Vec::new();
-        };
-        // SG.4b: a hunk mark is a sign in the `diff` column now — same
-        // registry, same theme resolution, same priority rule as any other.
-        let Some(ids) = ctx.service::<lattice_mode::BuiltinSignIds>() else {
-            return Vec::new();
-        };
-        data.sign_map
-            .entries()
-            .iter()
-            .map(|(line, kind)| {
-                let gdk = match kind {
-                    DiffSignKind::Add => GutterDiffKind::Add,
-                    DiffSignKind::Remove => GutterDiffKind::Remove,
-                    DiffSignKind::Change => GutterDiffKind::Change,
-                    DiffSignKind::Conflict => GutterDiffKind::Conflict,
-                };
-                GutterDecoration::Sign {
-                    line: *line,
-                    sign: ids.for_diff(gdk),
-                }
-            })
-            .collect()
-    }
-
     /// DX.3-C7 (2026-06-24) / D-fix.5 (2026-06-26): register the buffer's
     /// diff fold sources.
     ///
@@ -540,6 +582,9 @@ pub fn sign_map_has_conflicts(sign_map: &crate::overlay::DiffSignMap) -> bool {
 /// shell (DX.8).
 pub fn register_diff_modes(registry: &mut ModeRegistry) {
     registry
+        .register(DiffGutterMode)
+        .expect("diff-gutter-mode must register without conflict");
+    registry
         .register(DiffMode)
         .expect("diff-mode must register without conflict");
     registry
@@ -579,6 +624,16 @@ fn diff_mode_keymap_entries() -> &'static [KeymapEntry] {
                 doc: "diff-put: push the current side's hunk into the peer buffer",
                 cmd: "action:diff-put"
             },
+        ]
+    })
+}
+
+/// The `diff-gutter-mode` keymap entries: hunk navigation, for any buffer
+/// with hunks, diffed or tracked against HEAD.
+fn diff_gutter_mode_keymap_entries() -> &'static [KeymapEntry] {
+    static ENTRIES: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        vec![
             keymap_entry! {
                 mode: Normal, chord: "]c",
                 doc: "diff: jump the cursor to the next hunk start (wraps)",
@@ -664,15 +719,32 @@ pub enum DiffModeAction {
     Deactivate,
 }
 
-/// CR.3 (2026-06-24): which diff minor mode a [`DiffModeChange`] toggles.
-/// `Base` = `diff-mode` (every session participant); `Conflict` =
-/// `diff-conflict-mode` (only sessions whose sign map carries a
-/// `Conflict` region). The host's `apply_pending_diff_mode_changes` maps
-/// the kind to the concrete `ModeId`.
+/// Which diff minor mode a [`DiffModeChange`] toggles. The host's
+/// `apply_pending_diff_mode_changes` maps the kind to the concrete
+/// `ModeId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffModeKind {
+    /// `diff-gutter-mode`: every participant of every session, a diff or
+    /// the gutter's comparison against HEAD.
+    Gutter,
+    /// `diff-mode`: participants of a diff session only.
     Base,
+    /// `diff-conflict-mode`: participants of a diff session whose sign map
+    /// carries a `Conflict` region.
     Conflict,
+}
+
+/// What a session is for, which decides the modes its participants get.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionRole {
+    /// A diff the user opened (`:diffsplit`, `:diffthis`, magit's `dd`, a
+    /// conflict). Its participants get `diff-gutter-mode` and `diff-mode`.
+    #[default]
+    Diff,
+    /// The comparison against HEAD that draws a tracked file's gutter. Its
+    /// participant gets `diff-gutter-mode` only: the file is not being
+    /// diffed, so `diff-mode`'s folds and `do` / `dp` do not apply.
+    Gutter,
 }
 
 /// One queued toggle. Buffered until the dispatch tail drains
@@ -693,9 +765,16 @@ struct BridgeState {
     /// the descriptor (which has been removed by the time
     /// `drop_session` calls the bridge).
     sessions: HashMap<BufferId, Vec<BufferId>>,
-    /// participant buffer → set of session keys currently
-    /// holding it active. Refcount via vec length.
+    /// The keys in `sessions` whose role is [`SessionRole::Gutter`]. Their
+    /// participants hold `diff-gutter-mode` and not `diff-mode`.
+    gutter_sessions: std::collections::HashSet<BufferId>,
+    /// participant buffer → the session keys currently holding
+    /// `diff-mode` active on it (diff sessions only). Refcount via vec
+    /// length.
     refcounts: HashMap<BufferId, Vec<BufferId>>,
+    /// participant buffer → the session keys currently holding
+    /// `diff-gutter-mode` active on it (every session).
+    gutter_refcounts: HashMap<BufferId, Vec<BufferId>>,
     /// CR.3: sessions currently flagged conflict-bearing → the
     /// participants their conflict state activated `diff-conflict-mode`
     /// for. Mirrors `sessions` but for the conflict overlay mode, so
@@ -724,27 +803,38 @@ impl DiffModeBridge {
         Self::default()
     }
 
-    /// Record that `session_key` opened with `participants` as
-    /// the user-visible diff sides. For each participant whose
-    /// refcount transitions 0 → 1, queue an `Activate` change.
-    /// Idempotent on re-open of the same session_key
-    /// (subsystem `register_with_sources` is itself idempotent
-    /// on session identity).
+    /// Record that the diff session `session_key` opened with
+    /// `participants` as its user-visible sides. Each participant gets
+    /// `diff-gutter-mode` and `diff-mode`: for each whose refcount goes
+    /// 0 → 1, an `Activate` change is queued. Idempotent on re-open of
+    /// the same session_key (subsystem `register_with_sources` is itself
+    /// idempotent on session identity).
     pub fn note_session_opened(&self, session_key: BufferId, participants: &[BufferId]) {
+        self.note_session_opened_as(session_key, participants, SessionRole::Diff);
+    }
+
+    /// [`Self::note_session_opened`] for a session of the given role. A
+    /// [`SessionRole::Gutter`] session gives its participants
+    /// `diff-gutter-mode` only. Re-opening a key under a different role
+    /// moves its participants to the new role's modes.
+    pub fn note_session_opened_as(
+        &self,
+        session_key: BufferId,
+        participants: &[BufferId],
+        role: SessionRole,
+    ) {
         let mut state = self.state.lock().expect("DiffModeBridge mutex poisoned");
         // Re-open of a known session_key: scrub the previous
         // participants first so the refcount stays correct
-        // (descriptor may have changed sides — D.4.d.3 plans
-        // for `:diff-mode <inline|split|three-way>`).
-        if let Some(old) = state.sessions.remove(&session_key) {
-            for b in old {
-                Self::dec_refcount(&mut state, session_key, b);
-            }
-        }
+        // (descriptor may have changed sides).
+        Self::scrub_session(&mut state, session_key);
         let owned: Vec<BufferId> = participants.to_vec();
         state.sessions.insert(session_key, owned.clone());
+        if role == SessionRole::Gutter {
+            state.gutter_sessions.insert(session_key);
+        }
         for b in owned {
-            Self::inc_refcount(&mut state, session_key, b);
+            Self::inc_participant(&mut state, session_key, b);
         }
     }
 
@@ -755,15 +845,11 @@ impl DiffModeBridge {
     /// `:diffoff`).
     pub fn note_session_closed(&self, session_key: BufferId) {
         let mut state = self.state.lock().expect("DiffModeBridge mutex poisoned");
-        if let Some(participants) = state.sessions.remove(&session_key) {
-            for b in participants {
-                Self::dec_refcount(&mut state, session_key, b);
-            }
-        }
-        // CR.3: also clear any `diff-conflict-mode` activation this
-        // session held, so the conflict overlay deactivates on close
-        // (e.g. `:diffoff` / doc-close auto-drop) even if the recompute
-        // never published a no-conflict sign map first.
+        Self::scrub_session(&mut state, session_key);
+        // Also clear any `diff-conflict-mode` activation this session
+        // held, so the conflict overlay deactivates on close (e.g.
+        // `:diffoff` / doc-close auto-drop) even if the recompute never
+        // published a no-conflict sign map first.
         if let Some(participants) = state.conflict_sessions.remove(&session_key) {
             for b in participants {
                 Self::dec_conflict(&mut state, session_key, b);
@@ -771,20 +857,15 @@ impl DiffModeBridge {
         }
     }
 
-    /// D.8.d (2026-05-31): record that an existing session
-    /// gained a new participant `buf`. Increments the refcount +
-    /// appends `buf` to the session's participant list so
-    /// subsequent [`Self::note_session_closed`] decrements
-    /// every participant including this one.
+    /// Record that a participant `buf` was added to an existing session.
+    /// It gets the modes the session's role gives, as the opening
+    /// participants did, and a later [`Self::note_session_closed`]
+    /// decrements it with them.
     ///
-    /// Idempotent: re-adding a buffer that's already a
-    /// participant of `session_key` is a no-op (the refcount
-    /// bucket dedupes by session-key, mirroring
-    /// [`Self::note_session_opened`]).
-    ///
-    /// No-op on unknown `session_key` — the caller has either
-    /// already torn the session down or the bridge was never
-    /// notified of the open. Defensive against races between
+    /// Idempotent: re-adding a buffer that's already a participant of
+    /// `session_key` is a no-op. No-op on unknown `session_key` — the
+    /// caller has either already torn the session down or the bridge was
+    /// never notified of the open. Defensive against races between
     /// `:diffthis` (which goes through the membership API) and
     /// `drop_session` (which goes through `note_session_closed`).
     pub fn note_session_extended(&self, session_key: BufferId, buf: BufferId) {
@@ -796,16 +877,14 @@ impl DiffModeBridge {
             return;
         }
         participants.push(buf);
-        Self::inc_refcount(&mut state, session_key, buf);
+        Self::inc_participant(&mut state, session_key, buf);
     }
 
-    /// D.8.d (2026-05-31): record that a participant `buf` was
-    /// removed from `session_key`. Decrements the refcount; if
-    /// `buf` no longer participates in any session, queues a
-    /// `Deactivate` change so the dispatch tail flips
-    /// `ActiveModes.diff-mode` off on that buffer. Removes `buf`
-    /// from the session's participant list so a subsequent
-    /// `note_session_closed` doesn't double-decrement it.
+    /// Record that a participant `buf` was removed from `session_key`.
+    /// Decrements its refcounts; a mode whose refcount reaches zero on
+    /// `buf` gets a `Deactivate` change queued. Removes `buf` from the
+    /// session's participant list so a subsequent `note_session_closed`
+    /// doesn't double-decrement it.
     ///
     /// No-op on unknown `session_key` or unknown participant.
     pub fn note_session_shrunk(&self, session_key: BufferId, buf: BufferId) {
@@ -815,7 +894,7 @@ impl DiffModeBridge {
         };
         if let Some(pos) = participants.iter().position(|b| *b == buf) {
             participants.swap_remove(pos);
-            Self::dec_refcount(&mut state, session_key, buf);
+            Self::dec_participant(&mut state, session_key, buf);
         }
     }
 
@@ -827,50 +906,133 @@ impl DiffModeBridge {
         std::mem::take(&mut state.pending)
     }
 
-    /// Test-only / introspection: current refcount for
-    /// `buffer`. Returns 0 if no session activated diff-mode on
-    /// it.
+    /// Test-only / introspection: how many sessions hold `diff-mode` on
+    /// `buffer`. 0 if none does, which is also the answer for a buffer
+    /// that only the gutter's comparison holds.
     pub fn refcount(&self, buffer: BufferId) -> usize {
-        self.state
-            .lock()
-            .expect("DiffModeBridge mutex poisoned")
-            .refcounts
-            .get(&buffer)
-            .map(Vec::len)
-            .unwrap_or(0)
+        Self::count(
+            &self
+                .state
+                .lock()
+                .expect("DiffModeBridge mutex poisoned")
+                .refcounts,
+            buffer,
+        )
     }
 
-    fn inc_refcount(state: &mut BridgeState, session_key: BufferId, buffer: BufferId) {
-        let bucket = state.refcounts.entry(buffer).or_default();
-        // Re-add of the same session_key is a no-op for the
-        // refcount (idempotent re-open guard).
+    /// Test-only / introspection: how many sessions hold
+    /// `diff-gutter-mode` on `buffer`, of any role.
+    pub fn gutter_refcount(&self, buffer: BufferId) -> usize {
+        Self::count(
+            &self
+                .state
+                .lock()
+                .expect("DiffModeBridge mutex poisoned")
+                .gutter_refcounts,
+            buffer,
+        )
+    }
+
+    fn count(map: &HashMap<BufferId, Vec<BufferId>>, buffer: BufferId) -> usize {
+        map.get(&buffer).map(Vec::len).unwrap_or(0)
+    }
+
+    /// Forget `session_key`: every participant gives up the modes the
+    /// session's role gave it.
+    fn scrub_session(state: &mut BridgeState, session_key: BufferId) {
+        if let Some(old) = state.sessions.remove(&session_key) {
+            for b in old {
+                Self::dec_participant(state, session_key, b);
+            }
+        }
+        state.gutter_sessions.remove(&session_key);
+    }
+
+    /// `buffer` joined `session_key`: it holds `diff-gutter-mode` for any
+    /// session, and `diff-mode` for a diff session.
+    fn inc_participant(state: &mut BridgeState, session_key: BufferId, buffer: BufferId) {
+        Self::inc(
+            &mut state.gutter_refcounts,
+            &mut state.pending,
+            session_key,
+            buffer,
+            DiffModeKind::Gutter,
+        );
+        if !state.gutter_sessions.contains(&session_key) {
+            Self::inc(
+                &mut state.refcounts,
+                &mut state.pending,
+                session_key,
+                buffer,
+                DiffModeKind::Base,
+            );
+        }
+    }
+
+    fn dec_participant(state: &mut BridgeState, session_key: BufferId, buffer: BufferId) {
+        Self::dec(
+            &mut state.refcounts,
+            &mut state.pending,
+            session_key,
+            buffer,
+            DiffModeKind::Base,
+        );
+        Self::dec(
+            &mut state.gutter_refcounts,
+            &mut state.pending,
+            session_key,
+            buffer,
+            DiffModeKind::Gutter,
+        );
+    }
+
+    /// Add `session_key` to `buffer`'s holders of `kind`, queueing an
+    /// `Activate` on the first. Re-adding the same key is a no-op
+    /// (idempotent re-open guard).
+    fn inc(
+        refcounts: &mut HashMap<BufferId, Vec<BufferId>>,
+        pending: &mut Vec<DiffModeChange>,
+        session_key: BufferId,
+        buffer: BufferId,
+        kind: DiffModeKind,
+    ) {
+        let bucket = refcounts.entry(buffer).or_default();
         if bucket.contains(&session_key) {
             return;
         }
         let was_empty = bucket.is_empty();
         bucket.push(session_key);
         if was_empty {
-            state.pending.push(DiffModeChange {
+            pending.push(DiffModeChange {
                 buffer,
                 action: DiffModeAction::Activate,
-                kind: DiffModeKind::Base,
+                kind,
             });
         }
     }
 
-    fn dec_refcount(state: &mut BridgeState, session_key: BufferId, buffer: BufferId) {
-        let Some(bucket) = state.refcounts.get_mut(&buffer) else {
+    /// Remove `session_key` from `buffer`'s holders of `kind`, queueing a
+    /// `Deactivate` when none is left. No-op when `buffer` held no `kind`,
+    /// which is how a gutter session's participant skips `diff-mode`.
+    fn dec(
+        refcounts: &mut HashMap<BufferId, Vec<BufferId>>,
+        pending: &mut Vec<DiffModeChange>,
+        session_key: BufferId,
+        buffer: BufferId,
+        kind: DiffModeKind,
+    ) {
+        let Some(bucket) = refcounts.get_mut(&buffer) else {
             return;
         };
         if let Some(pos) = bucket.iter().position(|k| *k == session_key) {
             bucket.swap_remove(pos);
         }
         if bucket.is_empty() {
-            state.refcounts.remove(&buffer);
-            state.pending.push(DiffModeChange {
+            refcounts.remove(&buffer);
+            pending.push(DiffModeChange {
                 buffer,
                 action: DiffModeAction::Deactivate,
-                kind: DiffModeKind::Base,
+                kind,
             });
         }
     }
@@ -1026,11 +1188,32 @@ mod tests {
             vec![
                 ("do", Some("action:diff-get")),
                 ("dp", Some("action:diff-put")),
-                // CR.6: hunk-nav is mode-owned now (was host do_next/prev_hunk).
+            ],
+        );
+    }
+
+    /// `]c` / `[c` are `diff-gutter-mode`'s, so a tracked file has them
+    /// without being in a diff, and a diffed buffer has them through the
+    /// gutter mode it also holds.
+    #[test]
+    fn gutter_keymap_entries_map_hunk_navigation() {
+        let pairs: Vec<(&str, Option<&str>)> = diff_gutter_mode_keymap_entries()
+            .iter()
+            .map(|e| (e.chord, e.command))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
                 ("]c", Some("action:hunk-next")),
                 ("[c", Some("action:hunk-prev")),
             ],
         );
+        let names: Vec<&str> = DiffGutterMode
+            .action_handlers()
+            .iter()
+            .map(|c| c.action_name)
+            .collect();
+        assert_eq!(names, vec!["action:hunk-next", "action:hunk-prev"]);
     }
 
     /// CR.1: `DiffMode::action_handlers()` contributes exactly the
@@ -1046,15 +1229,7 @@ mod tests {
             .iter()
             .map(|c| c.action_name)
             .collect();
-        assert_eq!(
-            names,
-            vec![
-                "action:diff-get",
-                "action:diff-put",
-                "action:hunk-next",
-                "action:hunk-prev",
-            ]
-        );
+        assert_eq!(names, vec!["action:diff-get", "action:diff-put"]);
     }
 
     /// CR.3: `DiffConflictMode` keymap maps the 5 vim-fugitive chords to
@@ -1226,7 +1401,7 @@ mod tests {
         services.register(ids);
 
         let ctx = DecorationCtx::new(bid(1), &services);
-        let decos = DiffMode.gutter_decorations(&ctx);
+        let decos = DiffGutterMode.gutter_decorations(&ctx);
 
         let expected = [
             (0u32, GutterDiffKind::Add),
@@ -1270,7 +1445,7 @@ mod tests {
         let mut services = ServiceRegistry::new();
         services.register(DiffDecorationData { sign_map });
         let ctx = DecorationCtx::new(bid(1), &services);
-        assert!(DiffMode.gutter_decorations(&ctx).is_empty());
+        assert!(DiffGutterMode.gutter_decorations(&ctx).is_empty());
     }
 
     /// DX.1: without a `DiffDecorationData` service (the renderer injects it
@@ -1281,14 +1456,25 @@ mod tests {
         use lattice_mode::ServiceRegistry;
         let services = ServiceRegistry::new();
         let ctx = DecorationCtx::new(bid(1), &services);
-        assert!(DiffMode.gutter_decorations(&ctx).is_empty());
+        assert!(DiffGutterMode.gutter_decorations(&ctx).is_empty());
+    }
+
+    /// The changes of one kind, in queue order.
+    fn of(kind: DiffModeKind, changes: &[DiffModeChange]) -> Vec<DiffModeChange> {
+        changes.iter().filter(|c| c.kind == kind).copied().collect()
     }
 
     #[test]
     fn open_session_queues_activates_for_each_participant() {
         let bridge = DiffModeBridge::new();
         bridge.note_session_opened(bid(2), &[bid(1), bid(2)]);
-        let changes = bridge.drain_pending();
+        let all = bridge.drain_pending();
+        assert_eq!(
+            of(DiffModeKind::Gutter, &all).len(),
+            2,
+            "each side gets the gutter mode too"
+        );
+        let changes = of(DiffModeKind::Base, &all);
         assert_eq!(changes.len(), 2);
         assert!(
             changes
@@ -1308,13 +1494,11 @@ mod tests {
         bridge.note_session_opened(bid(2), &[bid(1), bid(2)]);
         let _ = bridge.drain_pending();
         bridge.note_session_closed(bid(2));
-        let changes = bridge.drain_pending();
+        let all = bridge.drain_pending();
+        assert_eq!(of(DiffModeKind::Gutter, &all).len(), 2);
+        let changes = of(DiffModeKind::Base, &all);
         assert_eq!(changes.len(), 2);
-        assert!(
-            changes
-                .iter()
-                .all(|c| c.action == DiffModeAction::Deactivate)
-        );
+        assert!(all.iter().all(|c| c.action == DiffModeAction::Deactivate));
         assert!(changes.iter().any(|c| c.buffer == bid(1)));
         assert!(changes.iter().any(|c| c.buffer == bid(2)));
     }
@@ -1344,11 +1528,11 @@ mod tests {
         let bridge = DiffModeBridge::new();
         bridge.note_session_opened(bid(2), &[bid(1), bid(2)]);
         bridge.note_session_opened(bid(4), &[bid(3), bid(4)]);
-        let changes = bridge.drain_pending();
+        let changes = of(DiffModeKind::Base, &bridge.drain_pending());
         assert_eq!(changes.len(), 4);
 
         bridge.note_session_closed(bid(2));
-        let after_close_a = bridge.drain_pending();
+        let after_close_a = of(DiffModeKind::Base, &bridge.drain_pending());
         assert_eq!(after_close_a.len(), 2);
         assert!(
             after_close_a
@@ -1383,7 +1567,7 @@ mod tests {
         // Close session A: file2 deactivates; file1 must NOT
         // (still held by session B).
         bridge.note_session_closed(bid(2));
-        let changes = bridge.drain_pending();
+        let changes = of(DiffModeKind::Base, &bridge.drain_pending());
         assert_eq!(
             changes.len(),
             1,
@@ -1395,7 +1579,7 @@ mod tests {
 
         // Close session B: file1 + file3 deactivate.
         bridge.note_session_closed(bid(3));
-        let changes = bridge.drain_pending();
+        let changes = of(DiffModeKind::Base, &bridge.drain_pending());
         assert_eq!(changes.len(), 2);
         assert!(
             changes
@@ -1454,7 +1638,96 @@ mod tests {
     fn drain_pending_is_idempotent() {
         let bridge = DiffModeBridge::new();
         bridge.note_session_opened(bid(2), &[bid(1)]);
-        assert_eq!(bridge.drain_pending().len(), 1);
+        assert_eq!(
+            bridge.drain_pending().len(),
+            2,
+            "the gutter mode and diff-mode"
+        );
         assert!(bridge.drain_pending().is_empty(), "second drain empty");
+    }
+
+    /// The gutter's comparison against HEAD gives its file the gutter mode
+    /// and never `diff-mode`: the file is not being diffed.
+    #[test]
+    fn a_gutter_session_activates_the_gutter_mode_only() {
+        let bridge = DiffModeBridge::new();
+        bridge.note_session_opened_as(bid(1), &[bid(1)], SessionRole::Gutter);
+        let opened = bridge.drain_pending();
+        assert_eq!(
+            opened,
+            vec![DiffModeChange {
+                buffer: bid(1),
+                action: DiffModeAction::Activate,
+                kind: DiffModeKind::Gutter,
+            }]
+        );
+        assert_eq!(bridge.refcount(bid(1)), 0, "no diff-mode");
+        assert_eq!(bridge.gutter_refcount(bid(1)), 1);
+
+        bridge.note_session_closed(bid(1));
+        assert_eq!(
+            bridge.drain_pending(),
+            vec![DiffModeChange {
+                buffer: bid(1),
+                action: DiffModeAction::Deactivate,
+                kind: DiffModeKind::Gutter,
+            }]
+        );
+    }
+
+    /// A tracked file that joins a diff: its gutter session steps aside and
+    /// a diff session holds it, so it gains `diff-mode` and keeps the gutter
+    /// mode throughout. When the diff ends and the gutter comes back, it
+    /// loses `diff-mode` only.
+    #[test]
+    fn a_tracked_file_gains_diff_mode_only_while_diffed() {
+        let bridge = DiffModeBridge::new();
+        let file = bid(1);
+        bridge.note_session_opened_as(file, &[file], SessionRole::Gutter);
+        let _ = bridge.drain_pending();
+
+        // The gutter steps aside (its session drops), the diff registers.
+        // One drain sees both, as the host's dispatch tail does.
+        bridge.note_session_closed(file);
+        bridge.note_session_opened(file, &[bid(2), file]);
+        let changes = bridge.drain_pending();
+        assert_eq!(bridge.refcount(file), 1, "diff-mode while diffed");
+        assert_eq!(bridge.gutter_refcount(file), 1);
+        assert!(changes.contains(&DiffModeChange {
+            buffer: file,
+            action: DiffModeAction::Activate,
+            kind: DiffModeKind::Base,
+        }));
+
+        bridge.note_session_closed(file);
+        bridge.note_session_opened_as(file, &[file], SessionRole::Gutter);
+        let changes = bridge.drain_pending();
+        assert_eq!(bridge.refcount(file), 0, "no diff-mode once it ends");
+        assert_eq!(bridge.gutter_refcount(file), 1, "the gutter is back");
+        assert!(changes.contains(&DiffModeChange {
+            buffer: file,
+            action: DiffModeAction::Deactivate,
+            kind: DiffModeKind::Base,
+        }));
+        assert_eq!(
+            of(DiffModeKind::Gutter, &changes).last().map(|c| c.action),
+            Some(DiffModeAction::Activate),
+            "the gutter mode ends on"
+        );
+    }
+
+    /// Re-registering a key under the other role moves its participants
+    /// to that role's modes, in both directions.
+    #[test]
+    fn reopening_under_another_role_moves_the_modes() {
+        let bridge = DiffModeBridge::new();
+        bridge.note_session_opened(bid(1), &[bid(1)]);
+        assert_eq!(bridge.refcount(bid(1)), 1);
+        bridge.note_session_opened_as(bid(1), &[bid(1)], SessionRole::Gutter);
+        assert_eq!(bridge.refcount(bid(1)), 0);
+        assert_eq!(bridge.gutter_refcount(bid(1)), 1);
+        bridge.note_session_opened(bid(1), &[bid(1)]);
+        assert_eq!(bridge.refcount(bid(1)), 1);
+        assert_eq!(bridge.gutter_refcount(bid(1)), 1);
     }
 }

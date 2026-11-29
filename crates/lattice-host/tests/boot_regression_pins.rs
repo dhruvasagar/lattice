@@ -99,7 +99,10 @@ fn terminal_modes_registered_at_boot() {
 
 #[test]
 fn diff_mode_registered_at_boot() {
-    assert_mode(&boot(), "diff-mode");
+    let editor = boot();
+    assert_mode(&editor, "diff-mode");
+    // The gutter's half: a tracked file's signs and `]c` / `[c`.
+    assert_mode(&editor, "diff-gutter-mode");
 }
 
 #[test]

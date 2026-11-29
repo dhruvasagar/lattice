@@ -72,6 +72,7 @@ same surface).
 | The problems view          | [`problems-minor-mode`](help:problems-minor-mode) | ✅      |
 | Narrow mode                | [`narrow-mode`](help:narrow-mode)        | ✅      |
 | Diff & merge               | [`diff-mode`](help:diff-mode)            | ✅      |
+|   — the change gutter      | [`diff-gutter-mode`](help:diff-gutter-mode) | ✅      |
 |   — conflict resolution    | [`diff-conflict-mode`](help:diff-conflict-mode) | ✅      |
 | Notifications              | [`notifications`](help:notifications)    | ✅      |
 | Notifications buffer       | [`notifications-mode`](help:notifications-mode) | ✅      |

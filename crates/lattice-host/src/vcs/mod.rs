@@ -125,7 +125,7 @@ fn reclaim_in(sessions: &mut Sessions, buffer_id: BufferId, diff_subsystem: &Dif
         return;
     }
     tracked.yielded = false;
-    diff_subsystem.register_with_sources(
+    diff_subsystem.register_gutter_with_sources(
         buffer_id,
         lattice_diff::DiffAlgorithm::Histogram,
         head_descriptor(buffer_id, &tracked.workdir, &tracked.rel_path),
@@ -298,7 +298,7 @@ impl VcsSubsystem {
                         };
                         let yielded = diff_subsystem.lookup_session_for(buffer_id).is_some();
                         if !yielded {
-                            diff_subsystem.register_with_sources(
+                            diff_subsystem.register_gutter_with_sources(
                                 buffer_id,
                                 lattice_diff::DiffAlgorithm::Histogram,
                                 head_descriptor(buffer_id, &workdir, &rel_path),

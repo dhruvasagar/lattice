@@ -443,8 +443,22 @@ routing leaks into dispatch.
 
 #### 3.4.7 `diff-mode` lifecycle invariant — D.5.a
 
-A buffer participates in any `DiffSession` ⟺ `diff-mode` is
-active on that buffer. The toggle lives inside the subsystem
+A buffer participates in any `DiffSession` ⟺ `diff-gutter-mode`
+is active on it. A buffer participates in a *diff* session ⟺
+`diff-mode` is active on it.
+
+Sessions have a role (`SessionRole`). A **diff** is one the user
+opened: `:diff`, `:diffthis`, `:diffsplit`, magit's `dd`, a
+conflict. A **gutter** session is the VCS subsystem's comparison
+of a tracked file against `HEAD` (`register_gutter_with_sources`).
+Both compute hunks the same way. They differ in what the buffer
+is: a gutter session's file is not being diffed, so it gets only
+`diff-gutter-mode` (the hunk signs, `]c` / `[c`); `diff-mode`
+(`do` / `dp`, the diff's fold sources, `foldmethod=diff`) needs a
+diff. With a single mode for both, every tracked file opened in a
+repository resolved `foldmethod=diff` and lost its own folds.
+
+The toggle lives inside the subsystem
 (`register_with_sources` / `drop_session`) so every present
 and future `:diff*` ex-command (`:diff <buf>`, `:diffthis`,
 `:diffsplit`, future `:Gdiff` D.7, future `:diff-accept` /
@@ -461,7 +475,8 @@ no live buffer (file-on-disk inline → `participants =
 → `[doc_a, doc_b, doc_c]`).
 
 The subsystem calls into a `DiffModeBridge` host service
-which **ref-counts diff-mode per buffer**
+which **ref-counts each mode per buffer** (`diff-gutter-mode` over
+every session, `diff-mode` over diff sessions only)
 (`HashMap<BufferId, SmallVec<session_keys>>`): activation
 appends a session key to the buffer's bucket; deactivation
 removes it; the bridge flips `ActiveModes.diff-mode` off only

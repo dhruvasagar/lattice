@@ -36,6 +36,11 @@ vim's familiar `vimdiff` vocabulary (`]c` / `[c`, `do` / `dp`).
 `do` and `dp` only fire when a diff session is active on the buffer;
 outside a diff they fall through to the normal `d` operator.
 
+`diff-mode` is on only while the buffer is in a diff you opened. A
+tracked file's gutter, its signs against `HEAD` and `]c` / `[c`, is
+[`diff-gutter-mode`](help:diff-gutter-mode), which every diffed buffer
+also has. So a file you are only editing keeps its own folds.
+
 ---
 
 ## Starting a diff

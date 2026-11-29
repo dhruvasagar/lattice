@@ -1,9 +1,116 @@
 //! Diff scenarios: the keys a diff session's modes bind, through each
 //! peer's key path.
 
-use super::completion::settle;
+use super::completion::{settle, temp_dir};
 use super::llm::runtime;
 use super::{PeerUnderTest, boot, press, temp_path};
+
+fn git(repo: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A repository whose `notes.md` is committed with three headings, then
+/// edited on one line, so the file has a change against HEAD.
+fn tracked_markdown(tag: &str) -> std::path::PathBuf {
+    let repo = temp_dir(tag);
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.email", "t@example.com"],
+        &["config", "user.name", "t"],
+        &["config", "commit.gpgsign", "false"],
+        &["config", "core.autocrlf", "false"],
+    ] {
+        git(&repo, args);
+    }
+    let committed = "# A\n\nintro\n\n## B\n\nbody\n\n## C\n\nend\n";
+    std::fs::write(repo.join("notes.md"), committed).expect("writes notes.md");
+    // `-f`: a global ignore rule on the machine running the test must not
+    // keep the file out.
+    git(&repo, &["add", "-f", "notes.md"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    std::fs::write(repo.join("notes.md"), committed.replace("body", "edited"))
+        .expect("edits notes.md");
+    repo
+}
+
+/// A tracked file is not in a diff. Its comparison against HEAD, which
+/// draws the gutter, gives it `diff-gutter-mode`: the signs and `]c` /
+/// `[c`. It must not give it `diff-mode`, whose `foldmethod=diff` would
+/// replace the file's own folds with the diff's.
+///
+/// Opened with `:e` after boot, the way a user opens a file, so the HEAD
+/// comparison attaches. Then a real diff of the same file: `diff-mode`
+/// comes on, and `:diffoff` gives the file its own folds back.
+pub fn a_tracked_file_keeps_its_own_folds<P: PeerUnderTest>() {
+    // The HEAD comparison and its hunk compute run as tasks.
+    let _rt = runtime();
+    let mut peer = boot::<P>("x\n");
+    let repo = tracked_markdown("tracked-folds");
+    let file = repo.join("notes.md");
+    std::fs::write(repo.join("other.md"), "# A\n\nintro\n").expect("writes other.md");
+
+    // Folds that need no parse, so the scenario is about which method
+    // applies and not about when a tree lands.
+    press(&mut peer, ":set foldmethod=markdown<CR>");
+    press(&mut peer, &format!(":e {}<CR>", file.display()));
+    let buffer = peer.editor().document_buffer_id;
+    let gutter = crate::diff::mode::DiffGutterMode::mode_id();
+    let diff = crate::diff::mode::DiffMode::mode_id();
+    let has = |p: &P, mode: &lattice_mode::ModeId| {
+        p.editor()
+            .active_modes
+            .get(&buffer)
+            .is_some_and(|m| m.has_minor(*mode))
+    };
+    assert!(
+        settle(&mut peer, |p| has(p, &gutter)),
+        "precondition: the file is compared against HEAD"
+    );
+
+    assert!(!has(&peer, &diff), "a tracked file is not in a diff");
+    let heading_folds = |p: &P| {
+        p.editor()
+            .folds
+            .iter()
+            .map(|f| f.start_line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        heading_folds(&peer),
+        vec![0, 4, 8],
+        "the file folds by its own method, one fold per heading"
+    );
+
+    press(
+        &mut peer,
+        &format!(":diffsplit {}<CR>", repo.join("other.md").display()),
+    );
+    peer.editor_mut().activate_buffer(buffer);
+    peer.republish();
+    assert!(
+        settle(&mut peer, |p| has(p, &diff)),
+        "a real diff of the file turns diff-mode on"
+    );
+    assert!(has(&peer, &gutter), "and the gutter's mode with it");
+
+    press(&mut peer, ":diffoff<CR>");
+    assert!(
+        settle(&mut peer, |p| !has(p, &diff) && has(p, &gutter)),
+        "`:diffoff` ends the diff and hands the file back to the gutter"
+    );
+    assert!(
+        settle(&mut peer, |p| heading_folds(p) == vec![0, 4, 8]),
+        "and its own folds come back; got {:?}",
+        heading_folds(&peer)
+    );
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
 
 /// `]n` / `[n` walk a conflict session's conflicts and pass over the region
 /// git merged cleanly; `]c` still stops there.

@@ -71,6 +71,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tracing::debug;
 
+use crate::mode::SessionRole;
 use crate::{DiffAlgorithm, HunkIndex, HunkKind, LineRange, compute_diff};
 use lattice_core::BufferId;
 use lattice_protocol::event::{Event, EventKind};
@@ -1482,6 +1483,29 @@ impl DiffSubsystem {
         algorithm: DiffAlgorithm,
         descriptor: DiffDescriptor,
     ) -> Arc<DiffSession> {
+        self.register_with_sources_as(buffer_id, algorithm, descriptor, SessionRole::Diff)
+    }
+
+    /// [`Self::register_with_sources`] for the comparison against HEAD that
+    /// draws a tracked file's gutter. The session computes hunks the same
+    /// way, but its participant gets `diff-gutter-mode` only, not
+    /// `diff-mode`: the file is not being diffed.
+    pub fn register_gutter_with_sources(
+        &self,
+        buffer_id: BufferId,
+        algorithm: DiffAlgorithm,
+        descriptor: DiffDescriptor,
+    ) -> Arc<DiffSession> {
+        self.register_with_sources_as(buffer_id, algorithm, descriptor, SessionRole::Gutter)
+    }
+
+    fn register_with_sources_as(
+        &self,
+        buffer_id: BufferId,
+        algorithm: DiffAlgorithm,
+        descriptor: DiffDescriptor,
+        role: SessionRole,
+    ) -> Arc<DiffSession> {
         let session = {
             let mut sessions = self.sessions.lock().expect("DiffSubsystem mutex poisoned");
             sessions
@@ -1530,7 +1554,7 @@ impl DiffSubsystem {
         // scrub-then-re-add on the same `session_key` keeps
         // refcounts correct.
         self.mode_bridge
-            .note_session_opened(buffer_id, &descriptor.participants);
+            .note_session_opened_as(buffer_id, &descriptor.participants, role);
         session
     }
 

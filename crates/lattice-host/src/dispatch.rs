@@ -5374,6 +5374,9 @@ impl Editor {
             // `diff-mode` (any participant) or `diff-conflict-mode` (only
             // conflict-bearing sessions). Resolve to the concrete ModeId.
             let mode_id = match change.kind {
+                crate::diff::mode::DiffModeKind::Gutter => {
+                    crate::diff::mode::DiffGutterMode::mode_id()
+                }
                 crate::diff::mode::DiffModeKind::Base => crate::diff::mode::DiffMode::mode_id(),
                 crate::diff::mode::DiffModeKind::Conflict => {
                     crate::diff::mode::DiffConflictMode::mode_id()

@@ -30,7 +30,7 @@ buffer, org gets it without any org-specific surface. The cost is accepted: a
 provider bug is not quarantined the way a guest's would be, so off-thread I/O and
 no panics on the hot path are hard requirements rather than good manners.
 
-The existing agents keep their behaviour. Internally, `:opencode-acp` moves onto the
+The existing agents keep their behaviour. Internally, `:opencode` moves onto the
 shared conversation model (§8) and `:claude` onto the shared MCP implementation (§10).
 
 ## 2. One idea, several entry points
@@ -91,7 +91,7 @@ trie's terminal-wins rule.
 **A dedicated buffer is a transcript with a prompt.** It is a major mode implying
 `repl-mode`: history is read-only, only the prompt at the bottom is editable, and the
 insert-entry keys jump to it. `<CR>` sends and `<C-j>` adds a newline, as in
-`:opencode-acp`. Motions, search and yank work over the whole transcript. A structured
+`:opencode`. Motions, search and yank work over the whole transcript. A structured
 session store is the source of truth and the buffer is its projection, so tool-call ids
 and signed reasoning survive intact because no edit can reach them.
 
@@ -673,7 +673,7 @@ command works).
 the same shape as this layer's session. The coupling is concentrated: `conversation.rs`
 carries most ACP references (`SessionUpdate`, `ToolKind`, `PermissionOption`), while
 `conversation_mode.rs` and `tool_fold.rs` have few. ACP becomes an adapter that folds into
-the neutral model, as the LLM session does. `:opencode-acp` must stay green throughout.
+the neutral model, as the LLM session does. `:opencode` must stay green throughout.
 
 **`EditorAccess` is smaller than `agent-integration.md` §2 says.** Source has no
 `read_text_file`, `write_text_file` or `review_diff` methods on it. That document is

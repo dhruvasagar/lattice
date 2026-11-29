@@ -1,5 +1,5 @@
-//! The `:opencode` ex-command — launch the opencode agent's native TUI in a
-//! terminal buffer with `opencode-mode` activated on it.
+//! The `:opencode-term` ex-command — launch the opencode agent's native TUI in
+//! a terminal buffer with `opencode-mode` activated on it.
 //!
 //! Per `feedback_mode_owns_its_surface`, both the binding (the command name)
 //! and the body live here; the host action (spawning the terminal + activating
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::opencode::modes::OpencodeMode;
 
-/// Register `:opencode` against `registry`. Called from [`super::install`].
+/// Register `:opencode-term` against `registry`. Called from [`super::install`].
 pub fn register_opencode_ex_commands(registry: &mut CommandRegistry) {
     registry.register_ex_command(
         "opencode-term",

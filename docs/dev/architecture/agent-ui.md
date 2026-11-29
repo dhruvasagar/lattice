@@ -12,18 +12,13 @@ Design revision: v0.1 (initial). Slice sequencing lived in
 `docs/dev/operations/slice-plans/archive/agent-ui.md` (now archived — the
 AU-1…AU-5 slices are complete).
 
-## Implementation status (2026-07-10)
+## Implementation status
 
-**Repositioned as the alternative path.** As of the opencode v1 topology
-decision (see `agent-integration.md`), this buffer-native conversation UI is
-**not** the default opencode experience — `:opencode` now runs opencode's
-native TUI in a terminal buffer instead (opencode is terminal-native; its TUI
-already gives readline / `/` commands / model switching / edit review for
-free). This conversation UI is **kept intact** as `:opencode-acp`: the
-headless-ACP path whose one distinguishing win is **lattice-owned diff
-review** (the agent's edits open in lattice's diff view, not opencode's). It
-is the substrate for the future IDE-native-review direction. Everything below
-still describes the shipped `:opencode-acp` code.
+**This is what `:opencode` opens.** Lattice's terminal can't reliably draw
+opencode's native TUI (see `agent-integration.md`), so the TUI is the
+best-effort `:opencode-term`. This conversation also gives **lattice-owned
+diff review**: edits the agent asks to make open in lattice's diff view, not
+opencode's.
 
 The conversation loop is implemented (AU-1…AU-5). Where the build diverged
 from this fragment's initial sketch below, reality is:
@@ -50,11 +45,12 @@ from this fragment's initial sketch below, reality is:
   `Edit { session: DiffSessionRef }` field in the data model below describe
   that deferred design, not current code.
 - **The permission direction landed** — the supervisor handles agent→client
-  `session/request_permission` (reads auto-run, edits → `review_diff` →
-  verdict, un-reviewable mutating ops **denied**/fail-closed), and trust
-  mode (`<C-t>`, per-session `auto_accept`) is the opt-in that auto-grants.
-  A `review`/`auto` headerline indicator and a command-confirmation prompt
-  for non-file operations are follow-ups.
+  `session/request_permission`: reads auto-run, edits with a diff go to
+  `review_diff` for a verdict, an edit without one is **denied**
+  (fail-closed), and everything else asks in the permission popup. Trust
+  mode (`<C-t>`, per-session `auto_accept`) is the opt-in that grants every
+  request, commands included. A `review`/`auto` headerline indicator is a
+  follow-up.
 
 ## Why this shape
 

@@ -236,5 +236,5 @@ to one.
 - [modal-editing](help:modal-editing): the vim keys you use to read
   the output.
 - [claude-code-mode](help:claude-code-mode) and
-  [opencode-mode](help:opencode-mode): AI agents in a terminal buffer.
+  [pi-mode](help:pi-mode): AI agents in a terminal buffer.
 - [options](help:options): how to set options.

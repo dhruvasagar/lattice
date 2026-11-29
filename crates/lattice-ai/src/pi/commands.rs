@@ -4,7 +4,7 @@
 //! Per `feedback_mode_owns_its_surface`, both the binding (the command name)
 //! and the body live here; the host action (spawning the terminal + activating
 //! the minor) is requested through the [`Effect`] vocabulary — the host
-//! boundary — not a bespoke channel, exactly like `:opencode`.
+//! boundary — not a bespoke channel, exactly like `:claude`.
 
 use lattice_agent::parse_no_args;
 use lattice_grammar::command::LatencyClass;
@@ -74,7 +74,7 @@ mod tests {
     }
 
     /// `:pi` spawns the `pi` TUI in a terminal and activates `pi-mode` on it
-    /// (the terminal topology, like `:opencode` and `:claude`).
+    /// (the terminal topology, like `:opencode-term` and `:claude`).
     #[test]
     fn pi_spawns_terminal_and_activates_mode() {
         let mut registry = CommandRegistry::new();

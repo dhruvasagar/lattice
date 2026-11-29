@@ -27,12 +27,13 @@ like anything else.
 - **Its value is identity and a seam.** The buffer knows what it is,
   which is what a future lattice-native integration (an RPC-backed
   conversation buffer, a headerline status row) would attach to.
-  [`opencode-mode`](help:opencode-mode) started the same way.
 
 ## See also
 
 - [`terminal-mode`](help:terminal-mode) — the buffer pi runs in.
-- [`opencode-mode`](help:opencode-mode) — the other terminal-hosted
-  agent.
+- [`opencode-mode`](help:opencode-mode) — opencode, in a conversation
+  buffer.
 - [`claude-code-mode`](help:claude-code-mode) — the IDE-protocol
   integration, which works differently.
+- [`llm-guide`](help:llm-guide) — calling a language model directly, with
+  no agent in between.

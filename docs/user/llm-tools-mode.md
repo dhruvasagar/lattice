@@ -149,7 +149,7 @@ claude mcp add lattice -- lattice --mcp
 Any MCP client that starts stdio servers takes the same `lattice --mcp`.
 The agent sees `org__agenda` and the rest, under the names a chat uses.
 
-An ACP agent lattice starts (`:opencode-acp` and the like) needs no setup:
+An ACP agent lattice starts (such as `:opencode`) needs no setup:
 its session is handed `lattice --mcp`, pointed at this editor, when it
 opens. Turn `llm.serve_tools` on before starting the agent; a session
 already open keeps the servers it opened with.

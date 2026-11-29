@@ -4,7 +4,7 @@ Pi (pi.dev) is a minimal, extensible coding-agent harness by Earendil Inc.,
 distributed as an npm package (`@earendil-works/pi-coding-agent`) and
 installable via `curl -fsSL https://pi.dev/install.sh | sh`. Lattice drives
 Pi's native TUI in a terminal buffer with a `pi-mode` marker minor — the same
-**terminal topology** as `:opencode` and `:claude`.
+**terminal topology** as `:opencode-term` and `:claude`.
 
 Slice plan (the *when* / *in what order*):
 [`../operations/slice-plans/archive/pi.md`](../operations/slice-plans/archive/pi.md).
@@ -48,7 +48,7 @@ future work noted in §6.
 The module is always compiled (no cargo feature gate) — a terminal spawn plus
 a marker minor mode carries negligible weight, and making it unconditional
 means `:pi` is available regardless of the `acp`/`mcp` transport features, the
-same policy as `:opencode`.
+same policy as `:opencode-term`.
 
 ## 3. Ex-command: `:pi`
 
@@ -124,7 +124,7 @@ In `crates/lattice-ai/src/install.rs`, alongside the opencode install:
 pub fn install(boot: &mut impl SubsystemBoot) {
     let logger = install_ai_log(boot);
 
-    crate::opencode::install(boot);   // :opencode
+    crate::opencode::install(boot);   // :opencode-term
     crate::pi::install(boot);         // :pi         <-- added
 
     #[cfg(feature = "acp")]
@@ -155,7 +155,7 @@ Pi's `--mode rpc` exposes a JSON-LR protocol over stdin/stdout (§2 terminal
 spawn, actually, but with JSONL framing rather than a raw TUI). This is the
 same substrate as opencode's ACP adapter and would unlock:
 
-- A conversation buffer (lattice-owned, like `:opencode-acp`).
+- A conversation buffer (lattice-owned, like `:opencode`).
 - Streaming token display in the buffer.
 - Extension UI protocol handling (confirm/select dialogs as lattice popups).
 - Tool execution display and edit review via `EditorAccess`.
@@ -196,7 +196,7 @@ the per-buffer RPC session, and the mode's keymap would contribute
   need (Pi's own TUI is excellent). Terminal-first, RPC-later.
 
 - **Feature-gate behind `acp` or a new `pi` feature.** Rejected. The same
-  reasoning as `:opencode`: a terminal spawn + marker mode is ~50 lines of
+  reasoning as `:opencode-term`: a terminal spawn + marker mode is ~50 lines of
   code with zero dependencies beyond the ones already in `lattice-ai`. Adding
   a cargo feature creates a compile-time choice where none is needed.
 

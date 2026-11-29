@@ -266,7 +266,7 @@ fn keymap_entries() -> &'static [KeymapEntry] {
                 cmd: "action:llm-chat-send"
             },
             // `<CR>` is taken by send, so a newline needs its own chord, as in
-            // `:opencode-acp` and the terminal buffers.
+            // `:opencode` and the terminal buffers.
             keymap_entry! {
                 mode: Insert, chord: "<C-j>",
                 doc: "llm-chat: insert a newline in the prompt",

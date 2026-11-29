@@ -37,7 +37,7 @@ impl FoldDisplay {
 }
 
 /// What differs between the conversations this projection serves. The default
-/// is `:opencode-acp`'s display (plain indented blocks, folds closed); the
+/// is `:opencode`'s display (plain indented blocks, folds closed); the
 /// native LLM chat turns the markdown form on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProjectionOptions {

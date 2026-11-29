@@ -908,19 +908,19 @@ process, outside lattice's review.
 
 Lattice has two other ways to work with a model. They are different tools.
 
-| | LLM layer (`:llm`) | ACP conversation (`:opencode-acp`) | Claude Code (`:claude`) |
+| | LLM layer (`:llm`) | ACP conversation (`:opencode`) | Claude Code (`:claude`) |
 |---|---|---|---|
 | Who runs the loop | Lattice | An agent process lattice starts | The `claude` CLI, in a terminal buffer |
 | How the model is reached | Its HTTP API, directly | Through that agent | Through that agent |
 | Entry points | Chat, ask and rewrite operators from any buffer | A conversation buffer | The agent's own terminal UI |
-| Edits | Diffs you review | Permission requests you answer | Side-by-side diffs |
+| Edits | Diffs you review | Diffs you review, when the agent asks | Side-by-side diffs |
 | Tools | `lattice.*` and your MCP servers | The agent's own | The agent's own |
 
 The shapes are alike on purpose: a transcript with a prompt, edits as reviewable diffs.
 The LLM layer is the one where lattice owns the request, so you control the model, the
 system prompt, what is sent and what each tool may do. An agent integration brings its own
 loop and its own tools, which is the reason to pick one: you want that agent. Trust in an ACP
-conversation (`<C-t>`) toggles auto-accept for the agent's permission requests; trust in an
+conversation (`<C-t>`) allows everything the agent asks to do, commands included; trust in an
 LLM chat lifts the diff for edits only and never for commands.
 
 An agent can still use the plugins' tools. With `:set llm.serve_tools`, any MCP client

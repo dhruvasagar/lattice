@@ -141,7 +141,7 @@ impl FrameCell {
     }
 }
 
-/// Where a fold source gets its spans: the live store (`:opencode-acp`, which
+/// Where a fold source gets its spans: the live store (`:opencode`, which
 /// has no drain-owned frame) or the drain's frame.
 #[derive(Clone)]
 enum FoldInput {

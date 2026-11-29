@@ -29,17 +29,16 @@ pub mod permission;
 #[cfg(feature = "llm")]
 pub mod llm;
 
-// AG-5: the ACP adapter, gated on `feature = "acp"`. Symmetric with `mcp`: both
-// transport adapters are self-contained submodules under this crate. Drives
-// `opencode acp` headlessly and owns the conversation as a buffer -- kept for
-// the future IDE-native-review direction, reachable via `:opencode-acp`.
+// The ACP adapter, gated on `feature = "acp"`. Symmetric with `mcp`: both
+// transport adapters are self-contained submodules under this crate.
+// `:opencode` drives `opencode acp` headlessly and owns the conversation as a
+// buffer.
 #[cfg(feature = "acp")]
 pub mod acp;
 
-// The v1 opencode integration: `:opencode` runs the opencode **TUI** in a
-// terminal buffer + `opencode-mode` (the terminal topology, like the MCP peer).
-// Always compiled -- a terminal spawn + a marker minor mode, no heavy deps --
-// so opencode is available regardless of the `acp` transport feature.
+// `:opencode-term` runs the opencode **TUI** in a terminal buffer with
+// `opencode-mode` (the terminal topology, like the MCP peer). Always compiled:
+// a terminal spawn and a marker minor mode, no heavy deps.
 pub mod opencode;
 
 // The v1 pi (pi.dev) integration: `:pi` runs the pi **TUI** in a terminal

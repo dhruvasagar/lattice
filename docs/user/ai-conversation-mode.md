@@ -36,9 +36,12 @@ prompt is common enough (paste a stack trace, write a spec) that
 `<C-t>` switches between **review** and **auto-accept** for the agent's
 permission requests:
 
-- **Review** — each request the agent makes surfaces as an
-  [`ai-permission-mode`](help:ai-permission-mode) prompt you answer.
-- **Auto-accept** — requests are granted without asking.
+- **Review** — reads are allowed, an edit opens as a diff, and anything
+  else, such as a command, surfaces as an
+  [`ai-permission-mode`](help:ai-permission-mode) prompt you answer. An
+  edit that comes without a diff is refused.
+- **Auto-accept** — every request is granted without asking, commands
+  included.
 
 Toggle deliberately. Auto-accept is the right setting when you're
 watching a long mechanical task and wrong when the agent is touching
@@ -57,6 +60,8 @@ read-only gate is what keeps it one.
 ## See also
 
 - [`opencode-mode`](help:opencode-mode) — the opencode agent.
+- [`llm-guide`](help:llm-guide) — calling a language model directly, with no
+  agent in between, and how that compares with running one.
 - [`ai-permission-mode`](help:ai-permission-mode) — answering a
   permission request.
 - [`ai-log-mode`](help:ai-log-mode) — the agent process's own log.

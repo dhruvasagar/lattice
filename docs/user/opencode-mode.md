@@ -1,32 +1,23 @@
 ---
-summary: ":opencode launches the opencode agent's native TUI in a terminal buffer inside lattice — you get opencode's full interface (prompt, / commands, model switching, history, edit review) with opencode-mode layered on for lattice navigation."
-related: [opencode, opencode-acp]
+summary: ":opencode opens a conversation with the opencode agent in a lattice buffer, with its edits reviewed as diffs. :opencode-term runs opencode's own terminal interface instead, with opencode-mode on it."
+related: [opencode, opencode-term, ai-prompt, ai-stop, ai-conversation-mode]
 ---
 
 # opencode-mode
 
-`:opencode` runs the **opencode** coding agent's native terminal UI in a
-lattice terminal buffer. You get opencode's complete interface — its
-prompt with line editing, `/` commands, model switching, session
-management, history, and its own diff-based edit review — running inside
-lattice, with a thin `opencode-mode` layered on top for lattice-side
-navigation. This is the same shape as the [Claude Code](help:claude-code-mode)
-integration: the agent runs its own TUI in a terminal buffer, and lattice
-provides the surrounding editor.
+`:opencode` starts the **opencode** agent and opens a conversation with it in
+a lattice buffer, `*ai:opencode*`. Lattice runs `opencode acp` in the
+background and talks to it over the Agent Client Protocol (ACP). You type in a
+prompt at the bottom of the buffer, and edits opencode asks to make open in
+lattice's own diff view.
 
-Why this shape: opencode is a terminal-native agent, and its TUI *is* the
-product — readline-style input, a model picker, `/`-command autocomplete,
-snapshot undo. Running that real TUI gives you all of it for free, exactly
-as its authors intended, instead of lattice reimplementing a weaker copy.
+`:opencode-term` runs opencode's own terminal interface in a
+[terminal buffer](help:terminal-mode) instead, with `opencode-mode` active on
+it. **It may not draw correctly:** opencode's interface needs image and
+capability features that lattice's terminal doesn't have yet. Use `:opencode`
+unless you have a reason not to.
 
-> **Also available:** `:opencode-acp` drives opencode *headlessly* over the
-> Agent Client Protocol and renders the conversation as a lattice **buffer**
-> with a modal prompt, and — its one distinguishing feature — opens the
-> agent's proposed edits in **lattice's own diff view** (`]c`/`do`/`dp`,
-> your theme) rather than opencode's. It's the buffer-native alternative,
-> kept for people who want edits reviewed in lattice; see
-> [The ACP buffer alternative](#the-acp-buffer-alternative). For v1 the
-> terminal `:opencode` above is the recommended experience.
+Both need the `opencode` program on your `PATH`.
 
 ---
 
@@ -34,124 +25,78 @@ as its authors intended, instead of lattice reimplementing a weaker copy.
 
 | Command / key | Behavior |
 |---|---|
-| `:opencode` | Launch opencode's TUI in a terminal buffer (opencode-mode active) |
-| *(in the terminal, Insert)* | Every key goes to opencode — type prompts, run `/` commands, drive its UI as normal |
-| `<Esc>` | Drop to Normal-in-terminal to scroll / search the scrollback with vim motions |
-| `i` / `a` | Return to Insert (forward keys to opencode again) |
-| `:opencode-acp` | The alternative: headless ACP + a lattice conversation buffer with lattice-owned diff review |
+| `:opencode` | Start opencode and open its conversation buffer. If it is already running, this ends that session and starts a new one |
+| `<CR>` (Insert) | Send the prompt |
+| `<C-j>` (Insert) | Add a newline to the prompt |
+| `<C-c>` (Insert) | Interrupt the current turn |
+| `<C-t>` (Normal) | Turn trust on or off |
+| `:ai-prompt <text>` | Send a prompt from any buffer |
+| `:ai-permission` | Open the oldest question still waiting for an answer |
+| `:ai-log` | Open the agent's log |
+| `:ai-stop` | Stop opencode and end its session |
+| `:opencode-term` | Run opencode's own interface in a terminal buffer |
 
 ---
 
-## Quick start
+## The conversation
 
-```
-:opencode
-```
+The conversation is an ordinary buffer. It shows up in `:ls`, goes in any
+split, and can be searched and yanked from while a reply is still arriving.
+The transcript is read-only, and the prompt at the bottom is yours to edit: `i`
+jumps to it from anywhere. A prompt sent during a turn waits for that turn to
+finish. [`ai-conversation-mode`](help:ai-conversation-mode) covers the buffer
+in full.
 
-This opens a terminal buffer running `opencode` in the current directory
-and activates `opencode-mode` on it. From here you're in opencode's own
-interface — type a prompt and press Enter, run `/models` to switch models,
-`/undo` to roll back, and so on. Everything opencode's TUI does works,
-because it *is* opencode's TUI.
-
-Because the agent runs in a lattice **terminal buffer**, it's a first-class
-buffer: it shows up in `:ls`, you can split it alongside your code, and you
-can switch to Normal-in-terminal to scroll back through the conversation
-with `j`/`k`, `<C-u>`/`<C-d>`, and `/` search — then drop back into Insert
-to keep talking to the agent.
+opencode's own interface isn't shown here, so its model picker and other
+screens aren't available. Set its model and providers in opencode's own config
+(`~/.config/opencode/`).
 
 ---
 
-## Driving opencode
+## Reviewing edits and commands
 
-opencode's TUI owns the interaction, so its own documentation is the
-reference for prompts, commands, and shortcuts. The lattice-specific part
-is just the two-mode terminal wrapper (`opencode-mode` over
-[`terminal-mode`](help:terminal-mode)):
+When opencode asks permission to do something, lattice decides like this:
 
-- **Insert-in-terminal** (the default when you open it) forwards every
-  keystroke straight to opencode — including `<C-c>`, arrow keys, and `/`.
-  This is where you do all your work with the agent.
-- **`<Esc>`** switches to **Normal-in-terminal**: the keystrokes stop going
-  to opencode and instead drive lattice — vim motions over the scrollback,
-  `/` to search it, `y` to yank. Press `i` or `a` to hand keys back to
-  opencode.
+| What opencode asks to do | What happens |
+|---|---|
+| Read, search or fetch | Allowed without asking |
+| Make an edit, with a diff | The diff opens. `:diff-accept` allows the edit and `:diff-reject` refuses it |
+| Make an edit, without a diff | Refused, because there is nothing to review |
+| Anything else, such as running a command | A [permission menu](help:ai-permission-mode) asks you |
 
-That's the whole lattice surface for v1. There are no lattice keybindings
-competing with opencode's — in Insert, opencode has the keyboard.
+**Trust allows all of it.** `<C-t>` turns trust on, and from then on every
+request is allowed without asking, **commands included**. This is broader than
+trust in an [LLM chat](help:llm-chat-mode), which only covers edits. Every new
+session starts with trust off.
 
-### Models, `/` commands, and configuration
-
-All of these are **opencode's**, not lattice's:
-
-- **Switch models** with opencode's own `/models` picker (or whatever it
-  binds), and set your default model / provider in opencode's config
-  (`~/.config/opencode/`).
-- **`/` commands** (sessions, undo, help, …) are opencode's — type them at
-  its prompt as you would in any terminal.
-- **Line editing / history** come from opencode's prompt (`<C-w>`, `<C-u>`,
-  up-arrow history, etc.), because a real program is driving the PTY.
-
-Lattice deliberately doesn't wrap or shadow any of it.
+**Lattice only sees what opencode asks about.** opencode's own permission
+settings decide that. If they let it edit files or run commands without
+asking, there is no diff or question here. Set them to ask for anything you
+want to review.
 
 ---
 
-## Reviewing edits
+## The terminal version
 
-In the terminal `:opencode`, **opencode reviews its own edits** — its
-Plan/Build flow, per-step approval, and snapshot-based `/undo`, shown in
-its TUI. Lattice does not intercept the edits for v1; the agent applies
-them to disk and lattice picks up the changes like any external edit
-(reload with `:e` if a buffer you have open changed underneath you).
+`:opencode-term` runs `opencode` in a terminal buffer, so its prompt, commands
+and edit review are all opencode's own, and lattice doesn't review its edits.
 
-If you specifically want the agent's edits to open in **lattice's** diff
-view instead, that's exactly what `:opencode-acp` is for — see below. A
-native, deeper edit-review integration for the terminal path (lattice's
-diff view while opencode's TUI runs) is a planned follow-up.
-
----
-
-## The ACP buffer alternative
-
-`:opencode-acp` is a different topology for the same agent: lattice drives
-`opencode acp` **headlessly** (no opencode TUI) and renders the conversation
-as a lattice buffer, `*ai:opencode*`.
-
-| | `:opencode` (terminal) | `:opencode-acp` (buffer) |
-|---|---|---|
-| Interface | opencode's native TUI | a lattice Document (Normal scrollback, Insert-mode prompt) |
-| Prompt line editing, `/` commands, model picker | ✅ native | ✗ (would be lattice's to build) |
-| Edit review | opencode's TUI | **lattice's diff view** (`]c`/`do`/`dp`, accept/reject) |
-| Interrupt | opencode's `<C-c>` | `<C-c>` (Insert) → `session/cancel` |
-| Trust vs review | opencode's Plan/Build | `<C-t>` toggles a lattice review/trust gate |
-
-Use `:opencode-acp` when reviewing the agent's edits **in lattice's own
-diff UI** matters more to you than opencode's full TUI. It's the earlier
-buffer-native design, kept intact; the terminal path is the recommended
-default because it gives opencode's complete experience for free.
-
----
-
-## Lifecycle and security
-
-- **`:opencode`** starts `opencode` as a child process in a terminal buffer;
-  closing the terminal ends it (opencode's own `/exit` works too).
-- **The agent runs as a normal child process** in the terminal — no network
-  server is opened by lattice for this path, and no third-party code runs
-  inside lattice's address space.
-- **Edit approval is opencode's** in the terminal path (its Plan/Build +
-  `/undo`); if you want lattice to gate edits behind its own diff review,
-  use `:opencode-acp`.
+`opencode-mode` only marks the buffer and adds no keys. The keys are
+[`terminal-mode`](help:terminal-mode)'s, which also covers moving between
+typing to opencode and searching its output.
 
 ---
 
 ## Related
 
-- [`claude-code-mode`](help:claude-code-mode) — the other terminal-topology agent
-  (the `claude` CLI as an IDE peer over WebSocket/MCP).
-- [`terminal-mode`](help:terminal-mode) — the terminal buffer opencode runs in, and
-  the Normal/Insert-in-terminal model `opencode-mode` builds on.
-- [`diff-mode`](help:diff-mode) — the side-by-side diff UI `:opencode-acp` uses to
-  review edits.
+- [`ai-conversation-mode`](help:ai-conversation-mode) — the conversation
+  buffer.
+- [`ai-permission-mode`](help:ai-permission-mode) — answering opencode's
+  questions.
+- [`llm-guide`](help:llm-guide) — calling a language model directly, with no
+  agent in between, and how that compares with running one.
+- [`claude-code-mode`](help:claude-code-mode) — Claude Code, which runs its own
+  interface in a terminal buffer.
+- [`diff-mode`](help:diff-mode) — the diff view that edits open in.
 - [`docs/dev/architecture/agent-integration.md`](../dev/architecture/agent-integration.md)
-  — why the two agents (and the two opencode topologies) share one design.
+  — how the agents share one design.

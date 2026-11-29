@@ -1,7 +1,7 @@
 //! `opencode-mode` — the minor mode layered on the opencode terminal buffer.
 //!
-//! v1 is a Manual-activation **marker** minor over `terminal-mode`, activated
-//! by `:opencode` on the terminal running the agent. It carries no per-buffer
+//! A Manual-activation **marker** minor over `terminal-mode`, activated by
+//! `:opencode-term` on the terminal running the agent. It carries no per-buffer
 //! resources: opencode's own TUI owns the conversation, the prompt (readline,
 //! `/` commands, model switching), history, and edit review, so lattice adds
 //! nothing on the hot path. The mode exists as the buffer's *identity* and as
@@ -32,7 +32,7 @@ impl Mode for OpencodeMode {
         ModeKind::Minor
     }
 
-    /// Manual — activated explicitly by `:opencode` on the agent terminal.
+    /// Manual — activated explicitly by `:opencode-term` on the agent terminal.
     fn activation_policy(&self) -> ActivationPolicy {
         ActivationPolicy::Manual
     }

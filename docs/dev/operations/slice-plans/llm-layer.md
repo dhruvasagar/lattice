@@ -48,7 +48,7 @@ Inputs the design is silent on that are most likely to bite. Each has a test in 
 1. **A multi-byte character split across two network chunks** should decode correctly, not as
    replacement characters or a dropped stream. → LL.3
 2. **Pressing `<CR>` while a reply is streaming** should queue the prompt and show it, as
-   `:opencode-acp` does, not drop it or start a second overlapping turn. → LL.5
+   `:opencode` does, not drop it or start a second overlapping turn. → LL.5
 3. **Cancelling between a tool call and its result** must not leave a history the provider
    rejects on the next turn, which would brick the chat. → LL.16
 4. **A key reaching visible text through an error**, such as a provider echoing the header, or a
@@ -102,7 +102,7 @@ imports. The module compiles whenever `acp` or `llm` is on.
 `acp_adapter_maps_every_session_update.rs`; a compile-time check that `conversation/` imports
 nothing from `agent_client_protocol` (a grep test, as the repo's other boundary tests do).
 
-**Done when:** `:opencode-acp` behaves identically, and a build with `llm` and without `acp`
+**Done when:** `:opencode` behaves identically, and a build with `llm` and without `acp`
 compiles the module (from LL.3).
 
 ### LL.2 — Per-buffer editable tail ✅
@@ -218,7 +218,7 @@ containing `#` headings (design §11).
 **Bench:** `benches/llm_projection.rs`: projection cost for a growing reply left in an open fence, and a 100 KB tool output.
 
 **Landed:** `ProjectionOptions` (markdown, per-type `FoldDisplay`) is a parameter of the shared
-projection and fold sources; `:opencode-acp` passes the default and is unchanged. The chat declares
+projection and fold sources; `:opencode` passes the default and is unchanged. The chat declares
 `target_language() = "markdown"` (grammar only: `markdown-mode` is not activated, so its `<CR>`
 link chord stays out). Fold values are the `llm.fold.*` options from LL.7.
 `benches/llm_projection.rs` covers projection of a growing reply (about 68 µs for a 2000-line
@@ -637,7 +637,7 @@ in), and `lattice-ai`'s llm integration tests are gated on `llm`. Tests:
 the ACP permission-mode suite on `PermissionSources`.
 
 **Tests:** exec asks, defer leaves it pending, deny reaches the model; cancel kills the process tree; output is
-capped; `:opencode-acp` permissions unchanged; a project cannot enable exec.
+capped; `:opencode` permissions unchanged; a project cannot enable exec.
 
 ## Session extras
 

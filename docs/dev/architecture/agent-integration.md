@@ -3,16 +3,15 @@
 > **Status:** implemented (2026-07-10). The `EditorAccess` port and the
 > adapters are live in `lattice-agent` / `lattice-ai`.
 >
-> **opencode v1 topology (2026-07-10):** `:opencode` now runs opencode's
-> **native TUI in a terminal buffer** (the same terminal topology as Claude
-> Code — `Effect::SpawnTerminal` + an `opencode-mode` minor), because
-> opencode is a terminal-native agent whose TUI already provides readline,
-> `/` commands, model switching, history, and edit review; reimplementing
-> that over ACP was a treadmill. The headless-ACP buffer-conversation adapter
-> (`agent-ui.md`, AU-1…5 — interactive lattice-owned diff review + trust
-> mode) is **kept intact** as the `:opencode-acp` alternative for the future
-> IDE-native-review direction, not deleted. So opencode spans *both*
-> topologies in this crate; Claude Code remains terminal-only.
+> **opencode's two topologies:** `:opencode` drives `opencode acp` headlessly
+> and renders the conversation as a lattice buffer, with lattice-owned diff
+> review and trust mode (`agent-ui.md`). `:opencode-term` runs opencode's
+> **native TUI in a terminal buffer** (`Effect::SpawnTerminal` + an
+> `opencode-mode` minor), best-effort. The terminal version would give
+> opencode's whole interface for free, but its TUI waits on capability
+> detection and draws through the Kitty graphics protocol rather than text
+> cells, which lattice's terminal does not support. Claude Code's TUI does
+> render there, so it stays terminal-only.
 >
 > Sequencing lived in
 > `docs/dev/operations/slice-plans/archive/agent-integration.md` (archived —

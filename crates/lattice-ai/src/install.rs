@@ -28,10 +28,9 @@ use crate::commands::register_ai_log_command;
 pub fn install(boot: &mut impl SubsystemBoot) {
     let logger = install_ai_log(boot);
 
-    // The v1 opencode integration: `:opencode` runs opencode's TUI in a
-    // terminal buffer. Always wired (no transport feature) -- it's the primary
-    // opencode experience. The `acp` adapter below is the alternative
-    // buffer-conversation path (`:opencode-acp`).
+    // `:opencode-term` runs opencode's TUI in a terminal buffer. It needs no
+    // transport, so it is always wired. `:opencode`, the conversation buffer,
+    // comes from the `acp` adapter below.
     crate::opencode::install(boot);
 
     // The v1 pi integration: `:pi` runs pi's TUI in a terminal buffer.

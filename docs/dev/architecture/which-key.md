@@ -2,7 +2,7 @@
 
 Authoritative design for Lattice's pending-chord discoverability
 surface: hold a prefix, and after a short idle delay a popup shows what
-can come next, derived from the *live composite keymap* the dispatcher
+can come next, derived from the *live keymap* the dispatcher
 itself walks.
 
 This document is a *companion* to `design.md` (§5.2 modal editing
@@ -34,20 +34,21 @@ it from the trie.
 
 ## 2. The one correctness property
 
-> The popup is derived from the same composite trie the dispatcher
-> walks. Never from the static catalog.
+> The popup is derived from the same layers the dispatcher walks.
+> Never from the static catalog.
 
-`KeymapHandle::lookup_with_context` builds a per-keystroke composite:
-the cached always-on merge (`Builtin + MajorMode + User + Buffer`),
-then each active mode's gated trie overlaid in activation order, so
-minors win over the major and later minors win over earlier ones
-(`keymap-architecture.md` §2; `registry.rs:625-659`).
+`KeymapHandle::lookup_with_context` resolves a key against the cached
+always-on merge (`Builtin + User + Buffer`) and each active mode's
+trie, in activation order, so minors win over the major and later
+minors win over earlier ones. It walks them together and merges nothing
+(`keymap-architecture.md` §4, "Walking the layers").
 
-`continuations_with_context` folds **identically** — the same
-composition, differing only in the terminal step, where `lookup`
-resolves a binding and `continuations` reports a node's children. Any
-other construction reintroduces the `:describe-bindings` bug in a more
-visible place, and the regression test for it is explicit: activate a
+`continuations_with_context` takes the same layers and reaches the
+prefix with the **same walk**, `KeymapTrie::descend_in`. They differ
+only in the question: a lookup resolves a binding, and this reports a
+node's children. It merges only what is below the prefix, to count
+what hangs off each child. Any other construction reintroduces the
+`:describe-bindings` bug in a more visible place, and the regression test for it is explicit: activate a
 mode that shadows a builtin chord, assert the popup shows the mode's
 label and that the builtin does not also appear.
 
@@ -417,7 +418,7 @@ user stopped typing, on no latency path at all. The UI thread does
 nothing new.
 
 **#2 Extensibility.** Every mode's and plugin's contributed chords
-appear automatically, because the resolver reads the composite trie
+appear automatically, because the resolver reads the same layers
 rather than any registration-time list. A plugin that binds a chord
 gets which-key coverage with no additional work.
 
@@ -482,30 +483,18 @@ Extending the existing keymap bench target:
   row**, which must stay in the low-ns range, recorded in
   `BENCHMARKS.md` beside IN.2's 8.1 µs for calibration.
 
-## 13. Adjacent finding: the composite-fold cost
+## 13. The cost of the query
 
-Not caused by this feature, but surfaced while sizing it, and relevant
-because `continuations_with_context` becomes a second caller.
+The popup asks once, after the idle delay, so its cost is not on the
+keystroke path. It is still small. For `g` on the built-in keymap it
+takes about 1.8 µs with three modes active and 2.2 µs with twelve.
+Nearly all of that is counting what is below each child.
 
-```
-keymap_trie_lookup_{single,two,three}_chord        23.4 / 60.5 / 76.3 ns
-keymap_handle_lookup_with_{one,two,three}_minors    1.78 / 1.93 / 2.21 µs
-```
-
-A **76× multiplier at one minor mode, 29× at three**, on the keystroke
-path today. The cause is `lookup_with_context` (`registry.rs:641-658`)
-rebuilding the composite trie by full recursive `merge_over` on every
-keystroke whenever any mode is active — which, with magit, diff,
-snippet or emacs-keys in play, is the normal case rather than the
-exception. At 2.21 µs it is 0.027% of a frame, so it is not urgent; but
-it is pure recomputation of a value that changes only when the
-active-mode set or the trie changes.
-
-The fix serves both callers: cache the composite keyed by
-(active-mode-set, binding-mode) behind the same `ArcSwap` idiom
-`merged` already uses, invalidated by `derived_dirty`. **This stands on
-its own merit and is not a which-key prerequisite** — recorded here so
-it is not lost.
+Lookups used to merge every layer on each keystroke with any mode
+active, and this query did too. Sizing which-key first showed that
+cost, and the fix planned here was to cache the merge. Walking the
+layers together removed it for both callers, with nothing to
+invalidate (`keymap-architecture.md` §4).
 
 ## 14. Cross-references
 

@@ -56,26 +56,26 @@ keymap.rs:213)".
 
 The five layers live in **two physical structures**:
 
-- **`merged` (always-on)** — Builtin + MajorMode + User + Buffer
-  layers merged per `BindingMode` at write time. Fires
-  unconditionally on every keystroke. Rebuilt by
-  `build_always_on_merged` whenever any of those four layers
-  change.
-- **`minor_mode_tries` (per-buffer overlay)** — one
-  `HashMap<BindingMode, KeymapTrie>` per `MinorMode(id)`,
-  stored in a second `ArcSwap`. At lookup time,
-  `lookup_with_context` starts from the always-on trie and
-  folds in only the MinorMode tries whose `ModeId` is in
-  `active_modes` for the current buffer, in activation order
-  (last-activated minor wins).
+- **`merged` (always-on)** — Builtin + User + Buffer layers,
+  merged per `BindingMode` at write time. Used for every
+  keystroke. Rebuilt by `build_always_on_merged` when a layer
+  changes.
+- **`gated_mode_tries` (per-buffer)** — one
+  `HashMap<BindingMode, KeymapTrie>` per `MajorMode(id)` and
+  `MinorMode(id)`, stored in a second `ArcSwap`. A lookup uses
+  only those whose `ModeId` is in `active_modes` for the
+  current buffer: the major, then the minors in activation
+  order (last-activated minor wins).
 
 Layer mutations are infrequent (mode transitions, config
-reload, minor-mode push/pop). Keystroke lookups are fast: the
-no-minor path is one `ArcSwap::load` + trie walk (~17 ns
-single-chord); the minor-fold path overlays 0–3 tries over the
-base before walking (~44 ns typical). Both structures use
-`ArcSwap` for wait-free reads; the brief mutex covers only the
-source-of-truth layer stack used for rebuilds.
+reload, mode push/pop). A lookup walks `merged` and the active
+modes' tries together and merges nothing (§4), so its cost
+depends on the keys and the active modes, not on how many
+bindings there are. On the built-in keymap a single chord takes
+~37 ns with no modes active, ~170 ns with three and ~0.5 µs
+with twelve. Both structures use `ArcSwap` for wait-free reads;
+the brief mutex covers only the source-of-truth layer stack
+used for rebuilds.
 
 ## 3. Data model
 
@@ -156,26 +156,26 @@ pub struct KeymapHandle {
 }
 
 struct KeymapRegistry {
-    /// Always-on merged trie: Builtin + MajorMode + User + Buffer.
-    /// Wait-free read; rebuilt on writes to those four layer kinds.
+    /// Always-on merged trie: Builtin + User + Buffer.
+    /// Wait-free read.
     merged: Arc<ArcSwap<MergedKeymap>>,
-    /// Per-ModeId MinorMode tries. Wait-free read; rebuilt on
-    /// push_layer / pop_layer for MinorMode layers.
-    minor_mode_tries: Arc<ArcSwap<HashMap<ModeId, Arc<HashMap<BindingMode, KeymapTrie>>>>>,
+    /// Per-ModeId MajorMode and MinorMode tries. Wait-free read.
+    gated_mode_tries: Arc<ArcSwap<HashMap<ModeId, Arc<HashMap<BindingMode, KeymapTrie>>>>>,
     /// Source-of-truth layer list used for rebuilds and telemetry.
     inner: Arc<Mutex<LayerStack>>,
 }
 ```
 
-The two-`ArcSwap` split means write to Builtin/MajorMode/User/Buffer
-only rebuilds `merged`; push/pop of a MinorMode layer only rebuilds
-`minor_mode_tries`. Neither touches the other structure.
+A direct bind marks both structures stale and the next read rebuilds
+them once, so a burst of binds costs one rebuild. `push_layer` /
+`pop_layer` rebuild them straight away, so activating a mode leaves
+nothing for a keystroke to pay for.
 
 **Keystroke read API:**
 
 - `lookup_with_context(&self, mode: BindingMode, chords: &[KeyChord], active_modes: &[ModeId]) -> LookupResult`
-  — hot path; wait-free (no mutex). Folds active MinorMode tries
-  over the always-on merged trie in activation order.
+  — hot path; wait-free (no mutex). Walks the always-on merged
+  trie and the active modes' tries together; later modes win.
 
 **Telemetry / introspection API** (not on the hot path):
 
@@ -198,8 +198,7 @@ only rebuilds `merged`; push/pop of a MinorMode layer only rebuilds
 - `push_layer(&self, kind: PushLayerKind, modes_and_bindings: ...) -> LayerId`
 - `pop_layer(&self, id: LayerId)`
 
-After every write the affected structure (`merged` or
-`minor_mode_tries`) rebuilds. Rebuild cost is typically
+After a write, `merged` and `gated_mode_tries` rebuild. Rebuild cost is typically
 sub-millisecond for the default catalog (~hundreds of bindings
 per layer, ~5 layers). The `ArcSwap::store` is one atomic.
 
@@ -249,9 +248,9 @@ input.rs::translate
   │   yes → overlay layer's lookup
   │   no  → pending-state lookup
   ↓
-KeymapHandle::lookup_with_context(       (K.1.c; ArcSwap::load + trie fold + walk)
-    mode,                                 ~17 ns no-minor-modes fast path
-    &partial_chord,                       ~44 ns typical (0-3 active minors)
+KeymapHandle::lookup_with_context(       (two ArcSwap::load + one walk of all layers)
+    mode,                                 ~37 ns with no modes active
+    &partial_chord,                       ~170 ns with 3, ~0.5 µs with 12
     &active_modes_for_buffer,
 )
   ↓
@@ -268,12 +267,48 @@ focused (Document, Multibuffer, Terminal, Help, …). Using
 important: non-Document panes have their own mode stacks and
 must not borrow another pane's minor-mode context (see §13.3).
 
+### Walking the layers
+
+A lookup gives the answer a merge of the layers would, without building
+the merge. `KeymapTrie::descend_in` keeps the set of nodes the keys so
+far reach, one per layer that has them:
+
+1. At each key, if any layer has it as an exact child, the set becomes
+   those children. A `{char}` in any layer is then out of the running,
+   as it would be in the merge.
+2. Otherwise, for a plain character, the set becomes the layers'
+   `{char}` nodes, and the character is captured once.
+
+Walking each layer alone and taking the highest answer would be wrong:
+an exact key in a low layer has to hide a `{char}` in a higher one, and
+the keys after it may come from different layers.
+
+At the end, the highest layer with a binding wins. With none, the keys
+are `Partial` if any node has something below it. The other queries
+start from the same walk: what a half-typed command waits for
+(`char_arg_with_context`) and which-key's rows
+(`continuations_with_context`, which merges only what is below the
+prefix). `every_query_agrees_with_a_merge_of_the_layers` compares all
+three with a real merge, for every sequence of up to three keys.
+
+**Rejected: merging the layers on each lookup.** This is how it first
+worked. Copying every built-in binding took ~83 µs on each lookup with
+any mode active, however many there were. A small keymap hid it.
+
+**Rejected: caching the merge for each set of active modes.** A cached
+lookup would be slightly faster, but an ordinary lookup already takes
+well under a microsecond. Each new set of modes and each binding change
+would still cost a merge, on the next key, and the cache would need
+invalidating and a size limit.
+
 ### Performance commitments
 
 - **Lookup p99 < 1 µs** including chord normalisation and trie
   walk. Bench-gated.
-- **Zero allocation** on the lookup hot path. `KeyChord` is
-  stack-only; `BoundCommand` is reached through `Arc` clone
+- **No allocation that grows with the number of bindings.** With
+  no modes active and no `{char}`, a lookup allocates nothing.
+  With modes active it allocates three short lists of layer and
+  node references. `KeyChord` is stack-only; `BoundCommand` is reached through `Arc` clone
   (one atomic increment); the dispatch path then invokes the
   grammar with the already-typed invocation.
 - **Wait-free reads** via `ArcSwap<KeymapTrie>`. Concurrent
@@ -281,11 +316,11 @@ must not borrow another pane's minor-mode context (see §13.3).
   minor-mode push/pop) does not stall the input thread. Same
   pattern as `SupervisorSnapshot` (audit slice 1) and
   `DiagnosticsSnapshot` (audit slice 2).
-- **Layer-merge on write, not on read.** Pushing a minor-mode
-  layer rebuilds the merged trie. With ~hundreds of bindings
-  per layer and ~5 layers active, rebuild is sub-millisecond
-  and happens on mode transitions (rare). Read latency is
-  unaffected by the layer count.
+- **Never merge on read.** The always-on layers are merged on
+  write, which is sub-millisecond and rare. Mode layers are not
+  merged, because each buffer has its own set. Read latency
+  grows a little with each active mode and not with the number
+  of bindings.
 
 ## 5. Registration paths
 
@@ -595,12 +630,10 @@ a check for an existing binding compares `ChordPattern::slot`, which makes the
 two alike. The winning binding decides, as it does for the command: the last
 one bound in a layer, and the highest layer that binds anything there.
 `KeymapHandle::char_arg_with_context` uses the same layers in the same order
-as `lookup_with_context`, so it cannot answer for a binding that would not get
-the key. It does not merge them, because merging the built-in keymap takes
-about 83 µs. It walks every layer together, and at each key an exact match in
-any layer wins over a `{char}` in any other, as it would after a merge. A test
-compares it with the merged trie. A chord bound beside a `{char}` still wins over it. No built-in or
-surround binding puts one beside a `Text`.
+as `lookup_with_context` and the same walk (§4, "Walking the layers"), so it
+cannot answer for a binding that would not get the key. A chord bound beside a
+`{char}` still wins over it. No built-in or surround binding puts one beside a
+`Text`.
 
 This subsumes the `AfterMark`, `AfterRegister`, `AfterFindChar`
 states in today's `BindingMode` enum. Those enum variants
@@ -1322,9 +1355,9 @@ type-hoisting decisions, and the sub-slice plan.
 - **Layer-merge cost on every push/pop.** Pushing a minor
   mode rebuilds the merged trie. With ~hundreds of bindings
   per layer and ~5 layers active, that's a sub-millisecond
-  hit on mode transitions (rare). The alternative -- walk
-  layers separately on each lookup -- pays the cost on every
-  keystroke instead. Merge-on-write is the right trade-off.
+  hit on mode transitions (rare). Only the always-on layers are
+  merged; a lookup walks the active modes' layers with them
+  (§4), which costs tens of nanoseconds a mode.
 - **`Action` enum collapse.** Today input.rs returns `Action`
   variants; some encode mode transitions, App-thread effects,
   not just command invocations. Migration may need to keep a

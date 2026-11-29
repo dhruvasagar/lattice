@@ -88,7 +88,16 @@ The one-frame ceiling (8.3 ms at 120 Hz) leaves ~8.3 ms of headroom; the
 keystroke path consumes single-digit microseconds end to
 end. Well within the ceiling.
 
-**Open performance gap — K.1.c minor-mode composite fold.**
+**Performance gap — K.1.c minor-mode composite fold (fixed
+2026-11-30).**
+
+> The measurements and the conclusion below are wrong for the real
+> keymap. The benches used a keymap with a handful of bindings. On the
+> built-in keymap the same fold took **~83 µs** on every lookup with
+> any mode active, past the ~10 µs set below for acting on it. Lookups
+> now walk the layers together and merge nothing, which takes ~170 ns
+> with three modes. See `keymap-architecture.md` §4, "Walking the
+> layers". The rest of this section is the review as it was written.
 
 `lookup_with_context` does a full trie build via
 `KeymapTrie::new() + merge_over(base) + merge_over(each minor)`
@@ -154,7 +163,8 @@ self.lookup_with_context(mode, chords, &sorted)
 Single-digit nanosecond saving but it preserves the contract
 the docstring already promises.
 
-**Future work — memoized composite cache.**
+**Future work — memoized composite cache (dropped 2026-11-30).**
+There is no longer a composite to cache; see the note above.
 
 A `HashMap<(BindingMode, ActiveModesFingerprint), Arc<KeymapTrie>>`
 keyed on the ArcSwap generation + sorted-mode-id-tuple would
@@ -397,7 +407,7 @@ review's "Benchmarks" task (next slice) is the close.
 | R1 | ~~Add `lookup_with_context` benches~~ ✅ landed 2026-06-02 (4 rows; worst case 1.18 µs / 3 minors / 3-chord, 99.985% under budget) | `crates/lattice-ui-tui/benches/keymap.rs` | #5 (bench axis) |
 | R2 | Add `dispatch_chord` end-to-end bench (deferred — translate + handle_action already benched separately; dispatch_chord is the sum) | same | #5 |
 | R3 | Branch `lookup` before sorting an empty minors map | `keymap_registry.rs` line ~365 | #1 (perf) |
-| R4 | Memoized composite cache (designated follow-up, not now) | `keymap_registry.rs` | #1 future |
+| R4 | ~~Memoized composite cache~~ ❌ dropped 2026-11-30: lookups walk the layers together, so there is no composite to cache | `keymap_registry.rs` | #1 future |
 | R5 | `KeymapEntry::doc: Option → &'static str` (or boot-time assertion) | `lattice-mode/src/keymap_entry.rs` | #2 (discoverability) |
 | R6 | Cross-reference K.3's "built-ins live at Builtin layer" decision | `keymap-architecture.md` §12 | #5 (docs) |
 | R7 | §"K.1.c per-keystroke fold" design fragment | `keymap-architecture.md` | #5 (docs) |

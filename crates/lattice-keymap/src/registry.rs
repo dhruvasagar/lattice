@@ -337,20 +337,13 @@ impl RegistryInner {
 
     /// Merge **only** the always-on layers (Builtin + User +
     /// Buffer). Both `MajorMode` and `MinorMode` layers are
-    /// excluded — they're folded in per-keystroke based on the
-    /// active buffer's mode set (see
+    /// excluded: a lookup adds the ones active in its buffer (see
     /// [`KeymapHandle::lookup_with_context`]).
     ///
-    /// Pre-K.1.c the merge included every layer regardless of
-    /// activation. K.1.c excluded `MinorMode`. A major mode was
-    /// still folded in unconditionally, which was harmless only
-    /// while every major returned an empty `keymap()`. The first
-    /// major with real bindings (`ai-conversation`'s `i` →
-    /// focus-prompt) then fired its chords in EVERY buffer —
-    /// pressing `i` on the read-only dashboard jumped the cursor to
-    /// EOF and entered Insert. A major-mode keymap must be gated by
-    /// the active major exactly as a minor-mode keymap is gated by
-    /// active minors.
+    /// A major-mode keymap must be gated by the active major exactly
+    /// as a minor-mode keymap is gated by active minors. Merged here,
+    /// its chords would fire in EVERY buffer: `ai-conversation`'s `i`
+    /// would enter Insert from the read-only dashboard.
     fn build_always_on_merged(&self) -> MergedKeymap {
         let mut merged = MergedKeymap::default();
         for layer in &self.layers {
@@ -374,7 +367,7 @@ impl RegistryInner {
     /// trie set for that mode's keymap layer. The keystroke path
     /// consults this map for each entry of the active-mode slice
     /// (the active major first, then minors in activation order —
-    /// last-wins) when composing the merged trie. A `ModeId`
+    /// last-wins). A `ModeId`
     /// identifies exactly one registered mode, which has exactly
     /// one kind, so major and minor entries never collide.
     fn build_gated_mode_tries(&self) -> GatedModeTries {
@@ -412,17 +405,13 @@ pub struct KeymapRegistry {
     /// bindings that already landed (`emacs-keys-prefix` had the same
     /// shape before it was made live).
     leader: ArcSwap<String>,
-    /// K.1.c (2026-05-30): cached merge of the **always-on**
-    /// layers only (`Builtin + MajorMode + User + Buffer`).
-    /// Wait-free read; rebuilt by writers. Pre-K.1.c this
-    /// cached every layer; minor-mode layers are now folded in
-    /// per-keystroke (see [`merged_minor_modes`](Self::merged_minor_modes)).
+    /// Cached merge of the **always-on** layers only
+    /// (`Builtin + User + Buffer`). Wait-free read; rebuilt by
+    /// writers. Mode layers are in `gated_mode_tries`.
     merged: Arc<ArcSwap<MergedKeymap>>,
-    /// K.1.c (2026-05-30): per-`ModeId` minor-mode trie cache.
-    /// Wait-free read; consulted per-keystroke for each mode
-    /// in `active_modes[active_buffer]` (reverse activation
-    /// order, last-wins) by
-    /// [`KeymapHandle::lookup_with_context`]. Rebuilt by
+    /// The tries of each major and minor mode. Wait-free read;
+    /// consulted per-keystroke for each mode active in the buffer
+    /// by [`KeymapHandle::lookup_with_context`]. Rebuilt by
     /// writers alongside `merged`.
     gated_mode_tries: Arc<ArcSwap<GatedModeTries>>,
     /// (C′) Set by a write that only touched its own layer's trie,
@@ -1004,37 +993,29 @@ impl KeymapHandle {
         self.lookup_with_context(mode, chords, &sorted)
     }
 
-    /// K.1.c (2026-05-30): mode-aware lookup.
+    /// Mode-aware lookup, against these layers, lowest priority first:
     ///
-    /// Composes a fresh per-keystroke merged trie:
-    /// 1. Start with the cached always-on merge
-    ///    (`Builtin + User + Buffer`).
-    /// 2. For each `mode_id` in `active_modes` (in slice order —
-    ///    callers pass the active major first, then minors in
-    ///    activation order) overlay that mode's `MajorMode` /
-    ///    `MinorMode` layer on top — **later entries win**, so a
-    ///    minor beats the major and the last-activated minor wins.
-    /// 3. Note: the always-on cache already has `User /
-    ///    Buffer` overlaid above `Builtin`. The
-    ///    minor-mode overlay applied in step 2 therefore
-    ///    sits *above* User/Buffer at lookup time — which
-    ///    differs from the pre-K.1.c "MinorMode < User <
-    ///    Buffer" priority. Rationale: mode-scoped chords
-    ///    (`do` in `diff-mode`, `M-d` in
-    ///    `corfu-popupinfo-map`) intentionally claim their
-    ///    chord while the mode is active, even over the
-    ///    user's global rebinds; users wanting to override
-    ///    a specific mode's binding use the
-    ///    `OwnedLayer { mode_id }` capability to bind
-    ///    inside that mode's layer (where same-layer
-    ///    last-write-wins applies). This matches emacs's
-    ///    minor-mode-precedence-over-global semantics.
+    /// 1. The always-on layers (`Builtin + User + Buffer`), kept merged.
+    /// 2. The `MajorMode` / `MinorMode` layer of each `mode_id` in
+    ///    `active_modes`, in slice order. Callers pass the active major
+    ///    first, then minors in activation order, so **later entries
+    ///    win**: a minor beats the major and the last-activated minor wins.
     ///
-    /// Wait-free reads: two `ArcSwap::load` calls
-    /// (`merged`, `gated_mode_tries`) + per-`active_modes`
-    /// merge work. Typical `active_modes.len()` is 0-3 so
-    /// the overhead is small; with an empty slice no composite is
-    /// built at all. A `ModeId` with no registered layer is skipped.
+    /// So an active mode's layer sits *above* `User` / `Buffer`. Mode-scoped
+    /// chords (`do` in `diff-mode`, `M-d` in `corfu-popupinfo-map`)
+    /// intentionally claim their chord while the mode is active, even over
+    /// the user's global rebinds. To override one mode's binding, bind inside
+    /// that mode's layer with the `OwnedLayer { mode_id }` capability, where
+    /// same-layer last-write-wins applies. This matches emacs's
+    /// minor-mode-precedence-over-global semantics.
+    ///
+    /// The answer is the one a merge of those layers would give, but nothing
+    /// is merged here: a merge copies every binding of the built-in keymap,
+    /// on every key. The layers are walked together instead, so the cost
+    /// depends on the number of keys and active modes, not of bindings.
+    ///
+    /// Wait-free: two `ArcSwap::load` calls. A `ModeId` with no registered
+    /// layer is skipped.
     ///
     /// # Examples
     ///
@@ -1064,16 +1045,14 @@ impl KeymapHandle {
         chords: &[KeyChord],
         active_modes: &[ModeId],
     ) -> LookupResult {
-        self.in_context(mode, active_modes, |trie| trie.lookup(chords))
-            .unwrap_or(LookupResult::Unbound)
+        self.with_layers(mode, active_modes, |layers| {
+            KeymapTrie::lookup_in(layers, chords)
+        })
     }
 
     /// What the next character is for, if a command after `chords` waits for
-    /// one, in the **same composite** [`Self::lookup_with_context`] resolves
-    /// against. See [`KeymapTrie::char_arg`].
-    ///
-    /// It walks the layers instead of building that composite, which for the
-    /// built-in keymap costs far more than the question.
+    /// one, in the **same layers** [`Self::lookup_with_context`] resolves
+    /// against, walked the same way. See [`KeymapTrie::char_arg`].
     pub fn char_arg_with_context(
         &self,
         mode: BindingMode,
@@ -1101,10 +1080,12 @@ impl KeymapHandle {
     ) -> R {
         self.registry.ensure_derived_fresh();
         let always_on = self.registry.merged.load();
+        let always_on = always_on.by_mode.get(&mode);
+        if active_modes.is_empty() {
+            return query(always_on.as_slice());
+        }
         let gated = self.registry.gated_mode_tries.load();
         let layers: Vec<&KeymapTrie> = always_on
-            .by_mode
-            .get(&mode)
             .into_iter()
             .chain(
                 active_modes
@@ -1115,41 +1096,17 @@ impl KeymapHandle {
         query(&layers)
     }
 
-    /// Run `query` on the composite of those layers. `None` when no mode is
-    /// active and nothing is bound in `mode`.
-    fn in_context<R>(
-        &self,
-        mode: BindingMode,
-        active_modes: &[ModeId],
-        query: impl FnOnce(&KeymapTrie) -> R,
-    ) -> Option<R> {
-        // With no gated modes the composite is the cached always-on trie, so
-        // a plain key lookup allocates nothing here.
-        if active_modes.is_empty() {
-            self.registry.ensure_derived_fresh();
-            let always_on = self.registry.merged.load();
-            return always_on.by_mode.get(&mode).map(query);
-        }
-        self.with_layers(mode, active_modes, |layers| {
-            let mut composite = KeymapTrie::new();
-            for trie in layers {
-                composite.merge_over(trie);
-            }
-            Some(query(&composite))
-        })
-    }
-
-    /// WK.1: the immediate continuations of `chords` in the **same
-    /// composite** [`Self::lookup_with_context`] resolves against.
+    /// The immediate continuations of `chords` in the **same layers**
+    /// [`Self::lookup_with_context`] resolves against.
     ///
-    /// This is which-key's source of truth, and design §2 makes it the
-    /// feature's one correctness property: the popup is derived from the
-    /// trie the dispatcher walks, never from the static catalog. Both ask
-    /// the same composite (`in_context`) and differ only in the question:
-    /// that one resolves a binding and this one reports a node's children.
-    /// Any other construction reintroduces the `:describe-bindings` bug (a mode that shadows a
-    /// builtin chord not reflected, so the view advertises a binding
-    /// that will not fire) in a more visible place.
+    /// This is which-key's source of truth, and its one correctness
+    /// property: the popup comes from the layers the dispatcher walks, never
+    /// from the static catalog (`which-key.md`, "The one correctness
+    /// property"). Both reach a prefix with the same walk and differ only in
+    /// the question: that one resolves a binding and this one reports a
+    /// node's children. Otherwise a mode that shadows a built-in chord could
+    /// be left out, and the popup would advertise a binding that will not
+    /// fire.
     ///
     /// **Not** [`Self::continuations`], which is `:describe-key`'s query:
     /// activation-agnostic, all-layers, one row per registration. That
@@ -1164,8 +1121,9 @@ impl KeymapHandle {
         chords: &[KeyChord],
         active_modes: &[ModeId],
     ) -> Option<crate::trie::NodeView> {
-        self.in_context(mode, active_modes, |trie| trie.node_view(chords))
-            .flatten()
+        self.with_layers(mode, active_modes, |layers| {
+            KeymapTrie::node_view_in(layers, chords)
+        })
     }
 
     /// Register a binding at `(layer, mode, path)`. Replaces
@@ -2544,11 +2502,41 @@ mod tests {
         assert_eq!(arg(BindingMode::Insert, &[]), None);
     }
 
-    /// `char_arg_with_context` does not build the composite, so compare it
-    /// with one, for every prefix of up to three keys. Layers bind an exact
-    /// key where another has a `{char}`, at the first key and later ones.
+    /// Where a lookup ended: the binding, by identity, and what it captured.
+    fn outcome(result: &LookupResult) -> String {
+        match result {
+            LookupResult::Bound { command, captured } => {
+                format!("bound {:p} {captured:?}", Arc::as_ptr(command))
+            }
+            LookupResult::Partial => "partial".to_string(),
+            LookupResult::Unbound => "unbound".to_string(),
+        }
+    }
+
+    /// A node's children, in a fixed order, with their bindings by identity.
+    fn shown(view: Option<crate::trie::NodeView>) -> Option<Vec<String>> {
+        let view = view?;
+        let id = |bound: &Option<Arc<BoundCommand>>| bound.as_ref().map(Arc::as_ptr);
+        let row = |name: String, child: &crate::trie::ChildView| {
+            format!("{name} {:?} {}", id(&child.binding), child.descendants)
+        };
+        let mut rows: Vec<String> = view
+            .children
+            .iter()
+            .map(|child| row(format!("{:?}", child.chord), child))
+            .collect();
+        rows.sort();
+        rows.extend(view.wildcard.iter().map(|w| row("{char}".to_string(), w)));
+        rows.push(format!("itself {:?}", id(&view.terminal)));
+        Some(rows)
+    }
+
+    /// No query merges the layers, so compare each with a merge, for every
+    /// sequence of up to three keys. Layers bind an exact key where another
+    /// has a `{char}`, at the first key and later ones, and bind the same
+    /// keys as each other.
     #[test]
-    fn char_arg_agrees_with_the_composite() {
+    fn every_query_agrees_with_a_merge_of_the_layers() {
         let h = KeymapHandle::new();
         let (low, high) = (ModeId::new("low-mode"), ModeId::new("high-mode"));
         let text = || ChordPattern::CharLiteral(CharArg::Text);
@@ -2559,11 +2547,18 @@ mod tests {
         bind(KeymapLayer::Builtin, &[lit('a'), text()]);
         bind(KeymapLayer::Builtin, &[lit('b'), text(), name()]);
         bind(KeymapLayer::Builtin, &[text(), lit('a'), text()]);
+        bind(KeymapLayer::Builtin, &[lit('c'), lit('c')]);
         bind(KeymapLayer::MinorMode(low), &[lit('a'), name()]);
         bind(KeymapLayer::MinorMode(low), &[lit('b'), lit('a'), lit('b')]);
         bind(KeymapLayer::MinorMode(low), &[lit('c'), lit('c')]);
+        bind(
+            KeymapLayer::MinorMode(low),
+            &[ChordPattern::Literal(ctrl('a'))],
+        );
         bind(KeymapLayer::MinorMode(high), &[lit('b'), lit('b'), text()]);
         bind(KeymapLayer::MinorMode(high), &[lit('a'), text()]);
+        // Bound, and a prefix in another layer.
+        bind(KeymapLayer::MinorMode(high), &[lit('c')]);
         // Leaves an empty wildcard, which must not win.
         h.unbind(
             KeymapLayer::MinorMode(high),
@@ -2571,38 +2566,91 @@ mod tests {
             &[lit('a'), text()],
         );
 
-        // A key's wildcard is hidden by another layer's exact key: the
-        // built-in `b{char}` waits after `bc`, but not after `ba`.
         let arg = |keys: &[KeyChord], active: &[ModeId]| {
             h.char_arg_with_context(BindingMode::Normal, keys, active)
         };
+        let lookup = |keys: &[KeyChord], active: &[ModeId]| {
+            h.lookup_with_context(BindingMode::Normal, keys, active)
+        };
         let (a, b, c) = (pressed('a'), pressed('b'), pressed('c'));
+
+        // A key's wildcard is hidden by another layer's exact key: the
+        // built-in `b{char}` waits after `bc`, but not after `ba`.
         assert_eq!(arg(&[b, a], &[]), Some(CharArg::Name));
         assert_eq!(arg(&[b, a], &[low]), None);
         assert_eq!(arg(&[b, c], &[low]), Some(CharArg::Name));
         assert_eq!(arg(&[b, b], &[low, high]), Some(CharArg::Text));
         assert_eq!(arg(&[a], &[low, high]), Some(CharArg::Name));
+        // The same for a lookup: `bac` is the built-in `b{char}{char}` until
+        // `low` binds `bab`.
+        assert!(matches!(
+            lookup(&[b, a, c], &[]),
+            LookupResult::Bound { captured, .. } if captured == ['a', 'c']
+        ));
+        assert!(matches!(lookup(&[b, a, c], &[low]), LookupResult::Unbound));
+        // The highest layer that binds the keys wins, and a binding wins
+        // over another layer's prefix.
+        for (keys, active, layer) in [
+            (&[c, c][..], &[][..], KeymapLayer::Builtin),
+            (&[c, c], &[low, high], KeymapLayer::MinorMode(low)),
+            (&[c], &[low, high], KeymapLayer::MinorMode(high)),
+        ] {
+            assert!(
+                matches!(
+                    lookup(keys, active),
+                    LookupResult::Bound { command, .. } if command.layer == layer
+                ),
+                "{keys:?} with {active:?}"
+            );
+        }
 
-        let mut prefixes: Vec<Vec<KeyChord>> = vec![Vec::new()];
+        let mut sequences: Vec<Vec<KeyChord>> = vec![Vec::new()];
         let mut from = 0;
         for _ in 0..3 {
-            let to = prefixes.len();
+            let to = sequences.len();
             for at in from..to {
                 for key in [a, b, c, KeyChord::ctrl('a')] {
-                    let mut longer = prefixes[at].clone();
+                    let mut longer = sequences[at].clone();
                     longer.push(key);
-                    prefixes.push(longer);
+                    sequences.push(longer);
                 }
             }
             from = to;
         }
-        assert_eq!(prefixes.len(), 1 + 4 + 16 + 64);
+        assert_eq!(sequences.len(), 1 + 4 + 16 + 64);
         for active in [&[][..], &[low], &[high], &[low, high], &[high, low]] {
-            for keys in &prefixes {
-                let composite = h
-                    .in_context(BindingMode::Normal, active, |trie| trie.char_arg(keys))
-                    .flatten();
-                assert_eq!(arg(keys, active), composite, "{keys:?} with {active:?}");
+            let merged = h.with_layers(BindingMode::Normal, active, |layers| {
+                let mut merged = KeymapTrie::new();
+                for trie in layers {
+                    merged.merge_over(trie);
+                }
+                merged
+            });
+            for keys in &sequences {
+                let at = format!("{keys:?} with {active:?}");
+                assert_eq!(arg(keys, active), merged.char_arg(keys), "{at}");
+                let found = outcome(&lookup(keys, active));
+                assert_eq!(found, outcome(&merged.lookup(keys)), "{at}");
+                let view = h.continuations_with_context(BindingMode::Normal, keys, active);
+                assert_eq!(shown(view), shown(merged.node_view(keys)), "{at}");
+            }
+        }
+    }
+
+    /// With nothing bound in a mode, every query says so.
+    #[test]
+    fn queries_on_a_mode_with_no_layers_find_nothing() {
+        let h = KeymapHandle::new();
+        let active = [ModeId::new("not-registered")];
+        for active in [&[][..], &active] {
+            for keys in [&[][..], &[pressed('a')]] {
+                let mode = BindingMode::Normal;
+                assert!(matches!(
+                    h.lookup_with_context(mode, keys, active),
+                    LookupResult::Unbound
+                ));
+                assert_eq!(h.char_arg_with_context(mode, keys, active), None);
+                assert!(h.continuations_with_context(mode, keys, active).is_none());
             }
         }
     }

@@ -3792,13 +3792,13 @@ startup catalog enumeration).
 | `keymap_handle_lookup_three_chord`          | **61.1ns** | ~55ns / <120ns | Hot path. End-to-end three-chord lookup (`diw`). **Combined with `keychord_from_event` (~2 ns), full keystroke path is ~63 ns vs. the architecture's 1 µs commitment -- ~16× headroom.**         |
 | `dispatch_translate_full_two_chord`         | **97ns**   | ~100ns / <300ns| Hot path. Full `translate()` round-trip for the second key of `gd` -- partial_chord stack of `[g]`, event `d`. Exercises the post-8.i.4 dispatch shape: ArcSwap load + per-mode fan-out + trie lookup with prefix + resolved `Action::Invoke` materialisation. ~3× the bare `keymap_handle_lookup_two_chord` row -- the rest is the dispatcher's mode match + Action construction. Slice 8.i.4.h. |
 | `dispatch_translate_full_operator_motion`   | **101ns**  | ~100ns / <300ns| Hot path. Full `translate()` for `dw` -- partial_chord `[d]`, event `w`. Operator-motion variant of the above; latches op_count via the `AbsorbOperatorPrefix` flow that 8.i.4.c rebuilt, then resolves to a motion `Action::Invoke`. Slice 8.i.4.h.                                                                                                                                              |
-| `keymap_handle_lookup_with_one_minor`       | **980ns**  | ~1µs / <3µs    | K.1.c hot path with 1 active minor mode (review R1, 2026-06-02). Single-chord lookup pays `ArcSwap::load × 2` + `KeymapTrie::merge_over × 2` (always_on base + 1 minor overlay) + trie walk. ~22× the no-minor `keymap_handle_lookup_single` row -- the entire delta is the composite-fold work the K.1.c slow path does on every keystroke when any minor mode is active.                |
-| `keymap_handle_lookup_with_two_minors`      | **1.07µs** | ~1.1µs / <3µs  | K.1.c hot path with 2 active minors. One extra `merge_over` over the 1-minor row; the slope holds at ~50ns per additional minor merge.                                                                                                                                                                                                                                                              |
-| `keymap_handle_lookup_with_three_minors_three_chord` | **1.18µs** | ~1.2µs / <5µs | K.1.c hot path worst realistic case: 3 active minors × 3-chord lookup (`diw`). Three composite merges + a 3-descent trie walk. **Combined with `keychord_from_event` (~2 ns) the full keystroke path at 3 active minors is ~1.2 µs vs. the one-frame ceiling (8.3 ms at 120 Hz) — 99.986% headroom.** If this row regresses past ~10 µs the K.1.c memoized-composite-cache follow-up (review R4) becomes load-bearing. |
+| `keymap_handle_lookup_with_one_minor`       | **103ns**  | ~100ns / <500ns | Hot path, 1 active minor mode, single-chord lookup on a **small** keymap. Walks the always-on layer and the minor together. Was 980 ns, when each lookup merged the layers. See "Key lookup on the built-in keymap" for the real one. |
+| `keymap_handle_lookup_with_two_minors`      | **137ns**  | ~140ns / <500ns | Hot path, 2 active minors. One more layer in the walk. Was 1.07 µs. |
+| `keymap_handle_lookup_with_three_minors_three_chord` | **193ns** | ~200ns / <1µs | Hot path, 3 active minors and a 3-chord lookup (`diw`). Was 1.18 µs. |
 | `keymap_handle_lookup_empty_minors_with_layers_registered` | **36.4ns** | ~35ns / <80ns  | K.1.c fast path: 3 minor layers registered but `active_modes = []`. Confirms the `if active_modes.is_empty()` branch in `lookup_with_context` bypasses the composite fold; lands at the same ~36ns ballpark as `keymap_handle_lookup_single`, proving registered-but-inactive minors don't tax buffers that don't use them. |
 | `which_key_partial_chord_publish_unchanged` | **1.37ns** | ~1.5ns / <10ns | **The only which-key row on the keystroke path (WK.8).** Every ordinary keystroke runs the pending-chord publisher's change check; with nothing pending before or after it short-circuits on two empty slices. At 1.37 ns it is ~0.00002% of a 120 Hz frame, and ~74× cheaper than the `keychord_from_event` → `keymap_handle_lookup_three_chord` path it sits beside. A prefix keystroke additionally pays the payload build + one typed publish; everything else which-key does runs on the actor thread 300 ms after the user stopped typing. |
-| `which_key_continuations_no_modes`          | **98.8ns** | ~100ns / <500ns| Off the keystroke path (fires once, after the idle delay). Resolver on the always-on fast path — same composite as `lookup_with_context`, differing only in the terminal step, and it tracks `keymap_handle_lookup_*` as expected (~3× the single-chord lookup row, the delta being the child walk + descendant counts). |
-| `which_key_continuations_three_minors`      | **2.37µs** | ~2.5µs / <10µs | Off the keystroke path. Three active minors — the normal case with magit / diff / snippet / emacs-keys in play. Tracks `keymap_handle_lookup_with_three_minors_three_chord` (1.18 µs) at ~2×, the extra being the subtree walk the lookup row does not do. Both are dominated by the same composite fold, so the §13 caching follow-up would move both. |
+| `which_key_continuations_no_modes`          | **98.8ns** | ~100ns / <500ns| Off the keystroke path (fires once, after the idle delay). Resolver on the always-on fast path — same walk as `lookup_with_context`, with a different question at the end, and it tracks `keymap_handle_lookup_*` as expected (~3× the single-chord lookup row, the delta being the child walk + descendant counts). |
+| `which_key_continuations_three_minors`      | **217ns** | ~220ns / <10µs | Off the keystroke path. Three active minors, on a small keymap. It walks as a lookup does, then merges and counts only what is below the prefix. Was 2.37 µs, when it merged every layer. |
 | `which_key_layout_grid_40`                  | **7.94µs** | ~8µs / <50µs   | Off the keystroke path. 40 continuations laid out at 120 columns — a large prefix. Allocation-dominated (one `String` per cell + the joined rows). Runs once per popup open on the actor thread, 300 ms after the last keystroke, so this is ~0.1% of a frame spent where no latency path is waiting on it. |
 
 ### Why these targets
@@ -4466,18 +4466,41 @@ minors have no `f` binding. Full criterion bench build, Ryzen 7 9700X, WSL2.
 | `nothing_half_typed` (almost every publish) | 1.0 ns |
 | `no_modes` | 66 ns |
 | `three_minors` | 190 ns |
-| `lookup_three_minors` (looks up the next key, for comparison) | 84 µs |
 
 **The query does not merge the layers.** The first version did, and took 83 µs
 with three minors, against about 136 µs to dispatch a key. Walking the layers
-together gives the same answer. `char_arg_agrees_with_the_composite` checks it
-against the merged keymap.
+together gives the same answer.
+`every_query_agrees_with_a_merge_of_the_layers` checks it against a real merge.
 
-**`lookup_three_minors` is not new, and it is high.** `lookup_with_context`
-still merges every layer on each lookup when any mode is active. The
-`keymap_handle_lookup_with_*_minors` rows say about 1 µs because their keymap
-is tiny. On the built-in one it is 84 µs, past the 10 µs at which those rows
-say the merged keymap should be cached.
+### Key lookup on the built-in keymap (2026-11-30)
+
+`crates/lattice-ui-tui/benches/keymap.rs`, group `keymap_lookup_builtin`:
+`lookup_with_context` for `j` and `dfx`, and which-key's query for `g`, on the
+built-in keymap with 0, 3 and 12 active modes. The modes are small made-up ones
+that do not bind those keys. Medians on one machine, before and after lookups
+stopped merging the layers. Criterion bench build with shorter runs
+(`--warm-up-time 1 --measurement-time 2`), Ryzen 7 9700X, WSL2.
+
+| Case | Modes | Before | After |
+|---|---|---|---|
+| `j` | 0 | 41 ns | 37 ns |
+| `j` | 3 | 82.9 µs | 170 ns |
+| `j` | 12 | 85.2 µs | 501 ns |
+| `dfx` | 0 | 64 ns | 55 ns |
+| `dfx` | 3 | 82.5 µs | 190 ns |
+| `dfx` | 12 | 85.5 µs | 537 ns |
+| which-key `g` | 0 | 1.72 µs | 1.75 µs |
+| which-key `g` | 3 | 87.2 µs | 1.81 µs |
+| which-key `g` | 12 | 84.3 µs | 2.23 µs |
+
+**The merge cost the same whatever the modes held.** It copied every built-in
+binding, on each lookup with any mode active. Now each active mode adds about
+30 ns. Every lookup median is under 1 µs. The keymap design commits to that at
+p99 (`keymap-architecture.md` §4), which this does not measure.
+
+**Measure on the real keymap.** The `keymap_handle_lookup_with_*_minors` rows
+said about 1 µs, because their keymap has only a handful of bindings. They
+could never show a cost that grows with the number of bindings. This group can.
 
 ---
 

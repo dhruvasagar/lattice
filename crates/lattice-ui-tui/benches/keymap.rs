@@ -550,21 +550,12 @@ fn dispatch_translate_full_operator_motion(c: &mut Criterion) {
 }
 
 // ---------------------------------------------------------------
-// K.1.c — `lookup_with_context` minor-mode composite-fold benches
-// (review action R1, 2026-06-02)
+// `lookup_with_context` with active modes
 //
-// Per the keymap-api-review §"Open performance gap — K.1.c
-// minor-mode composite fold", the read-side path that fires
-// when ≥1 minor mode is active builds a fresh `KeymapTrie` via
-// `merge_over(always_on) + merge_over(each minor)` *every
-// keystroke*. The existing `keymap_handle_lookup_*` benches
-// cover the no-minor fast path. These rows pin the slow path
-// at 1 / 2 / 3 active minors × 1 / 3-chord depth so any future
-// regression on mode-aware composability surfaces against a
-// fixed baseline. Budget target: end-to-end keystroke
-// (`KeyEvent → KeyChord → lookup_with_context → Action`)
-// stays under 100 µs at 3 active minors / 3-chord depth so
-// the one-frame ceiling (8.3 ms at 120 Hz) retains its 99% headroom.
+// A lookup walks the always-on layer and each active mode's layer
+// together. The `keymap_handle_lookup_*` rows above cover no active
+// modes. These add 1 / 2 / 3 active minors at 1 / 3-chord depth on a
+// small keymap, and `keymap_lookup_builtin` covers the real one.
 // ---------------------------------------------------------------
 
 /// Add `n` distinct synthetic minor-mode keymap layers to `h`.
@@ -572,9 +563,7 @@ fn dispatch_translate_full_operator_motion(c: &mut Criterion) {
 /// (`m{i}-j`, `m{i}-k`, `m{i}-w`); the chords don't conflict
 /// with `populated_handle`'s Normal-mode rows so the lookup
 /// still resolves on the same `j` / `gd` / `diw` paths the
-/// non-minor benches use, and the fold pays the per-mode
-/// `merge_over` cost without short-circuiting on an early
-/// override.
+/// non-minor benches use, with every layer in the walk.
 fn push_synthetic_minor_layers(h: &KeymapHandle, n: usize) -> Vec<ModeId> {
     let mut ids = Vec::with_capacity(n);
     for i in 0..n {
@@ -588,8 +577,8 @@ fn push_synthetic_minor_layers(h: &KeymapHandle, n: usize) -> Vec<ModeId> {
             KeymapLayer::MinorMode(id),
         ));
         // Three chord rows per minor layer; distinct from
-        // Normal's `j` / `k` / `w` builtin so the fold has
-        // real work but lookup still hits `always_on`.
+        // Normal's `j` / `k` / `w` builtin so the lookup
+        // still hits `always_on`.
         trie.insert(&[lit('M')], Arc::clone(&bound));
         trie.insert(&[lit('N')], Arc::clone(&bound));
         trie.insert(&[lit('Q')], Arc::clone(&bound));
@@ -605,10 +594,7 @@ fn push_synthetic_minor_layers(h: &KeymapHandle, n: usize) -> Vec<ModeId> {
     ids
 }
 
-/// Hot path with 1 active minor. Single-chord lookup. Pays
-/// one `ArcSwap::load` (`always_on`) + one `ArcSwap::load`
-/// (`minor_mode_tries`) + two `merge_over` calls (base + 1
-/// minor) + the trie walk.
+/// Hot path with 1 active minor. Single-chord lookup.
 fn keymap_handle_lookup_with_one_minor(c: &mut Criterion) {
     let h = populated_handle();
     let active = push_synthetic_minor_layers(&h, 1);
@@ -637,11 +623,6 @@ fn keymap_handle_lookup_with_two_minors(c: &mut Criterion) {
 }
 
 /// Hot path with 3 active minors at 3-chord depth (`diw`).
-/// The worst realistic case — three composite merges plus
-/// the deepest realistic trie walk. End-to-end the budget
-/// target is single-digit µs; if this regresses above ~10 µs
-/// the K.1.c memoized-composite-cache follow-up (review R4)
-/// becomes load-bearing.
 fn keymap_handle_lookup_with_three_minors_three_chord(c: &mut Criterion) {
     let h = populated_handle();
     let active = push_synthetic_minor_layers(&h, 3);
@@ -660,12 +641,8 @@ fn keymap_handle_lookup_with_three_minors_three_chord(c: &mut Criterion) {
 }
 
 /// Hot path with 3 minors registered but `active_modes`
-/// empty. Confirms the fast path bypasses the composite
-/// fold and only pays one `ArcSwap::load` + lookup. Pre-
-/// review-R3 fix this incurs an unconditional `Vec` build +
-/// sort even though `active_modes` is empty; bench-row
-/// flushes that out so the optimisation (or its absence)
-/// is visible.
+/// empty. Registered modes that aren't active must cost
+/// nothing, and no `Vec` of layers is built.
 fn keymap_handle_lookup_empty_minors_with_layers_registered(c: &mut Criterion) {
     let h = populated_handle();
     let _ = push_synthetic_minor_layers(&h, 3);
@@ -683,12 +660,12 @@ fn keymap_handle_lookup_empty_minors_with_layers_registered(c: &mut Criterion) {
     );
 }
 
-// ---- WK.8: which-key ------------------------------------------------
+// ---- which-key ------------------------------------------------------
 //
 // Two of these track the resolver against the `keymap_handle_lookup_*`
-// rows above (same composite fold, different terminal step); the third
-// is the only row on the KEYSTROKE path, and the one that must stay in
-// the low-ns range.
+// rows above (same walk, different question), and one the grid layout.
+// `which_key_partial_chord_publish_unchanged` is the only row on the
+// KEYSTROKE path, and the one that must stay in the low-ns range.
 
 /// The resolver with no modes active — the always-on fast path.
 fn which_key_continuations_no_modes(c: &mut Criterion) {
@@ -708,8 +685,8 @@ fn which_key_continuations_no_modes(c: &mut Criterion) {
 }
 
 /// …and with three active minors, which is the normal case once magit /
-/// diff / snippet / emacs-keys are in play. Pays the same composite fold
-/// `lookup_with_context` does, so it should track that row.
+/// diff / snippet / emacs-keys are in play. It walks as a lookup does,
+/// then merges and counts what is below the prefix.
 fn which_key_continuations_three_minors(c: &mut Criterion) {
     let h = populated_handle();
     let active = push_synthetic_minor_layers(&h, 3);
@@ -834,17 +811,13 @@ fn keymap_register_production_catalog(c: &mut Criterion) {
 
 /// What a publish adds to say what a half-typed command waits for
 /// (`input::awaited_char`), on the built-in keymap: nothing half-typed, then
-/// `d` `f` with no modes active and with three.
-///
-/// `lookup_three_minors` resolves the next key with the same keymap and
-/// modes. Both build the same combined trie, so it is what the query should
-/// be compared with.
+/// `d` `f` with no modes active and with three. `keymap_lookup_builtin`
+/// resolves the next key with the same keymap and modes.
 fn awaited_char_publish(c: &mut Criterion) {
     let (h, _, _) = production_keymap();
     let active = push_synthetic_minor_layers(&h, 3);
     let normal = lattice_grammar::ModalState::Normal;
     let prefix = [KeyChord::char('d'), KeyChord::char('f')];
-    let path = [prefix[0], prefix[1], KeyChord::char('x')];
     // A typo here would measure a miss.
     assert_eq!(
         lattice_host::input::awaited_char(normal, &h, &prefix, &active),
@@ -868,21 +841,59 @@ fn awaited_char_publish(c: &mut Criterion) {
             });
         });
     }
-    group.bench_function("lookup_three_minors", |b| {
-        b.iter(|| {
-            black_box(h.lookup_with_context(
-                BindingMode::Normal,
-                black_box(&path),
-                black_box(&active),
-            ))
+    group.finish();
+}
+
+/// Lookups on the built-in keymap, where a cost that grows with the number
+/// of bindings shows. The `keymap_handle_lookup_*` rows use a small keymap,
+/// which hides it.
+///
+/// `j` and `dfx` with 0, 3 and 12 active modes, and which-key's query for
+/// `g`. None of the modes binds those keys, as in most lookups.
+fn keymap_lookup_builtin(c: &mut Criterion) {
+    let (h, _, _) = production_keymap();
+    let modes = push_synthetic_minor_layers(&h, 12);
+    let j = [KeyChord::char('j')];
+    let dfx = ['d', 'f', 'x'].map(KeyChord::char);
+    let g = [KeyChord::char('g')];
+    // A typo here would measure a miss.
+    for path in [&j[..], &dfx] {
+        assert!(matches!(
+            h.lookup_with_context(BindingMode::Normal, path, &modes),
+            LookupResult::Bound { .. }
+        ));
+    }
+
+    let mut group = c.benchmark_group("keymap_lookup_builtin");
+    for active in [&modes[..0], &modes[..3], &modes[..]] {
+        for (keys, path) in [("j", &j[..]), ("dfx", &dfx)] {
+            group.bench_function(format!("{keys}/{}_modes", active.len()), |b| {
+                b.iter(|| {
+                    black_box(h.lookup_with_context(
+                        BindingMode::Normal,
+                        black_box(path),
+                        black_box(active),
+                    ))
+                });
+            });
+        }
+        group.bench_function(format!("which_key_g/{}_modes", active.len()), |b| {
+            b.iter(|| {
+                black_box(h.continuations_with_context(
+                    BindingMode::Normal,
+                    black_box(&g),
+                    black_box(active),
+                ))
+            });
         });
-    });
+    }
     group.finish();
 }
 
 criterion_group!(
     benches,
     awaited_char_publish,
+    keymap_lookup_builtin,
     which_key_continuations_no_modes,
     which_key_continuations_three_minors,
     which_key_layout_grid_40,

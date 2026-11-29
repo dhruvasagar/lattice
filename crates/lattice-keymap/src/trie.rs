@@ -187,13 +187,12 @@ pub enum LookupResult {
     Unbound,
 }
 
-/// WK.1: one immediate child of a trie node, as which-key sees it.
+/// One immediate child of a trie node, as which-key sees it.
 ///
-/// **Owned, not borrowed.** The composite trie
-/// `KeymapHandle::continuations_with_context` folds is a local temporary
-/// (`lookup_with_context` builds one per call), so a view holding
-/// `&TrieNode` could not outlive the fold. Owning also keeps `TrieNode`
-/// private, which it is today.
+/// **Owned, not borrowed.** `KeymapHandle::continuations_with_context`
+/// merges the nodes a prefix reaches into a local temporary, which a view
+/// holding `&TrieNode` could not outlive. Owning also keeps `TrieNode`
+/// private.
 #[derive(Debug, Clone)]
 pub struct ChildView {
     /// The chord that descends to this child. For the wildcard slot this
@@ -483,34 +482,91 @@ impl KeymapTrie {
     }
 
     /// [`Self::char_arg`] on the merge of `layers`, lowest priority first,
-    /// without building it.
-    ///
-    /// It walks every layer together. At each chord an exact child in any
-    /// layer wins over a wildcard in any other, as it would in the merge, so
-    /// walking each layer alone would give a different answer.
+    /// without building it. See `descend_in`.
     pub(crate) fn char_arg_in(layers: &[&Self], prefix: &[KeyChord]) -> Option<CharArg> {
-        let mut nodes: Vec<&TrieNode> = layers.iter().map(|trie| &trie.root).collect();
-        for chord in prefix {
-            let exact: Vec<&TrieNode> = nodes
-                .iter()
-                .filter_map(|node| node.children.get(chord))
-                .collect();
-            let bare_char = chord.mods.is_empty() && matches!(chord.key, KeyKind::Char(_));
-            nodes = if exact.is_empty() && bare_char {
-                nodes
-                    .iter()
-                    .filter_map(|node| Some(&node.char_wildcard.as_deref()?.node))
-                    .collect()
-            } else {
-                exact
-            };
-        }
-        nodes
+        Self::descend_in(layers, prefix, |_| {})
             .iter()
             .rev()
             .filter_map(|node| node.char_wildcard.as_deref())
             .find(|wild| has_binding(&wild.node))
             .map(|wild| wild.arg)
+    }
+
+    /// [`Self::lookup`] on the merge of `layers`, lowest priority first,
+    /// without building it. See `descend_in`.
+    pub(crate) fn lookup_in(layers: &[&Self], chords: &[KeyChord]) -> LookupResult {
+        if let [only] = layers {
+            return only.lookup(chords);
+        }
+        let mut captured = Vec::new();
+        let nodes = Self::descend_in(layers, chords, |c| captured.push(c));
+        if let Some(command) = nodes.iter().rev().find_map(|node| node.binding.as_ref()) {
+            return LookupResult::Bound {
+                command: Arc::clone(command),
+                captured,
+            };
+        }
+        let expects_more =
+            |node: &&TrieNode| !node.children.is_empty() || node.char_wildcard.is_some();
+        if nodes.iter().any(expects_more) {
+            LookupResult::Partial
+        } else {
+            LookupResult::Unbound
+        }
+    }
+
+    /// [`Self::node_view`] on the merge of `layers`, lowest priority first.
+    /// See `descend_in`. It merges only what is below `prefix`, which the
+    /// descendant counts need.
+    pub(crate) fn node_view_in(layers: &[&Self], prefix: &[KeyChord]) -> Option<NodeView> {
+        match Self::descend_in(layers, prefix, |_| {}).as_slice() {
+            [] => None,
+            [only] => Some(view_node(only)),
+            nodes => {
+                let mut merged = TrieNode::default();
+                for node in nodes {
+                    merge_node(&mut merged, node);
+                }
+                Some(view_node(&merged))
+            }
+        }
+    }
+
+    /// The nodes that make up the one `chords` reaches in the merge of
+    /// `layers`, in the order given. Empty when the chords leave the merge.
+    /// `captured` gets each character a `{char}` took.
+    ///
+    /// Every query on several layers starts here instead of merging them:
+    /// a merge copies every binding, and this visits only the nodes on the
+    /// path. It has to walk the layers together. At each chord an exact child
+    /// in any layer wins over a wildcard in any other, as it would in the
+    /// merge, so walking each layer alone would give a different answer.
+    fn descend_in<'a>(
+        layers: &[&'a Self],
+        chords: &[KeyChord],
+        mut captured: impl FnMut(char),
+    ) -> Vec<&'a TrieNode> {
+        let mut nodes: Vec<&TrieNode> = layers.iter().map(|trie| &trie.root).collect();
+        let mut next = Vec::with_capacity(nodes.len());
+        for chord in chords {
+            next.extend(nodes.iter().filter_map(|node| node.children.get(chord)));
+            if next.is_empty()
+                && chord.mods.is_empty()
+                && let KeyKind::Char(c) = chord.key
+            {
+                let wildcards = nodes.iter().filter_map(|n| n.char_wildcard.as_deref());
+                next.extend(wildcards.map(|wild| &wild.node));
+                if !next.is_empty() {
+                    captured(c);
+                }
+            }
+            std::mem::swap(&mut nodes, &mut next);
+            next.clear();
+            if nodes.is_empty() {
+                break;
+            }
+        }
+        nodes
     }
 
     /// Walk every binding registered strictly BELOW `prefix`,
@@ -546,7 +602,7 @@ impl KeymapTrie {
         }
     }
 
-    /// WK.1: the immediate children of the node `prefix` names, as a
+    /// The immediate children of the node `prefix` names, as a
     /// [`NodeView`]. `None` when the prefix leaves the trie — which-key
     /// shows nothing for a chord the keymap does not know.
     ///
@@ -559,28 +615,7 @@ impl KeymapTrie {
     /// subtree once. Runs on the actor thread after the idle delay,
     /// never on the keystroke path.
     pub fn node_view(&self, prefix: &[KeyChord]) -> Option<NodeView> {
-        let node = self.descend(prefix)?;
-        let children = node
-            .children
-            .iter()
-            .map(|(chord, child)| ChildView {
-                chord: *chord,
-                binding: child.binding.clone(),
-                descendants: count_node(child) - usize::from(child.binding.is_some()),
-            })
-            .collect();
-        let wildcard = node.char_wildcard.as_deref().map(|wild| ChildView {
-            // The wildcard has no chord of its own; callers render it as
-            // `{char}` and read this slot rather than the field.
-            chord: KeyChord::char('\0'),
-            binding: wild.node.binding.clone(),
-            descendants: count_node(&wild.node) - usize::from(wild.node.binding.is_some()),
-        });
-        Some(NodeView {
-            children,
-            wildcard,
-            terminal: node.binding.clone(),
-        })
+        self.descend(prefix).map(view_node)
     }
 
     /// Overlay `other` on top of `self`. `other`'s bindings win
@@ -665,6 +700,30 @@ where
         path.push(ChordPattern::CharLiteral(wild.arg));
         walk_node(&wild.node, path, f);
         path.pop();
+    }
+}
+
+fn view_node(node: &TrieNode) -> NodeView {
+    let children = node
+        .children
+        .iter()
+        .map(|(chord, child)| ChildView {
+            chord: *chord,
+            binding: child.binding.clone(),
+            descendants: count_node(child) - usize::from(child.binding.is_some()),
+        })
+        .collect();
+    let wildcard = node.char_wildcard.as_deref().map(|wild| ChildView {
+        // The wildcard has no chord of its own; callers render it as
+        // `{char}` and read this slot rather than the field.
+        chord: KeyChord::char('\0'),
+        binding: wild.node.binding.clone(),
+        descendants: count_node(&wild.node) - usize::from(wild.node.binding.is_some()),
+    });
+    NodeView {
+        children,
+        wildcard,
+        terminal: node.binding.clone(),
     }
 }
 

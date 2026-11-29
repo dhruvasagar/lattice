@@ -6911,6 +6911,9 @@ impl Editor {
         let open_into_new_split = |this: &mut Self,
                                    p: std::path::PathBuf|
          -> Result<crate::pane_group::PaneGroupMember, ()> {
+            // The pane being left keeps its cursor and scroll only if they
+            // are saved to it, as any other split does.
+            this.snapshot_active_pane();
             let new_idx = this.pane_tree.split_active(SplitOrientation::Vertical);
             this.pane_tree.set_active(new_idx);
             match this.do_edit(Some(p), false) {

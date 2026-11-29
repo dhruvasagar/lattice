@@ -6,13 +6,12 @@ related: [terminal, ex:terminal]
 # terminal-insert-mode
 
 The mode where your keystrokes reach the **shell** instead of the
-editor. In a [terminal buffer](help:terminal-mode), press `i` to enter
-it and `C-\ C-n` to leave.
+editor. A new [terminal buffer](help:terminal-mode) starts here. Press
+`<Esc>` or `C-\ C-n` to leave, and `i`, `a`, `I` or `A` to come back.
 
-`a`, `I` and `A` also enter it. `<Esc>` can too, if you set
-`terminal.esc_exits` — off by default, because `<Esc>` is a key the
-program inside the terminal usually wants for itself (vim inside your
-terminal inside lattice being the obvious case).
+If a program inside the terminal needs `<Esc>` itself, such as vim, set
+`terminal.esc-exits` to `false`. `<Esc>` then goes to the program, and
+`C-\ C-n` is the way out.
 
 ## Why it's a minor mode and not Insert
 

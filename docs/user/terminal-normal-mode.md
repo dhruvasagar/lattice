@@ -11,9 +11,10 @@ terminal stops being a black box and becomes a buffer: search the
 scrollback with `/`, walk it with any motion, yank a stack trace out of
 it with `y`.
 
-You're here by default. Press `i` to hand keys to the shell
-([`terminal-insert-mode`](help:terminal-insert-mode)); `C-\ C-n` comes
-back.
+A new terminal starts in
+[`terminal-insert-mode`](help:terminal-insert-mode), with your keys
+going to the shell. Press `<Esc>` or `C-\ C-n` to come here, and `i` to
+go back.
 
 ## What it does
 
@@ -28,6 +29,9 @@ terminal-specific selection mode; it's `/error<CR>` then `yy`.
 
 ## Behaviour worth knowing
 
+- **It works on a copy.** Motions, search and yank use the output as it
+  was when you came here. To include newer output, press `i`, then come
+  back.
 - **Read-only.** You're reading output, not editing it — those come
   from [`terminal-mode`](help:terminal-mode), not from this minor.
 - **Degrades gracefully.** If the scrollback view can't be built the

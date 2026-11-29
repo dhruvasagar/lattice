@@ -1,378 +1,238 @@
 ---
-summary: "Terminal"
+summary: "terminal-mode: a real shell in a buffer. Type in it, then search, select and yank its output with vim keys."
 related: [terminal, tnew, tabterminal]
 ---
 
 # terminal-mode
 
-Lattice embeds a real shell inside the editor as a buffer.
-Open one with `:terminal`, type commands, scroll the output
-with vim motions, copy results into a register — all without
-leaving Lattice.
+Lattice runs a real shell inside the editor, as a buffer. Open one
+with `:terminal` and type as you would in any terminal. Press `<Esc>`
+to move through its output, search it, and copy from it with vim keys.
 
-> **Status:** Design complete; implementation in progress. See
-> the developer-facing
-> [`docs/dev/architecture/terminal-mode.md`](../dev/architecture/terminal-mode.md)
-> and
-> [`docs/dev/operations/slice-plans/terminal-mode.md`](../dev/operations/slice-plans/terminal-mode.md).
-> This user-facing doc describes the intended user experience
-> once T1–T4 ship.
+It works in both the window and the terminal UI.
 
 ---
 
 ## What you get
 
-A terminal in Lattice is a normal buffer. Everything that
-works on a buffer works on a terminal:
+A terminal is listed and arranged like any other buffer:
 
-- It shows up in `:ls` / `:b` / `:bnext` / `:bprev`.
-- You can have many open in different splits, tabs, or panes.
-- `gt` / `gT` switch tabs; a terminal can be in its own tab
-  via `<C-w>T` or `:tabterminal`.
-- The picker's `<C-s>` / `<C-v>` / `<C-t>` open a buffer in a
-  split / vsplit / tab — including terminal buffers.
+- It shows up in `:ls`, and `:b`, `:bnext` and `:bprev` switch to it.
+- You can have as many as you like, in splits and tabs.
 
-The shell runs as a real child process under a pseudo-terminal
-(PTY). Your `.bashrc` / `.zshrc` / `.config/fish/config.fish`
-is read on startup as usual — Lattice doesn't touch shell
-config. Programs that work in your normal terminal (vim, ssh,
-htop, tmux, ranger, cargo, npm, …) work in Lattice's terminal.
+The program runs in a pseudo-terminal, so full-screen programs such as
+vim, htop, ssh and tmux work too. Your shell reads its own startup
+files as usual.
 
 ---
 
 ## Opening a terminal
 
-| Command | Behavior |
+| Command | What it does |
 |---|---|
-| `:terminal` | Open a shell in the active pane |
-| `:term` | Same (short form) |
-| `:terminal {cmd}` | Run `{cmd}` instead of `$SHELL` (e.g. `:terminal cargo test`) |
-| `:tnew` | Open a terminal (vim alias) |
-| `:tabterminal` | Open a terminal in a new tab |
-| `<C-w>T` | Move the current terminal to a new tab (vim convention) |
+| `:terminal` | Open your shell in the active pane |
+| `:terminal {cmd}` | Run `{cmd}` instead, such as `:terminal cargo test` |
+| `:term`, `:tnew` | The same as `:terminal` |
+| `:tabterminal [cmd]`, `:tabterm [cmd]` | Open it in a new tab |
 
-By default `:terminal` lands in the active pane. Change with
-`:set terminal.display=split` (or `vsplit` / `tab`).
+Once a terminal is open, `<C-w>T` (from Normal) moves its pane to a
+new tab. It needs at least two panes in the current tab.
 
-The shell command defaults to:
+**The shell** is the one in your `$SHELL` environment variable, or
+`/bin/sh` if that isn't set. On Windows, set `SHELL` or name the
+program, as in `:terminal powershell`.
 
-1. Your `$SHELL` environment variable.
-2. `/bin/sh` (Unix) or `cmd.exe` (Windows) if `$SHELL` isn't set.
+**`{cmd}` is split on spaces and run directly**, not through a shell.
+Quotes, pipes, `&&` and `$VARIABLES` don't work there. For those, open
+a shell and type the command into it.
 
-Override with `:set terminal.shell=/usr/bin/zsh`.
-
-The working directory defaults to the **parent directory of the
-active document's file path**. If the active buffer has no
-file, falls back to Lattice's working directory. Configurable
-via `:set terminal.cwd=cwd` (always use process cwd) or `:set
-terminal.cwd=document` (default — document's path's parent).
+**It starts in the project root** of the buffer you opened it from.
+Two terminals opened from different projects each start in their own.
 
 ---
 
-## Three sub-states inside a terminal
+## Typing and reading
 
-A terminal buffer has three sub-states. The mode-line shows
-which one you're in.
+A new terminal is ready to type in. The modeline shows which state
+you're in:
 
-### Normal-in-terminal — `-- TERMINAL --`
+| Modeline | Where your keys go |
+|---|---|
+| `TERMINAL-INSERT` | To the program |
+| `TERMINAL` | To lattice, to move around the output |
+| `TERMINAL-VISUAL` | To lattice, to select output |
 
-The **default when you focus a terminal pane**. Vim's grammar
-runs against the **scrollback** (the historical output), not
-against the shell:
+### Typing: `TERMINAL-INSERT`
 
-- `j` / `k` — scroll one row toward older / newer output
-- `<C-d>` / `<C-u>` — half-page down / up; `<C-f>` / `<C-b>`
-  page; `<C-e>` / `<C-y>` line-step (matches document
-  semantics)
-- `gg` / `G` — jump to top of scrollback / back to the live edge
-- `/pattern<CR>` / `?pattern<CR>` — search forward / backward
-  across the full grid (visible + history); viewport jumps to
-  the first match
-- `n` / `N` — walk to next / previous match
-- `v` / `V` / `<C-v>` — Visual mode (see below)
-- `<C-o>` / `<C-i>` — jump list works across terminal buffers;
-  returning to a terminal restores the scrollback row you were
-  on, not the live edge
-- `<C-w>` family — window navigation (split / move / resize /
-  close)
-- All of your usual modal grammar that doesn't mutate text
+From `TERMINAL`, press `i`, `a`, `I` or `A` to type. All four do the
+same thing, because the program decides where its cursor is. The view
+returns to the latest output.
 
-The shell receives **nothing** while you're in
-Normal-in-terminal. Whatever the shell is doing (prompt,
-running program, etc.) continues independently.
+To stop typing:
 
-### Terminal-Visual — `-- TERMINAL-VISUAL --`
+- **`<Esc>`** works by default. If you run programs that need `<Esc>`
+  themselves, such as vim, turn this off with
+  `:set terminal.esc-exits=false`.
+- **`<C-\><C-n>`** always works. If you press another key after
+  `<C-\>`, the program gets both.
 
-`v` (charwise), `V` (linewise), or `<C-v>` (blockwise) enters
-Visual on the terminal's cell grid. The anchor lands at the
-live cursor row (or the top of the visible window when you're
-scrolled into history); `h` / `j` / `k` / `l` extends the head
-in the obvious direction. `gg` / `G` extends the head to the
-top / bottom of scrollback.
+While you're typing, some keys mean what they do in any terminal:
 
-- `y` copies the selection into the unnamed register (or
-  `"ay` into named register `a`); the entry kind matches the
-  Visual flavour (charwise / linewise / blockwise) so
-  cross-buffer paste lands correctly.
-- `<Esc>` cancels without copying.
-- `gv` reselects the prior terminal Visual session.
+- **`<CR>` submits, and `<C-j>` sends a line feed.** Programs that
+  accept multi-line input, such as `:claude`, can use `<C-j>` to start
+  a new line without submitting.
+- `<C-c>` interrupts the running program, `<C-d>` sends end-of-file,
+  and `<C-z>` suspends the program.
+- **`<C-w>` deletes the previous word** in most shells. To use
+  lattice's window keys, stop typing first.
 
-Each kind picks the right shape:
-- **Linewise (`V`)** — whole rows; trailing cell padding is
-  trimmed when yanked.
-- **Charwise (`v`)** — exact `(line, col)` start through
-  `(line, col)` end, inclusive. Multi-line selections include
-  the tail of the start row, full rows between, and the head
-  of the end row (vim's shape).
-- **Blockwise (`<C-v>`)** — column-aligned rectangle; cells
-  inside the box are extracted with column alignment
-  preserved so paste re-applies block-shape into a document.
+Text you paste from your system goes to the program, whether you're
+typing or not. If the program supports bracketed paste, it knows the
+text was pasted.
 
-### Terminal-Insert — `-- TERMINAL-INSERT --`
+### Reading: `TERMINAL`
 
-This is **active typing**. Keystrokes encode to the shell
-exactly as a normal terminal would.
+Here your keys move through the output and the program receives none
+of them. It keeps running in the background.
 
-To enter: `i` / `a` / `I` / `A` (any of vim's Insert-entering
-chords — all four are equivalent inside a terminal because the
-shell owns the cursor; T2.b — landed).
+- **Motions** work as they do in a file, including `w`, `f`, `%`,
+  `gg`, `G`, `H` / `M` / `L`, counts and marks.
+- **Scrolling** works too, with `<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`
+  and the `zz` family.
+- **Operators that only read** also work. `yy` yanks a line, and
+  `yiw` yanks a word. Anything that would change the text is refused,
+  because the output is read-only.
+- **The jump list** (`<C-o>` / `<C-i>`) includes terminals. Going back
+  to one restores how far you had scrolled.
+- **`<C-w>` and `:`** work as usual.
 
-To exit:
-- **`<Esc>`** — default. Exits Terminal-Insert and drops you
-  into Normal-in-terminal. Disable with
-  `:set terminal.esc-exits=false` when you run nested programs
-  (vim, htop, less) that want Esc themselves.
-- **`<C-\><C-n>`** — two-key chord (vim convention). `<C-\>`
-  alone arms the chord; the next `<C-n>` confirms the exit.
-  Any other key after `<C-\>` sends `\x1c` to the PTY plus
-  that key's normal bytes, so a stray `<C-\>` doesn't lose
-  input.
+**Motions, search and yank use a copy of the output, made when you
+stop typing.** That keeps your place steady while the program prints
+more. To include newer output, press `i`, then `<Esc>` (or
+`<C-\><C-n>`).
 
-In Terminal-Insert mode:
+### Selecting: `TERMINAL-VISUAL`
 
-- All characters go to the shell.
-- **`<Enter>` submits; `<C-j>` inserts a newline.** `<Enter>`
-  sends a carriage return (`\r`) — what a shell prompt, REPL, or
-  `:claude` reads as "submit this line". `<C-j>` sends a line
-  feed (`\n`), so use it to compose **multi-line input** without
-  submitting: a multi-line shell command, or a multi-line prompt
-  to `:claude` / another REPL. This is the standard terminal
-  convention (`<Enter>` = `CR`, `<C-j>` = `LF`) — nothing
-  Lattice-specific, so it works the same in every program the
-  terminal runs.
-- `<C-c>` sends SIGINT (cancels the running program), as in
-  any other terminal.
-- `<C-d>` sends EOF (logs out of the shell if at a prompt).
-- `<C-z>` sends SIGTSTP (suspend, if your shell supports job
-  control).
-- **`<C-w>` is the shell's WERASE** — deletes the previous
-  word, just like in your normal terminal. **This is NOT the
-  window-management prefix in Insert mode.** To navigate panes,
-  exit Insert mode first with `<C-\><C-n>` or `<Esc>`.
+`v`, `V` and `<C-v>` select by character, line and block. Press the
+same key again, or `<Esc>`, to cancel.
 
-This separation matches vim's `:terminal` exactly. The intent
-is that `<C-w>` should feel like the shell's `<C-w>` while
-you're typing, and feel like Lattice's window-management prefix
-while you're navigating.
+Any motion extends the selection, and `y` yanks it. `"ay` yanks into
+register `a`. It pastes into a file in the same shape: as characters,
+lines or a block. `gv` brings back your last selection in that
+terminal.
 
 ---
-
-## Scrollback
-
-Lattice keeps a per-terminal scrollback ring sized by
-`terminal.scrollback-lines` (default `10000`, set to `0` to
-disable). Bytes that roll off the live screen go into the
-ring; `j` / `k` / `<C-u>` / `<C-d>` / `gg` walk it.
-
-- The modeline includes a `scroll_offset` indicator when you're
-  not at the live edge so you can tell at a glance you're
-  viewing history.
-- Pressing `i` / `a` / `I` / `A` to enter Terminal-Insert
-  snaps the view back to the live edge before activating Insert
-  — matches vim's `:terminal`.
 
 ## Search
 
-`/pattern<CR>` searches forward across the full grid (visible
-+ scrollback); `?pattern<CR>` searches backward. The viewport
-jumps to the matching row and the matched cells light up:
+`/pattern` searches forward and `?pattern` searches backward, through
+the scrollback as well as the screen. `n` and `N` repeat the search,
+and `*` and `#` search for the word under the cursor. Patterns work
+the same way as in a file.
 
-- The **current match** paints with strong reverse-video.
-- **All other matches** in the visible window paint with an
-  underline (`hlsearch`-style).
-- `n` walks to the next match, `N` walks the other way.
-- `<Esc>` from the search line, entering Insert, or running a
-  new search clears the highlight.
+The current match is shown in reverse video, and the others are
+underlined. Going back to typing clears the highlights.
 
-The regex syntax is the same as the document path
-(`fancy-regex`), so `\v` / `\c` / lookarounds all work.
+## Scrollback
 
-## Resize
+Each terminal keeps up to `terminal.scrollback-lines` lines that have
+scrolled off the screen. The default is 10,000. Setting it to `0`
+turns scrollback off, and the maximum is 1,000,000.
 
-Resizing a terminal pane (via `<C-w>+` / `<C-w>-` / window
-resize / split-ratio changes) propagates the new geometry to
-both the alacritty grid and the underlying PTY, so the child
-sees `SIGWINCH` and re-lays-out its UI. Fullscreen programs
-(vim, htop, less) repaint automatically.
+## Resizing
+
+When its pane changes size, lattice tells the program, so full-screen
+programs can redraw to fit.
 
 ## Mouse
 
-**Status:** Not yet implemented. Mouse passthrough — forwarding
-clicks / scrolls to programs that have enabled an xterm mouse
-mode (`htop`, `vim`, `tmux`, …) — is queued as its own slice
-(needs the mouse-event encoder + per-renderer event capture +
-the `terminal.mouse-passthrough` option). Today, mouse events
-in a terminal buffer are ignored.
-
-Once it lands, defaults will be `auto`:
-
-- `auto` — pass mouse events to the program when it has enabled
-  a mouse mode.
-- `on` — always pass.
-- `off` — never pass (mouse used by Lattice for selection).
-
-Configure with `:set terminal.mouse_passthrough=auto`.
+The mouse scrolls, positions the cursor and selects text, as it does
+in other buffers. See [mouse](help:mouse). Clicks and scrolling don't
+reach the program, so you can't use the mouse inside htop or vim.
 
 ---
 
-## When the shell exits
+## Closing a terminal
 
-When the child process exits (you typed `exit`, or it crashed,
-or it was killed), the buffer stays open by default so you can
-review the final output. Close it with `:bd!` or use:
+When the program exits, the buffer stays open so you can read its last
+output.
 
-```
-:set terminal.exit_on_process_exit=true
-```
-
-to auto-close on exit.
-
-To force-close a terminal (kill the child and remove the
-buffer), use `:bd!` — same as any other buffer.
+`:bd` closes a terminal and stops its program, **even if it's still
+running**. It doesn't ask first, because there's nothing to save. As
+with any buffer, it won't close the only one you have listed.
 
 ---
 
 ## Configuration
 
-All terminal options live in the `terminal.` group. Live-
-editable with `:set`:
+| Option | Default | What it does |
+|---|---|---|
+| `terminal.esc-exits` | `true` | Whether `<Esc>` stops typing. If `false`, `<Esc>` goes to the program. Applies straight away. |
+| `terminal.scrollback-lines` | `10000` | How many lines of scrollback to keep, from `0` to `1000000`. Applies to terminals you open afterwards. |
 
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `terminal.shell` | string | `$SHELL` else `/bin/sh` | Shell command to spawn |
-| `terminal.cwd` | enum | `document` | Working directory: `document` (active doc's parent dir) or `cwd` (Lattice's process cwd) |
-| `terminal.display` | enum | `active-pane` | Where `:terminal` lands: `active-pane`, `split`, `vsplit`, or `tab` |
-| `terminal.scrollback_lines` | integer | `10000` | Max scrollback ring size |
-| `terminal.refresh_hz` | integer | `60` | Render throttle ceiling — bigger = smoother for fast-output programs, but more CPU |
-| `terminal.enter_insert_on_open` | bool | `true` | Auto-enter Terminal-Insert when `:terminal` runs |
-| `terminal.exit_on_process_exit` | bool | `false` | Auto-close the buffer when the child exits |
-| `terminal.mouse_passthrough` | enum | `auto` | Mouse events → program: `auto`, `on`, or `off` |
-| `terminal.esc-exits` | bool | `true` | `<Esc>` exits Terminal-Insert (T2.b.0 — landed). Set `false` if you run nested vim / htop inside the terminal and want Esc to reach them instead. |
-
-Options apply to **new** terminals. Existing terminals keep
-their boot-time config.
-
-Example `~/.config/lattice/lattice.toml`:
+Try them with `:set`, or save them in `~/.config/lattice/lattice.toml`:
 
 ```toml
 [terminal]
-shell = "/usr/bin/zsh"
-scrollback_lines = 50000
-display = "split"
-exit_on_process_exit = true
+esc-exits = false
+scrollback-lines = 50000
 ```
+
+The colours programs use come from your [theme](help:themes), through
+`terminal.ansi.0` to `terminal.ansi.15`.
 
 ---
 
 ## Common workflows
 
-### Run a build while editing
+### Run something while you edit
 
 ```
+:split
 :terminal cargo watch -x test
 ```
 
-Opens a terminal running `cargo watch -x test`. Continue editing
-in the original pane. When the build output is interesting,
-`<C-w>j` to focus the terminal and read it.
+`:split` first, so the terminal doesn't replace your file. Press
+`<Esc>` to stop typing, then use `<C-w>` and a direction to move
+between the panes.
 
-### Quick shell, then back to editing
+For a build whose errors you want to jump to, use
+[`:compile`](help:compilation-mode) instead.
 
-```
-:terminal
-```
+### Copy output into a file
 
-The terminal opens IN the active pane. Type a command, read the
-output. To get back: `<C-\><C-n>` to exit Insert mode, then
-`:bd!` to close the terminal (or `<C-^>` to flip back to the
-alternate buffer, leaving the terminal in the background).
+1. Press `<Esc>` to stop typing.
+2. Find the lines with `/FAIL`, select them with `V`, and press `y`.
+3. Go to your file and press `p`.
 
-### Search a long log
+### Use several terminals
 
-```
-:terminal cat /var/log/system.log
-```
-
-Wait for it to load. `<C-\><C-n>` to exit Insert mode. Now
-`/error<CR>` searches the log. `n` for next match, `N` for
-previous.
-
-### Copy command output into a buffer
-
-In Terminal-Insert mode:
-
-```
-$ cargo test 2>&1 | grep FAIL
-```
-
-Exit to Normal-in-terminal (`<C-\><C-n>`). Visually select the
-failures with `v` / `V` / `y` — they're now in the `"` register.
-Switch to your test file (`<C-w>w` or `:b some_test.rs`), and
-`p` to paste them as a comment.
-
-### Multiple terminals
-
-Each `:terminal` opens a fresh shell as a new buffer. Use
-splits, tabs, or buffer-switching to navigate between them:
-
-```
-:vsplit | terminal       " left: editor, right: shell
-:tabterminal             " new tab with a shell
-gt / gT / 2gt            " switch tabs
-:ls                      " list all buffers; terminals
-                         " labeled [shell] or [<cmd>]
-:b 5                     " jump to terminal buffer #5
-```
+Each `:terminal` starts a new one. `:ls` names them after their
+program, such as `[zsh]` or `[cargo test]`, and `:b {number}` switches
+to one.
 
 ---
 
-## What's NOT here
+## Not supported yet
 
-- **Sixel / kitty graphics protocol** — image rendering in the
-  terminal is deferred. The current substrate
-  (alacritty_terminal) doesn't support these; a future swap to
-  libghostty would add them if there's user demand.
-- **Per-terminal env var overrides on the CLI** — `:terminal
-  --env=FOO=bar` isn't a thing yet; spawned shells inherit the
-  editor's environment.
-- **Session save/restore** — closing Lattice closes all
-  terminals. Persistent terminals across sessions are tied to
-  the broader session-restore feature
-  ([design.md §15:27](../dev/architecture/design.md#15-open-questions))
-  — deferred.
-- **Live shell config reload** — Lattice doesn't read shell
-  dotfiles. Your shell reads them; changes apply on the next
-  `:terminal` invocation.
+- **Mouse input for programs**, as described under [Mouse](#mouse).
+- **Images in the terminal** (sixel or the kitty graphics protocol).
+- **Options for the shell, the starting directory, where terminals
+  open, or closing one when its program exits.** They work as
+  described above.
+- **Setting environment variables for one terminal.** Each one gets
+  lattice's environment.
+- **Restoring terminals** after you restart lattice.
 
 ---
 
 ## Related
 
-- [`modal-editing`](help:modal-editing) — the vim grammar that
-  drives Normal-in-terminal.
-- [`buffers`](help:buffers) — buffer concepts that terminals
-  participate in.
-- [`options`](help:options) — full `:set` reference, including
-  the `terminal.*` group.
-- [`docs/dev/architecture/terminal-mode.md`](../dev/architecture/terminal-mode.md)
-  — developer reference (implementation details).
+- [terminal-insert-mode](help:terminal-insert-mode) and
+  [terminal-normal-mode](help:terminal-normal-mode): the modes behind
+  typing and reading.
+- [modal-editing](help:modal-editing): the vim keys you use to read
+  the output.
+- [claude-code-mode](help:claude-code-mode) and
+  [opencode-mode](help:opencode-mode): AI agents in a terminal buffer.
+- [options](help:options): how to set options.

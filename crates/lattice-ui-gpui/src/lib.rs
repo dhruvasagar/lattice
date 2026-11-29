@@ -2535,6 +2535,8 @@ mod tests {
         };
         match text_input::route_key(state, key, key_char, false, false, false, || false) {
             text_input::KeyRoute::Dispatch => {
+                let key =
+                    text_input::key_to_dispatch(state.composer, key, key_char, false, false, false);
                 app.dispatch_keystroke(key, false, false, false, false);
             }
             text_input::KeyRoute::Platform => {
@@ -2587,6 +2589,44 @@ mod tests {
         let mut app = GpuiApp::new(Document::from_text("a\nb\n"));
         press_on_linux(&mut app, "j", Some("о"));
         assert_eq!(app.editor.cursor.line, 1);
+    }
+
+    /// In Normal mode a dead key waits for its result, as in a terminal: on
+    /// us(intl), the `"` key then Space is one `"`, and `~` then Space is
+    /// `~`. The keys of a Compose sequence run nothing, and the keypad's `/`
+    /// starts a search.
+    #[test]
+    fn on_linux_normal_mode_waits_for_a_dead_key() {
+        let text = "one\ntwo\nthree\n";
+        let mut app = GpuiApp::new(Document::from_text(text));
+        press_on_linux(&mut app, "\"", None);
+        assert!(app.render_state.load().translator.partial_chord.is_empty());
+        press_on_linux(&mut app, "quotedbl", Some("\""));
+        assert_eq!(
+            app.render_state.load().translator.partial_chord.to_vec(),
+            vec![KeyChord::char('"')],
+            "waiting for a register"
+        );
+        press_on_linux(&mut app, "a", Some("a"));
+
+        // `o` would open a line, and Space would move the cursor.
+        for key in ["multi_key", "o", "space"] {
+            press_on_linux(&mut app, key, None);
+        }
+        assert_eq!(app.editor.document.snapshot().text(), text);
+        assert_eq!((app.editor.cursor.line, app.editor.cursor.byte), (0, 0));
+        assert!(!app.input_state().text_entry);
+
+        press_on_linux(&mut app, "~", None);
+        assert_eq!(app.editor.document.snapshot().text(), text);
+        press_on_linux(&mut app, "asciitilde", Some("~"));
+        assert_eq!(app.editor.document.snapshot().text(), "One\ntwo\nthree\n");
+
+        press_on_linux(&mut app, "divide", Some("/"));
+        assert!(matches!(
+            app.ad().modal,
+            lattice_grammar::ModalState::Search(_)
+        ));
     }
 
     /// A program in a terminal gets the layout's character too, though the

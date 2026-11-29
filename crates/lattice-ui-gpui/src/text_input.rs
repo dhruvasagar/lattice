@@ -13,7 +13,8 @@
 //! - **Composition applies where text is entered** — Insert, Replace, the
 //!   `:` line, search, a prompt, a picker's query. Normal, Visual and
 //!   operator-pending keep receiving keys as pressed, so the grammar does
-//!   not pass through composition (paramount #3).
+//!   not depend on the layout (paramount #3). On Linux, a dead key or a
+//!   Compose sequence still waits there for its result.
 //! - **Which keys are text depends on the platform** ([`Composer`]), because
 //!   GPUI reports and inserts text differently on each.
 //! - **In-progress text lives in the window** ([`Composition`]). Nothing
@@ -27,7 +28,7 @@
 use lattice_grammar::ModalState;
 use lattice_host::chord::{KeyChord, KeyKind, KeyMods, SpecialKey};
 
-use crate::gpui_chord::special_key;
+use crate::gpui_chord::{from_keystroke, special_key};
 
 /// Where a key-down goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,11 +122,12 @@ fn accepts_text(modal: ModalState) -> bool {
 /// is asked only for an `Option` chord in a text-entry state, and answers
 /// whether the keymap claims the chord with its modifier.
 ///
-/// Special keys (`enter`, `tab`, `space`, `backspace`) are always
-/// dispatched, even the ones that type something: the keymap binds them
-/// (completion accept, snippet jump, auto-pair delete). While a composition
-/// is open the platform gets every key first regardless, except that on
-/// Linux a Compose sequence can include Space, which then has no `key_char`.
+/// Special keys (`enter`, `tab`, `space`, `backspace`) are dispatched, even
+/// the ones that type something: the keymap binds them (completion accept,
+/// snippet jump, auto-pair delete). The exception is a Space that is part of
+/// a Compose sequence on Linux, which has no `key_char`.
+///
+/// On Linux, a key that is still composing is never dispatched, in any mode.
 pub fn route_key(
     state: InputState,
     key: &str,
@@ -135,10 +137,22 @@ pub fn route_key(
     platform: bool,
     bound_as_pressed: impl FnOnce() -> bool,
 ) -> KeyRoute {
+    let types = key_char.is_some_and(|text| !text.is_empty());
+    let special = special_key(key);
+    // A dead key, or part of a Compose sequence (even Space), in any mode: a
+    // plain key with no text that is not special. So do Print and Menu, which
+    // do nothing either way. GPUI may name a dead key `'`, so dispatching it
+    // would run the wrong command in Normal, type a stray character in
+    // Insert, and end the accent's preview.
+    if state.composer == Composer::Xkb
+        && !(types || control || alt || platform)
+        && matches!(special, None | Some(SpecialKey::Space))
+    {
+        return KeyRoute::Platform;
+    }
     if !state.text_entry || state.capture || control || platform {
         return KeyRoute::Dispatch;
     }
-    let types = key_char.is_some_and(|text| !text.is_empty());
     let to_platform = match state.composer {
         Composer::None => false,
         // Anything but a single-character name is a special key here.
@@ -146,22 +160,40 @@ pub fn route_key(
             types && key.chars().count() == 1 && !(alt && (state.terminal || bound_as_pressed()))
         }
         // The name says nothing about the text: `ß` is `ssharp`, a composed
-        // `é` is `eacute`, and the keypad's `+` is `add`. A key with no text
-        // that is not special is composing (a dead key), or types nothing
-        // either way (Print, Menu). It must not be dispatched: GPUI may name
-        // a dead key `'`, and dispatching it would end its own preview.
-        Composer::Xkb => {
-            !alt && match special_key(key) {
-                None => true,
-                Some(SpecialKey::Space) => !types,
-                Some(_) => false,
-            }
-        }
+        // `é` is `eacute`, and the keypad's `+` is `add`.
+        Composer::Xkb => !alt && special.is_none(),
     };
     if to_platform {
         KeyRoute::Platform
     } else {
         KeyRoute::Dispatch
+    }
+}
+
+/// The key to dispatch for one [`route_key`] did not leave to the platform.
+///
+/// It is the key as pressed (`key`), so `j` is `j` on a Russian layout. The
+/// exception is a key on Linux whose name is no key the editor knows: the
+/// keypad's `add`, or the `eacute` a dead key made. What it types
+/// (`key_char`) is all there is to go by. With Ctrl, Alt or Super held, the
+/// name is kept.
+pub fn key_to_dispatch<'a>(
+    composer: Composer,
+    key: &'a str,
+    key_char: Option<&'a str>,
+    control: bool,
+    alt: bool,
+    platform: bool,
+) -> &'a str {
+    match key_char {
+        Some(text)
+            if composer == Composer::Xkb
+                && !(control || alt || platform)
+                && from_keystroke(key, false, false, false, false).is_none() =>
+        {
+            text
+        }
+        _ => key,
     }
 }
 
@@ -454,11 +486,71 @@ mod tests {
     /// would type a stray `'` (us(intl)) and end the accent's preview.
     #[test]
     fn on_linux_a_composing_key_is_not_dispatched() {
+        let normal = InputState {
+            text_entry: false,
+            ..XKB
+        };
+        let capture = InputState {
+            capture: true,
+            ..normal
+        };
         for key in ["dead_acute", "'", "[", "multi_key", "o", "-", "space"] {
+            for state in [XKB, normal, capture] {
+                assert_eq!(
+                    route_key(state, key, None, false, false, false, never),
+                    KeyRoute::Platform,
+                    "{key}"
+                );
+                // With a modifier it is a chord, not a composition.
+                assert_eq!(
+                    route_key(state, key, None, true, false, false, never),
+                    KeyRoute::Dispatch,
+                    "Ctrl + {key}"
+                );
+            }
+            for composer in [Composer::None, Composer::MacOs] {
+                let state = InputState { composer, ..normal };
+                assert_eq!(
+                    route_key(state, key, None, false, false, false, never),
+                    KeyRoute::Dispatch,
+                    "{key} on {composer:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_is_dispatched_by_name_unless_only_its_text_means_anything() {
+        let dispatched =
+            |composer, key, text| key_to_dispatch(composer, key, Some(text), false, false, false);
+        for (key, text) in [
+            ("j", "о"),          // ru
+            (";", "ö"),          // de
+            ("a", "A"),          // Caps Lock
+            ("apostrophe", "'"), // a dead key, then Space
+            ("space", " "),
+        ] {
+            assert_eq!(dispatched(Composer::Xkb, key, text), key);
+        }
+        for (key, text) in [
+            ("divide", "/"),     // keypad
+            ("asciitilde", "~"), // a dead key, then Space
+            ("eacute", "é"),
+        ] {
+            assert_eq!(dispatched(Composer::Xkb, key, text), text);
+            assert_eq!(dispatched(Composer::MacOs, key, text), key);
+            assert_eq!(dispatched(Composer::None, key, text), key);
+            let with = |control, alt, platform| {
+                key_to_dispatch(Composer::Xkb, key, Some(text), control, alt, platform)
+            };
+            assert_eq!(with(true, false, false), key);
+            assert_eq!(with(false, true, false), key);
+            assert_eq!(with(false, false, true), key);
+        }
+        for key in ["escape", "f5", "print"] {
             assert_eq!(
-                route_key(XKB, key, None, false, false, false, never),
-                KeyRoute::Platform,
-                "{key}"
+                key_to_dispatch(Composer::Xkb, key, None, false, false, false),
+                key
             );
         }
     }

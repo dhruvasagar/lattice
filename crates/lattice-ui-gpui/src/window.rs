@@ -1670,7 +1670,8 @@ impl EditorView {
             return;
         }
         // A key that types text where text is being entered is the
-        // platform's to compose. Returning WITHOUT stopping propagation is
+        // platform's to compose, and so on Linux is a dead key or Compose
+        // sequence in any mode. Returning WITHOUT stopping propagation is
         // the hand-off: GPUI then calls back through `EntityInputHandler`
         // with what the key types (`ö`, `é` for a dead key and a vowel, a
         // candidate from an input method).
@@ -1692,8 +1693,16 @@ impl EditorView {
         if self.composition.clear() {
             cx.notify();
         }
-        let outcome = self.app.dispatch_keystroke(
+        let key = crate::text_input::key_to_dispatch(
+            crate::text_input::Composer::CURRENT,
             &ks.key,
+            ks.key_char.as_deref(),
+            ks.modifiers.control,
+            ks.modifiers.alt,
+            ks.modifiers.platform,
+        );
+        let outcome = self.app.dispatch_keystroke(
+            key,
             ks.modifiers.control,
             ks.modifiers.alt,
             ks.modifiers.shift,

@@ -30,12 +30,16 @@ layouts, then our chord conversion. No window was opened.
 | Slice | Status | What |
 |---|---|---|
 | TI.1 | ✅ | Linux: where text is entered, GPUI's text handler types what the layout types. Covers letters, AltGr, Caps Lock, the keypad, dead keys, Compose sequences, and text from input methods, in terminals too. |
-| TI.2 | 📝 | Normal mode keeps keys as pressed, with two exceptions. A dead key waits for its result, so `"` then Space gives `"`. A command waiting for a character (`f`, `t`, `r`) takes the one typed. Check the second on macOS. Decide whether Caps Lock and the keypad's operators should work there too. |
+| TI.2 | ✅ | Linux, Normal mode and everywhere else keys are taken as pressed: a dead key or a Compose sequence waits for its result, so on US International `"` then Space gives one `"`. A key with no name the editor knows (the keypad's operators, a composed `~`) is the character it types. |
 | TI.3 | 📝 | Windows: capture real key presses first (dead keys, AltGr, a non-US layout, an input method, `Alt` chords), then route them. Needs a Windows machine. |
 | TI.4 | 📝 | Check TI.1 in a real Linux window, on Wayland and X11, with a real input method (IBus or Fcitx). There is none on the machine TI.1 was built on. |
+| TI.5 | 📝 | A command waiting for a character takes the one typed, so `f` finds `о` on a Russian layout. **Needs a design decision first.** `f`, `t`, `r` and surround want text, but marks, registers and macros want a name, and `mj` must still set mark `j`. All of them bind the same `ChordPattern::CharLiteral`, so the keymap cannot tell them apart. A plugin operator can wait for a character too (`post_motion_char`). Check macOS as well. |
+| TI.6 | 📝 | Check dead keys in Normal mode on a Mac. GPUI offers those to the system before the window sees them. |
 
 ## Open
 
+- Caps Lock in Normal mode: the window runs `j` where a terminal runs `J`.
+  Undecided.
 - GPUI 0.2.2 turns an input method on when the window gets focus, and has no
   per-mode switch. One left on can take Normal-mode keys, as it did before
   TI.1. Check whether a newer GPUI can turn it off.

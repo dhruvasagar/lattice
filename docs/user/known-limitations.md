@@ -29,8 +29,8 @@ here.
   the text.
 - **Input methods in the window on Linux have not been tried with a real
   one.** One left on can also take keys you press in Normal mode, so turn it
-  off there. Dead keys and the Compose key work while you type. Pressing
-  `<Esc>` right after a dead key types its accent first.
+  off there. Dead keys and the Compose key work in every mode. While you
+  type, pressing `<Esc>` right after a dead key types its accent first.
 - **`:lsp-install` covers 12 language servers.** Some need `npm` or Go, and
   the ones it downloads directly (`rust-analyzer`, `lua-language-server`,
   `taplo`, `marksman`) have no Windows download yet. Install any other server

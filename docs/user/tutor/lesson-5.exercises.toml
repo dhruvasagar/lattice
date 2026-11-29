@@ -40,10 +40,10 @@ hint        = ":search opens a multibuffer; ]e / [e navigate between matches"
 
 [[exercises]]
 id          = "5.4.1"
-description = "Open the diff view:  :diffthis"
-anchor      = "---> Run :diffthis in a modified buffer to see diff highlights."
+description = "Diff two splits:  :diffthis  in each"
+anchor      = "---> Run :diffthis in one split, then in another, to diff the two."
 success     = "manual_advance"
-hint        = ":diffthis marks the buffer for diff; ]c / [c navigate hunks"
+hint        = ":diffthis marks a buffer; the second one starts the diff"
 
 [[exercises]]
 id          = "5.4.2"

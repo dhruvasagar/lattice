@@ -170,30 +170,40 @@ pub fn route_key(
     }
 }
 
-/// The key to dispatch for one [`route_key`] did not leave to the platform.
+/// The chord to dispatch for a key [`route_key`] did not leave to the
+/// platform, or `None` if it has none.
 ///
-/// It is the key as pressed (`key`), so `j` is `j` on a Russian layout. The
-/// exception is a key on Linux whose name is no key the editor knows: the
-/// keypad's `add`, or the `eacute` a dead key made. What it types
-/// (`key_char`) is all there is to go by. With Ctrl, Alt or Super held, the
-/// name is kept.
-pub fn key_to_dispatch<'a>(
+/// It is the key as pressed (`key`), so `j` is `j` on a Russian layout. On
+/// Linux there are two exceptions, neither with Ctrl, Alt or Super held:
+///
+/// - **An ASCII letter takes the case it types.** GPUI does not report Caps
+///   Lock, and Shift undoes it, so only `key_char` has the right case.
+/// - **A key whose name the editor does not know is what it types**: the
+///   keypad's `add`, or the `eacute` a dead key made. Nothing else says what
+///   it is.
+pub fn chord_to_dispatch(
     composer: Composer,
-    key: &'a str,
-    key_char: Option<&'a str>,
+    key: &str,
+    key_char: Option<&str>,
     control: bool,
     alt: bool,
+    shift: bool,
     platform: bool,
-) -> &'a str {
-    match key_char {
-        Some(text)
-            if composer == Composer::Xkb
-                && !(control || alt || platform)
-                && from_keystroke(key, false, false, false, false).is_none() =>
-        {
-            text
+) -> Option<KeyChord> {
+    let pressed = from_keystroke(key, control, alt, shift, platform);
+    if composer != Composer::Xkb || control || alt || platform {
+        return pressed;
+    }
+    let mut chars = key_char.unwrap_or_default().chars();
+    let (Some(typed), None) = (chars.next(), chars.next()) else {
+        return pressed;
+    };
+    match pressed.map(|chord| chord.key) {
+        None => Some(KeyChord::char(typed)),
+        Some(KeyKind::Char(c)) if c.is_ascii_alphabetic() && c.eq_ignore_ascii_case(&typed) => {
+            Some(KeyChord::char(typed))
         }
-        _ => key,
+        _ => pressed,
     }
 }
 
@@ -519,38 +529,98 @@ mod tests {
         }
     }
 
+    /// `(key, key_char, shift)` as GPUI's Linux backend reports them.
     #[test]
-    fn a_key_is_dispatched_by_name_unless_only_its_text_means_anything() {
-        let dispatched =
-            |composer, key, text| key_to_dispatch(composer, key, Some(text), false, false, false);
-        for (key, text) in [
-            ("j", "о"),          // ru
-            (";", "ö"),          // de
-            ("a", "A"),          // Caps Lock
-            ("apostrophe", "'"), // a dead key, then Space
-            ("space", " "),
+    fn a_key_is_dispatched_as_pressed_unless_only_its_text_says_what_it_is() {
+        let chord = |composer, key: &str, text: &str, shift| {
+            chord_to_dispatch(composer, key, Some(text), false, false, shift, false)
+        };
+        for (key, text, shift) in [
+            ("j", "о", false),          // ru
+            ("j", "О", false),          // ru, Caps Lock
+            ("j", "о", true),           // ru, Caps Lock and Shift
+            (";", "ö", false),          // de
+            (";", "Ö", false),          // de, Caps Lock
+            ("a", "A", true),           // Shift
+            ("1", "1", false),          // Caps Lock
+            ("apostrophe", "'", false), // a dead key, then Space
+            ("space", " ", false),
         ] {
-            assert_eq!(dispatched(Composer::Xkb, key, text), key);
+            assert_eq!(
+                chord(Composer::Xkb, key, text, shift),
+                from_keystroke(key, false, false, shift, false),
+                "{key} types {text}"
+            );
         }
         for (key, text) in [
-            ("divide", "/"),     // keypad
-            ("asciitilde", "~"), // a dead key, then Space
-            ("eacute", "é"),
+            ("divide", '/'),     // keypad
+            ("asciitilde", '~'), // a dead key, then Space
+            ("eacute", 'é'),
+            ("eacute", 'É'), // fr, Caps Lock
         ] {
-            assert_eq!(dispatched(Composer::Xkb, key, text), text);
-            assert_eq!(dispatched(Composer::MacOs, key, text), key);
-            assert_eq!(dispatched(Composer::None, key, text), key);
-            let with = |control, alt, platform| {
-                key_to_dispatch(Composer::Xkb, key, Some(text), control, alt, platform)
-            };
-            assert_eq!(with(true, false, false), key);
-            assert_eq!(with(false, true, false), key);
-            assert_eq!(with(false, false, true), key);
+            let typed = text.to_string();
+            assert_eq!(
+                chord(Composer::Xkb, key, &typed, false),
+                Some(KeyChord::char(text))
+            );
+            assert_eq!(chord(Composer::MacOs, key, &typed, false), None);
+            assert_eq!(chord(Composer::None, key, &typed, false), None);
+            for (control, alt, platform) in [
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+            ] {
+                assert_eq!(
+                    chord_to_dispatch(
+                        Composer::Xkb,
+                        key,
+                        Some(&typed),
+                        control,
+                        alt,
+                        false,
+                        platform
+                    ),
+                    None
+                );
+            }
         }
         for key in ["escape", "f5", "print"] {
             assert_eq!(
-                key_to_dispatch(Composer::Xkb, key, None, false, false, false),
-                key
+                chord_to_dispatch(Composer::Xkb, key, None, false, false, false, false),
+                from_keystroke(key, false, false, false, false)
+            );
+        }
+    }
+
+    /// GPUI does not report Caps Lock. A terminal sends `A` for `a` with it
+    /// on, and `a` with Shift as well.
+    #[test]
+    fn on_linux_caps_lock_changes_a_letters_case() {
+        let chord = |composer, text, control, alt, shift| {
+            chord_to_dispatch(composer, "a", text, control, alt, shift, false)
+        };
+        let xkb = Composer::Xkb;
+        assert_eq!(
+            chord(xkb, Some("A"), false, false, false),
+            Some(KeyChord::char('A'))
+        );
+        assert_eq!(
+            chord(xkb, Some("a"), false, false, true),
+            Some(KeyChord::char('a'))
+        );
+        // A shortcut is the same with Caps Lock on.
+        assert_eq!(
+            chord(xkb, None, true, false, false),
+            Some(KeyChord::ctrl('a'))
+        );
+        assert_eq!(
+            chord(xkb, Some("A"), false, true, false),
+            from_keystroke("a", false, true, false, false)
+        );
+        for composer in [Composer::MacOs, Composer::None] {
+            assert_eq!(
+                chord(composer, Some("A"), false, false, false),
+                Some(KeyChord::char('a'))
             );
         }
     }

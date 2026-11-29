@@ -35,11 +35,10 @@ layouts, then our chord conversion. No window was opened.
 | TI.4 | 📝 | Check TI.1 in a real Linux window, on Wayland and X11, with a real input method (IBus or Fcitx). There is none on the machine TI.1 was built on. |
 | TI.5 | 📝 | A command waiting for a character takes the one typed, so `f` finds `о` on a Russian layout. **Needs a design decision first.** `f`, `t`, `r` and surround want text, but marks, registers and macros want a name, and `mj` must still set mark `j`. All of them bind the same `ChordPattern::CharLiteral`, so the keymap cannot tell them apart. A plugin operator can wait for a character too (`post_motion_char`). Check macOS as well. |
 | TI.6 | 📝 | Check dead keys in Normal mode on a Mac. GPUI offers those to the system before the window sees them. |
+| TI.7 | ✅ | Linux, where keys are taken as pressed: Caps Lock changes an ASCII letter's case, as in a terminal. `j` is `J`, and with Shift it is `j` again. |
 
 ## Open
 
-- Caps Lock in Normal mode: the window runs `j` where a terminal runs `J`.
-  Undecided.
 - GPUI 0.2.2 turns an input method on when the window gets focus, and has no
   per-mode switch. One left on can take Normal-mode keys, as it did before
   TI.1. Check whether a newer GPUI can turn it off.

@@ -2529,15 +2529,32 @@ mod tests {
     /// Press a key as GPUI's Linux backend delivers it: the window
     /// dispatches it, or leaves it and GPUI inserts its `key_char`.
     fn press_on_linux(app: &mut GpuiApp, key: &str, key_char: Option<&str>) {
+        press_on_linux_with_shift(app, key, key_char, false);
+    }
+
+    fn press_on_linux_with_shift(
+        app: &mut GpuiApp,
+        key: &str,
+        key_char: Option<&str>,
+        shift: bool,
+    ) {
         let state = text_input::InputState {
             composer: text_input::Composer::Xkb,
             ..app.input_state()
         };
         match text_input::route_key(state, key, key_char, false, false, false, || false) {
             text_input::KeyRoute::Dispatch => {
-                let key =
-                    text_input::key_to_dispatch(state.composer, key, key_char, false, false, false);
-                app.dispatch_keystroke(key, false, false, false, false);
+                if let Some(chord) = text_input::chord_to_dispatch(
+                    state.composer,
+                    key,
+                    key_char,
+                    false,
+                    false,
+                    shift,
+                    false,
+                ) {
+                    app.dispatch_chord(chord);
+                }
             }
             text_input::KeyRoute::Platform => {
                 if let Some(text) = key_char {
@@ -2589,6 +2606,25 @@ mod tests {
         let mut app = GpuiApp::new(Document::from_text("a\nb\n"));
         press_on_linux(&mut app, "j", Some("о"));
         assert_eq!(app.editor.cursor.line, 1);
+    }
+
+    /// With Caps Lock on, `j` is `J`, and Shift makes it `j` again, as in a
+    /// terminal. A Russian layout's `о` is still the `j` key.
+    #[test]
+    fn on_linux_caps_lock_applies_in_normal_mode() {
+        let mut app = GpuiApp::new(Document::from_text("one\ntwo\nthree\nfour\n"));
+        press_on_linux_with_shift(&mut app, "j", Some("j"), true);
+        press_on_linux(&mut app, "j", Some("О"));
+        assert_eq!(app.editor.cursor.line, 2);
+        assert_eq!(
+            app.editor.document.snapshot().text(),
+            "one\ntwo\nthree\nfour\n"
+        );
+        press_on_linux(&mut app, "j", Some("J"));
+        assert_eq!(
+            app.editor.document.snapshot().text(),
+            "one\ntwo\nthree four\n"
+        );
     }
 
     /// In Normal mode a dead key waits for its result, as in a terminal: on

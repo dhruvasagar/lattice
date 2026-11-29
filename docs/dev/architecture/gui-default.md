@@ -114,11 +114,13 @@ So the window routes each key-down (`lattice-ui-gpui::text_input`):
   characters still see it.
 - **Everywhere else** the key is dispatched as pressed. The grammar does not
   depend on the layout (paramount #3), and `j` is still `j` on one that types
-  `о` with it. There are two exceptions on Linux. A dead key or a Compose
+  `о` with it. There are three exceptions on Linux. An ASCII letter takes the
+  case it types, because GPUI does not report Caps Lock: with it on, `j` is
+  `J`, and Shift makes it `j` again, as in a terminal. A dead key or a Compose
   sequence waits for its result, as in a terminal, so on US International
   `"` then Space is one `"`. And a key whose name is no key the editor knows
   (the keypad's `divide`, a composed `asciitilde`) is the character it types
-  (`key_to_dispatch`), because nothing else says what it is.
+  (`chord_to_dispatch`), because nothing else says what it is.
 - **Text that arrives outside text entry is dropped**, and logged. It would
   otherwise run as commands. This is checked for each character, because one
   can end text entry itself (a newline runs the `:` line).

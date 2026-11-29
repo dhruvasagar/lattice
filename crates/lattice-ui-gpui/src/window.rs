@@ -1693,21 +1693,16 @@ impl EditorView {
         if self.composition.clear() {
             cx.notify();
         }
-        let key = crate::text_input::key_to_dispatch(
+        let outcome = crate::text_input::chord_to_dispatch(
             crate::text_input::Composer::CURRENT,
             &ks.key,
             ks.key_char.as_deref(),
             ks.modifiers.control,
             ks.modifiers.alt,
-            ks.modifiers.platform,
-        );
-        let outcome = self.app.dispatch_keystroke(
-            key,
-            ks.modifiers.control,
-            ks.modifiers.alt,
             ks.modifiers.shift,
             ks.modifiers.platform,
-        );
+        )
+        .map(|chord| self.app.dispatch_chord(chord));
         // 3c.atomic.H: post-dispatch tracing reads through the
         // published render-state cell. `dispatch_keystroke`'s
         // chain ends with `publish_render_state()` so `ad()` is

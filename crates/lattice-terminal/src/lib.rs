@@ -42,5 +42,5 @@ pub use modes::{
 };
 pub use reader::{GridSearchHit, SearchDir, SharedTerm, TerminalScrollKind};
 pub use snapshot::TerminalSnapshot;
-pub use spawner::{SpawnConfig, SpawnError, spawn};
+pub use spawner::{SpawnConfig, SpawnError, default_shell, spawn};
 pub use synthetic::{SyntheticDoc, TerminalStore, TerminalStoreHandle};

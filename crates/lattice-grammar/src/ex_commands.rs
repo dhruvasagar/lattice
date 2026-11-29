@@ -1025,7 +1025,7 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             args_schema: vec![ArgSpec {
                 name: "cmd".into(),
                 kind: ArgKind::String,
-                doc: "Optional command line (default: $SHELL or /bin/sh)".into(),
+                doc: "Optional command line (default: your shell)".into(),
                 prompt: "".into(),
                 default: ArgDefault::None,
                 completion: None,
@@ -1053,7 +1053,7 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             args_schema: vec![ArgSpec {
                 name: "cmd".into(),
                 kind: ArgKind::String,
-                doc: "Optional command line (default: $SHELL or /bin/sh)".into(),
+                doc: "Optional command line (default: your shell)".into(),
                 prompt: "".into(),
                 default: ArgDefault::None,
                 completion: None,

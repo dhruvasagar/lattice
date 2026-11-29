@@ -39,8 +39,10 @@ Once a terminal is open, `<C-w>T` (from Normal) moves its pane to a
 new tab. It needs at least two panes in the current tab.
 
 **The shell** is the one in your `$SHELL` environment variable, or
-`/bin/sh` if that isn't set. On Windows, set `SHELL` or name the
-program, as in `:terminal powershell`.
+`/bin/sh` if that isn't set. On Windows, if `SHELL` isn't set or is a
+Unix-style path such as `/usr/bin/bash`, it's the one in `ComSpec`
+(normally `cmd.exe`). To use a different program once, name it, as in
+`:terminal powershell`.
 
 **`{cmd}` is split on spaces and run directly**, not through a shell.
 Quotes, pipes, `&&` and `$VARIABLES` don't work there. For those, open

@@ -693,11 +693,10 @@ pub enum Action {
     NewTab,
     /// `:tabnew <path>` — new tab opening `path`.
     NewTabAt(String),
-    /// Issue #40 / Terminal-mode T1 (2026-05-22):
     /// `:terminal [cmd]` — spawn a shell (or `cmd` if given)
     /// under a fresh PTY and activate as a new terminal
-    /// buffer. None ⇒ spawn the user's shell from
-    /// `terminal.shell` (default `$SHELL` else `/bin/sh`).
+    /// buffer. None ⇒ spawn the user's shell
+    /// ([`lattice_terminal::default_shell`]).
     TerminalSpawn(Option<String>),
     /// Terminal-mode T2.a (2026-05-25): write encoded bytes to
     /// the active Terminal buffer's PTY stdin. Emitted by the

@@ -32271,41 +32271,31 @@ impl Editor {
         self.do_switch_to_tab(target);
     }
 
-    /// `:tabnew` — open a new tab containing a single scratch
-    /// pane viewing a fresh empty buffer. The new tab is
-    /// inserted right AFTER the current tab and becomes active.
-    /// Issue #40 / Terminal-mode T1 (2026-05-22): spawn a
-    /// PTY-backed shell + activate as a new buffer.
+    /// Spawn a program under a PTY and activate it as a new buffer.
     ///
-    /// `cmd_line` = `None` → user's `$SHELL` (or `/bin/sh`).
-    /// `Some("cargo test")` → tokenized on whitespace and
-    /// exec'd as program + args. T4 will respect a `terminal.shell`
-    /// typed option; T1 uses sensible defaults.
+    /// `cmd_line` = `None` → the user's shell
+    /// ([`lattice_terminal::default_shell`]). `Some("cargo test")` →
+    /// split on whitespace and exec'd as program + args, not run
+    /// through a shell.
     ///
-    /// PR.3: the spawn cwd is the active buffer's project root
-    /// (`docs/dev/architecture/project-resolution.md`), not the active
-    /// file's directory as it was through T1–T4.
+    /// `cwd` = `None` → the active buffer's project root
+    /// (`docs/dev/architecture/project-resolution.md`). `env` is added
+    /// to the editor's own environment.
     ///
     /// Side effects:
     /// - Insert a new `BufferEntry { kind: Terminal, data:
     ///   Terminal(TerminalBuffer) }` into the buffer registry
     ///   with a fresh id.
-    /// - Activate the new buffer in the active pane (T4
-    ///   may honor `terminal.display`).
+    /// - Activate the new buffer in the active pane.
     /// - On spawn failure: echo an error; no buffer created.
-    ///
-    /// `cwd` overrides PR.3's project-root default for this spawn only — PC.2.
-    /// `None` is the ordinary `:terminal`, unchanged.
     pub fn do_terminal_spawn(
         &mut self,
         cmd_line: Option<String>,
         env: Vec<(String, String)>,
         cwd: Option<std::path::PathBuf>,
     ) {
-        // Resolve program + args.
-        // Naive whitespace split. T4 swaps in shell-words parsing if users
-        // want quoted args. A blank command line has no first word and opens
-        // the user's shell.
+        // A plain whitespace split: quotes are not special. A blank command
+        // line has no first word and opens the user's shell.
         let mut parts = cmd_line
             .as_deref()
             .unwrap_or_default()
@@ -32313,10 +32303,7 @@ impl Editor {
             .map(str::to_string);
         let (program, args) = match parts.next() {
             Some(program) => (program, parts.collect::<Vec<String>>()),
-            None => {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-                (shell, Vec::new())
-            }
+            None => (lattice_terminal::default_shell(), Vec::new()),
         };
 
         // PR.3: spawn at the active buffer's PROJECT root.
@@ -32647,6 +32634,9 @@ impl Editor {
         let _ = self.buffers.with_terminal(buf_id, |t| t.term.scroll(kind));
     }
 
+    /// `:tabnew` — open a new tab containing a single scratch
+    /// pane viewing a fresh empty buffer. The new tab is
+    /// inserted right AFTER the current tab and becomes active.
     pub fn do_new_tab(&mut self) {
         // Stash the live tree onto the current tab's slot.
         self.snapshot_active_pane();

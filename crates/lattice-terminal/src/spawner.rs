@@ -1,12 +1,8 @@
 //! `spawn` — fork a child process under a fresh pseudo-tty.
 //! Returns the [`PtyHandle`] (writer + resize) and the
 //! published `Arc<ArcSwap<TerminalSnapshot>>` cell the
-//! renderer reads from.
-//!
-//! T1 (2026-05-22): the reader task is a "drain bytes, build
-//! a naive snapshot" stub (no full VT/xterm parsing yet).
-//! T2 swaps in `alacritty_terminal::Term`; the crate's
-//! published interface is unchanged.
+//! renderer reads from. [`default_shell`] picks the program
+//! when the user names none.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -95,11 +91,39 @@ pub struct SpawnHandles {
     pub child_pid: Option<u32>,
 }
 
+/// The shell a terminal runs when no command is given.
+///
+/// `SHELL` if it is set, or else `/bin/sh`. Windows usually has no
+/// `SHELL` and no `/bin/sh`, so there the fallback is `%ComSpec%`,
+/// then `cmd.exe`, as in `portable-pty`'s own default.
+pub fn default_shell() -> String {
+    shell_from(cfg!(windows), |name| std::env::var(name).ok())
+}
+
+/// [`default_shell`] for a platform and an environment, so the rules
+/// for both platforms can be tested on either. An empty variable
+/// counts as unset. On Windows so does a `SHELL` that starts with `/`:
+/// it is a path for Unix-like tools, such as `/usr/bin/bash`, which
+/// Windows cannot start.
+fn shell_from(windows: bool, var: impl Fn(&str) -> Option<String>) -> String {
+    let set = |name| var(name).filter(|value| !value.is_empty());
+    let shell = set("SHELL").filter(|shell| !(windows && shell.starts_with('/')));
+    if windows {
+        shell
+            .or_else(|| set("ComSpec"))
+            .unwrap_or_else(|| "cmd.exe".to_string())
+    } else {
+        shell.unwrap_or_else(|| "/bin/sh".to_string())
+    }
+}
+
 /// Spawn a child under a PTY. Returns:
 /// - `PtyHandle` for writing keystrokes + resizing.
 /// - `Arc<ArcSwap<TerminalSnapshot>>` for the renderer to
 ///   `.load()` each frame.
-/// - Reader task handle (aborted when the caller drops it).
+/// - `SharedTerm` for scrolling, resizing and searching the grid.
+/// - What the owner needs to end the child. The reader thread is
+///   detached, and ends once the child does.
 pub fn spawn(config: SpawnConfig) -> Result<SpawnHandles, SpawnError> {
     let SpawnConfig {
         program,
@@ -199,4 +223,87 @@ pub fn spawn(config: SpawnConfig) -> Result<SpawnHandles, SpawnError> {
         child_killer,
         child_pid,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The shell picked when only `vars` are set.
+    fn picked(windows: bool, vars: &[(&str, &str)]) -> String {
+        shell_from(windows, |name| {
+            let (_, value) = vars.iter().find(|(n, _)| *n == name)?;
+            Some((*value).to_string())
+        })
+    }
+
+    #[test]
+    fn unix_uses_shell_then_bin_sh() {
+        assert_eq!(picked(false, &[("SHELL", "/usr/bin/zsh")]), "/usr/bin/zsh");
+        assert_eq!(picked(false, &[("SHELL", "")]), "/bin/sh");
+        assert_eq!(picked(false, &[("ComSpec", "cmd")]), "/bin/sh");
+    }
+
+    #[test]
+    fn windows_uses_shell_then_comspec_then_cmd() {
+        let comspec = ("ComSpec", r"C:\Windows\system32\cmd.exe");
+        let shell = ("SHELL", r"C:\Program Files\Git\bin\bash.exe");
+        assert_eq!(picked(true, &[shell, comspec]), shell.1);
+        assert_eq!(picked(true, &[comspec]), comspec.1);
+        assert_eq!(picked(true, &[("SHELL", ""), ("ComSpec", "")]), "cmd.exe");
+        assert_eq!(picked(true, &[]), "cmd.exe");
+    }
+
+    #[test]
+    fn windows_skips_a_unix_style_shell() {
+        let shell = ("SHELL", "/usr/bin/bash");
+        assert_eq!(picked(true, &[shell]), "cmd.exe");
+        assert_eq!(picked(true, &[shell, ("ComSpec", "cmd")]), "cmd");
+        assert_eq!(picked(false, &[shell]), "/usr/bin/bash");
+    }
+
+    /// With no usable `SHELL`, what is left starts and runs a command.
+    /// `SHELL` is left out on purpose: the user's own shell would read
+    /// their startup files and write to their history.
+    #[test]
+    fn the_fallback_shell_runs_a_command() {
+        let program = shell_from(cfg!(windows), |name| {
+            std::env::var(name).ok().filter(|_| name != "SHELL")
+        });
+        let mut handles = spawn(SpawnConfig {
+            program: program.clone(),
+            args: Vec::new(),
+            cwd: None,
+            env: vec![
+                ("LATTICE_MARK".into(), "it-ran".into()),
+                ("HISTFILE".into(), "/dev/null".into()),
+            ],
+            rows: 24,
+            cols: 80,
+            scrollback_lines: 0,
+            paint_request: None,
+        })
+        .expect("the fallback shell starts");
+
+        // `sh` expands the first form and `cmd.exe` the second. The value
+        // is not in what is typed, so seeing it means the shell ran it.
+        handles
+            .pty
+            .write(b"echo $LATTICE_MARK %LATTICE_MARK%\r")
+            .expect("write to the shell");
+
+        // A ceiling on a hang: a shell can start slowly through ConPTY.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let screen = loop {
+            let snapshot = handles.snapshot.load();
+            let screen: String = snapshot.cells.iter().map(|c| c.ch).collect();
+            if screen.contains("it-ran") || Instant::now() > deadline {
+                break screen;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let _ = handles.child_killer.kill();
+        assert!(screen.contains("it-ran"), "{program} printed: {screen:?}");
+    }
 }

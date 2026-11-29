@@ -13,43 +13,34 @@
 	<img src="./assets/media/screenshots/hero-dark.png" alt="Lattice editing a buffer, with the project file tree and a describe-buffer popup open" width="900" />
 </p>
 
-> **0.9 — alpha.** The editor is usable; the distribution is new. Expect
-> rough edges in install and first-run rather than in editing. Please file
-> what you hit: [issues](https://github.com/dhruvasagar/lattice/issues) —
-> or come and ask on [Discord](https://discord.gg/qbTW5gP4mz).
+> **Alpha.** Lattice is usable today and still changing: expect rough edges,
+> and breaking changes before 1.0. Please report what you hit in
+> [issues](https://github.com/dhruvasagar/lattice/issues), or come and ask on
+> [Discord](https://discord.gg/qbTW5gP4mz).
 
-## Install
+## Why lattice
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/dhruvasagar/lattice/main/install.sh | sh
-```
+Vim has the best language for editing text. Emacs has the best idea for
+everything around it: make it all a buffer, and let the user program it. Both
+run their plugins on the thread that handles your keys, so a slow plugin makes
+a slow editor. Lattice brings the two ideas together on a multi-threaded core
+written in Rust.
 
-Installs `lattice` plus its bundled core plugins into `~/.local`. The
-GPU-rendered build is installed when it is published for your platform and the
-terminal-only build otherwise. `lattice` opens a window; `lattice --tui` opens
-in the terminal, which is also what happens over SSH or anywhere with no
-display. Force a build with `--gui` / `--cli`; install elsewhere with
-`--prefix`.
-
-Or grab an archive from [releases](https://github.com/dhruvasagar/lattice/releases).
-Full instructions, including building from source (Rust 1.94+): [install guide](https://dhruvasagar.github.io/lattice/install/).
-
-The editor needs nothing else. A programmable config (`init.rs`) is compiled
-on your machine, so it needs Rust and the `wasm32-wasip2` target —
-`lattice --scaffold-init` checks, and adds the target if you have `rustup`.
-
-## What works today
-
-|                       |                                                                                                               |
-|-----------------------|---------------------------------------------------------------------------------------------------------------|
-| **Modal editing**     | Vim grammar — operators, motions, text objects, registers, counts, macros, folds, marks                       |
-| **Code intelligence** | LSP: completion, diagnostics, hover, rename, references, inlay hints, symbols, code actions                   |
-| **Syntax**            | Tree-sitter, 20 languages, incremental and O(viewport)                                                        |
-| **Git**               | A magit port — status, stage/unstage by hunk, commit, rebase, blame, log, branches, stashes                   |
-| **Extensibility**     | WASM Component Model plugin host; config is Rust compiled to WASM                                             |
-| **Two renderers**     | A GPU window by default; the terminal with `--tui`, and automatically over SSH                                |
-| **Language models**   | Anthropic, Gemini or any OpenAI-compatible server (local included), called directly: chat in a buffer, ask with a vim operator, every edit a diff |
-| **AI agents**         | Claude Code over MCP; opencode's own TUI in a terminal buffer, or an ACP conversation buffer with diff review |
+- **Vim's grammar, open to plugins.** Operators, motions, text objects,
+  registers, counts and macros combine the way your fingers expect. Plugins
+  add their own, and they combine with the rest: commenting with `gc` is a
+  plugin's operator, so `gcap` comments a paragraph.
+- **Everything is a buffer.** The file tree, search results, git status, the
+  terminal and AI chats open in ordinary splits and share the same motions,
+  search and yank. Many can be edited. Change lines in the search results, and
+  `:w` saves them to their files; change a name in a directory listing, and
+  `:w` renames the file.
+- **Plugins are sandboxed.** They are WebAssembly components that get only the
+  permissions you grant and a limited compute budget. One that crashes is
+  shut off, and the editor keeps running.
+- **Typing doesn't wait.** Parsing, language servers, searches and model
+  requests all run in the background. CI measures the time from a keystroke to
+  the screen, and fails if it gets worse.
 
 ## See it
 
@@ -63,6 +54,61 @@ on your machine, so it needs Rust and the `wasm32-wasip2` target —
 <td width="50%"><a href="./assets/media/screenshots/two-renderers.png"><img src="./assets/media/screenshots/two-renderers.png" alt="The same file open side by side in the terminal renderer and the GPU-rendered window" width="100%"></a><br><sub><b>Two first-class renderers.</b> The same core behind a terminal and a GPU window. Neither is the fallback.</sub></td>
 </tr>
 </table>
+
+## What works today
+
+|  |  |
+|---|---|
+| **Modal editing** | Vim [operators, motions and text objects](https://dhruvasagar.github.io/lattice/docs/editing/modal-editing/), registers, counts, marks, macros and [folds](https://dhruvasagar.github.io/lattice/docs/code/folding/). [Surround](https://dhruvasagar.github.io/lattice/docs/editing/surround-mode/), a [yank ring](https://dhruvasagar.github.io/lattice/docs/editing/yank-ring/), and text objects for functions, types, arguments and loops |
+| **Code intelligence** | [LSP](https://dhruvasagar.github.io/lattice/docs/code/lsp/) completion, diagnostics, hover, signature help, go-to, references, rename, code actions, formatting, inlay hints, semantic tokens, and call and type hierarchies. [`:lsp-install`](https://dhruvasagar.github.io/lattice/plugins/lighthouse/) sets up 12 common servers |
+| **Syntax and refactoring** | Tree-sitter for [20 languages](https://dhruvasagar.github.io/lattice/docs/code/languages/). [Grow a selection, extract, inline, swap, split and join](https://dhruvasagar.github.io/lattice/plugins/refactor/) from the syntax tree, without needing a language server |
+| **Completion and snippets** | [Completion](https://dhruvasagar.github.io/lattice/docs/code/completion/) from the language server, syntax tree, open buffers and file paths, plus [snippets](https://dhruvasagar.github.io/lattice/docs/reference/snippet-mode/) with placeholders you can tab through |
+| **Find and edit** | A [fuzzy picker](https://dhruvasagar.github.io/lattice/docs/navigation/picker/) with previews for files, text, buffers, symbols, commands and more. [Project search](https://dhruvasagar.github.io/lattice/docs/navigation/project-search-mode/) collects matches from many files into [one editable buffer](https://dhruvasagar.github.io/lattice/docs/navigation/multibuffer-mode/). [Narrow](https://dhruvasagar.github.io/lattice/docs/navigation/narrow-mode/) to work on one region alone |
+| **Files** | A file tree for browsing, and [oil](https://dhruvasagar.github.io/lattice/docs/navigation/oil-mode/) for renaming, creating and deleting files by editing a listing. [Images](https://dhruvasagar.github.io/lattice/docs/navigation/image-mode/) and [PDFs](https://dhruvasagar.github.io/lattice/docs/navigation/pdf-mode/) open as buffers, drawn in the window |
+| **Git** | [Magit](https://dhruvasagar.github.io/lattice/docs/git/magit/): stage by file, hunk or line, commit, interactive rebase, cherry-pick, stash, blame and log, and every change in the project as one editable buffer |
+| **Diff and merge** | [Two- and three-way diffs](https://dhruvasagar.github.io/lattice/docs/git/diff-mode/) side by side, with hunks moved by `do` / `dp`. Git conflicts open with ours and theirs on either side. Changes since `HEAD` are marked in the gutter |
+| **Build and run** | A [terminal](https://dhruvasagar.github.io/lattice/docs/terminal/terminal-mode/) whose scrollback you move through with vim motions. [`:compile`](https://dhruvasagar.github.io/lattice/docs/code/compilation-mode/) runs any command and collects its errors into a [list](https://dhruvasagar.github.io/lattice/docs/code/error-list/) you can step through |
+| **Writing** | Markdown with readable links and [table editing](https://dhruvasagar.github.io/lattice/docs/editing/table-mode/). [Org-mode](#plugins-org-mode-and-your-own) is a plugin you install in two lines |
+| **Language models** | Anthropic, Gemini, or any OpenAI-compatible server, including a local one. [Chat in a buffer, or ask with a vim operator](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/); you review edits as diffs |
+| **AI agents** | [Claude Code](https://dhruvasagar.github.io/lattice/docs/terminal/claude-code-mode/) with its edits reviewed as diffs, [opencode](https://dhruvasagar.github.io/lattice/docs/terminal/opencode-mode/) and pi in a terminal buffer, and an ACP conversation buffer. Agents can also use your plugins' tools [over MCP](https://dhruvasagar.github.io/lattice/docs/llm/llm-tools-mode/) |
+| **Plugins and config** | Sandboxed [WebAssembly plugins](https://dhruvasagar.github.io/lattice/docs/config/plugins/), six of them [bundled](https://dhruvasagar.github.io/lattice/docs/config/core-plugins/). Settings go in [TOML](https://dhruvasagar.github.io/lattice/docs/config/options/), and anything programmable goes in an [`init.rs`](https://dhruvasagar.github.io/lattice/docs/config/init/). `:reload-config` applies both without a restart |
+| **Built-in help** | Every command, option, mode and key [describes itself](https://dhruvasagar.github.io/lattice/docs/start/help/). [Which-key](https://dhruvasagar.github.io/lattice/docs/start/which-key-mode/) shows what can follow a prefix, and `:tutor` teaches by doing |
+| **Two renderers** | A GPU window and a full terminal UI, running the same editor. [21 themes](https://dhruvasagar.github.io/lattice/docs/appearance/themes/) with live preview, mouse support, and ligatures in the window |
+
+Some vim commands and range forms are still missing.
+[Known limitations](https://dhruvasagar.github.io/lattice/docs/start/known-limitations/) lists them.
+
+## Install
+
+On macOS or Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dhruvasagar/lattice/main/install.sh | sh
+```
+
+This installs `lattice` and its bundled plugins into `~/.local`. You get the
+GPU build if there is one for your platform, and the terminal build otherwise.
+To choose, pass `--gui` or `--cli`; to install somewhere else, pass `--prefix`.
+
+On Windows, download an archive from
+[releases](https://github.com/dhruvasagar/lattice/releases). The
+[install guide](https://dhruvasagar.github.io/lattice/install/) covers every
+platform, and building from source (Rust 1.94 or newer).
+
+```sh
+lattice README.md         # opens a window, or the terminal over SSH
+lattice --tui README.md   # always the terminal
+```
+
+New here? Run `:tutor` for a hands-on introduction, or read
+[getting started](https://dhruvasagar.github.io/lattice/docs/start/getting-started/). At any point, press a prefix
+such as `g` and pause to see what can follow it, or use `<C-h> k` to find out
+what a key does. The [cheatsheet](https://dhruvasagar.github.io/lattice/docs/start/cheatsheet/) fits on one page.
+
+You don't need Rust to run lattice, change its settings, or install released
+plugins. You do need Rust and its `wasm32-wasip2` target to write an `init.rs`
+or build a plugin from source. `lattice --scaffold-init` checks your setup,
+and adds the target if you have `rustup`.
 
 ## Language models, in the grammar
 
@@ -87,118 +133,100 @@ per buffer.
 Tools (read, edit, run) and external MCP servers are opt-in. The whole story:
 [the language models guide](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/).
 
-## Org-mode, and what a plugin can be
+## Plugins: org-mode and your own
 
-Org in lattice is a **plugin**, not a feature —
-[`lattice-org-plugin`](https://github.com/dhruvasagar/lattice-org-plugin),
-developed in its own repository. You install it yourself. It is not bundled
-and never will be: its tree-sitter grammar is 2.2 MB of generated C, and that
-is the plugin's build artefact, not the editor's.
+Org-mode shows how far a lattice plugin can go.
+[`lattice-org-plugin`](https://github.com/dhruvasagar/lattice-org-plugin) has
+its own repository, uses the same API as any other plugin, and none of its
+features are built into the editor. Add this to
+`~/.config/lattice/lattice.toml`, then run `:reload-config`:
+
+```toml
+[plugins.org]
+release = "dhruvasagar/lattice-org-plugin"
+```
 
 **If you use org**, you get headline editing, TODO states and priorities,
-tables, the clock, capture, refile, archive, the agenda, and org-roam.
+tables, clocking, capture, refile, archive, the agenda, habits and org-roam.
+Babel runs source blocks and tangles them into files, and export covers HTML,
+Markdown, LaTeX and PDF.
 
-**If you want to write a plugin**, it is the reference implementation — and
-the honest answer to "how far does this plugin API actually go?" It
-contributes across more than a dozen seams: a whole language with its own
-tree-sitter grammar, four modes, a complete editing grammar, an agenda built
-on the multibuffer, pickers, completion, transients, signs, decorations,
-themes, and its own `:help` pages — **without a single line in lattice's
-tree.** Nothing in lattice knows what a headline is.
+**If you want to write a plugin**, use it as your reference. It adds a language
+with its own tree-sitter grammar, modes, editing commands, an agenda that
+gathers entries from many files into one editable buffer, pickers, completion,
+menus, themes and its own `:help` pages.
 
-**A plugin can build on another.**
+**Plugins can extend each other.**
 [`lattice-org-clients-plugin`](https://github.com/dhruvasagar/lattice-org-clients-plugin)
-keeps one org file per client and adds them to org: every client's tasks in
-your agenda, a `Client` group in the capture menu, a per-client dashboard. It
-does that by contributing to org's options and calling the commands org
-exports, with no agenda or capture code of its own, and nothing in lattice or
-org names it.
+keeps one org file per client. Each client's tasks appear in your agenda, and
+you also get a `Client` group in the capture menu and a dashboard per client.
+It does this through org's options and commands, so neither org nor lattice
+needs to know about it.
 
-Every plugin, bundled or not: [plugins](https://dhruvasagar.github.io/lattice/plugins/).
+Browse all the [plugins](https://dhruvasagar.github.io/lattice/plugins/),
+bundled or not.
 
-The API is WIT, and you build against a published version of it rather than a
-checkout of this repo:
+The plugin API is defined in WIT, the WebAssembly Component Model's interface
+language, so it isn't tied to Rust. Today's plugins, guides and SDK are all in
+Rust. You build against a published version of the API, with no need to check
+out this repository:
 
 ```toml
 [build-dependencies]
-lattice-wit = "0.7"          # this pin IS the ABI generation you target
+lattice-wit = "0.7"          # the API version your plugin is built for
 [dependencies]
 lattice-plugin-sdk = "0.7"   # optional: typed config shapes
 ```
 
-Plugins ship as **source** and are compiled on the machine that runs them, so
-an editor upgrade rebuilds them rather than breaking them. The exception, and
-the one thing to read before shipping a plugin, is what that pin commits you
-to: [plugin authoring guide](docs/dev/guides/plugin-authoring.md). Then the
-[patterns guide](docs/dev/guides/plugin-patterns.md) for recipes, and the
-[plugin-API reference](docs/dev/reference/plugin-api.md) for every signature
-and type.
+You can share a plugin as source, as a prebuilt release, or both. Source is
+compiled on the user's machine, so it can be rebuilt after an editor upgrade. A
+release needs no Rust to install, but only works with editors that support the
+API version it was built for. Read the
+[plugin authoring guide](docs/dev/guides/plugin-authoring.md) before you
+publish one. The [patterns guide](docs/dev/guides/plugin-patterns.md) has
+recipes, and the [API reference](docs/dev/reference/plugin-api.md) covers
+every function and type.
 
-## Rough edges at 0.9
+## Rough edges
 
-Unsigned binaries (macOS quarantines browser downloads); LSP servers must be
-installed by hand; syntax colours are not yet fully themeable; ARM Linux and
-ARM Windows GUI builds are best-effort, so the installer falls back to the
-terminal build there.
-The full list is [known limitations](https://dhruvasagar.github.io/lattice/docs/start/known-limitations/).
+- **Unsigned binaries.** macOS blocks browser downloads until you
+  [clear the quarantine flag](https://dhruvasagar.github.io/lattice/install/#macos-gatekeeper).
+- **Language servers.** `:lsp-install` covers 12 servers. Some need `npm` or Go
+  installed, and the ones it downloads directly aren't available for Windows
+  yet. You can install any other server yourself.
+- **The window.** Input methods, dead keys and inline completion ghost text
+  only work in the terminal for now. GUI builds for ARM Linux and ARM Windows
+  may be missing from a release.
+- **The terminal.** Images and PDF pages are only drawn in the window. The
+  terminal shows a text placeholder instead.
 
----
-
-## Why another editor?
-
-Three editors dominate today: Vim/Neovim (best modal editing, single-threaded
-core, vimscript-only first-class config), Emacs (best extensibility, single-
-threaded core, elisp-only first-class config), and VS Code (best plugin
-ecosystem, web stack, latency dominated by Electron).
-
-Lattice picks the strongest property from each and rebuilds them on a modern
-foundation:
-
-- **Strict vim grammar.** Counts, registers, operators, motions, text
-  objects, ex-ranges, dot-repeat, marks, macros — semantics preserved
-  exactly. The grammar is the public command API; the default keymap is a
-  config file.
-- **Emacs-class extensibility through WebAssembly.** Plugins are sandboxed
-  WASM components: cross-language, capability-gated, fuel-limited,
-  crash-isolated. A misbehaving plugin cannot freeze the editor.
-- **Imperceptible input latency.** Keystroke → glyph indistinguishable from
-  the terminal/compositor echoing the key — within one display frame under any
-  background load, measured against the best-in-class reference and ratcheted
-  by CI (it only gets faster). The UI thread never blocks. Multi-threaded by
-  construction (one tokio task per document, snapshot-based render reads,
-  bounded-mailbox dispatch).
-- **GPU-accelerated rendering.** Sub-pixel-precise text, smooth scroll,
-  layered paint paths optimized per content type (code vs. rich text vs.
-  inline media). TUI is a first-class peer — not a throwaway.
-
-The full design is in [`docs/dev/architecture/design.md`](docs/dev/architecture/design.md) (v0.6, ~3600 lines), including the architectural comparison against Zed, the closest peer, in [Appendix C](docs/dev/architecture/design.md) / [`docs/dev/architecture/comparison-zed.md`](docs/dev/architecture/comparison-zed.md).
+See [known limitations](https://dhruvasagar.github.io/lattice/docs/start/known-limitations/) for the full list.
 
 ---
 
-## Paramount goals
+## Design goals
 
-In priority order when they conflict:
+These are in priority order, for when they conflict. A worse experience for
+the user outweighs all four.
 
-1. **Performance.** Imperceptible keystroke→glyph latency — match-or-beat
-   the best-in-class reference, always within one display frame under load,
-   ratcheted by CI (never regress; only gets faster).
-2. **Extensibility.** WebAssembly Component Model plugin host from day one.
-   WIT is the canonical API. Plugins ship in any language with
-   component-model toolchain support (Rust, Zig, Go, AssemblyScript, …).
-3. **Extensible vim modal editing.** Strict vim semantics. The grammar
-   (operators, motions, text objects, registers, ranges, counts) IS the
-   public command API. Adding new motions / text objects / operators is
-   first-class — including future tree-sitter-driven variants.
-4. **Asynchronicity.** Three-layer architecture (UI / Core / Plugins)
-   communicating via typed message passing. Multi-threaded by construction.
-   Each plugin instance owns its own `wasmtime::Store` and runs as a tokio
-   task; many plugins execute in parallel across cores.
+1. **Performance.** You shouldn't be able to notice any delay between pressing
+   a key and seeing the result. The goal is to match or beat the fastest
+   editors and always draw within one display frame, even under load. The UI
+   thread does no file access, parsing or text shaping.
+2. **Extensibility.** Plugins use one typed API, defined in WIT, and run
+   sandboxed. Your own config uses it too, with no vimscript, elisp or Lua.
+3. **Extensible vim editing.** The vim grammar is also the API for commands.
+   Adding a motion, operator or text object is a normal thing for a plugin to
+   do, and `:` commands run through the same dispatcher.
+4. **Asynchronicity.** The UI, core and plugins communicate by passing
+   messages. Each document has its own task, and the UI draws from snapshots,
+   so it never waits for an edit to finish. Plugins run in parallel across
+   cores.
 
-Deliberate deviations from vim and emacs — a unified `:` / functional
-command dispatcher, everything-is-a-buffer (file tree, diagnostics,
-terminal, REPL all placed via splits, no fixed sidebar), and one extension
-substrate (`init.rs` compiled to WASM, no vimscript / elisp / Lua) — are
-detailed in [`docs/dev/architecture/design.md`](docs/dev/architecture/design.md) §2.2, §5.9, §5.12.
+The [design spec](docs/dev/architecture/design.md) explains the reasoning,
+including where lattice deliberately differs from vim and emacs. There is also
+a [comparison with Zed](docs/dev/architecture/comparison-zed.md), the closest
+editor in design.
 
 ---
 
@@ -258,7 +286,7 @@ everything needed to write a plugin in one file.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md). In short: the design doc is
 load-bearing (open an issue with the design rationale before a non-trivial
-PR), the four paramount goals above override stylistic preferences when
+PR), the four design goals above override stylistic preferences when
 they conflict, and there are no backwards-compatibility shims for vim or
 emacs configs — that's an explicit non-goal.
 

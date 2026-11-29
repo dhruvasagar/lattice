@@ -1,10 +1,10 @@
 ---
-summary: "What doesn't work yet at 0.9, and what is deliberately absent."
+summary: "What doesn't work yet, and what is deliberately absent."
 ---
 
 # Known limitations
 
-Lattice 0.9 is an alpha. This page is the honest list — check it before
+Lattice is an alpha. This page is the honest list — check it before
 filing an issue, and file anyway if your case is worse than what's written
 here.
 
@@ -25,11 +25,13 @@ here.
   are first-class. A few things the terminal does are not in the window yet:
   input-method and dead-key composition, inline completion ghost text, and
   some document-highlight styling.
-- **LSP servers must be installed by hand.** There is no server manager or
-  installer; point lattice at servers already on your `PATH`.
-- **Org-mode is a separate build.** It ships as an out-of-repo WASM plugin
-  ([`dhruvasagar/lattice-org-plugin`](help:org)) you clone and build yourself
-  — it is not bundled with the editor or the installer.
+- **`:lsp-install` covers 12 language servers.** Some need `npm` or Go, and
+  the ones it downloads directly (`rust-analyzer`, `lua-language-server`,
+  `taplo`, `marksman`) have no Windows download yet. Install any other server
+  yourself and point lattice at it. Run
+  `:help lighthouse` for the list.
+- **Org-mode is not bundled.** It is a separate plugin you install from its
+  releases, with two lines in `lattice.toml`. See [org](help:org).
 - **The Claude Code and opencode integrations need their own CLI installed.**
   [`:claude`](help:claude-code-mode) requires the `claude` CLI on your
   `PATH`; [`:opencode`](help:opencode-mode) requires the `opencode` CLI.
@@ -68,10 +70,11 @@ here.
   target on the machine that runs the editor — the editor itself does not,
   and `lattice --scaffold-init` tells you what is missing.
 - **No vim/emacs config compatibility.** Explicit non-goal.
-- **Rich inline media** (images, embedded widgets) is post-1.0.
+- **Embedded widgets** are post-1.0. Images and PDF pages are drawn in the
+  window; the terminal shows a text placeholder instead.
 
 ## Reporting
 
 [Open an issue](https://github.com/dhruvasagar/lattice/issues) with your
-platform, `lattice --version`, and whether `:plugins` lists the four bundled
+platform, `lattice --version`, and whether `:plugins` lists the six bundled
 plugins. If it doesn't, say so — that is its own bug and it hides others.

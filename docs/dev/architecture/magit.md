@@ -99,8 +99,10 @@ can host serious, production-grade functionality.
 │  Layer 2 — lattice-host::vcs subsystem                       │
 │    RepositoryWatcher (tokio fs-watcher on .git/HEAD, index,  │
 │    refs/heads/*). Fires RepositoryEvent on event bus.        │
-│    Auto-registers DiffSession(GitBaseline(HEAD, path)) on    │
-│    DocumentOpened — gutter signs appear immediately.         │
+│    Auto-registers a gutter DiffSession [GitBaseline(HEAD,    │
+│    path), the buffer] on DocumentOpened and computes it at   │
+│    once — gutter signs appear immediately. The buffer gets   │
+│    diff-gutter-mode, not diff-mode: it is not being diffed.  │
 │    Steps aside while an explicit diff holds the buffer.      │
 │    Option git.auto-head-diff (default true).                 │
 │    CORE — stays in host (same category as LSP/diff).         │

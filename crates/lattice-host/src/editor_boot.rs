@@ -1816,7 +1816,10 @@ impl Editor {
         // auto-registers a DiffSession with GitBaseline(HEAD)
         // for files inside git repos, producing immediate gutter
         // signs. Gated by `git.auto-head-diff` (default true).
-        let vcs_subsystem = std::sync::Arc::new(crate::vcs::VcsSubsystem::new());
+        let vcs_subsystem =
+            std::sync::Arc::new(crate::vcs::VcsSubsystem::new(std::sync::Arc::new(
+                crate::diff::subsystem::BufferRegistryTextProvider::new(buffers.clone()),
+            )));
         let vcs_subscription_guard = {
             let _enter = runtime_handle.enter();
             vcs_subsystem.bind(event_bus.clone(), diff_subsystem.clone(), config.clone())

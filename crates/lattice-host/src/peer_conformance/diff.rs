@@ -44,7 +44,8 @@ fn tracked_markdown(tag: &str) -> std::path::PathBuf {
 /// replace the file's own folds with the diff's.
 ///
 /// Opened with `:e` after boot, the way a user opens a file, so the HEAD
-/// comparison attaches. Then a real diff of the same file: `diff-mode`
+/// comparison attaches. The edit it already carries shows without a
+/// keystroke in the buffer, and `]c` reaches it. Then a real diff of the same file: `diff-mode`
 /// comes on, and `:diffoff` gives the file its own folds back.
 pub fn a_tracked_file_keeps_its_own_folds<P: PeerUnderTest>() {
     // The HEAD comparison and its hunk compute run as tasks.
@@ -85,6 +86,36 @@ pub fn a_tracked_file_keeps_its_own_folds<P: PeerUnderTest>() {
         vec![0, 4, 8],
         "the file folds by its own method, one fold per heading"
     );
+    // `]c` needs the hunks, which the comparison computes as a task, and
+    // the gutter mode's key layer, which a peer syncs on publish.
+    assert!(
+        settle(&mut peer, |p| {
+            p.editor()
+                .diff_signs_for_active()
+                .is_some_and(|s| !s.entries().is_empty())
+                && p.editor()
+                    .render_state
+                    .load()
+                    .translator
+                    .active_minor_modes
+                    .contains(&gutter)
+        }),
+        "the edit shows in the gutter without a keystroke; signs {:?}, layers {:?}, hunks {:?}",
+        peer.editor()
+            .diff_signs_for_active()
+            .map(|s| s.entries().len()),
+        peer.editor()
+            .render_state
+            .load()
+            .translator
+            .active_minor_modes,
+        peer.editor()
+            .diff_subsystem
+            .lookup(buffer)
+            .map(|s| s.current_hunks().hunks.len()),
+    );
+    press(&mut peer, "gg]c");
+    assert_eq!(peer.editor().cursor.line, 6, "`]c` reaches the edited line");
 
     press(
         &mut peer,

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lattice_core::BufferId;
-use lattice_diff::subsystem::{DiffDescriptor, DiffSubsystem};
+use lattice_diff::subsystem::{BufferSource, BufferTextProvider, DiffDescriptor, DiffSubsystem};
 use lattice_protocol::event::{Event, EventKind};
 use lattice_runtime::EventBus;
 use lattice_vcs::Repository;
@@ -54,19 +54,26 @@ fn buffer_of(id: lattice_protocol::ids::DocumentId) -> Option<BufferId> {
     u32::try_from(id.raw()).ok().map(BufferId)
 }
 
-/// The descriptor of `buffer_id`'s diff against HEAD.
+/// The descriptor of `buffer_id`'s diff against HEAD: the file at HEAD,
+/// then the buffer's live text.
+///
+/// Both sides, as every diff has. With the HEAD side alone the engine has
+/// nothing to compare and returns no hunks, which is how the gutter showed
+/// nothing for every tracked file.
 fn head_descriptor(
     buffer_id: BufferId,
     workdir: &std::path::Path,
     rel_path: &std::path::Path,
+    text: &Arc<dyn BufferTextProvider>,
 ) -> DiffDescriptor {
-    let source = Arc::new(GitBaseline::new(
+    let head = Arc::new(GitBaseline::new(
         workdir.to_path_buf(),
         "HEAD",
         rel_path.to_path_buf(),
     ));
+    let current = Arc::new(BufferSource::new(Arc::clone(text), buffer_id));
     DiffDescriptor {
-        sources: vec![source],
+        sources: vec![head, current],
         watch: vec![buffer_id],
         participants: vec![buffer_id],
     }
@@ -76,6 +83,8 @@ fn head_descriptor(
 /// auto-registers diff sessions against git HEAD.
 pub struct VcsSubsystem {
     sessions: std::sync::Mutex<HashMap<BufferId, TrackedSession>>,
+    /// Reads a buffer's live text: the current side of each comparison.
+    text: Arc<dyn BufferTextProvider>,
 }
 
 type Sessions = HashMap<BufferId, TrackedSession>;
@@ -92,6 +101,7 @@ type Sessions = HashMap<BufferId, TrackedSession>;
 /// session, so it steps aside on its own).
 pub struct VcsHold<'a> {
     sessions: std::sync::MutexGuard<'a, Sessions>,
+    text: &'a Arc<dyn BufferTextProvider>,
 }
 
 impl VcsHold<'_> {
@@ -101,8 +111,8 @@ impl VcsHold<'_> {
     }
 
     /// [`VcsSubsystem::reclaim`], under the hold.
-    pub fn reclaim(&mut self, buffer_id: BufferId, diff_subsystem: &DiffSubsystem) {
-        reclaim_in(&mut self.sessions, buffer_id, diff_subsystem);
+    pub fn reclaim(&mut self, buffer_id: BufferId, diff_subsystem: &Arc<DiffSubsystem>) {
+        reclaim_in(&mut self.sessions, self.text, buffer_id, diff_subsystem);
     }
 }
 
@@ -117,7 +127,12 @@ fn yield_in(sessions: &mut Sessions, buffer_id: BufferId, diff_subsystem: &DiffS
     }
 }
 
-fn reclaim_in(sessions: &mut Sessions, buffer_id: BufferId, diff_subsystem: &DiffSubsystem) {
+fn reclaim_in(
+    sessions: &mut Sessions,
+    text: &Arc<dyn BufferTextProvider>,
+    buffer_id: BufferId,
+    diff_subsystem: &Arc<DiffSubsystem>,
+) {
     let Some(tracked) = sessions.get_mut(&buffer_id) else {
         return;
     };
@@ -128,8 +143,10 @@ fn reclaim_in(sessions: &mut Sessions, buffer_id: BufferId, diff_subsystem: &Dif
     diff_subsystem.register_gutter_with_sources(
         buffer_id,
         lattice_diff::DiffAlgorithm::Histogram,
-        head_descriptor(buffer_id, &tracked.workdir, &tracked.rel_path),
+        head_descriptor(buffer_id, &tracked.workdir, &tracked.rel_path, text),
     );
+    // The file may have changed while the explicit diff held it.
+    diff_subsystem.note_buffer_edited(buffer_id);
 }
 
 /// Dropped on editor teardown; unsubscribes the event bus and aborts
@@ -169,16 +186,13 @@ impl VcsSubscriptionGuard {
     }
 }
 
-impl Default for VcsSubsystem {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl VcsSubsystem {
-    pub fn new() -> Self {
+    /// `text` reads a buffer's live text, the side each HEAD comparison
+    /// diffs against.
+    pub fn new(text: Arc<dyn BufferTextProvider>) -> Self {
         Self {
             sessions: std::sync::Mutex::new(HashMap::new()),
+            text,
         }
     }
 
@@ -193,10 +207,10 @@ impl VcsSubsystem {
     /// Hold the subsystem still across an explicit diff's claim and its
     /// registration; see [`VcsHold`]. `None` when the lock is poisoned.
     pub fn hold(&self) -> Option<VcsHold<'_>> {
-        self.sessions
-            .lock()
-            .ok()
-            .map(|sessions| VcsHold { sessions })
+        self.sessions.lock().ok().map(|sessions| VcsHold {
+            sessions,
+            text: &self.text,
+        })
     }
 
     /// True when `buffer_id`'s session is this subsystem's diff against
@@ -209,7 +223,7 @@ impl VcsSubsystem {
 
     /// Re-arm `buffer_id`'s HEAD session, if it stepped aside and nothing
     /// else holds the buffer now. Safe to call on any buffer.
-    pub fn reclaim(&self, buffer_id: BufferId, diff_subsystem: &DiffSubsystem) {
+    pub fn reclaim(&self, buffer_id: BufferId, diff_subsystem: &Arc<DiffSubsystem>) {
         if let Some(mut hold) = self.hold() {
             hold.reclaim(buffer_id, diff_subsystem);
         }
@@ -301,8 +315,14 @@ impl VcsSubsystem {
                             diff_subsystem.register_gutter_with_sources(
                                 buffer_id,
                                 lattice_diff::DiffAlgorithm::Histogram,
-                                head_descriptor(buffer_id, &workdir, &rel_path),
+                                head_descriptor(buffer_id, &workdir, &rel_path, &this.text),
                             );
+                            // A session computes on an edit to a buffer it
+                            // watches, and the file opened before this
+                            // session existed. Without a first compute its
+                            // changes against HEAD stay out of the gutter
+                            // until the user types.
+                            diff_subsystem.note_buffer_edited(buffer_id);
                         }
                         sessions.insert(
                             buffer_id,
@@ -348,6 +368,15 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// No buffers: this test is about who registers, not what is diffed.
+    #[derive(Debug)]
+    struct NoText;
+    impl BufferTextProvider for NoText {
+        fn buffer_rope(&self, _id: BufferId) -> Option<ropey::Rope> {
+            None
+        }
+    }
+
     /// A file opened just before an explicit diff claims it: the drainer's
     /// HEAD registration must not land between the claim and the
     /// registration. With the hold alive the drainer waits; once it runs it
@@ -370,7 +399,7 @@ mod tests {
 
         let bus = Arc::new(EventBus::new());
         let diff = Arc::new(DiffSubsystem::default());
-        let vcs = Arc::new(VcsSubsystem::new());
+        let vcs = Arc::new(VcsSubsystem::new(Arc::new(NoText)));
         let _guard = Arc::clone(&vcs).bind(
             Arc::clone(&bus),
             Arc::clone(&diff),
@@ -397,7 +426,7 @@ mod tests {
         let explicit = diff.register_with_sources(
             buffer,
             lattice_diff::DiffAlgorithm::Histogram,
-            head_descriptor(buffer, &workdir, std::path::Path::new("f.txt")),
+            head_descriptor(buffer, &workdir, std::path::Path::new("f.txt"), &vcs.text),
         );
         drop(hold);
 

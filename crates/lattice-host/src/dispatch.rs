@@ -4533,34 +4533,12 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             editor.do_diff_open();
         }
         Effect::DiffOff { force } => {
-            // D.3.a.1 / D.4.d.3.a: close the active pane's diff
-            // session (no-op if none registered). Handles both
-            // the inline single-buffer session (D.3.a.1) and
-            // the two-pane two-way session (D.4.d.3.a) via
-            // `DiffSubsystem::lookup_diff_for(buffer_id)` —
-            // either side of a two-pane diff resolves to the
-            // same session. Walks `descriptor.watch` for
-            // participants; drops the linked pane group;
-            // unregisters every side's filler / overlay
-            // provider; drops the session; aborts the refresh
-            // task. v1 semantics: `force` (the `:diffoff!`
-            // bang) is accepted at the parser level for
-            // forward-compat with D.6 three-way merge, but
-            // behaves identically to `:diffoff` in v1 — a
-            // two-way session collapses on single-side
-            // removal regardless.
             editor.do_diff_off(force);
         }
         Effect::DiffClose { force } => {
             editor.do_diff_close(force);
         }
         Effect::Diffthis => {
-            // D.4.d.3.a: `:diffthis` — stage the active pane
-            // for a two-pane diff. First call stages; second
-            // call in a different pane completes (registers
-            // the session, pane group, filler providers);
-            // second call in the same pane unstages. Third
-            // pane errors out — v1 is two-way only.
             editor.do_diffthis();
         }
         Effect::Diffsplit { path, remote } => {
@@ -4602,15 +4580,9 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             editor.apply_diff_effect_inline(eff, out);
         }
         Effect::DiffAccept => {
-            // D.6.e: `:diff-accept` — resolve the active
-            // session with Accept, fire the completion
-            // signal, and tear down.
             editor.do_diff_accept();
         }
         Effect::DiffReject => {
-            // D.6.e: `:diff-reject` — resolve the active
-            // session with Reject, fire the completion
-            // signal, and tear down.
             editor.do_diff_reject();
         }
         Effect::DiffAcceptAll => {
@@ -5923,11 +5895,9 @@ impl Editor {
             && *self.resolved_option::<lattice_config::ReadOnly>(buffer)
     }
 
-    /// D.6.e (2026-05-31): resolve the active pane's diff
-    /// session with [`DiffOutcome::Accept`]. v1 semantics:
-    /// equivalent to `:diffoff` + signal Accept on any
-    /// bound completion channel. The buffer's current
-    /// content is the accepted resolution — plugins commit
+    /// `:diff-accept`: resolve a review with [`DiffOutcome::Accept`];
+    /// [`Self::resolve_diff_verdict`] picks which. The buffer's
+    /// current content is the accepted resolution — plugins commit
     /// from there.
     ///
     /// API surface for in-tree consumers (magit-style
@@ -5939,7 +5909,6 @@ impl Editor {
     /// invokes `:diff-accept`, this method fires the
     /// `Accept` signal on the channel.
     pub fn do_diff_accept(&mut self) {
-        // accept = single-session teardown (`force = false`).
         self.resolve_diff_verdict(
             false,
             crate::diff::subsystem::DiffOutcome::Accept,
@@ -5947,11 +5916,9 @@ impl Editor {
         );
     }
 
-    /// D.6.e (2026-05-31): resolve the active pane's diff
-    /// session with [`DiffOutcome::Reject`]. v1 semantics:
-    /// equivalent to `:diffoff!` + signal Reject.
+    /// `:diff-reject`: resolve a review with [`DiffOutcome::Reject`];
+    /// [`Self::resolve_diff_verdict`] picks which.
     pub fn do_diff_reject(&mut self) {
-        // reject = force-cascade teardown (`force = true`, `:diffoff!` semantics).
         self.resolve_diff_verdict(
             true,
             crate::diff::subsystem::DiffOutcome::Reject,
@@ -5959,23 +5926,23 @@ impl Editor {
         );
     }
 
-    /// D-fix (registry-backed verdict): resolve a `:diff-accept` / `:diff-reject`
-    /// against the global [`DiffSubsystem`] session registry — **not** the
+    /// Resolve a `:diff-accept` / `:diff-reject` against the global [`DiffSubsystem`] session registry — **not** the
     /// active buffer.
     ///
     /// A `:diff-accept` / `:diff-reject` is invoked from wherever the user is
     /// (canonically the `:claude` terminal pane, which is NOT the diff), so the
-    /// verdict must NOT depend on focus. We resolve the pending **agent
-    /// review** directly: the most-recently-opened session still awaiting a
-    /// verdict ([`DiffSubsystem::sessions_awaiting_outcome`] — a bound
-    /// completion oneshot). The agent's no-timeout `openDiff` is blocked on
+    /// verdict must NOT depend on focus. It goes to the pending **agent
+    /// review**: the session still awaiting a verdict
+    /// ([`DiffSubsystem::sessions_awaiting_outcome`] — a bound completion
+    /// oneshot). With several, a picker asks which, because focus says
+    /// nothing about it. The agent's no-timeout `openDiff` is blocked on
     /// exactly this, so resolving it from anywhere is what unblocks the agent.
     ///
     /// Only when NO review is pending does this fall through to the focused
-    /// diff view (a plain `:diffsplit` / `:Gdiff` with no verdict to deliver),
-    /// where accept/reject act as a close — preserving the historical `force`
-    /// semantics (accept = single, reject = `:diffoff!` cascade). A bare
-    /// "nothing to resolve" message only when neither holds.
+    /// diff (one with no verdict to deliver), where a verdict ends it. Accept
+    /// (`force = false`) ends that one, all of it even for a `:diffthis`
+    /// group. Reject (`force = true`) ends every diff the active buffer is
+    /// in. With neither a review nor a diff, it only says so.
     fn resolve_diff_verdict(
         &mut self,
         force: bool,

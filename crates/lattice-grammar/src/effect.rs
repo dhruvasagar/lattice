@@ -1785,28 +1785,22 @@ pub enum Effect {
     /// the active document against its on-disk content.
     /// D.3.a.1.
     DiffOpen,
-    /// `:diffoff[!]` -- close the active pane's diff session
-    /// (if any). v1 two-way semantics collapse `:diffoff` and
-    /// `:diffoff!` to the same teardown (removing one side of
-    /// a two-way diff leaves the other degenerate, so both
-    /// drop the whole session). The bang is a forward-compat
-    /// surface: D.6 (three-way merge) will distinguish per-
-    /// participant removal (`:diffoff`) from full-session
-    /// teardown (`:diffoff!`). The handler reads the session's
-    /// watch list as the source of truth for participants —
-    /// the tab is not a grouping unit. D.3.a.1 / D.4.d.3.a.
+    /// `:diffoff[!]` -- take the active buffer out of its
+    /// [`Self::Diffthis`] group, where the others stay diffed while
+    /// there are two of them. In any other diff, end it: its shape
+    /// is fixed, so it cannot lose a side. The comparison against
+    /// `HEAD` behind a tracked file's gutter is not a diff to end.
+    /// The panes stay; [`Self::DiffClose`] closes them too.
     DiffOff {
-        /// `!`; currently identical to the plain form (see above).
+        /// `!`: end every diff the buffer is in, a whole `:diffthis`
+        /// group included.
         force: bool,
     },
-    /// `:diffthis` -- stage the active pane for a two-pane
-    /// diff; the second `:diffthis` invocation in a different
-    /// pane completes the session (creates a `DiffSession`
-    /// against the two live buffers, a `PaneGroup` with
-    /// `HunkRowMapper`, and `FillerRowProvider`s on each
-    /// side). Same pane twice unstages. Third-pane staging
-    /// errors out — v1 is two-way only; multi-way arrives
-    /// with D.6 three-way merge. D.4.d.3.a.
+    /// `:diffthis` -- add the active buffer to the one `:diffthis`
+    /// group, or take it out if it is already there. One file waits
+    /// for another; two or three are diffed against each other, with
+    /// their panes linked and lined up. A fourth is refused, and so
+    /// is a buffer that is already in another diff.
     Diffthis,
     /// `:diffsplit <file> [<remote>]` -- open `<file>` (and
     /// optionally `<remote>`) in new vertical splits and
@@ -1877,20 +1871,20 @@ pub enum Effect {
         /// Buffer number to push into; `None` = the unique peer side.
         target: Option<u32>,
     },
-    /// `:diff-accept` -- resolve the active pane's diff
-    /// session with `lattice_diff::DiffOutcome::Accept`. v1 semantics:
-    /// equivalent to `:diffoff` + signal Accept on the
-    /// session's completion channel (if any). The buffer's
-    /// current content (whatever the user applied via
-    /// `do`/`dp` or left alone) becomes the accepted
-    /// resolution; plugins consuming the outcome commit
-    /// from there. D.6.e.
+    /// `:diff-accept` -- resolve a review awaiting a verdict with
+    /// `lattice_diff::DiffOutcome::Accept`, whichever pane is focused:
+    /// the user is often in the terminal of the agent that asked. With
+    /// several waiting, a picker asks which. The buffer's current
+    /// content (whatever the user applied via `do`/`dp` or left alone)
+    /// is the accepted resolution, for whoever asked to commit.
+    ///
+    /// With none waiting, end the active pane's diff, all of it, even
+    /// for a `:diffthis` group.
     DiffAccept,
-    /// `:diff-reject` -- resolve the active pane's diff
-    /// session with `lattice_diff::DiffOutcome::Reject`. v1 semantics:
-    /// equivalent to `:diffoff!` + signal Reject. Plugins
-    /// consuming the outcome should revert any
-    /// pre-session state. D.6.e.
+    /// `:diff-reject` -- [`Self::DiffAccept`] with
+    /// `lattice_diff::DiffOutcome::Reject`; whoever asked should revert
+    /// any pre-session state. With none waiting, end every diff the
+    /// active buffer is in.
     DiffReject,
     /// `:diff-accept-all` — resolve EVERY pending review (each session with a
     /// bound completion) with `lattice_diff::DiffOutcome::Accept`. The bulk counterpart to

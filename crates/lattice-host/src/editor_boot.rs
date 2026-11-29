@@ -204,7 +204,16 @@ impl Editor {
     /// `publish_document_opened_for_active` /
     /// `ensure_named_synthetic_document` /
     /// `ensure_messages_buffer` (App-side helpers).
-    pub fn boot(document: Document) -> Self {
+    pub fn boot(mut document: Document) -> Self {
+        // The command line hands over the path as typed. Make it absolute, as
+        // `:e` does, so nothing downstream depends on the working directory:
+        // the comparison against HEAD finds the repository from the file's
+        // directory, which a bare `notes.md` does not name, and a relative
+        // path would follow a later `:cd` to another file on `:w`.
+        if let Some(path) = document.path().filter(|p| p.is_relative()) {
+            let path = crate::dispatch::normalize_user_path(path);
+            document.set_path_shared(Arc::new(path));
+        }
         // §5.10 event bus. Built before `build_lsp_subsystem`
         // because the supervisor wires its per-actor edit fan-
         // in (lattice_lsp::fan_in) at spawn time using this

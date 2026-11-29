@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **A file opened from the command line shows its changes in the gutter.** `lattice notes.md` opened the file under the bare name you typed, which does not say which folder it is in, so it was never compared against `HEAD`; `lattice ./notes.md` was. The path is now made absolute when the editor starts, as `:e` does, so it no longer depends on the working directory, and a later `:cd` cannot change which file `:w` writes.
 - **A tracked file's changes show in the gutter.** A file in a git repository is compared against `HEAD` when it opens, to mark its changes in the sign column, but the comparison only ever had the `HEAD` side and so found nothing to mark: no signs, no `+N ~M` count, and nothing for `]c` / `[c` to jump to, however much the file differed. It now compares `HEAD` with the buffer, as soon as the file opens and again when a diff hands the file back.
 - **A file in a git repository keeps its folds.** Since 0.10.7 a file opened with `:e`, or from a picker, inside a git repository had no folds at all, whatever `foldmethod` said. The comparison against `HEAD` that draws a tracked file's gutter turned `diff-mode` on, as if the file were being diffed, and `diff-mode` now sets `foldmethod=diff`. `diff-mode` now comes on only in a diff you open (`:diffsplit`, `:diffthis`, magit's `dd`, a conflict). The gutter's signs, `]c` / `[c` and the `+N ~M` count are a mode of their own, [`diff-gutter-mode`](help:diff-gutter-mode), so a tracked file keeps them. `do` / `dp` are for diffs only, as in vim.
 

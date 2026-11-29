@@ -1,541 +1,362 @@
 # Terminal Mode (developer reference)
 
-This document is the implementer-side companion to the
-forthcoming `design.md` §5.B (canonical text lands once T1
-ships). User-facing help lives in
-[`../../user/terminal.md`](../../user/terminal-mode.md). The
-planning document with slice-level breakdown lives in
-[`../operations/slice-plans/terminal-mode.md`](../operations/slice-plans/terminal-mode.md).
+How a PTY-backed shell becomes a lattice buffer: what runs where, who
+owns what, and the contracts a change must keep.
+
+- Using it: [`../../user/terminal-mode.md`](../../user/terminal-mode.md).
+- How Normal and Visual work over the output:
+  [`terminal-as-document.md`](terminal-as-document.md).
+- Sequencing and status:
+  [`../operations/slice-plans/terminal-mode.md`](../operations/slice-plans/terminal-mode.md).
 
 ---
 
 ## 1. Goals
 
-Terminal-mode brings a PTY-backed shell into lattice as a
-first-class buffer, mirroring vim's `:terminal` and emacs
-vterm. Three paramount-goal commitments shape the design:
+A terminal is a first-class buffer, as in vim's `:terminal` and emacs
+vterm. Three paramount goals shape it:
 
-- **Performance (goal #1).** PTY I/O, VT parsing, and grid
-  state-machine updates run on dedicated tokio tasks. The UI
-  thread never touches the PTY, never parses an escape
-  sequence, never blocks on the child process. Render-state
-  publish uses the existing ArcSwap pattern.
-- **Modal (goal #3).** The vim modal grammar is preserved.
-  Terminal buffers have two sub-states: **Normal-in-terminal**
-  (vim grammar applies to the scrollback) and **Terminal-Insert**
-  (keystrokes encode to the PTY). `<C-\><C-n>` is the
-  always-on escape hatch.
-- **Asynchronicity (goal #4).** Each terminal owns its own
-  tokio task chain. Many terminals running concurrently in
-  splits / tabs scale with `num_cpus` workers.
+- **Performance (#1).** Reading the PTY, parsing VT sequences and
+  building frames happen on one OS thread per terminal. A renderer only
+  loads the latest published frame, without locking.
+- **Modal editing (#3).** Vim's grammar works on the output, not on a
+  second grammar written for terminals. `<C-\><C-n>` always gets you out
+  of typing.
+- **Asynchronicity (#4).** Each terminal has its own reader thread, so
+  one producing a lot of output does not hold up another, or the editor.
 
 ## 2. Substrate choice
 
 | Choice | Decision |
 |---|---|
-| **VT parser + grid state machine** | [`alacritty_terminal`](https://docs.rs/alacritty_terminal) — pure Rust, battle-tested (alacritty, Zed, neovide), typed escape-handler hooks for future extensibility, no FFI / no extra toolchain. |
-| **PTY** | [`portable-pty`](https://docs.rs/portable-pty) — cross-platform (Unix, macOS, Windows ConPTY), spawns the child, returns Read+Write handles. |
-| **Future swap** | A thin trait abstraction over the parser+grid keeps the door open for [`libghostty`](https://ghostty.org/docs/help/libghostty) if sixel / kitty graphics protocol demand justifies the FFI complexity. Out of scope for v1. |
+| **VT parser and grid** | [`alacritty_terminal`](https://docs.rs/alacritty_terminal): pure Rust, used by alacritty and Zed, with no FFI and no extra toolchain. |
+| **PTY** | [`portable-pty`](https://docs.rs/portable-pty): Unix PTYs and Windows ConPTY behind one API. |
+| **Replacing either** | Renderers see only `TerminalSnapshot` and `Cell`, never an alacritty type, so another parser, such as libghostty for inline images, would not change them. |
 
-**`alacritty_terminal` is the state-machine library, NOT the
-alacritty application.** It does not read alacritty's config; it
-doesn't ship a renderer; it doesn't own a font. The renderer
-chrome (font family / size / window decorations) is Lattice's
-via the existing `ui.font_*` options. The shell's dotfiles
-(`.bashrc` / `.zshrc` / etc.) are read by the shell process
-Lattice spawns — same as any other terminal — so user shell
-configuration carries over.
+`alacritty_terminal` is the parser and grid, not the alacritty
+application. It does not read alacritty's configuration and draws
+nothing. Fonts and colours are lattice's: the 16 ANSI colours are the
+theme elements `terminal.ansi.0` to `terminal.ansi.15`. The shell reads
+its own startup files.
 
-## 3. Crate layout
+## 3. Where the code is
 
-```
-crates/lattice-terminal/
-├── Cargo.toml
-└── src/
-    ├── lib.rs            -- public re-exports
-    ├── handle.rs         -- PtyHandle: writer + resize + kill
-    ├── spawner.rs        -- spawn_child (portable-pty wrapper)
-    ├── snapshot.rs       -- TerminalSnapshot (renderer-facing)
-    ├── cell.rs           -- Cell + CellAttrs + TerminalColor
-    ├── scrollback.rs     -- bounded ring of historical rows
-    ├── encode.rs         -- key → ANSI input encoding
-    ├── reader.rs         -- async task: PTY bytes → state machine → publish
-    └── state.rs          -- alacritty_terminal Term<EventProxy> wrapper
-```
+`crates/lattice-terminal/src/` owns the substrate and the modes:
 
-Dependencies (`Cargo.toml`):
+| File | What it holds |
+|---|---|
+| `spawner.rs` | `SpawnConfig`, `spawn`: opens the PTY and starts the child |
+| `reader.rs` | The reader thread; `SharedTerm`, the shared handle to the grid (scroll, resize, search, text extraction); replies to VT queries |
+| `handle.rs` | `PtyHandle`: write and resize |
+| `snapshot.rs`, `cell.rs` | What a renderer reads (section 7) |
+| `buffer.rs` | `TerminalBuffer`, the registry entry. Its `Drop` ends the child |
+| `synthetic.rs` | `SyntheticDoc`, the frozen copy Normal works on; `TerminalStore`, the service modes reach it through |
+| `modes.rs`, `install.rs` | The three modes and their registration |
 
-```toml
-[dependencies]
-alacritty_terminal = "0.24"
-portable-pty = "0.8"
-tokio = { workspace = true }
-arc-swap = { workspace = true }
-parking_lot = { workspace = true }
-lattice-core = { path = "../lattice-core" }
-lattice-runtime = { path = "../lattice-runtime" }
-tracing = { workspace = true }
-```
+In `lattice-host`:
 
-## 4. Buffer kind integration
+- `keymap_terminal.rs` encodes keys as bytes (section 9). It is here
+  because `KeyChord` is a host type and the terminal crate cannot depend
+  on the host.
+- `dispatch.rs` starts terminals, switches between typing and reading,
+  and runs vim's grammar over the frozen copy
+  (`run_terminal_invocation`).
+- `editor_actor.rs` passes a pane's new size on (section 8.2).
 
-New variants slot into the existing typed buffer machinery:
+## 4. Buffer integration
 
-```rust
-// lattice-core::buffers
-pub enum BufferKind {
-    Document,
-    Help,
-    FileTree,
-    Oil,
-    Terminal,   // NEW
-}
-```
+A terminal is `BufferKind::Terminal`, stored as
+`BufferData::Terminal(Box<TerminalBuffer>)` and reached with
+`BufferRegistry::with_terminal` / `with_terminal_mut`. `TerminalBuffer`
+holds the PTY handle, the published frame, the shared grid, the search
+and selection highlights, the frozen copy while in Normal, and what it
+needs to end the child.
 
-```rust
-// lattice-host::buffer_registry
-pub enum BufferData {
-    Document(DocumentEntry),
-    Help(HelpEntry),
-    FileTree(FileTreeEntry),
-    Oil(OilEntry),
-    Terminal(TerminalEntry),   // NEW
-}
+It is listed, so `:ls`, `:b`, `:bnext` / `:bprev` and `:bd` work on it
+as on any buffer, and it can be shown in any pane or tab. The jump list
+records how far it was scrolled.
 
-pub struct TerminalEntry {
-    pub id: BufferId,
-    pub pty: Arc<PtyHandle>,
-    pub state: Arc<ArcSwap<TerminalSnapshot>>,
-    pub scrollback: Arc<parking_lot::Mutex<Scrollback>>,
-    pub cwd: Option<PathBuf>,
-    pub label: String,
-    pub exit_status: Option<std::process::ExitStatus>,
-    pub created_at: std::time::SystemTime,
-}
-```
-
-Terminal buffers participate uniformly in:
-- `:bnext` / `:bprev` / `:ls` / `:b N` / `:bd` (buffer registry walk)
-- `gt` / `gT` / `{N}gt` (tabs)
-- Pane operations (split / vsplit / close / navigate)
-- Position history (jump list records cross-buffer position)
-
-Terminal buffers do NOT participate in:
-- Tree-sitter highlighting (no rope; cells carry style)
-- LSP attach (no language)
-- Folds (no semantic structure)
-- `:write` / `:e` (no on-disk representation)
-- Undo (the PTY child owns history; bash has its own undo)
+It has no file and no live rope. Highlighting, language servers, folds,
+undo and `:w` do not apply to it. `terminal-mode` sets `ReadOnly` and
+`NoFile`.
 
 ## 5. Modal sub-states
 
-A pane whose active buffer is `BufferKind::Terminal` has two
-sub-states. Mode-line shows the current one explicitly. As of
-2026-05-27 the mechanics of the Normal sub-state are specified
-in [`terminal-as-document.md`](terminal-as-document.md) — the
-scrollback view is a synthetic, read-only Document owned by a
-`TerminalNormalMode` minor mode; the central vim grammar
-operates on it. The summary below is the user-visible behaviour;
-see the companion doc for the lifecycle, coord adapter, and
-slice plan.
+The major mode is `terminal-mode`. It is always in one of two minor
+modes, and the host only switches between them in
+`do_enter_terminal_insert` and `do_exit_terminal_insert`. Each turns the
+old mode off before the new one on, so the frozen copy is never left
+over a terminal you are typing in. The editor's modal state stays
+`Normal` underneath. What you are doing belongs to the buffer, so moving
+to another pane needs no handover.
 
-### 5.1 Normal-in-terminal
+### 5.1 Normal-in-terminal (`terminal-normal-mode`)
 
-- Mode-line: `-- TERMINAL --`
-- Vim grammar applies to a **synthetic Document built from the
-  scrollback view** (NOT the PTY). See
-  [`terminal-as-document.md`](terminal-as-document.md) §3 for
-  the build-on-entry / drop-on-exit mechanism.
-- **A freshly spawned terminal starts in Terminal-Insert, not
-  here** (2026-07-03; vim `:terminal` / tmux / kitty convention —
-  a new terminal is focused for input). This is load-bearing, not
-  cosmetic: the synthetic scrollback rope is *frozen at Normal
-  entry*, so entering Normal at spawn — when the child has not yet
-  rendered — would freeze an **empty** scrollback and leave `k`/`gg`
-  unable to reach the history the child then streams, until the
-  first insert→normal round-trip rebuilt the rope. Deferring the
-  first Normal entry to a deliberate `<C-\><C-n>` guarantees the
-  rope is built over real output. See the T-scrollback-fix note in
-  `do_terminal_spawn`.
-- Keystrokes flow through the standard Normal-mode keymap; the
-  full grammar applies because the active text *is* a
-  rope-backed Document:
-  - Motions (any — `h`/`j`/`k`/`l`/`w`/`W`/`b`/`B`/`e`/`E`/
-    `0`/`^`/`$`/`gg`/`G`/`f`/`F`/`t`/`T`/`%`/`gj`/`gk`/...)
-  - Operators (yank only — `y`/`Y`. Read-only buffer rejects
-    `d`/`c`/`>`/`<` with the standard echo.)
-  - Visual mode (charwise / linewise / blockwise — selection
-    set on the synthetic doc; renderer paints on the cell grid.)
-  - Text objects (`iw`/`aw`/`i"`/`a"`/...)
-  - Search (`/`/`?`/`n`/`N`/`*`/`#` + `hlsearch`)
-  - Marks (`m{a-z}` / `'{a-z}` / `` `{a-z} ``)
-  - `<C-o>` / `<C-i>` jump list integration
-- Window motions work (`<C-w>` is the prefix).
-- `i` / `a` / `I` / `A` deactivate `TerminalNormalMode` +
-  activate `TerminalInsertMode` (snap-to-live-edge included).
+The modeline shows `TERMINAL`, or `TERMINAL-VISUAL` while selecting.
 
-### 5.2 Terminal-Insert
+Vim grammar applies to the scrollback view (NOT the PTY).
 
-- Mode-line: `-- TERMINAL-INSERT --`
-- Keystrokes encoded as ANSI input sequences → PTY stdin.
-- `<C-w>` is **passed through** to the shell (shell's WERASE
-  — delete word backward). Window navigation requires
-  exiting Insert first.
-- `<C-\><C-n>` always exits to Normal-in-terminal (vim
-  convention). This is the escape hatch when `<C-w>` is
-  shell-captured.
-- `<Esc>` also exits by default; configurable via
-  `terminal.esc_exits` for users whose shell binds Esc.
-- Mouse passes through when the program (htop, tmux, etc.)
-  has enabled a mouse mode and
-  `terminal.mouse_passthrough != "off"`.
+When the mode comes on, it copies the scrollback and the screen into a
+read-only document, and its guard drops that copy when the mode goes
+off. Motions, search and yank work on that copy. The grid keeps taking
+output and the renderer keeps painting it.
 
-### 5.3 Transition table
+**A new terminal starts in Terminal-Insert**, as in vim, tmux and kitty.
+This is more than convention. Starting in Normal would copy the output
+before the program had printed anything, so `k` and `gg` could not reach
+what came after.
 
-| From | Key | To |
+Operators that would change the text are refused. `p` and `P` send the
+register to the program instead. [`terminal-as-document.md`](terminal-as-document.md)
+covers the copy's lifetime, its coordinates and its read-only rules.
+
+### 5.2 Terminal-Insert (`terminal-insert-mode`)
+
+The modeline shows `TERMINAL-INSERT`. Each key becomes bytes for the
+program (section 9) before the modal keymaps see it. That includes
+`<C-c>` and `<C-w>`, which the shell uses.
+
+- `<C-\><C-n>` always exits. After `<C-\>`, the editor waits for one
+  more key. If it is not `<C-n>`, the program gets both.
+- `<Esc>` exits while `terminal.esc-exits` is on (the default).
+  Otherwise the program gets it.
+
+Entering Insert scrolls to the latest output and clears the search
+highlights.
+
+### 5.3 Transitions
+
+| From | Trigger | To |
 |---|---|---|
-| _(spawn)_ | `:terminal` / `:claude` | Terminal-Insert |
+| (new terminal) | `:terminal`, `:claude`, a plugin | Terminal-Insert |
 | Normal-in-terminal | `i` / `a` / `I` / `A` | Terminal-Insert |
 | Terminal-Insert | `<C-\><C-n>` | Normal-in-terminal |
-| Terminal-Insert | `<Esc>` (if `terminal.esc_exits`) | Normal-in-terminal |
-| Terminal-Insert | `<C-w>` | shell (NOT to window mgr) |
-| Normal-in-terminal | `<C-w>w` / `<C-w>j` / etc. | window navigation (standard) |
+| Terminal-Insert | `<Esc>`, with `terminal.esc-exits` on | Normal-in-terminal |
 
-## 6. Async architecture
+## 6. Threads and data flow
 
 ```
-                ┌────────────────────────┐
-                │   user keystroke       │
-                └───────────┬────────────┘
-                            ▼
-                   translate (input.rs)
-                            │
-                ┌───────────┴────────────┐
-                │ sub-state branch       │
-                └─┬──────────────────┬───┘
-                  │                  │
-   Terminal-Insert│                  │Normal-in-terminal
-                  ▼                  ▼
-        Action::TerminalInput    Action::* (motions, etc.)
-                  │                  │
-                  ▼                  ▼
-          encode::key_to_ansi    scrollback nav
-                  │                  │
-                  ▼                  │
-        PtyHandle::write(bytes)      │
-                  │                  │
-                  ▼                  │
-           PTY child stdin           │
-                                     │
-                 ┌───────────────────┘
-                 │
-                 ▼
-           publish RenderState
-                 │
-                 ▼
-          renderer paints
-
-Independently, the read loop runs:
-
-           PTY child stdout
-                 │
-                 ▼
-   tokio task (reader.rs):
-     - read raw bytes (32 KB chunks)
-     - feed to vte parser
-     - update Term<EventProxy>
-     - throttle: batch into max-60Hz frames
-     - on each frame: build TerminalSnapshot
-     - ArcSwap publish into state cell
-                 │
-                 ▼
-        next paint reads new snapshot
+keys ── translate ── key_to_ansi_with_mode ── PtyHandle::write ──► child
+                                                  ▲
+                                 VT query replies │
+                                                  │
+child ──► reader thread ── alacritty Term ── TerminalSnapshot
+                                                  │ ArcSwap::store
+                                                  ▼
+                              paint_request ──► renderer loads it
 ```
 
-One tokio task per terminal buffer. The reader task owns the
-`Term<EventProxy>` state machine; only it writes to the
-`Arc<ArcSwap<TerminalSnapshot>>`. The writer side
-(`PtyHandle::write`) is fire-and-forget — host code calls it
-synchronously without await; the OS buffers writes to the PTY.
+**The reader is a detached OS thread**, not a tokio task. Its read
+blocks until the child closes its end of the PTY, and dropping a tokio
+runtime waits for blocking tasks. On the runtime, quitting would hang
+until every child had exited.
 
-### 6.1 Render throttling
+**The grid is shared.** The reader locks it while it parses a chunk. The
+host locks it to scroll, resize, search and build the frozen copy. Both
+sides can publish a frame, so scrolling does not wait for more output.
 
-Many programs (cargo build, npm install, anything verbose)
-spew thousands of lines per second. Naive "publish every
-parsed chunk" would dominate the render thread. Strategy:
+**Writing is synchronous.** `PtyHandle::write` writes and flushes on the
+caller's thread. It shares one lock with the reader's replies, so their
+bytes never mix.
 
-- Reader task batches into time windows (default 16ms = 60 Hz).
-- Within a window: accumulate parsed bytes; rebuild snapshot
-  once at window close.
-- Snapshot rebuild is bounded by terminal size (200×60 = 12k
-  cells) + cursor — not by output volume.
+**VT queries get replies.** Some full-screen programs ask the terminal
+for its cursor position, features or background colour, and draw nothing
+until it answers. `PtyResponder` sends those replies back through the
+PTY. The colour reply is a fixed dark grey, not the theme's colour.
 
-Window size configurable via `terminal.refresh_hz` (default 60).
+### 6.1 Batching output
 
-## 7. TerminalSnapshot — the renderer contract
+The reader publishes a frame, then sleeps for 16 ms. Output that arrives
+meanwhile waits in the PTY, and the next read takes up to 32 KB of it.
+That means at most about 60 frames a second, however much a program
+prints. Building a frame depends on the size of the screen, not on how
+much was printed. The interval is a constant, `REFRESH_WINDOW`, not an
+option.
 
-```rust
-pub struct TerminalSnapshot {
-    pub cells: Arc<[Cell]>,         // rows * cols, row-major
-    pub rows: u16,
-    pub cols: u16,
-    pub cursor_row: u16,
-    pub cursor_col: u16,
-    pub cursor_visible: bool,
-    pub cursor_shape: CursorShape,
-    pub title: Option<String>,      // OSC 0/2
-    pub alt_screen: bool,           // true while program is on the alt buffer
-    pub seq: u64,                   // monotonic frame counter
-}
+## 7. `TerminalSnapshot`: the renderer contract
 
-pub struct Cell {
-    pub ch: char,
-    pub fg: TerminalColor,
-    pub bg: TerminalColor,
-    pub attrs: CellAttrs,
-    pub wide_spacer: bool,  // alacritty WIDE_CHAR_SPACER / LEADING_WIDE_CHAR_SPACER
-}
+A renderer loads one immutable frame, without locking, and never touches
+the grid. `snapshot.rs` and `cell.rs` define it; these are the contracts:
 
-pub enum TerminalColor {
-    Default,
-    Named(NamedColor),     // 16 ANSI palette names
-    Indexed(u8),           // 256-color
-    Rgb(u8, u8, u8),       // truecolor
-}
+- `cells` is row-major and always exactly `rows * cols` long.
+- **Before the first output**, the frame is blank but already the size
+  of the pane. A fixed 24x80 cut off taller panes, and nothing corrected
+  it until the program printed something.
+- The frame shows the part of the history the user has scrolled to.
+  `scroll_offset` says how far back it is (0 is the latest output), and
+  `scrollback_rows` how much history there is. `cursor_visible` is false
+  once the cursor is scrolled out of view.
+- `title` is always `None` for now: titles programs set are not read.
+- `seq` goes up with each frame.
 
-pub struct CellAttrs {
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub reverse: bool,
-    pub dim: bool,
-    pub strikethrough: bool,
-    pub blink: bool,
-}
-```
-
-The render hot path:
-
-1. Renderer reads `terminal_entry.state.load()` → `Arc<TerminalSnapshot>`.
-2. Translates each `Cell` to renderer-native styling.
-3. Paints into the pane area as a fixed-pitch grid.
-
-**Width contract (load-bearing).** A width-2 glyph occupies two grid cells: the
-`WIDE_CHAR` cell holds the glyph, the next cell is a `wide_spacer` placeholder.
-Renderers MUST **skip** `wide_spacer` cells — the wide glyph supplies its own
-second display column through the renderer's shaping. Emitting the spacer as a
-character makes one grid pair span three display columns, desyncing the
-renderer's column model (and, in the TUI, ratatui's width-based cell diff → the
-auto-scroll ghosting bug). See
+**Width contract (load-bearing).** A width-2 glyph occupies two grid
+cells: the `WIDE_CHAR` cell holds the glyph, and the next one is a
+`wide_spacer` placeholder. Renderers MUST **skip** `wide_spacer` cells,
+because the glyph already covers the second column. Drawing the spacer
+makes the pair three columns wide. In the TUI that broke ratatui's
+width-based cell diff and left ghost characters behind; see
 [`../audit/terminal-wide-char-ghosting.md`](../audit/terminal-wide-char-ghosting.md).
 
-`Cell`'s `TerminalColor` variants follow Lattice's existing
-host `Color` enum — TUI adapter degrades `Rgb` to nearest
-256/16-color; GPUI consumes `Rgb` directly.
+`TerminalColor` is `Default` (the theme's own foreground or background),
+`Named` (the 16 ANSI colours), `Indexed` or `Rgb`.
 
 ## 8. PTY lifecycle
 
 ### 8.1 Spawn
 
-`portable_pty::native_pty_system().openpty(...)` returns a pair
-of `MasterPty` / `SlavePty`. Lattice keeps the master (read +
-write); the slave is dup'd into the child's stdin/stdout/stderr
-via `portable_pty::CommandBuilder`.
+`Editor::do_terminal_spawn` works out what to run, where and at what
+size, then calls `lattice_terminal::spawn`.
 
-Spawn cwd: parent directory of the active document's path
-(`editor.document.path().and_then(|p| p.parent())`), falling
-back to process cwd. Configurable via `terminal.cwd`
-(`document` / `cwd`).
+- **Program.** `:terminal {cmd}` is split on spaces and run directly,
+  not through a shell. With no `{cmd}`, `default_shell` picks one:
 
-Shell command: `terminal.shell` option, defaulting to:
-1. `SHELL` environment variable if set.
-2. `/bin/sh` (Unix) / `cmd.exe` (Windows) as fallback.
+  | Platform | Order |
+  |---|---|
+  | Unix | `$SHELL`, then `/bin/sh` |
+  | Windows | `%SHELL%`, then `%ComSpec%`, then `cmd.exe` |
+
+  An empty variable counts as unset. On Windows, so does a `SHELL` that
+  starts with `/`: it is a path for Unix-like tools, such as
+  `/usr/bin/bash`, which Windows cannot start. Falling back to
+  `%ComSpec%` and then `cmd.exe` is what `portable-pty` does when it
+  picks the shell itself.
+- **Directory.** The caller's, or else the project root of the active
+  buffer ([`project-resolution.md`](project-resolution.md)).
+- **Environment.** Lattice's own, plus what the caller adds. `:claude`
+  adds the variables that connect it to the editor.
+- **Size.** The pane's, or the editor's until the pane has been
+  measured, or else 24x80.
+
+A failed spawn shows an error and creates no buffer.
 
 ### 8.2 Resize
 
-When the pane geometry changes (window resize, split, tab
-switch), the renderer computes new (rows, cols) and calls
-`PtyHandle::resize(rows, cols)`. portable-pty issues a
-SIGWINCH-equivalent to the child. `alacritty_terminal::Term::resize`
-reflows the grid. Wrapped lines re-flow correctly because
-alacritty_terminal maintains soft-wrap line metadata.
+When a pane's size changes, the `SetPaneViewport` command resizes both
+the grid (`SharedTerm::resize`) and the PTY (`PtyHandle::resize`). The
+child is told, so a full-screen program can redraw. Both ignore a size
+that has not changed.
 
-### 8.3 Process exit
+### 8.3 When the program exits
 
-When the child exits:
-- Reader task sees EOF on the master.
-- Reader writes `exit_status` into the `TerminalEntry`.
-- Publishes a final snapshot with the exit message appended.
-- Behavior controlled by `terminal.exit_on_process_exit`:
-  - `false` (default) — buffer stays open for review; user
-    closes with `:bd!`.
-  - `true` — buffer auto-closes on exit; pane reverts to
-    previous buffer.
+The reader publishes the last output and its thread ends. The buffer
+stays open so that output can be read. Nothing is added to it, and the
+exit status is not recorded.
 
-### 8.4 Force close
+### 8.4 Closing the buffer
 
-`:bd!` on a terminal buffer: send SIGKILL to the child via
-`PtyHandle::kill`, drop the master PTY, remove the buffer
-entry from the registry.
+Dropping `TerminalBuffer` ends the child. It calls the `portable-pty`
+killer first, and on Unix then sends `SIGKILL`, because a shell can
+ignore the killer's `SIGHUP`. Closing the PTY would not be enough: the
+reader has its own handle to it, which keeps it open. Deleting the
+buffer does not ask first, because there is nothing to save.
 
 ## 9. Input encoding
 
-`encode::key_to_ansi(key, mods) -> Vec<u8>` translates a
-`KeyChord` to the bytes the program-side terminal expects:
+`key_to_ansi_with_mode` turns a key into the bytes xterm would send:
 
-| Chord | Encoded |
+| Key | Bytes |
 |---|---|
-| printable char `c` | `c` as UTF-8 |
-| `<C-c>` | `\x03` (SIGINT) |
-| `<C-d>` | `\x04` (EOF) |
-| `<C-z>` | `\x1a` (SIGTSTP) |
-| `<CR>` | `\r` |
-| `<Esc>` (when not exiting) | `\x1b` |
-| `<Tab>` | `\t` |
-| `<BS>` | `\x7f` (DEL — modern shells expect this) |
-| `<Up>` / `<Down>` / `<Left>` / `<Right>` | CSI cursor-key (mode-dependent: `\x1bOA` in application mode, `\x1b[A` in normal) |
-| `<Home>` / `<End>` / `<PageUp>` / `<PageDown>` / `<F1>` … | standard CSI / SS3 codes |
-| `<C-letter>` | `\x01` … `\x1a` (Ctrl-A … Ctrl-Z) |
-| `<A-c>` | `\x1bc` (Alt = Esc prefix) |
+| A character | Its UTF-8 |
+| `<C-a>` to `<C-z>` | `\x01` to `\x1a` |
+| `<CR>`, `<Tab>`, `<S-Tab>`, `<BS>`, `<Esc>` | `\r`, `\t`, `\x1b[Z`, `\x7f`, `\x1b` |
+| Arrows, `<Home>`, `<End>` | `\x1b[A` and so on, or `\x1bOA` in application-cursor mode |
+| `<PageUp>`, `<PageDown>`, `<Insert>`, `<Delete>`, `<F5>` to `<F12>` | `\x1b[`*n*`~` |
+| `<F1>` to `<F4>` | `\x1bOP` to `\x1bOS` |
+| Any key in the last three rows, with Shift or Ctrl | xterm's `;`*n* modifier form, such as `\x1b[1;5A` or `\x1b[5;5~` |
+| Alt and a key | `\x1b`, then the key's own bytes |
 
-Application keypad / cursor key modes (`DECPAM` / `DECCKM`)
-are tracked by alacritty_terminal — the encoder reads
-`Term::mode()` to pick the right escape variant.
+Application-cursor mode (DECCKM) is read from the grid, which tracks
+what the program asked for. A key with no encoding sends nothing.
+
+**Paste** goes to the program in either sub-state. If the program asked
+for bracketed paste (DEC mode 2004), the text is marked as pasted.
+
+**The mouse** does not reach the program. Forwarding it is slice T4.2,
+still open in the slice plan.
 
 ## 10. Scrollback
 
-Each `TerminalEntry` owns a bounded scrollback ring (default
-10,000 rows; `terminal.scrollback_lines`). alacritty_terminal
-maintains the live scrollback; we expose it via:
+alacritty's grid keeps the history, and `terminal.scrollback-lines` sets
+its size when the terminal starts. There is no second copy except the
+frozen one that Normal works on. Scrolling moves the grid's view of the
+history, and the next frame shows what it moved to. The alternate
+screen, which full-screen programs use, has no history.
 
-```rust
-impl TerminalEntry {
-    pub fn scrollback_view(&self) -> ScrollbackView<'_>;
-}
+## 11. Options
 
-pub struct ScrollbackView<'a> {
-    pub total_rows: u32,
-    pub viewport_row: u32,  // 0 = bottom (live); N = N rows up
-}
-```
+| Option | Default | Applies |
+|---|---|---|
+| `terminal.esc-exits` | `true` | To the next key |
+| `terminal.scrollback-lines` | `10000` (0 to 1,000,000) | To terminals opened afterwards |
 
-Normal-in-terminal motions adjust `viewport_row`. When the
-user returns to the bottom of the scrollback and switches to
-Terminal-Insert, new output appears at the live bottom — same
-UX as `tmux` / `screen` / `kitty`.
+They are defined in `crates/lattice-config/src/core_options.rs`. There
+are no options for the shell, the starting directory, where a terminal
+opens, or what happens when its program exits.
 
-## 11. Configuration
+## 12. Commands and keys
 
-New `Terminal` option group (registered via `labeled_enum!` /
-`options!` macros):
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `terminal.shell` | string | `$SHELL` else `/bin/sh` | Command to spawn |
-| `terminal.scrollback_lines` | i64 | `10000` | Max scrollback ring size |
-| `terminal.display` | enum: `active-pane` / `split` / `vsplit` / `tab` | `active-pane` | Where `:terminal` lands |
-| `terminal.enter_insert_on_open` | bool | `true` | Auto-enter Insert on `:terminal` |
-| `terminal.exit_on_process_exit` | bool | `false` | Auto-close buffer on child exit |
-| `terminal.refresh_hz` | i64 | `60` | Render throttle ceiling |
-| `terminal.mouse_passthrough` | enum: `auto` / `on` / `off` | `auto` | Send mouse events to the program |
-| `terminal.cwd` | enum: `document` / `cwd` | `document` | Spawn cwd source |
-| `terminal.esc_exits` | bool | `true` | `<Esc>` exits Terminal-Insert |
-
-All live-editable via `:set terminal.<key>=<value>`. Changes
-apply to new terminals; existing terminals keep their boot-time
-config.
-
-## 12. Ex commands + keymap
-
-| Surface | Behavior |
+| Command or key | What it does |
 |---|---|
-| `:terminal` / `:term` | Open shell in active pane (or per `terminal.display`) |
-| `:terminal {cmd}` | Spawn `{cmd}` instead of `$SHELL` |
-| `<C-w>T` | Move current terminal to a new tab |
-| `<C-\><C-n>` | Exit Terminal-Insert (any-mode escape hatch) |
-| `:tnew` | Alias of `:terminal` (vim parity) |
-| `:tabterminal` | Open terminal in a new tab directly |
+| `:terminal [cmd]`, `:term`, `:tnew` | Open a terminal in the active pane |
+| `:tabterminal [cmd]`, `:tabterm` | Open one in a new tab |
+| `<C-w>T` (Normal) | Move the pane to a new tab |
 
-The `:bd` / `:bd!` / `:bnext` / `:bprev` / `:b` commands
-operate on terminal buffers without modification.
+Section 5.3 lists the keys that switch between typing and reading. `:bd`
+and the other buffer commands need nothing special for terminals.
 
-## 13. Plugin surface (Phase 7)
+## 13. Plugin surface
 
-Out of scope for the v1 terminal mode but designed for:
+A plugin uses terminals through two effects in
+`crates/lattice-wit/wit/types.wit`:
 
-```wit
-// crates/lattice-plugin-host/wit/terminal.wit (forthcoming)
-interface terminal {
-    record spawn-request {
-        argv: list<string>,
-        cwd: option<string>,
-        env: list<tuple<string, string>>,
-        label: option<string>,
-    }
-    record spawn-handle {
-        id: u32,
-        writer: writer-handle,
-    }
+| Effect | What it does | Permission |
+|---|---|---|
+| `spawn-terminal` | Opens a terminal, optionally with a command, a directory, environment variables and a minor mode to turn on | A command or an environment variable needs unbound `proc:spawn`. Without either, it only opens the user's shell |
+| `terminal-input` | Sends bytes to the focused terminal | Unbound `proc:spawn`, because a shell runs what is typed into it |
 
-    spawn: func(req: spawn-request) -> result<spawn-handle, string>
-    write: func(id: u32, bytes: list<u8>) -> result<_, string>
-    subscribe-output: func(id: u32) -> stream<list<u8>>
-}
-```
+Environment variables need that permission too: one such as `BASH_ENV`
+can make a shell run code. A plugin cannot read a terminal's output,
+write to one that is not focused, or hold on to a terminal it opened.
+That is slice T5.
 
-Use cases that drive the WIT shape:
-- REPL plugins (`*scratch:rust*`, Python repl, sql repl) —
-  spawn their own preferred process under a
-  `BufferKind::Terminal`.
-- Test runner plugins — pipe `cargo test` / `pytest` into a
-  labeled terminal.
-- DAP integration (Phase 7+) — the debugger's REPL goes through
-  this surface.
+## 14. Performance
 
-## 14. Performance posture
+`crates/lattice-terminal/benches/term_snapshot.rs` measures building
+the copy that Normal works on, the one step whose cost grows with the
+scrollback. It happens each time you stop typing.
 
-Bench targets (`benches/terminal.rs`):
-
-- `parse_burst_1mb` — 1 MB of `cat /tmp/big.log` output → ≤ 8 ms
-  parse (alacritty_terminal upstream benchmark; we just stay
-  within its envelope).
-- `snapshot_build_200x60` — assemble a snapshot for a 200×60
-  grid → ≤ 200 µs.
-- `key_encode` — single keystroke encode → ≤ 200 ns (in-loop
-  allocation via small thread-local buffer).
-
-CI gate (added to `lattice-terminal/benches/terminal.rs`).
-
-## 15. Testing strategy
-
-| Layer | Tests |
+| Scrollback | Measured, M1 Pro ([`benchmarks.md`](../operations/benchmarks.md)) |
 |---|---|
-| Encoder | round-trip table tests for every chord variant + mode permutation |
-| State machine | feed canned escape-sequence fixtures, assert snapshot |
-| PTY lifecycle | spawn `/bin/echo hi`, drain output, assert exit_status |
-| Modal transitions | property test: any sequence of Insert / Normal-in-terminal toggles is internally consistent |
-| Scrollback | bounded ring discards oldest correctly under load |
+| 10,000 lines x 200 columns (the default scrollback) | 5.24 ms |
+| 50,000 lines x 400 columns | 67.8 ms |
 
-Integration tests in `lattice-host` exercise `:terminal`
-spawn, `<C-s>` opening a terminal in a split, `<C-w>T`
-moving to new tab.
+**The target is unsettled.** [`terminal-as-document.md`](terminal-as-document.md)
+§6 gives 10 ms for the default scrollback, and the benchmark's own
+comment gives 2 ms. No CI job enforces either. The copy is built while
+the key is handled, not in the background, so a large scrollback takes
+longer than a frame. Section 6 of that doc describes how to move it to
+the background if needed.
 
-## 16. Open questions
+Parsing, building frames and encoding keys have no benchmarks.
 
-| Q | Status |
+## 15. Testing
+
+| Area | Where |
 |---|---|
-| sixel / kitty graphics protocol support | deferred; future libghostty swap |
-| Live shell reload (`:source` style) | n/a — the shell owns its own dotfile state |
-| Per-terminal env var overrides (`:terminal --env=...`) | deferred; T4 polish if requested |
-| Terminal buffer save-and-restore across sessions | tied to §15:27 (session save / restore) — deferred per design |
+| Key encoding | Unit tests in `keymap_terminal.rs` |
+| VT sequences, colours, wide characters, scrolling, search, text extraction, query replies | Unit tests in `reader.rs`, which feed bytes to a grid with no PTY |
+| The frozen copy and its coordinates | Unit tests in `synthetic.rs` |
+| Choosing a shell | Unit tests in `spawner.rs`: the rules for both platforms run on either one |
+| A real child under a real PTY | `tests/env_injection.rs`, and the fallback-shell test in `spawner.rs`. CI also runs the suite on Windows, through ConPTY |
+| Spawning, switching modes, paste | Unit tests in `lattice-host` |
 
-## 17. Slice plan summary
+## 16. Not supported
 
-See [`../operations/slice-plans/terminal-mode.md`](../operations/slice-plans/terminal-mode.md)
-for the full slice-by-slice breakdown.
-
-- **T1** — Core PTY + buffer kind + render (no input yet)
-- **T2** — Input + Terminal-Insert mode
-- **T3** — Scrollback + nav + copy
-- **T4** — Polish (resize / exit UX / options)
-- **T5** — Plugin surface (Phase 7+)
+| What | Status |
+|---|---|
+| Mouse input for programs | Open: T4.2 |
+| Reading a terminal's output from a plugin | Deferred: T5 |
+| Sixel and kitty graphics | Would need a different parser (section 2) |
+| Titles set by programs | Not read; buffers are named after their program |
+| Environment variables for one `:terminal` | Only callers such as `:claude` and plugins can add them |
+| Restoring terminals after a restart | Not planned for v1 |

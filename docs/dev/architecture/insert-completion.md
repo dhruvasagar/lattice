@@ -600,13 +600,15 @@ Auto-show option: `completion.docs_auto = true` opens the
 doc popup whenever the candidate selection changes. Default
 false to keep the popup compact for fast typing flows.
 
-### 5.4 Ghost text (deferred)
+### 5.4 Ghost text
 
-A future polish item: render the would-be insertion as
-ghost text (dim, no underline) past the cursor for the
-top-ranked or selected candidate. Useful for AI-source
-multi-line proposals. Out of scope for v1; the popup is the
-primary surface.
+With `completion.ghost_text` on (off by default), the rest of
+the top candidate is shown dim after the cursor, when the
+cursor is at the end of its line. The host decides whether
+there is any and publishes it as
+`CompletionRenderState::ghost_suffix`; both renderers only
+draw it. Multi-line proposals are out of scope for v1; the
+popup is the primary surface.
 
 ---
 

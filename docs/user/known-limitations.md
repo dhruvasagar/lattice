@@ -22,9 +22,10 @@ here.
 ## Editor
 
 - **The window is the default from 0.9.8; `--tui` opens the terminal.** Both
-  are first-class. A few things the terminal does are not in the window yet:
-  input-method and dead-key composition, inline completion ghost text, and
-  some document-highlight styling.
+  are first-class.
+- **Dead keys and input methods only work in the window on macOS.** On Linux
+  and Windows, the window takes each key as pressed and does not compose text
+  yet. Use `--tui` there: your terminal does the composing.
 - **`:lsp-install` covers 12 language servers.** Some need `npm` or Go, and
   the ones it downloads directly (`rust-analyzer`, `lua-language-server`,
   `taplo`, `marksman`) have no Windows download yet. Install any other server

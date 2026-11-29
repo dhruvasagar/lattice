@@ -4527,6 +4527,9 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             // removal regardless.
             editor.do_diff_off(force);
         }
+        Effect::DiffClose { force } => {
+            editor.do_diff_close(force);
+        }
         Effect::Diffthis => {
             // D.4.d.3.a: `:diffthis` — stage the active pane
             // for a two-pane diff. First call stages; second
@@ -5739,6 +5742,177 @@ impl Editor {
         self.tear_down_active_diff_session(force, None, "Diff closed");
     }
 
+    /// `dq` / `:diff-close[!]`: end the active pane's diff and leave its
+    /// main file for editing.
+    ///
+    /// The diff's other panes close; panes that are not part of it stay.
+    /// The files they showed stay open, unsaved edits and all. A copy
+    /// generated for the diff ([`Self::is_generated_view`]: git's version
+    /// of a file, a conflict's two sides) is deleted, unless a pane outside
+    /// the diff shows it.
+    ///
+    /// Refused, before anything changes:
+    /// - in a review awaiting a verdict. Ending one is a rejection, so it
+    ///   takes `:diff-accept` or `:diff-reject`, with or without `!`;
+    /// - when a copy about to be deleted has been changed. Its mode writes
+    ///   it clean, so the change is the user's (`dp` reaches past
+    ///   read-only). `force` discards it.
+    pub fn do_diff_close(&mut self, force: bool) {
+        let active = self.document_buffer_id;
+        // A tracked file's comparison against HEAD is not a diff to end.
+        let session = self
+            .holds_explicit_diff(active)
+            .then(|| self.diff_subsystem.lookup_session_for(active))
+            .flatten();
+        let Some(session) = session else {
+            self.set_message(EchoLevel::Info, "No active diff session");
+            return;
+        };
+        let primary = session.buffer_id();
+        if session.awaits_outcome()
+            || self.programmatic_diff_panes.contains_key(&primary)
+            || self.programmatic_diff_accept_paths.contains_key(&primary)
+        {
+            self.set_message(
+                EchoLevel::Error,
+                "diff-close: this diff is a review; end it with :diff-accept or :diff-reject",
+            );
+            return;
+        }
+
+        let is_diffthis = self.diffthis_group == Some(primary);
+        let participants = self
+            .diff_subsystem
+            .lookup_descriptor(primary)
+            .map_or_else(|| vec![primary], |d| d.participants.clone());
+        // `:diffthis` keeps its own member list, which outlives a pane
+        // group that could not be registered.
+        let members = if is_diffthis {
+            self.diffthis_members.clone()
+        } else {
+            session
+                .pane_group_id()
+                .and_then(|id| self.pane_groups.iter().find(|g| g.id == id))
+                .map(|g| g.members.clone())
+                .unwrap_or_default()
+        };
+
+        // The file the diff was started for. Started from a generated copy
+        // (magit's `dv` opens git's version first), or from a file that has
+        // since left the diff, it is the first real file in it.
+        let is_main = |e: &Self, b: lattice_core::BufferId| {
+            participants.contains(&b) && e.buffers.contains(b) && !e.is_generated_view(b)
+        };
+        let main = std::iter::once(session.main_buffer())
+            .chain(participants.iter().copied())
+            .find(|b| is_main(self, *b))
+            .unwrap_or(active);
+
+        // Where main ends up: its own pane in the diff, else another pane
+        // showing it, else this one. A member counts only while its pane
+        // still shows its buffer, so a pane the user has since pointed
+        // elsewhere is left alone.
+        let shows = |e: &Self, m: &crate::pane_group::PaneGroupMember| {
+            e.pane_tree
+                .leaves()
+                .iter()
+                .any(|l| l.id == m.pane && l.buffer_id == m.buffer)
+        };
+        let keep = members
+            .iter()
+            .find(|m| m.buffer == main && shows(self, m))
+            .map(|m| m.pane)
+            .or_else(|| {
+                let leaves = self.pane_tree.leaves();
+                leaves.iter().find(|l| l.buffer_id == main).map(|l| l.id)
+            })
+            .unwrap_or_else(|| self.pane_tree.active().id);
+        let closing: Vec<lattice_core::ui::pane::PaneId> = members
+            .iter()
+            .filter(|m| m.pane != keep && m.buffer != main && shows(self, m))
+            .map(|m| m.pane)
+            .collect();
+        let discard: Vec<lattice_core::BufferId> = participants
+            .iter()
+            .copied()
+            .filter(|b| *b != main && self.is_generated_view(*b))
+            .filter(|b| {
+                let tabs = self.tabs.iter().flat_map(|t| t.panes.leaves());
+                !self
+                    .pane_tree
+                    .leaves()
+                    .iter()
+                    .chain(tabs)
+                    .any(|l| l.buffer_id == *b && l.id != keep && !closing.contains(&l.id))
+            })
+            .collect();
+        if !force && let Some(changed) = discard.iter().find(|b| self.buffers.document_dirty(**b)) {
+            let name = self
+                .buffers
+                .name_of(*changed)
+                .unwrap_or_else(|| format!("buffer {}", changed.0));
+            self.set_message(
+                EchoLevel::Error,
+                format!("diff-close: {name} has changes (:diff-close! discards them)"),
+            );
+            return;
+        }
+
+        self.tear_down_single_diff_session(&session, None);
+        if is_diffthis {
+            self.diffthis_group = None;
+            self.diffthis_members.clear();
+        }
+
+        // Focus main first, so the pane that stays carries the live cursor
+        // and scroll through the closes. `close_active` focuses the first
+        // pane, so focus is put back afterwards.
+        if let Some(idx) = self.pane_tree.index_of(keep) {
+            self.activate_pane(idx);
+        }
+        if self.active_pane_buffer_id() != main {
+            self.activate_buffer(main);
+        }
+        self.snapshot_active_pane();
+        for pane in &closing {
+            if let Some(idx) = self.pane_tree.index_of(*pane) {
+                self.pane_tree.set_active(idx);
+                self.pane_tree.close_active();
+            }
+        }
+        if let Some(idx) = self.pane_tree.index_of(keep) {
+            self.pane_tree.set_active(idx);
+        }
+        self.load_active_pane();
+
+        {
+            // Dropped only when its buffer is next asked about, which a
+            // deleted buffer never is.
+            let mut refine = self
+                .diff_refine_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for buf in &discard {
+                refine.remove(buf);
+            }
+        }
+        for buf in discard {
+            self.forget_buffer(buf);
+        }
+        self.virtual_rows_wake.0.notify_one();
+        self.set_message(EchoLevel::Info, "Diff closed");
+    }
+
+    /// `buffer` is a view some mode generates: opened in a pane by name,
+    /// read-only, with no file behind it. There is nothing of the user's
+    /// in it, and whatever opened it can make it again. A scratch buffer
+    /// (editable) and `*messages*` (never opened as a view) are not.
+    fn is_generated_view(&self, buffer: lattice_core::BufferId) -> bool {
+        self.in_pane_views.contains(&buffer)
+            && self.buffers.document_path(buffer).is_none()
+            && *self.resolved_option::<lattice_config::ReadOnly>(buffer)
+    }
+
     /// D.6.e (2026-05-31): resolve the active pane's diff
     /// session with [`DiffOutcome::Accept`]. v1 semantics:
     /// equivalent to `:diffoff` + signal Accept on any
@@ -6664,10 +6838,15 @@ impl Editor {
     ///   pre-check via `lookup_session_for`).
     /// - Pane-group registration failure (typically an
     ///   overlap with an existing group).
+    ///
+    /// `main` is the file the diff was started for, which `:diff-close`
+    /// keeps. The slots do not say: it is slot 0 of a `:diffsplit`, slot 1
+    /// of a three-way merge.
     fn register_pane_group_diff(
         &mut self,
         members: Vec<crate::pane_group::PaneGroupMember>,
         layout: crate::diff::subsystem::ConflictLayout,
+        main: lattice_core::BufferId,
     ) -> Result<(), String> {
         let arity = members.len();
         if !(2..=3).contains(&arity) {
@@ -6756,6 +6935,7 @@ impl Editor {
         );
         drop(hold);
         session.set_conflict_layout(layout);
+        session.set_main_buffer(main);
 
         let mapper: std::sync::Arc<dyn crate::pane_group::RowMapper> = if arity == 2 {
             std::sync::Arc::new(crate::diff::pane_group::HunkRowMapper::new(
@@ -6948,6 +7128,7 @@ impl Editor {
                 if let Err(msg) = self.register_pane_group_diff(
                     vec![baseline, new_current],
                     crate::diff::subsystem::ConflictLayout::Merge,
+                    baseline_buf,
                 ) {
                     self.set_message(EchoLevel::Error, format!("diffsplit: {msg}"));
                     return;
@@ -6989,6 +7170,7 @@ impl Editor {
                 if let Err(msg) = self.register_pane_group_diff(
                     vec![base, local, remote_member],
                     crate::diff::subsystem::ConflictLayout::Merge,
+                    local_buf,
                 ) {
                     self.set_message(EchoLevel::Error, format!("diffsplit: {msg}"));
                     return;
@@ -7075,6 +7257,7 @@ impl Editor {
         if let Err(msg) = self.register_pane_group_diff(
             vec![working_member, ours_member, theirs_member],
             crate::diff::subsystem::ConflictLayout::Resolve,
+            working_member.buffer,
         ) {
             // Close theirs, then the working file, leaving ours where the
             // trigger was.
@@ -7104,7 +7287,7 @@ impl Editor {
         }
         self.set_message(
             EchoLevel::Info,
-            "conflict: ours | working | theirs — d2o ours, d3o theirs, dB both, ]n next conflict",
+            "conflict: ours | working | theirs — d2o ours, d3o theirs, dB both, ]n next, dq done",
         );
     }
 
@@ -7749,6 +7932,7 @@ impl Editor {
         if let Err(msg) = self.register_pane_group_diff(
             vec![left_member, right_member],
             crate::diff::subsystem::ConflictLayout::Merge,
+            right_id,
         ) {
             // Roll BOTH new panes back, refocus the claude pane so the user isn't
             // stranded in a half-open diff, drop the throwaway buffers, and drop
@@ -47034,6 +47218,7 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::DescribeDiff
         | Effect::DiffOpen
         | Effect::DiffOff { .. }
+        | Effect::DiffClose { .. }
         | Effect::Diffthis
         | Effect::Diffsplit { .. }
         | Effect::DiffResolve { .. }
@@ -47207,6 +47392,7 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::DescribeDiff
         | Effect::DiffOpen
         | Effect::DiffOff { .. }
+        | Effect::DiffClose { .. }
         | Effect::Diffthis
         | Effect::Diffsplit { .. }
         | Effect::DiffResolve { .. }

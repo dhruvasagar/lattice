@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **`dq` ends a diff and leaves the main file.** In any pane of a two- or three-way diff, `dq` (or `:diff-close`) ends the diff, closes its other panes and puts you back in the file you started from: the one you ran `:diffsplit` or the first `:diffthis` in, or the working file for magit's `dv` and for a git conflict. Other files stay open in `:ls` with any unsaved edits, and panes outside the diff stay. The read-only copies a diff opens, such as git's version of the file, are deleted; if you changed one, `dq` refuses and `:diff-close!` discards the change. A review waiting for an answer still ends with `:diff-accept` or `:diff-reject`.
+
 ### Fixed
 - **`:diffsplit` keeps your place.** The file you ran it from could jump back to where its cursor was when its pane last lost focus, because the split did not save the cursor first.
+- **Git's copy of a file no longer counts as modified when it opens.** Magit fills the file-at-a-revision buffer itself, and that fill was counted as your unsaved change.
 - **A file opened from the command line shows its changes in the gutter.** `lattice notes.md` opened the file under the bare name you typed, which does not say which folder it is in, so it was never compared against `HEAD`; `lattice ./notes.md` was. The path is now made absolute when the editor starts, as `:e` does, so it no longer depends on the working directory, and a later `:cd` cannot change which file `:w` writes.
 - **A tracked file's changes show in the gutter.** A file in a git repository is compared against `HEAD` when it opens, to mark its changes in the sign column, but the comparison only ever had the `HEAD` side and so found nothing to mark: no signs, no `+N ~M` count, and nothing for `]c` / `[c` to jump to, however much the file differed. It now compares `HEAD` with the buffer, as soon as the file opens and again when a diff hands the file back.
 - **A file in a git repository keeps its folds.** Since 0.10.7 a file opened with `:e`, or from a picker, inside a git repository had no folds at all, whatever `foldmethod` said. The comparison against `HEAD` that draws a tracked file's gutter turned `diff-mode` on, as if the file were being diffed, and `diff-mode` now sets `foldmethod=diff`. `diff-mode` now comes on only in a diff you open (`:diffsplit`, `:diffthis`, magit's `dd`, a conflict). The gutter's signs, `]c` / `[c` and the `+N ~M` count are a mode of their own, [`diff-gutter-mode`](help:diff-gutter-mode), so a tracked file keeps them. `do` / `dp` are for diffs only, as in vim.

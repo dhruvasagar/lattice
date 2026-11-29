@@ -1833,6 +1833,15 @@ pub enum Effect {
         /// The "other side" for a three-way merge; `None` = two-way.
         remote: Option<std::path::PathBuf>,
     },
+    /// `dq` / `:diff-close[!]` -- end the active pane's diff and keep only
+    /// its main file: the diff's other panes close, and read-only copies
+    /// generated for it are deleted. [`Self::DiffOff`] ends the diff and
+    /// leaves the layout alone.
+    DiffClose {
+        /// `!`: discard changes made to a generated copy, which otherwise
+        /// refuse the close.
+        force: bool,
+    },
     /// Open a git conflict for resolution: ours | working | theirs.
     ///
     /// The working file sits between git's read-only copies of the two

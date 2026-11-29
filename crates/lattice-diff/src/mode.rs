@@ -344,6 +344,12 @@ impl Mode for DiffMode {
                 action_name: "action:diff-put",
                 handler: put,
             },
+            // Which file to keep is the session's; closing panes is the
+            // host's, behind the effect `:diff-close` also emits.
+            ActionHandlerContribution {
+                action_name: "action:diff-close",
+                handler: Arc::new(|_: &ActionContext<'_>| Some(Effect::DiffClose { force: false })),
+            },
         ]
     }
     /// DX.3-C7 (2026-06-24) / D-fix.5 (2026-06-26): register the buffer's
@@ -606,6 +612,8 @@ pub fn register_diff_modes(registry: &mut ModeRegistry) {
 ///   match the baseline.
 /// - `dp` → `action:diff-put` (D.5.c): push the current side's hunk into the
 ///   peer buffer.
+/// - `dq` → `action:diff-close`: end the diff and keep its main file
+///   (vim-fugitive's key).
 ///
 /// K.1.c's per-keystroke filter gates the chords so they only fire on
 /// buffers where `diff-mode` is in `ActiveModes.minors()`; buffers without
@@ -623,6 +631,11 @@ fn diff_mode_keymap_entries() -> &'static [KeymapEntry] {
                 mode: Normal, chord: "dp",
                 doc: "diff-put: push the current side's hunk into the peer buffer",
                 cmd: "action:diff-put"
+            },
+            keymap_entry! {
+                mode: Normal, chord: "dq",
+                doc: "diff: end the diff, close its other panes and keep the main file",
+                cmd: "action:diff-close"
             },
         ]
     })
@@ -1170,7 +1183,7 @@ mod tests {
         assert!(DiffConflictMode::mode_id().as_str().ends_with("-mode"));
     }
 
-    /// MO.x (C10): the `diff-mode` keymap entries map `do`/`dp` to the
+    /// The `diff-mode` keymap entries map `do`/`dp`/`dq` to the
     /// canonical `action:diff-*` names, in order (catches a name swap or a
     /// dropped chord). The end-to-end resolution on the
     /// `MinorMode(diff-mode)` layer via the host's K.2.4 translate pass is
@@ -1178,7 +1191,7 @@ mod tests {
     /// stronger guard than a builder unit test, so the DX.5 trie-builder
     /// tests retire with `diff_mode_layer_bindings`.
     #[test]
-    fn keymap_entries_map_do_and_dp_to_diff_actions() {
+    fn keymap_entries_map_the_diff_chords_to_their_actions() {
         let pairs: Vec<(&str, Option<&str>)> = diff_mode_keymap_entries()
             .iter()
             .map(|e| (e.chord, e.command))
@@ -1188,6 +1201,7 @@ mod tests {
             vec![
                 ("do", Some("action:diff-get")),
                 ("dp", Some("action:diff-put")),
+                ("dq", Some("action:diff-close")),
             ],
         );
     }
@@ -1217,19 +1231,22 @@ mod tests {
     }
 
     /// CR.1: `DiffMode::action_handlers()` contributes exactly the
-    /// `do`/`dp` handler bodies, keyed to the `action:diff-get` /
-    /// `action:diff-put` command names — the SAME names the keymap binds,
+    /// `do`/`dp`/`dq` handler bodies, keyed to the `action:diff-get` /
+    /// `-put` / `-close` command names — the SAME names the keymap binds,
     /// so the host's `register_mode_action_handlers` boot walk resolves
     /// each to the chord's `CommandId`. Catches a name drift or a
     /// dropped/duplicated handler.
     #[test]
-    fn action_handlers_contribute_diff_get_and_put() {
+    fn action_handlers_contribute_every_diff_chord() {
         let names: Vec<&str> = DiffMode
             .action_handlers()
             .iter()
             .map(|c| c.action_name)
             .collect();
-        assert_eq!(names, vec!["action:diff-get", "action:diff-put"]);
+        assert_eq!(
+            names,
+            vec!["action:diff-get", "action:diff-put", "action:diff-close"]
+        );
     }
 
     /// CR.3: `DiffConflictMode` keymap maps the 5 vim-fugitive chords to

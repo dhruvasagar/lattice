@@ -160,6 +160,7 @@ pub fn effect_is_host_complete(effect: &Effect) -> bool {
         | Effect::DescribeDiff
         | Effect::DiffOpen
         | Effect::DiffOff { .. }
+        | Effect::DiffClose { .. }
         | Effect::Diffthis
         | Effect::Diffsplit { .. }
         | Effect::DiffResolve { .. }

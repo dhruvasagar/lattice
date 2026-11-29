@@ -1112,6 +1112,7 @@ impl App {
             | Effect::DescribeDiff
             | Effect::DiffOpen
             | Effect::DiffOff { .. }
+            | Effect::DiffClose { .. }
             | Effect::Diffthis
             | Effect::Diffsplit { .. }
             | Effect::DiffResolve { .. }
@@ -1642,6 +1643,7 @@ fn effect_mutates_or_yanks(effect: &Effect) -> bool {
         | Effect::DescribeDiff
         | Effect::DiffOpen
         | Effect::DiffOff { .. }
+        | Effect::DiffClose { .. }
         | Effect::Diffthis
         | Effect::Diffsplit { .. }
         | Effect::DiffResolve { .. }
@@ -1815,6 +1817,7 @@ fn effect_mutates(effect: &Effect) -> bool {
         | Effect::DescribeDiff
         | Effect::DiffOpen
         | Effect::DiffOff { .. }
+        | Effect::DiffClose { .. }
         | Effect::Diffthis
         | Effect::Diffsplit { .. }
         | Effect::DiffResolve { .. }

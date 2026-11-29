@@ -657,8 +657,9 @@ motions cover the case.
 |---|---|---|---|
 | `do` | operator: diff-get | `do` | Pull hunk under cursor from the other side (two-way) or specified side (three-way: `:diffget <bufnr>`) |
 | `dp` | operator: diff-put | `dp` | Push hunk under cursor to the other side / specified side |
+| `dq` | action: diff-close | fugitive's `dq` | End the diff, close its other panes, keep the main file (§6.3) |
 
-Both translate to an `ApplyEdit` through the standard edit
+`do` and `dp` translate to an `ApplyEdit` through the standard edit
 pipeline. The diff session's edit-event subscription causes a
 recompute on the next debounce tick, which naturally updates
 the hunk list. No bespoke "remove this hunk from the index"
@@ -671,6 +672,7 @@ code path — the edit invalidates and recomputes uniformly.
 | `:diff <buf>` | Open side-by-side diff of current buffer vs `<buf>` |
 | `:diffthis` | Mark current buffer as participating; combine with peer buffers via additional `:diffthis` calls |
 | `:diffoff` | Drop diff state on current buffer |
+| `:diff-close[!]` | End the diff, close its other panes and keep the main file (below) |
 | `:diffsplit <file>` | Split-load `<file>` and run `:diff` against it. D.6.c: optional 2nd arg ⇒ `:diffsplit <base> <remote>` opens a three-way merge with the current pane as local. |
 | `:diffput [bufnr]` | Push hunk under cursor; `bufnr` mandatory in three-way |
 | `:diffget [bufnr]` | Pull hunk under cursor |
@@ -680,6 +682,28 @@ code path — the edit invalidates and recomputes uniformly.
 | `:diff-algorithm <histogram\|myers\|myers-minimal>` | Set engine for this session |
 | `:Gdiff [<ref>]` | (post-D.7) diff current buffer vs git ref (default `HEAD`) |
 | `:describe-diff` | Open help buffer showing active sessions, algorithms, hunk counts |
+
+**Closing a diff.** `diff-mode` owns `dq` and its handler, which returns
+the `Effect::DiffClose` that `:diff-close` also emits. Closing panes is
+the host's (`Editor::do_diff_close`).
+
+- *The main file is recorded, not inferred.* Neither the session key nor
+  a slot names the file the user started from. A two-way `:diffsplit` is
+  keyed by the file it opens, a three-way merge has its local side in
+  slot 1, and a conflict has the working file in slot 0. Each opener sets
+  `DiffSession::main_buffer`. A generated view is never the main file, so
+  `dv`, which splits from git's copy, keeps the working file.
+- *Fugitive's `dq` keeps the focused buffer.* This one keeps the main
+  file from any pane: the point is to go back to editing, and in a
+  conflict the focused pane is often one of git's copies.
+- *What it deletes is a property, not a kind:* opened as an in-pane view,
+  read-only, with no file. Nothing of the user's is in such a buffer,
+  and whatever opened it can make it again. A real file only loses its
+  pane.
+- *A modified copy refuses.* A mode's fill must therefore be the buffer's
+  clean state (`Document::mark_clean`), or every close would refuse.
+- *A review refuses, forced or not.* Ending one answers its producer with
+  a rejection, so that takes a verdict by name.
 
 Per saved feedback *"Use dashed naming for ex-commands"*,
 multi-word commands are dashed (`diff-mode`, `diff-accept`,

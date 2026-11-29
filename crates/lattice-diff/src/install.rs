@@ -101,6 +101,10 @@ fn register_diff_actions(registry: &mut CommandRegistry) {
     );
     for (name, doc) in [
         (
+            "action:diff-close",
+            "diff-mode `dq`: end the diff, close its other panes and keep the main file.",
+        ),
+        (
             "action:diff-keep-ours",
             "diff-conflict `d2o`: keep the local (ours) side.",
         ),
@@ -175,6 +179,20 @@ fn register_diff_ex_commands(registry: &mut CommandRegistry) {
             accepts_range: false,
             parse_args: Arc::new(parse_no_args),
             apply: Arc::new(|ctx| Ok(Effect::DiffOff { force: ctx.bang })),
+            args_schema: vec![],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
+    registry.register_ex_command(
+        "diff-close",
+        "End the active pane's diff, close its other panes and keep the main file \
+         (`:diff-close[!]`). `!` discards changes made to a copy generated for the diff.",
+        ExCommandSpec {
+            latency_class: LatencyClass::Display,
+            accepts_bang: true,
+            accepts_range: false,
+            parse_args: Arc::new(parse_no_args),
+            apply: Arc::new(|ctx| Ok(Effect::DiffClose { force: ctx.bang })),
             args_schema: vec![],
             surface_form: SurfaceForm::Keyword,
         },

@@ -1536,6 +1536,7 @@ impl GpuiApp {
             | Effect::OpenOilSource { .. }
             | Effect::InTarget { .. }
             | Effect::DiffOff { .. }
+            | Effect::DiffClose { .. }
             | Effect::Diffthis
             | Effect::Diffsplit { .. }
             | Effect::DiffResolve { .. }

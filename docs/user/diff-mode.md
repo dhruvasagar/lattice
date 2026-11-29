@@ -26,6 +26,7 @@ vim's familiar `vimdiff` vocabulary (`]c` / `[c`, `do` / `dp`).
 | `:diffsplit <base>`         | Open `<base>` in a vertical split and diff it against the current buffer |
 | `:diffsplit <base> <remote>` | Three-way: open `<base>` (common ancestor) and `<remote>` as splits; the current pane is *local* |
 | `:diffoff` / `:diffoff!`    | End the active diff session (tear down the pairing); `!` forces         |
+| `dq` / `:diff-close[!]`     | End the diff, close its other panes and **keep the main file**; `!` discards changes to a generated copy |
 | `]c` / `[c`                 | Jump to the next / previous changed **hunk** (wraps)                    |
 | `do`                        | **Diff get** — pull the hunk under the cursor from the other side       |
 | `dp`                        | **Diff put** — push the hunk under the cursor to the other side         |
@@ -33,7 +34,7 @@ vim's familiar `vimdiff` vocabulary (`]c` / `[c`, `do` / `dp`).
 | `:diffput [bufnr]`          | Put the hunk to a named side (explicit form of `dp`)                    |
 | `:diff-accept` / `:diff-reject` | Resolve a (three-way) session with an accept / reject outcome       |
 
-`do` and `dp` only fire when a diff session is active on the buffer;
+`do`, `dp` and `dq` only fire when a diff session is active on the buffer;
 outside a diff they fall through to the normal `d` operator.
 
 `diff-mode` is on only while the buffer is in a diff you opened. A
@@ -64,6 +65,32 @@ Two ways in:
 For a three-way merge, `:diffsplit <base> <remote>` opens the common
 base and the remote alongside the current buffer (which becomes the
 editable *local* side), in vim's `vimdiff a b c` ordering.
+
+## Ending a diff
+
+`:diffoff` ends the diff and leaves your panes as they are. `dq` (or
+`:diff-close`) also cleans up: it closes the diff's other panes and puts
+you back in the **main file**, with its own folds and gutter. It works
+from any pane of the diff, and panes that are not part of the diff stay.
+
+The main file is the one you started from:
+
+| Diff                              | `dq` keeps                          |
+|-----------------------------------|-------------------------------------|
+| `:diffsplit <base>`               | the file you ran it from            |
+| `:diffsplit <base> <remote>`      | the *local* side                    |
+| `:diffthis`                       | the first file you marked           |
+| magit's `dv`, or a git conflict   | the working file                    |
+
+The other **files** only lose their pane: they stay open in `:ls`, with
+any unsaved edits. A read-only **copy** made for the diff, such as git's
+version of the file, is deleted, unless another pane outside the diff
+shows it. If you changed a copy (`dp` can), `dq` refuses, because the
+change is saved nowhere else. `:diff-close!` discards it.
+
+A diff that waits for an answer, such as an agent's proposed edit or an
+[autoread conflict](#autoread-conflicts), is not closed this way, with or
+without `!`. End it with `:diff-accept` or `:diff-reject`.
 
 ## The sign column
 

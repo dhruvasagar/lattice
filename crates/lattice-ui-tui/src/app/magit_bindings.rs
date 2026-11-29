@@ -1749,6 +1749,59 @@ mod compose_buffers {
                 .map(|p| p.len()),
             Some(2)
         );
+
+        // `dq` from git's copy, once `git show` has filled it: the working
+        // file stays, though the diff opened from the copy. A copy its own
+        // fill left modified would refuse the close.
+        let copy = app
+            .editor
+            .diff_subsystem
+            .session_participants(session.buffer_id())
+            .into_iter()
+            .flatten()
+            .find(|b| *b != file)
+            .expect("git's copy is the other side");
+        let filled = |a: &crate::app::App| {
+            a.editor
+                .buffers
+                .document_handle(copy)
+                .is_some_and(|h| !h.snapshot().text().is_empty() && !h.dirty())
+        };
+        assert!(
+            settle(&mut app, filled).await,
+            "git's copy is filled, and its own fill is not a modification"
+        );
+        let copy_pane = app
+            .editor
+            .pane_tree
+            .leaves()
+            .iter()
+            .position(|l| l.buffer_id == copy)
+            .expect("the copy is in a pane");
+        app.editor.activate_pane(copy_pane);
+        let diff_layer = |a: &crate::app::App| {
+            a.editor
+                .render_state
+                .load()
+                .translator
+                .active_minor_modes
+                .contains(&lattice_host::diff::mode::DiffMode::mode_id())
+        };
+        app.editor.publish_render_state();
+        assert!(
+            settle(&mut app, diff_layer).await,
+            "precondition: diff-mode is a layer on the copy"
+        );
+        press_chars(&mut app, "dq");
+        assert_eq!(
+            app.editor.pane_tree.leaves().len(),
+            1,
+            "the copy's pane closed; last message: {:?}",
+            app.editor.last_message
+        );
+        assert_eq!(app.editor.document_buffer_id, file, "the file stays");
+        assert!(!app.editor.buffers.contains(copy), "git's copy is deleted");
+        assert!(head_diff(&app), "and the file has its gutter back");
     }
 
     /// LS.4b, end to end and through real keys: `-` in a file at a

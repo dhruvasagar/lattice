@@ -43,6 +43,10 @@ pub(crate) async fn replace_buffer_text(handle: &Arc<dyn Document>, text: String
 /// happened to run after `git show` returned. Where it did not, the
 /// conflict view opened as one all-removed hunk against two empty
 /// sides, and conflict mode never turned on.
+///
+/// What is written is the buffer's clean state, so a modified copy means
+/// the user changed it: `dq` deletes the copies a diff opened, and refuses
+/// when that would lose a change.
 pub(crate) async fn replace_buffer_text_announced(
     handle: &Arc<dyn Document>,
     text: String,
@@ -51,6 +55,8 @@ pub(crate) async fn replace_buffer_text_announced(
     let Some(applied) = replace(handle, text).await else {
         return;
     };
+    // Fails only when the buffer is gone, like the write above.
+    let _ = handle.mark_clean().await;
     let snap = handle.snapshot();
     events.publish(Event::DocumentChanged {
         id: snap.id,

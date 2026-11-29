@@ -140,6 +140,13 @@ pub fn a_tracked_file_keeps_its_own_folds<P: PeerUnderTest>() {
         heading_folds(&peer)
     );
 
+    // The comparison against HEAD is not a diff `:diff-close` can end.
+    press(&mut peer, ":diff-close<CR>");
+    assert!(
+        peer.editor().diff_subsystem.lookup(buffer).is_some(),
+        "`:diff-close` outside a diff leaves the gutter alone"
+    );
+
     let _ = std::fs::remove_dir_all(&repo);
 }
 
@@ -205,6 +212,85 @@ pub fn conflict_keys_walk_conflicts_only<P: PeerUnderTest>() {
 
     press(&mut peer, "gg]c");
     assert_eq!(line(&peer), 1, "`]c` still stops at the clean merge");
+
+    let _ = std::fs::remove_file(&working);
+}
+
+/// `dq` ends a conflict and leaves the working file, from whichever pane it
+/// is pressed in: here *theirs*, so the pane that stays is not the focused
+/// one. Git's two copies go with the diff.
+pub fn dq_ends_a_conflict_and_keeps_the_working_file<P: PeerUnderTest>() {
+    let _rt = runtime();
+    let mut peer = boot::<P>("x\n");
+    let working = temp_path("conflict-dq");
+    std::fs::write(&working, "a\n<<<<<<< HEAD\no\n=======\nt\n>>>>>>> x\nb\n")
+        .expect("writes the working file");
+    for (name, text) in [("*dq-ours*", "a\no\nb\n"), ("*dq-theirs*", "a\nt\nb\n")] {
+        peer.editor_mut().open_synthetic_buffer_seeded(
+            name,
+            "fundamental-mode",
+            Some(text),
+            None,
+            Some("read-only-mode"),
+        );
+    }
+    peer.editor_mut()
+        .do_diff_resolve("*dq-ours*", working.clone(), "*dq-theirs*");
+    let file = peer.editor().document_buffer_id;
+    let copies: Vec<_> = ["*dq-ours*", "*dq-theirs*"]
+        .iter()
+        .filter_map(|n| peer.editor().buffers.by_name(n))
+        .collect();
+    assert_eq!(copies.len(), 2, "precondition: both copies are open");
+    assert_eq!(
+        peer.editor().pane_tree.len(),
+        3,
+        "precondition: three panes"
+    );
+
+    let theirs = peer
+        .editor()
+        .pane_tree
+        .leaves()
+        .iter()
+        .position(|l| l.buffer_id == copies[1])
+        .expect("theirs is in a pane");
+    peer.editor_mut().activate_pane(theirs);
+    peer.republish();
+    let diff = crate::diff::mode::DiffMode::mode_id();
+    assert!(
+        settle(&mut peer, |p| {
+            p.editor()
+                .render_state
+                .load()
+                .translator
+                .active_minor_modes
+                .contains(&diff)
+        }),
+        "precondition: diff-mode is a layer on theirs"
+    );
+
+    press(&mut peer, "dq");
+    assert_eq!(
+        peer.editor().pane_tree.len(),
+        1,
+        "the other panes closed; message {:?}",
+        peer.editor().last_message
+    );
+    assert_eq!(peer.editor().document_buffer_id, file);
+    assert_eq!(peer.editor().pane_tree.active().buffer_id, file);
+    for copy in copies {
+        assert!(!peer.editor().buffers.contains(copy), "the copy is deleted");
+    }
+    assert!(
+        settle(&mut peer, |p| {
+            p.editor()
+                .active_modes
+                .get(&file)
+                .is_some_and(|m| !m.has_minor(diff))
+        }),
+        "the file is out of diff-mode"
+    );
 
     let _ = std::fs::remove_file(&working);
 }

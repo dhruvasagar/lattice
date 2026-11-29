@@ -1071,6 +1071,13 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                         when a plugin needs it)"
                 .to_string());
         }
+        // Native-only: `diff-mode`'s `dq` and `:diff-close` are the emitters.
+        NativeEffect::DiffClose { .. } => {
+            return Err("Effect::DiffClose has no WIT mirror yet \
+                        (native emitters only; add a payload to wit/types.wit \
+                        when a plugin needs to close a diff)"
+                .to_string());
+        }
         // 3W.3: native-only, like `OpenSyntheticBufferAt` — magit is the
         // only emitter. It names buffers the emitter opened, and a plugin
         // that wants to lay out a conflict is a deliberate WIT addition.

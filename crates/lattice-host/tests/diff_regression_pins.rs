@@ -84,6 +84,7 @@ fn diff_ex_commands_resolve_at_boot() {
     for name in [
         "diff",
         "diffoff",
+        "diff-close",
         "diffthis",
         "diffsplit",
         "diffget",
@@ -136,7 +137,11 @@ fn diff_get_put_chords_bound_on_diff_mode_layer() {
     let active = [DiffMode::mode_id()];
     // CR.6: the diff actions are registered by `lattice_diff::install()` now
     // (not host `ActionIds`), so resolve them by name like the conflict pin.
-    for (second, name) in [('o', "action:diff-get"), ('p', "action:diff-put")] {
+    for (second, name) in [
+        ('o', "action:diff-get"),
+        ('p', "action:diff-put"),
+        ('q', "action:diff-close"),
+    ] {
         let expected = editor
             .registry
             .load()
@@ -166,7 +171,7 @@ fn diff_chords_inactive_when_diff_mode_not_active() {
     // modes, the binding still resolves on the layer but must be INACTIVE — so
     // a non-diff buffer's `d`-operator resolution is untouched.
     let editor = boot();
-    for second in ['o', 'p'] {
+    for second in ['o', 'p', 'q'] {
         let chords = [KeyChord::char('d'), KeyChord::char(second)];
         let res = editor
             .keymap

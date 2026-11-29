@@ -1012,6 +1012,11 @@ pub struct DiffSession {
     /// by the caller that knows (a git conflict opens as `Resolve`);
     /// `Merge` otherwise.
     conflict_layout: Mutex<ConflictLayout>,
+    /// The file the diff was started for, which `:diff-close` keeps. Not
+    /// always the session key: `:diffsplit other` is keyed by the file it
+    /// opens, and started from the one it was run in. Set by the opener;
+    /// the session key otherwise.
+    main_buffer: Mutex<BufferId>,
 }
 
 impl DiffSession {
@@ -1031,7 +1036,25 @@ impl DiffSession {
             pane_group_id: Mutex::new(None),
             completion: Mutex::new(None),
             conflict_layout: Mutex::new(ConflictLayout::Merge),
+            main_buffer: Mutex::new(buffer_id),
         }
+    }
+
+    /// Record the file this diff was started for. See
+    /// [`Self::main_buffer`].
+    pub fn set_main_buffer(&self, buffer: BufferId) {
+        *self
+            .main_buffer
+            .lock()
+            .expect("DiffSession main_buffer mutex poisoned") = buffer;
+    }
+
+    /// The file this diff was started for, the one closing the diff keeps.
+    pub fn main_buffer(&self) -> BufferId {
+        *self
+            .main_buffer
+            .lock()
+            .expect("DiffSession main_buffer mutex poisoned")
     }
 
     /// 3W.2: declare how this session's slots read. Call once at

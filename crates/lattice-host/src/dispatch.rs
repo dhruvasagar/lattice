@@ -6465,8 +6465,9 @@ impl Editor {
     /// - Engine rejection (4th `:diffthis` would push arity
     ///   to N=4): surfaces the typed error as a clear user
     ///   message naming the cap.
-    /// - Stale members (a pane closed) are silently scrubbed
-    ///   from `diffthis_members` at the start of every call.
+    ///
+    /// A file stays in the group until it leaves it, whatever its
+    /// pane shows since; see [`Self::sync_diffthis_members`].
     pub fn do_diffthis(&mut self) {
         // Gate on Document kind.
         let active_leaf = self.pane_tree.active();
@@ -6482,9 +6483,7 @@ impl Editor {
 
         // Stale-state cleanup: if `diffthis_group` points to
         // a session that no longer exists (race with an
-        // out-of-band drop), clear it. Stale member entries
-        // (pane closed) are pruned too so subsequent
-        // pane-group reconstruction uses live members only.
+        // out-of-band drop), clear it.
         if let Some(g) = self.diffthis_group
             && self
                 .diff_subsystem
@@ -6493,14 +6492,6 @@ impl Editor {
         {
             self.diffthis_group = None;
             self.diffthis_members.clear();
-        }
-        {
-            let leaves = self.pane_tree.leaves();
-            self.diffthis_members.retain(|m| {
-                leaves
-                    .iter()
-                    .any(|l| l.id == m.pane && l.buffer_id == m.buffer)
-            });
         }
 
         // Snapshot the current participant set (if any).
@@ -6754,6 +6745,7 @@ impl Editor {
         };
 
         self.unwire_diffthis_pane_group_and_fillers(group_key, &session);
+        self.sync_diffthis_members();
 
         // Arity < 2 is dormant; no scroll-bind / fillers
         // needed.
@@ -6818,6 +6810,43 @@ impl Editor {
         // Kick a recompute so the new arity publishes
         // promptly without waiting for the next edit.
         std::sync::Arc::clone(&self.diff_subsystem).note_buffer_edited(group_key);
+    }
+
+    /// Give every file in the `:diffthis` group one member, in the
+    /// session's slot order.
+    ///
+    /// The session's participants say who is in the group. A member only
+    /// says which pane shows the file, and that changes: a split keeps the
+    /// focus, so `:edit` after one leaves the file in the new pane alone.
+    /// Each time a file joins or leaves, the members are matched to the
+    /// panes that show their files. A file no pane shows keeps its last
+    /// one, and the pane group suspends it until the file is back there.
+    ///
+    /// Dropping it instead would shift the slots the row mapper and the
+    /// fillers index by, and `:diffoff`, which looks for the file here,
+    /// would end the diff for every other file.
+    fn sync_diffthis_members(&mut self) {
+        let Some(descriptor) = self
+            .diffthis_group
+            .and_then(|g| self.diff_subsystem.lookup_descriptor(g))
+        else {
+            return;
+        };
+        let leaves = self.pane_tree.leaves();
+        let members = descriptor
+            .participants
+            .iter()
+            .filter_map(|&buffer| {
+                let last = self.diffthis_members.iter().find(|m| m.buffer == buffer);
+                let mut showing = leaves.iter().filter(|l| l.buffer_id == buffer);
+                let pane = match last {
+                    Some(m) if showing.clone().any(|l| l.id == m.pane) => Some(m.pane),
+                    _ => showing.next().map(|l| l.id).or(last.map(|m| m.pane)),
+                };
+                pane.map(|pane| crate::pane_group::PaneGroupMember { pane, buffer })
+            })
+            .collect();
+        self.diffthis_members = members;
     }
 
     /// Drop the pane group and fillers `session`, the `:diffthis` group

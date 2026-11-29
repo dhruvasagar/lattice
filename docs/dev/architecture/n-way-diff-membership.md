@@ -345,6 +345,16 @@ from joining. It is yielded when the file joins, under the same
 `VcsHold` as every other diff, and reclaimed when the file leaves or
 is refused.
 
+**Panes do not decide membership.** The session's participants say who
+is in the group. The editor's member list only records which pane shows
+each file. It is brought up to date each time a file joins or leaves,
+because a marked file can change panes in between: in `:vsplit` then
+`:edit other`, the split keeps the focus, so the marked file is left in
+the new pane. A file no pane shows stays in the group, and its pane
+link is suspended.
+Every participant keeps its member, because the row mapper and the
+fillers go by slot, and `:diffoff` finds a file through that list.
+
 **G ends with its session.** Tearing the session down (`dq`,
 `:diffoff!`) also clears G. A session can also be dropped without a
 teardown, as when its key buffer is closed, so each `:diffthis` first

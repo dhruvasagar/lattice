@@ -55,8 +55,8 @@ Two ways in:
    `:diffoff`, or `:diffthis` again, takes the file you are in out of
    the group: the rest stay diffed while there are two of them, and a
    file left on its own stays marked, ready for another to join it.
-   `:diffoff!` ends the whole group. Closing a pane does not end the
-   diff; `:diffoff` or `dq` does.
+   `:diffoff!` ends the whole group. Closing a pane, or opening another
+   file in it, does not end the diff; `:diffoff` or `dq` does.
 
 2. **Diff against a file.** `:diffsplit path/to/other.rs` opens that
    file in a vertical split and starts a two-way diff immediately.

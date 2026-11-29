@@ -169,6 +169,11 @@ impl Fixture {
             .pane_tree
             .split_active(SplitOrientation::Vertical);
         self.editor.activate_pane(pane);
+        self.edit(name).await
+    }
+
+    /// Open `name` in this pane and wait for its gutter.
+    async fn edit(&mut self, name: &str) -> BufferId {
         let path = self.repo.join(name);
         self.editor.do_edit(Some(path.clone()), false);
         assert_eq!(self.editor.document.path().as_deref(), Some(path.as_path()));
@@ -347,4 +352,61 @@ async fn a_file_announced_twice_keeps_its_gutter() {
     // second one has been handled.
     f.open("b.txt").await;
     assert!(gutter_shows(&f.editor, f.a), "{}", state(&f.editor));
+}
+
+/// Every file in the `:diffthis` group is linked through a pane that shows
+/// it, in the order they joined, and has its filler.
+fn assert_linked(editor: &Editor, files: &[BufferId]) {
+    let [group] = &editor.pane_groups[..] else {
+        panic!("{} pane groups, want one", editor.pane_groups.len());
+    };
+    let linked: Vec<BufferId> = group.members.iter().map(|m| m.buffer).collect();
+    assert_eq!(linked, files);
+    let leaves = editor.pane_tree.leaves();
+    for m in &group.members {
+        let shown = leaves.iter().find(|l| l.id == m.pane).map(|l| l.buffer_id);
+        assert_eq!(shown, Some(m.buffer), "linked through a pane showing it");
+        assert_eq!(fillers(editor, m.buffer, files[0]), 1);
+    }
+}
+
+/// A split leaves you in the pane you were in, so `:edit` there moves the
+/// file you marked to the new pane. It is still in the group: linked with
+/// the others, and able to leave without ending their diff.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_marked_file_that_changes_panes_stays_in_the_group() {
+    let mut f = fixture().await;
+    let mut files = vec![f.a];
+    ex(&mut f.editor, "diffthis");
+    for name in ["b.txt", "c.txt"] {
+        f.editor.do_split_pane(SplitOrientation::Vertical);
+        let buffer = f.edit(name).await;
+        ex(&mut f.editor, "diffthis");
+        files.push(buffer);
+        assert_linked(&f.editor, &files);
+    }
+
+    let (a, b, c) = (files[0], files[1], files[2]);
+    f.focus(a);
+    ex(&mut f.editor, "diffoff");
+    assert_eq!(f.editor.diffthis_group, Some(b), "{}", message(&f.editor));
+    assert_linked(&f.editor, &[b, c]);
+    until_gutter(&mut f.editor, a).await;
+    assert!(has_mode(&f.editor, b, "diff-mode") && has_mode(&f.editor, c, "diff-mode"));
+}
+
+/// The same when no pane shows it any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_marked_file_out_of_sight_stays_in_the_group() {
+    let mut f = fixture().await;
+    ex(&mut f.editor, "diffthis");
+    let b = f.edit("b.txt").await;
+    ex(&mut f.editor, "diffthis");
+
+    f.editor.do_edit(Some(f.repo.join("a.txt")), false);
+    assert_eq!(f.editor.document_buffer_id, f.a, "precondition: back in a");
+    ex(&mut f.editor, "diffoff");
+
+    assert_eq!(f.editor.diffthis_group, Some(b), "{}", message(&f.editor));
+    until_gutter(&mut f.editor, f.a).await;
 }

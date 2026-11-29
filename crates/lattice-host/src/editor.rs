@@ -1214,14 +1214,13 @@ pub struct Editor {
     ///   subsystem auto-drops the session and this clears
     ///   back to `None`.
     pub diffthis_group: Option<lattice_core::BufferId>,
-    /// D.8.e (2026-05-31): pane members corresponding to each
-    /// participant of the diffthis group, in `:diffthis`-call
-    /// order. The first entry is the pane the FIRST
-    /// `:diffthis` invocation came from; subsequent entries
-    /// are appended as the user invokes `:diffthis` in new
-    /// panes. Used to construct / reshape the pane group when
-    /// arity transitions across 2 (need scroll-bind +
-    /// fillers).
+    /// One pane member per participant of the diffthis group, in
+    /// the session's slot order, which is `:diffthis`-call order.
+    /// The session decides who is in the group; a member says
+    /// which pane shows that file, as of the last time a file
+    /// joined or left (`Editor::sync_diffthis_members`). Used to
+    /// construct / reshape the pane group when arity transitions
+    /// across 2 (need scroll-bind + fillers).
     ///
     /// Cleared in lockstep with `diffthis_group` — both reset
     /// to empty / `None` when the group drops to arity 0.

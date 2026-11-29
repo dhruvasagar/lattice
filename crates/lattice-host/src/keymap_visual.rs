@@ -80,7 +80,7 @@ use crate::actions::ActionIds;
 use crate::chord::{KeyChord, KeyMods, SpecialKey};
 use crate::keymap::BindingMode;
 use crate::keymap_registry::KeymapHandle;
-use crate::keymap_trie::{ChordPattern, KeymapLayer, LookupResult};
+use crate::keymap_trie::{CharArg, ChordPattern, KeymapLayer, LookupResult};
 
 /// Register every chord the legacy `input::translate_visual`
 /// recognised into the supplied handle's `Builtin` layer under
@@ -229,7 +229,10 @@ pub fn register_visual_bindings(
     handle.bind(
         layer,
         mode,
-        &[literal(KeyChord::char('r')), ChordPattern::CharLiteral],
+        &[
+            literal(KeyChord::char('r')),
+            ChordPattern::CharLiteral(CharArg::Text),
+        ],
         CommandInvocation::of(builtins.replace_char.0)
             .with_range(lattice_grammar::Range::Selection),
         source(),

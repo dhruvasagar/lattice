@@ -19,10 +19,10 @@ use lattice_grammar::effect::{Effect, YankKind};
 use lattice_grammar::registry::{CommandRegistry, OperatorId, OperatorSpec};
 use lattice_grammar::source::SourceLocation;
 use lattice_keymap::contribution::Keymap;
-use lattice_protocol::ChordPattern;
 use lattice_protocol::chord::KeyChord;
 use lattice_protocol::edit::Edit;
 use lattice_protocol::position::Position;
+use lattice_protocol::{CharArg, ChordPattern};
 
 use crate::mode::ActivationPolicy;
 use crate::{CapabilitySet, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind};
@@ -730,7 +730,11 @@ impl Mode for SurroundMode {
             .bind(
                 KeymapBinding::new(
                     BindingMode::Normal,
-                    vec![lit_ch('d'), lit_ch('s'), ChordPattern::CharLiteral],
+                    vec![
+                        lit_ch('d'),
+                        lit_ch('s'),
+                        ChordPattern::CharLiteral(CharArg::Text),
+                    ],
                     CommandInvocation::of(self.operators.delete.0)
                         .with_range(lattice_grammar::range::Range::CurrentLine),
                     SourceLocation::builtin_file(file!(), line!()),
@@ -743,8 +747,8 @@ impl Mode for SurroundMode {
                     vec![
                         lit_ch('c'),
                         lit_ch('s'),
-                        ChordPattern::CharLiteral,
-                        ChordPattern::CharLiteral,
+                        ChordPattern::CharLiteral(CharArg::Text),
+                        ChordPattern::CharLiteral(CharArg::Text),
                     ],
                     CommandInvocation::of(self.operators.change.0)
                         .with_range(lattice_grammar::range::Range::CurrentLine),
@@ -759,7 +763,7 @@ impl Mode for SurroundMode {
                         lit_ch('y'),
                         lit_ch('s'),
                         lit_ch('s'),
-                        ChordPattern::CharLiteral,
+                        ChordPattern::CharLiteral(CharArg::Text),
                     ],
                     CommandInvocation::of(self.operators.add.0)
                         .with_range(lattice_grammar::range::Range::CurrentLine),
@@ -770,7 +774,7 @@ impl Mode for SurroundMode {
             .bind(
                 KeymapBinding::new(
                     BindingMode::Visual,
-                    vec![lit_ch('S'), ChordPattern::CharLiteral],
+                    vec![lit_ch('S'), ChordPattern::CharLiteral(CharArg::Text)],
                     CommandInvocation::of(self.operators.add.0)
                         .with_range(lattice_grammar::range::Range::Selection),
                     SourceLocation::builtin_file(file!(), line!()),

@@ -54,7 +54,7 @@ use crate::actions::ActionIds;
 use crate::chord::{KeyChord, SpecialKey};
 use crate::keymap::BindingMode;
 use crate::keymap_registry::KeymapHandle;
-use crate::keymap_trie::{ChordPattern, KeymapLayer, LookupResult};
+use crate::keymap_trie::{CharArg, ChordPattern, KeymapLayer, LookupResult};
 
 /// Register the four Replace-mode bindings into the supplied
 /// handle's `Builtin` layer. Called by the App at startup
@@ -108,7 +108,7 @@ pub fn register_replace_bindings(handle: &KeymapHandle, actions: &ActionIds) {
     handle.bind(
         layer,
         mode,
-        &[ChordPattern::CharLiteral],
+        &[ChordPattern::CharLiteral(CharArg::Text)],
         CommandInvocation::of(actions.overwrite_char),
         replace_source(wildcard_line()),
     );

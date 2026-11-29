@@ -190,11 +190,17 @@ capture a follow-up char as a value (`'a` mark-target,
 `"a` register-target, `fX` find-char-target, `qa`
 macro-start, `@a` macro-play) need explicit
 `ChordPattern::CharLiteral` in the chord vector and call
-`Keymap::bind(KeymapBinding::new(...))` directly. Today
-every wildcard-bearing binding lives in the host's built-in
-catalog (Normal-mode marks / registers / find-char / macro
-prefixes), so mode crates almost never need this lower-level
-API.
+`Keymap::bind(KeymapBinding::new(...))` directly. Most are in
+the host's built-in catalog (marks, registers, find-char,
+macros). surround-mode is a mode that declares its own.
+
+Say what the character is for:
+
+- `CharArg::Text` for text, such as what to find or write, or
+  a pair. It is the character typed.
+- `CharArg::Name` for a name, such as a mark or a register. In
+  the window on Linux it is the key as pressed, so the name
+  does not depend on the layout.
 
 ## Lifecycle
 

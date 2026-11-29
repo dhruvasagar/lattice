@@ -14,7 +14,8 @@
 //!   `:` line, search, a prompt, a picker's query. Normal, Visual and
 //!   operator-pending keep receiving keys as pressed, so the grammar does
 //!   not depend on the layout (paramount #3). On Linux, a dead key or a
-//!   Compose sequence still waits there for its result.
+//!   Compose sequence still waits there for its result, and a command
+//!   waiting for a character says whether it wants text ([`takes_text`]).
 //! - **Which keys are text depends on the platform** ([`Composer`]), because
 //!   GPUI reports and inserts text differently on each.
 //! - **In-progress text lives in the window** ([`Composition`]). Nothing
@@ -27,6 +28,7 @@
 
 use lattice_grammar::ModalState;
 use lattice_host::chord::{KeyChord, KeyKind, KeyMods, SpecialKey};
+use lattice_host::keymap_trie::CharArg;
 
 use crate::gpui_chord::{from_keystroke, special_key};
 
@@ -86,10 +88,19 @@ impl Composer {
 }
 
 /// Whether typed keys are text: in a modal state that takes it, in a
-/// picker's query, or in a terminal taking keys.
+/// picker's query, in a terminal taking keys, or for a command waiting for a
+/// character.
 ///
-/// The last two are not modal states. While a program in a terminal takes
+/// Only the first is a modal state. While a program in a terminal takes
 /// keys, `modal` stays Normal.
+///
+/// With [`Composer::Xkb`], a command waiting for a character (`awaited`)
+/// decides whatever the modal state is. [`CharArg::Text`] makes the next
+/// character text even in Normal, so `f` finds the `о` a Russian layout
+/// types, and it can be composed. [`CharArg::Name`] takes the next key as
+/// pressed even in Insert, so `<C-r>` then that key is register `j`. The
+/// other platforms keep the modal state's answer until their keys have been
+/// captured.
 ///
 /// A terminal counts only with [`Composer::Xkb`]. On macOS, telling the
 /// platform there is text to enter would let it take an `Option` dead key
@@ -99,8 +110,21 @@ pub fn takes_text(
     modal: ModalState,
     picker_open: bool,
     terminal: bool,
+    awaited: Option<CharArg>,
 ) -> bool {
-    accepts_text(modal) || picker_open || (terminal && composer == Composer::Xkb)
+    // A picker, then a terminal, gets every key before a half-typed command.
+    if picker_open {
+        return true;
+    }
+    if composer == Composer::Xkb {
+        if terminal {
+            return true;
+        }
+        if let Some(arg) = awaited {
+            return arg == CharArg::Text;
+        }
+    }
+    accepts_text(modal)
 }
 
 /// Whether `modal` is a state in which typed keys are text.
@@ -228,7 +252,6 @@ pub fn chords_for_text(text: &str) -> Vec<KeyChord> {
             let kind = match c {
                 '\r' | '\n' => KeyKind::Special(SpecialKey::Enter),
                 '\t' => KeyKind::Special(SpecialKey::Tab),
-                ' ' => KeyKind::Special(SpecialKey::Space),
                 c if c.is_control() => return None,
                 c => KeyKind::Char(c),
             };
@@ -428,14 +451,7 @@ mod tests {
         let c = |ch| KeyChord::new(KeyKind::Char(ch), KeyMods::NONE);
         assert_eq!(chords_for_text("é"), vec![c('é')]);
         assert_eq!(chords_for_text("日本"), vec![c('日'), c('本')]);
-        assert_eq!(
-            chords_for_text("a b"),
-            vec![
-                c('a'),
-                KeyChord::new(KeyKind::Special(SpecialKey::Space), KeyMods::NONE),
-                c('b'),
-            ]
-        );
+        assert_eq!(chords_for_text("a b"), vec![c('a'), c(' '), c('b'),]);
         // A cancelled dead key commits its spacing form; the no-break
         // space macOS pads it with is not text the user typed.
         assert_eq!(chords_for_text("´\u{a0}"), vec![c('´')]);
@@ -684,14 +700,33 @@ mod tests {
     #[test]
     fn a_terminal_takes_text_on_linux_only() {
         let normal = ModalState::Normal;
-        assert!(takes_text(Composer::Xkb, normal, false, true));
-        assert!(!takes_text(Composer::MacOs, normal, false, true));
-        assert!(!takes_text(Composer::None, normal, false, true));
+        assert!(takes_text(Composer::Xkb, normal, false, true, None));
+        assert!(!takes_text(Composer::MacOs, normal, false, true, None));
+        assert!(!takes_text(Composer::None, normal, false, true, None));
         for composer in [Composer::None, Composer::MacOs, Composer::Xkb] {
-            assert!(!takes_text(composer, normal, false, false));
-            assert!(takes_text(composer, normal, true, false), "a picker");
-            assert!(takes_text(composer, ModalState::Insert, false, false));
+            assert!(!takes_text(composer, normal, false, false, None));
+            assert!(takes_text(composer, normal, true, false, None), "a picker");
+            assert!(takes_text(composer, ModalState::Insert, false, false, None));
         }
+    }
+
+    #[test]
+    fn on_linux_a_command_waiting_for_a_character_says_if_it_is_text() {
+        let (normal, insert) = (ModalState::Normal, ModalState::Insert);
+        let takes = |composer, modal, awaited| takes_text(composer, modal, false, false, awaited);
+        for modal in [normal, insert] {
+            assert!(takes(Composer::Xkb, modal, Some(CharArg::Text)));
+            assert!(!takes(Composer::Xkb, modal, Some(CharArg::Name)));
+            for composer in [Composer::MacOs, Composer::None] {
+                for awaited in [Some(CharArg::Text), Some(CharArg::Name)] {
+                    assert_eq!(takes(composer, modal, awaited), accepts_text(modal));
+                }
+            }
+        }
+        // A picker and a terminal get the key first.
+        let name = Some(CharArg::Name);
+        assert!(takes_text(Composer::Xkb, normal, true, false, name));
+        assert!(takes_text(Composer::Xkb, normal, false, true, name));
     }
 
     #[test]

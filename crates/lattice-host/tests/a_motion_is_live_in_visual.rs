@@ -47,8 +47,8 @@ use lattice_host::chord::KeyChord;
 use lattice_host::editor::Editor;
 use lattice_host::keymap_trie::{KeymapLayer, LookupResult};
 use lattice_keymap::BindingMode;
-use lattice_protocol::ChordPattern;
 use lattice_protocol::chord::SpecialKey;
+use lattice_protocol::{CharArg, ChordPattern};
 
 fn boot() -> Editor {
     Editor::boot(CoreDocument::from_text(
@@ -60,7 +60,7 @@ fn boot() -> Editor {
 /// Only the first chord matters: it's the one looked up on a fresh keystroke.
 fn typed_in_select(path: &[ChordPattern]) -> bool {
     match path.first() {
-        Some(ChordPattern::CharLiteral) | None => true,
+        Some(ChordPattern::CharLiteral(_)) | None => true,
         Some(ChordPattern::Literal(c)) => lattice_keymap::overtypes_in_select(c),
     }
 }
@@ -473,7 +473,7 @@ fn a_deliberate_visual_binding_survives_the_derivation() {
     let dfc = [
         ChordPattern::Literal(KeyChord::char('d')),
         ChordPattern::Literal(KeyChord::char('f')),
-        ChordPattern::CharLiteral,
+        ChordPattern::CharLiteral(CharArg::Text),
     ];
     let bound = editor
         .keymap
@@ -496,7 +496,7 @@ fn render(path: &[ChordPattern]) -> String {
     path.iter()
         .map(|p| match p {
             ChordPattern::Literal(c) => format!("{c}"),
-            ChordPattern::CharLiteral => "{char}".to_string(),
+            ChordPattern::CharLiteral(_) => "{char}".to_string(),
         })
         .collect::<Vec<_>>()
         .join("")

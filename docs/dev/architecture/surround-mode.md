@@ -75,6 +75,9 @@ with `post_motion_char: true`. For every builtin motion (`w`, `b`, `j`, `k`,
 the full operator-pending cross-product: `ysiw"`, `ysw)`, `ys$}`, `ys]{[`,
 etc.
 
+Every `CharLiteral` here is `CharArg::Text`: a pair is the character typed, on
+any layout ([`keymap-architecture.md`](keymap-architecture.md) §7.3).
+
 The `CharLiteral` wildcard captures the wrapping character. Because the motion
 target's args are set to the non-`None` placeholder `Args::Char('\0')`,
 `substitute_invocation_char_arg` routes the captured char to the operator's

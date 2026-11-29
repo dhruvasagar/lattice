@@ -538,7 +538,7 @@ Some operators need a character argument AFTER the motion range resolves
 the trailing char determines the wrapping pair). `register_operator_bindings`
 accepts a `post_motion_char: bool` parameter (default `false`). When `true`,
 every motion, text-object, and syntax-motion binding path gets an additional
-`ChordPattern::CharLiteral` at the end:
+`ChordPattern::CharLiteral(CharArg::Text)` at the end:
 
 ```
 ysw → [y, s, w]                          (without post_motion_char)
@@ -571,13 +571,36 @@ child type alongside the literal-chord children.
 ```rust
 enum TrieChild {
     Literal(KeyChord),       // exact match
-    CharLiteral,             // any single char (mark name, register, find-target)
+    CharLiteral(CharArg),    // any single char (mark name, register, find-target)
+}
+
+enum CharArg {
+    Text,                    // as typed: a find-target, a replacement, a surround pair
+    Name,                    // the key as pressed: a mark, a register, a macro
 }
 ```
 
 Lookup with `f` followed by `X` walks `Literal(f)` →
 `CharLiteral`, binding the char as an arg to the resulting
 invocation.
+
+**`CharArg` says what the binding wants the character for.** The binding's
+owner sets it. Only a window needs it, because only a window knows both the key
+and the character it types, and a layout can make them differ
+([`gui-default.md`](gui-default.md), "Text input in the window").
+
+Matching ignores it. A node has one wildcard, so the same keys with the other
+`CharArg` are the same binding: a rebind replaces it, `unbind` removes it, and
+a check for an existing binding compares `ChordPattern::slot`, which makes the
+two alike. The winning binding decides, as it does for the command: the last
+one bound in a layer, and the highest layer that binds anything there.
+`KeymapHandle::char_arg_with_context` uses the same layers in the same order
+as `lookup_with_context`, so it cannot answer for a binding that would not get
+the key. It does not merge them, because merging the built-in keymap takes
+about 83 µs. It walks every layer together, and at each key an exact match in
+any layer wins over a `{char}` in any other, as it would after a merge. A test
+compares it with the merged trie. A chord bound beside a `{char}` still wins over it. No built-in or
+surround binding puts one beside a `Text`.
 
 This subsumes the `AfterMark`, `AfterRegister`, `AfterFindChar`
 states in today's `BindingMode` enum. Those enum variants
@@ -1448,11 +1471,11 @@ slots (`'a` mark target, `"a` register name, `fX` find-char
 target, `qa` macro-name, `@a` macro-play target). The
 shorthand has no notation for "any single typed char"; the
 rare mode that needs `ChordPattern::CharLiteral` calls
-[`Keymap::bind`] with an explicit `chords` vector. Today
-every wildcard-bearing binding lives in the host's built-in
-catalog (Normal-mode marks / registers / find-char / macro
-prefixes), so mode crates almost never need the lower-level
-API.
+[`Keymap::bind`] with an explicit `chords` vector, and says
+whether the character is text or a name (`CharArg`, §7.3).
+Most wildcard bindings are in the host's built-in catalog
+(marks, registers, find-char, macros), and surround-mode
+declares its own.
 
 Plugin-loaded bindings, runtime `:bind` invocations, and
 test fixtures use the lower-level [`KeymapBinding::new`]

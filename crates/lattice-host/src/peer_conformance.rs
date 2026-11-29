@@ -154,6 +154,84 @@ pub fn keys_edit_the_buffer<P: PeerUnderTest>() {
     assert_eq!(peer.editor().cursor.line, 0, "a two-key motion");
 }
 
+/// What a half-typed command waits for is published before its next key, in
+/// every mode, and nothing is once it has run or been cancelled.
+///
+/// A peer that knows both the key and the text it types reads this to choose
+/// one.
+pub fn what_a_half_typed_command_waits_for_is_published<P: PeerUnderTest>() {
+    use crate::keymap_trie::CharArg;
+    use lattice_grammar::ModalState;
+    let (text, name) = (Some(CharArg::Text), Some(CharArg::Name));
+    let mut peer = boot::<P>("one two\nthree\n");
+    for (keys, expected) in [
+        ("w", None),
+        ("g", None),
+        ("d", None),
+        ("f", text),
+        ("3f", text),
+        ("df", text),
+        ("d2t", text),
+        ("r", text),
+        ("m", name),
+        ("\"", name),
+        ("\"ad", None),
+        ("\"adf", text),
+        ("q", name),
+        ("@", name),
+        ("'", name),
+        ("d`", name),
+        ("vf", text),
+        ("vr", text),
+        ("v'", name),
+        ("i", None),
+        ("i<C-r>", name),
+        ("i<C-r>a", None),
+        ("R", None),
+        // surround-mode: `ds{char}`, `cs{old}{new}`, `ys{motion}{char}`,
+        // `yss{char}` and Visual `S{char}`. Normal's `S` is a whole command,
+        // so `vS` also shows that Visual's own keymap is the one asked.
+        ("ds", text),
+        ("cs", text),
+        ("cs\"", text),
+        ("ys", None),
+        ("ysiw", text),
+        ("yss", text),
+        ("vS", text),
+        ("fo", None),
+        ("ma", None),
+    ] {
+        press(&mut peer, keys);
+        let rs = peer.editor().render_state.load_full();
+        assert_eq!(rs.translator.awaited_char, expected, "after {keys:?}");
+        // Twice: the first may only cancel the half-typed command.
+        press(&mut peer, "<Esc><Esc>");
+        let rs = peer.editor().render_state.load_full();
+        assert_eq!(rs.translator.awaited_char, None, "{keys:?}, cancelled");
+        assert_eq!(peer.editor().modal, ModalState::Normal, "after {keys:?}");
+    }
+}
+
+/// A command runs with the character it is given. Text can be any character.
+/// A mark's name is an ASCII letter or digit.
+pub fn a_command_takes_the_character_it_waits_for<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("ab о\nthree\n");
+
+    press(&mut peer, "f");
+    peer.press_chord(KeyChord::char('о'));
+    assert_eq!(peer.editor().cursor.byte, 3, "`f` found the character");
+
+    press(&mut peer, "maj");
+    assert_eq!(peer.editor().cursor.line, 1);
+    press(&mut peer, "`a");
+    let cursor = peer.editor().cursor;
+    assert_eq!((cursor.line, cursor.byte), (0, 3), "back at the mark");
+
+    press(&mut peer, "0r");
+    peer.press_chord(KeyChord::char('о'));
+    assert_eq!(text(&peer), "оb о\nthree\n", "`r` wrote the character");
+}
+
 /// A typed character is exactly one crossing of the actor seam.
 ///
 /// `Editor::dispatch_fused` runs the dispatch and its whole tail in one
@@ -404,6 +482,8 @@ macro_rules! peer_conformance_tests {
     ($peer:ty) => {
         $crate::peer_conformance_tests!(@each $peer;
             keys_edit_the_buffer,
+            what_a_half_typed_command_waits_for_is_published,
+            a_command_takes_the_character_it_waits_for,
             a_typed_character_is_one_actor_crossing,
             a_motion_and_an_operator_are_one_actor_crossing_each,
             the_cursor_stays_in_view,

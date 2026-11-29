@@ -121,9 +121,25 @@ So the window routes each key-down (`lattice-ui-gpui::text_input`):
   `"` then Space is one `"`. And a key whose name is no key the editor knows
   (the keypad's `divide`, a composed `asciitilde`) is the character it types
   (`chord_to_dispatch`), because nothing else says what it is.
+- **A command waiting for a character says which it wants, on Linux**,
+  whatever the modal state is. Each `{char}` binding carries a `CharArg`
+  ([`keymap-architecture.md`](keymap-architecture.md) §7.3). For **text**
+  (`f`, `r`, surround) the window is in text entry for one character, so on a
+  Russian layout `f` finds `о`, and the character can be composed. For a
+  **name** (a mark, a register, a macro) the key is taken as pressed, so `mj`
+  sets mark `j`, and in Insert `<C-r>` then that key inserts register `j`. A
+  picker, or a terminal taking keys, gets the key first. macOS and Windows
+  are unchanged until their keys have been captured.
 - **Text that arrives outside text entry is dropped**, and logged. It would
   otherwise run as commands. This is checked for each character, because one
   can end text entry itself (a newline runs the `:` line).
+
+The editor works out what is awaited when it publishes its state
+(`input::awaited_char` → `TranslatorRenderState::awaited_char`), and only while
+a command is half-typed. The window just reads it, so the answer comes from the
+same state as the half-typed command itself, and the UI thread does no keymap
+work (paramount #1). The TUI does not read it, because a terminal sends only the
+character typed, for names too.
 
 A terminal whose program is taking keys is text entry **on Linux only**. Its
 modal state is Normal throughout, so the modal state alone does not say so. On
@@ -156,6 +172,15 @@ dispatch, which fixes the letters but shows no accent while composing and
 loses a cancelled accent and most of an input method's text; and using
 `key_char` in every mode, which would make Normal-mode commands depend on the
 layout (paramount #3).
+
+Rejected for a command waiting for a character: taking the character typed for
+names too, as a terminal does, because marks and macros only take an ASCII
+letter or digit, so a Russian layout could not name one at all;
+adding a name kind to the plugin API's argument kinds, because that would break
+every plugin, and none has asked for it; and leaving `f` and `r` on the key
+pressed, which can never find or write `о` (paramount #3). A plugin operator
+that waits for a character (`post_motion_char`) gets text. It cannot ask for a
+name yet.
 
 **Input methods in Normal mode.** GPUI 0.2.2 turns an input method on when the
 window gets focus on Linux, whatever the mode, and whether or not a handler is

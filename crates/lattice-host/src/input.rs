@@ -185,6 +185,38 @@ pub fn binds_as_pressed(
     )
 }
 
+/// What the next character is for, when the half-typed command `prefix` waits
+/// for one (`f`, `"`, `df`), or `None`.
+///
+/// It asks the keymap each modal state dispatches `prefix` against, so the
+/// answer is for the binding that will get the character. An empty `prefix`
+/// asks nothing. Insert and Replace bind a bare `{char}` too, but there the
+/// modal state already says that keys are text.
+pub fn awaited_char(
+    modal: ModalState,
+    keymap: &KeymapHandle,
+    prefix: &[KeyChord],
+    active_minor_modes: &[lattice_mode::ModeId],
+) -> Option<lattice_keymap::CharArg> {
+    use lattice_keymap::BindingMode;
+    if prefix.is_empty() {
+        return None;
+    }
+    let mode = match modal {
+        ModalState::Normal => BindingMode::Normal,
+        ModalState::Visual(_) => BindingMode::Visual,
+        // Minor modes' bindings go first mid-sequence here too.
+        ModalState::Select(_) => BindingMode::Select,
+        ModalState::Insert => BindingMode::Insert,
+        ModalState::Command => BindingMode::Command,
+        ModalState::Search(_) => BindingMode::Search,
+        ModalState::Prompt => BindingMode::Prompt,
+        // Neither dispatches a multi-key sequence.
+        ModalState::Replace | ModalState::OperatorPending => return None,
+    };
+    keymap.char_arg_with_context(mode, prefix, active_minor_modes)
+}
+
 pub fn translate(ctx: TranslateContext<'_>, chord: KeyChord) -> Action {
     // Slice 5.4 (slice 5): renderer-neutral dispatch entry point.
     // Takes a canonical `KeyChord` directly; the crossterm-coupled

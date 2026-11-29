@@ -34,7 +34,7 @@ use lattice_ui_tui::chord::{KeyChord, parse_chord_sequence};
 use lattice_ui_tui::keymap::BindingMode;
 use lattice_ui_tui::keymap_registry::{KeymapHandle, PushLayerKind};
 use lattice_ui_tui::keymap_trie::{
-    BoundCommand, ChordPattern, KeymapLayer, KeymapTrie, LookupResult,
+    BoundCommand, CharArg, ChordPattern, KeymapLayer, KeymapTrie, LookupResult,
 };
 use lattice_ui_tui::{TranslateContext, translate};
 
@@ -196,8 +196,14 @@ fn populate_trie() -> KeymapTrie {
     t.insert(&[lit('d'), lit('i'), lit('w')], bound());
     t.insert(&[lit('c'), lit('i'), lit('w')], bound());
     // wildcard (find-char)
-    t.insert(&[lit('f'), ChordPattern::CharLiteral], bound());
-    t.insert(&[lit('F'), ChordPattern::CharLiteral], bound());
+    t.insert(
+        &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
+        bound(),
+    );
+    t.insert(
+        &[lit('F'), ChordPattern::CharLiteral(CharArg::Text)],
+        bound(),
+    );
     t
 }
 
@@ -826,8 +832,57 @@ fn keymap_register_production_catalog(c: &mut Criterion) {
     group.finish();
 }
 
+/// What a publish adds to say what a half-typed command waits for
+/// (`input::awaited_char`), on the built-in keymap: nothing half-typed, then
+/// `d` `f` with no modes active and with three.
+///
+/// `lookup_three_minors` resolves the next key with the same keymap and
+/// modes. Both build the same combined trie, so it is what the query should
+/// be compared with.
+fn awaited_char_publish(c: &mut Criterion) {
+    let (h, _, _) = production_keymap();
+    let active = push_synthetic_minor_layers(&h, 3);
+    let normal = lattice_grammar::ModalState::Normal;
+    let prefix = [KeyChord::char('d'), KeyChord::char('f')];
+    let path = [prefix[0], prefix[1], KeyChord::char('x')];
+    // A typo here would measure a miss.
+    assert_eq!(
+        lattice_host::input::awaited_char(normal, &h, &prefix, &active),
+        Some(CharArg::Text)
+    );
+
+    let mut group = c.benchmark_group("awaited_char");
+    for (name, prefix, active) in [
+        ("nothing_half_typed", &[][..], &active[..]),
+        ("no_modes", &prefix[..], &[][..]),
+        ("three_minors", &prefix[..], &active[..]),
+    ] {
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                black_box(lattice_host::input::awaited_char(
+                    black_box(normal),
+                    &h,
+                    black_box(prefix),
+                    black_box(active),
+                ))
+            });
+        });
+    }
+    group.bench_function("lookup_three_minors", |b| {
+        b.iter(|| {
+            black_box(h.lookup_with_context(
+                BindingMode::Normal,
+                black_box(&path),
+                black_box(&active),
+            ))
+        });
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    awaited_char_publish,
     which_key_continuations_no_modes,
     which_key_continuations_three_minors,
     which_key_layout_grid_40,

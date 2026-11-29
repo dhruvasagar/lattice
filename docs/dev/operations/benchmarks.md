@@ -4454,6 +4454,31 @@ built against `text_input.rs` and `gpui_chord.rs` alone, with criterion's
 default bench profile, not from a full `lattice-ui-gpui` build. They leave out
 GPUI's own call into the input handler.
 
+### What a half-typed command waits for (TI.5, 2026-11-29)
+
+`crates/lattice-ui-tui/benches/keymap.rs`, group `awaited_char`: what a publish
+adds to say whether the next character is text or a name. Built-in keymap, half
+typed `df`, with the three small made-up minor modes the other rows use. The
+minors have no `f` binding. Full criterion bench build, Ryzen 7 9700X, WSL2.
+
+| Case | Median |
+|---|---|
+| `nothing_half_typed` (almost every publish) | 1.0 ns |
+| `no_modes` | 66 ns |
+| `three_minors` | 190 ns |
+| `lookup_three_minors` (looks up the next key, for comparison) | 84 µs |
+
+**The query does not merge the layers.** The first version did, and took 83 µs
+with three minors, against about 136 µs to dispatch a key. Walking the layers
+together gives the same answer. `char_arg_agrees_with_the_composite` checks it
+against the merged keymap.
+
+**`lookup_three_minors` is not new, and it is high.** `lookup_with_context`
+still merges every layer on each lookup when any mode is active. The
+`keymap_handle_lookup_with_*_minors` rows say about 1 µs because their keymap
+is tiny. On the built-in one it is 84 µs, past the 10 µs at which those rows
+say the merged keymap should be cached.
+
 ---
 
 ## What's NOT here

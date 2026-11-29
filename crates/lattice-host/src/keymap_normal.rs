@@ -91,7 +91,7 @@ use crate::actions::ActionIds;
 use crate::chord::{KeyChord, KeyKind, KeyMods, SpecialKey};
 use crate::keymap::BindingMode;
 use crate::keymap_registry::KeymapHandle;
-use crate::keymap_trie::{BoundCommand, ChordPattern, KeymapLayer, LookupResult};
+use crate::keymap_trie::{BoundCommand, CharArg, ChordPattern, KeymapLayer, LookupResult};
 
 /// Register the slice 8.g.i Normal-mode catalog into the
 /// supplied handle's `Builtin` layer. The legacy
@@ -986,7 +986,7 @@ pub fn register_normal_bindings(
     handle.bind(
         layer,
         mode,
-        &[lit_char('m'), ChordPattern::CharLiteral],
+        &[lit_char('m'), ChordPattern::CharLiteral(CharArg::Name)],
         CommandInvocation::of(actions.set_mark),
         source(),
     );
@@ -998,7 +998,7 @@ pub fn register_normal_bindings(
     handle.bind(
         layer,
         mode,
-        &[lit_char('"'), ChordPattern::CharLiteral],
+        &[lit_char('"'), ChordPattern::CharLiteral(CharArg::Name)],
         CommandInvocation::of(actions.select_register),
         source(),
     );
@@ -1042,7 +1042,7 @@ pub fn register_normal_bindings(
     handle.bind(
         layer,
         mode,
-        &[lit_char('q'), ChordPattern::CharLiteral],
+        &[lit_char('q'), ChordPattern::CharLiteral(CharArg::Name)],
         CommandInvocation::of(actions.start_macro_record),
         source(),
     );
@@ -1051,7 +1051,7 @@ pub fn register_normal_bindings(
     handle.bind(
         layer,
         mode,
-        &[lit_char('@'), ChordPattern::CharLiteral],
+        &[lit_char('@'), ChordPattern::CharLiteral(CharArg::Name)],
         CommandInvocation::of(actions.play_macro),
         source(),
     );
@@ -1076,7 +1076,7 @@ pub fn register_normal_bindings(
     handle.bind(
         layer,
         mode,
-        &[lit_char('r'), ChordPattern::CharLiteral],
+        &[lit_char('r'), ChordPattern::CharLiteral(CharArg::Text)],
         CommandInvocation::of(builtins.replace_char.0)
             .with_target(Target::Motion(builtins.char_right, Args::Char('\0'))),
         source(),
@@ -1509,7 +1509,7 @@ pub fn register_operator_bindings_in(
         let mut path: Vec<ChordPattern> = op_prefix.to_vec();
         path.push(chord);
         let motion_args = if post_motion_char {
-            path.push(ChordPattern::CharLiteral);
+            path.push(ChordPattern::CharLiteral(CharArg::Text));
             Args::Char('\0')
         } else {
             Args::None
@@ -1532,7 +1532,7 @@ pub fn register_operator_bindings_in(
         let mut path: Vec<ChordPattern> = op_prefix.to_vec();
         path.extend(seq);
         let motion_args = if post_motion_char {
-            path.push(ChordPattern::CharLiteral);
+            path.push(ChordPattern::CharLiteral(CharArg::Text));
             Args::Char('\0')
         } else {
             Args::None
@@ -1569,7 +1569,7 @@ pub fn register_operator_bindings_in(
         let mut path: Vec<ChordPattern> = op_prefix.to_vec();
         path.push(doubled_self);
         if post_motion_char {
-            path.push(ChordPattern::CharLiteral);
+            path.push(ChordPattern::CharLiteral(CharArg::Text));
         }
         handle.bind(
             layer,
@@ -1713,7 +1713,7 @@ fn register_find_char_paths(
         // the target char.
         let mut wild_path: Vec<ChordPattern> = prefix.to_vec();
         wild_path.push(chord.clone());
-        wild_path.push(ChordPattern::CharLiteral);
+        wild_path.push(ChordPattern::CharLiteral(CharArg::Text));
         let invocation = match operator {
             None => CommandInvocation::of(motion_id.0),
             Some(op) => {
@@ -1752,7 +1752,7 @@ fn register_mark_paths(
     for (key, motion_id) in [('\'', builtins.mark_line), ('`', builtins.mark_exact)] {
         let mut path: Vec<ChordPattern> = prefix.to_vec();
         path.push(lit_char(key));
-        path.push(ChordPattern::CharLiteral);
+        path.push(ChordPattern::CharLiteral(CharArg::Name));
         let invocation = match operator {
             None => CommandInvocation::of(motion_id.0),
             Some(op) => {
@@ -2013,7 +2013,7 @@ fn register_text_object_resolutions(
             let mut path: Vec<ChordPattern> = pending_prefix.to_vec();
             path.push(chord.clone());
             if post_motion_char {
-                path.push(ChordPattern::CharLiteral);
+                path.push(ChordPattern::CharLiteral(CharArg::Text));
             }
             handle.bind(
                 layer,
@@ -2337,7 +2337,8 @@ pub fn expand_grammar_rows(
 ) -> usize {
     let normal = handle.layer_bindings(layer, BindingMode::Normal);
     // Snapshot BEFORE any write: "already bound" must mean "bound by someone
-    // else", not "bound by this loop two iterations ago".
+    // else", not "bound by this loop two iterations ago". Compared by slot:
+    // `{char}` is one binding whatever it wants the character for.
     let mut occupied: HashMap<BindingMode, HashSet<Vec<ChordPattern>>> = HashMap::new();
     for mode in [BindingMode::Normal, BindingMode::Visual] {
         occupied.insert(
@@ -2345,7 +2346,7 @@ pub fn expand_grammar_rows(
             handle
                 .layer_bindings(layer, mode)
                 .into_iter()
-                .map(|(path, _)| path)
+                .map(|(path, _)| slots(&path))
                 .collect(),
         );
     }
@@ -2359,7 +2360,7 @@ pub fn expand_grammar_rows(
                               command: CommandInvocation,
                               from: &lattice_grammar::SourceLocation| {
         let taken = occupied.entry(mode).or_default();
-        if !taken.insert(path.to_vec()) {
+        if !taken.insert(slots(path)) {
             return 0;
         }
         handle.bind(layer, mode, path, command, from.clone());
@@ -2426,6 +2427,10 @@ pub fn expand_grammar_rows(
         }
     }
     added
+}
+
+fn slots(path: &[ChordPattern]) -> Vec<ChordPattern> {
+    path.iter().map(ChordPattern::slot).collect()
 }
 
 /// What [`lookup_normal_chord`] matched with, and the chord that produced it.

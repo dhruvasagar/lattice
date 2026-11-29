@@ -134,7 +134,9 @@ use crate::actions::ActionIds;
 use crate::chord::{KeyChord, KeyKind, KeyMods, SpecialKey};
 use crate::keymap::BindingMode;
 use crate::keymap_registry::KeymapHandle;
-use crate::keymap_trie::{BoundCommand, ChordPattern, KeymapLayer, KeymapTrie, LookupResult};
+use crate::keymap_trie::{
+    BoundCommand, CharArg, ChordPattern, KeymapLayer, KeymapTrie, LookupResult,
+};
 
 /// K.1.b (2026-05-30): canonical `ModeId` for the
 /// completion-popup minor-mode keymap layer. Used both by
@@ -220,7 +222,7 @@ fn register_readline_bindings(handle: &KeymapHandle, actions: &ActionIds, mode: 
         mode,
         &[
             ChordPattern::Literal(KeyChord::ctrl('r')),
-            ChordPattern::CharLiteral,
+            ChordPattern::CharLiteral(CharArg::Name),
         ],
         CommandInvocation::of(actions.insert_register),
         source(),
@@ -466,7 +468,7 @@ pub fn completion_popup_layer_bindings(actions: &ActionIds) -> HashMap<BindingMo
     bind_invocation(
         &mut trie,
         layer,
-        &[ChordPattern::CharLiteral],
+        &[ChordPattern::CharLiteral(CharArg::Text)],
         actions.completion_accept_then_insert,
     );
 

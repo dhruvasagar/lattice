@@ -1408,14 +1408,10 @@ impl Editor {
                     display_line_numbers: self.document.display_line_numbers(),
                 },
             )),
-            // Slice 3c.final.B (group 5): translator inputs.
-            // `builtins` is `Copy`; `keymap` is one Arc bump;
+            // Translator inputs. `builtins` is `Copy`; `keymap` is one Arc bump;
             // `partial_chord` is small (0–2 entries typically)
             // so the slice clone is sub-µs.
-            translator: std::sync::Arc::new(TranslatorRenderState {
-                builtins: self.builtins,
-                keymap: self.keymap.clone(),
-                partial_chord: std::sync::Arc::from(self.partial_chord.clone().into_boxed_slice()),
+            translator: {
                 // Per-publish snapshot of the active buffer's
                 // keymap-gated mode set: the active major first,
                 // then the minors in activation order.
@@ -1450,12 +1446,26 @@ impl Editor {
                 // test that drives `dispatch_chord` takes the branch that was
                 // never wrong. `popup_keys_go_to_the_popup.rs` asserts on the
                 // PUBLISHED state for that reason.
-                active_minor_modes: self
+                let active_minor_modes: std::sync::Arc<[lattice_mode::ModeId]> = self
                     .active_modes
                     .get(&self.active_buffer_id())
                     .map(|am| std::sync::Arc::from(am.keymap_gated_ids().into_boxed_slice()))
-                    .unwrap_or_else(|| std::sync::Arc::from(Vec::new().into_boxed_slice())),
-            }),
+                    .unwrap_or_else(|| std::sync::Arc::from(Vec::new().into_boxed_slice()));
+                std::sync::Arc::new(TranslatorRenderState {
+                    builtins: self.builtins,
+                    keymap: self.keymap.clone(),
+                    partial_chord: std::sync::Arc::from(
+                        self.partial_chord.clone().into_boxed_slice(),
+                    ),
+                    awaited_char: crate::input::awaited_char(
+                        self.modal,
+                        &self.keymap,
+                        &self.partial_chord,
+                        &active_minor_modes,
+                    ),
+                    active_minor_modes,
+                })
+            },
             // Slice 3c.final.B (group 6): lifecycle flags + theme.
             // `LifecycleRenderState` is three small Copy fields;
             // the wrapping `Arc::new` keeps the substate shape
@@ -45983,7 +45993,7 @@ impl Editor {
                 .iter()
                 .map(|c| match c {
                     lattice_protocol::chord::ChordPattern::Literal(kc) => kc.to_string(),
-                    lattice_protocol::chord::ChordPattern::CharLiteral => "{char}".to_string(),
+                    lattice_protocol::chord::ChordPattern::CharLiteral(_) => "{char}".to_string(),
                 })
                 .collect::<String>();
             let doc = binding.doc.map(str::to_string).unwrap_or_else(|| {

@@ -426,8 +426,39 @@ pub enum ChordPattern {
     /// Matches exactly this chord.
     Literal(KeyChord),
     /// Matches any single unmodified character chord, capturing the char
-    /// (the `{char}` of `m{char}`, `"{char}`, `f{char}`).
-    CharLiteral,
+    /// (the `{char}` of `m{char}`, `"{char}`, `f{char}`). Matching ignores
+    /// the [`CharArg`], so the same keys with a different one are the same
+    /// binding, and [`Self::slot`] compares them as such.
+    CharLiteral(CharArg),
+}
+
+impl ChordPattern {
+    /// This pattern with every `{char}` made alike. Use it to ask whether two
+    /// bindings are on the same keys: they are, whatever each wants its
+    /// character for.
+    #[must_use]
+    pub fn slot(&self) -> Self {
+        match self {
+            Self::Literal(chord) => Self::Literal(*chord),
+            Self::CharLiteral(_) => Self::CharLiteral(CharArg::Text),
+        }
+    }
+}
+
+/// What a command wants the character it waits for to be. It decides which
+/// character a key gives when the layout types something else: a Russian
+/// layout types `о` with the `j` key.
+///
+/// A terminal only ever sends the character typed, so this matters in a
+/// window, which also knows the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CharArg {
+    /// Text, as typed: what `f` looks for, what `r` writes, the pair
+    /// surround adds. It can be composed, such as an accented letter.
+    Text,
+    /// A name, from the key as pressed: a mark, a register or a macro. `mj`
+    /// sets mark `j` on every layout.
+    Name,
 }
 
 impl fmt::Display for KeyChord {

@@ -33,8 +33,8 @@ layouts, then our chord conversion. No window was opened.
 | TI.2 | ✅ | Linux, Normal mode and everywhere else keys are taken as pressed: a dead key or a Compose sequence waits for its result, so on US International `"` then Space gives one `"`. A key with no name the editor knows (the keypad's operators, a composed `~`) is the character it types. |
 | TI.3 | 📝 | Windows: capture real key presses first (dead keys, AltGr, a non-US layout, an input method, `Alt` chords), then route them. Needs a Windows machine. |
 | TI.4 | 📝 | Check TI.1 in a real Linux window, on Wayland and X11, with a real input method (IBus or Fcitx). There is none on the machine TI.1 was built on. |
-| TI.5 | 📝 | A command waiting for a character takes the one typed, so `f` finds `о` on a Russian layout. **Needs a design decision first.** `f`, `t`, `r` and surround want text, but marks, registers and macros want a name, and `mj` must still set mark `j`. All of them bind the same `ChordPattern::CharLiteral`, so the keymap cannot tell them apart. A plugin operator can wait for a character too (`post_motion_char`). Check macOS as well. |
-| TI.6 | 📝 | Check dead keys in Normal mode on a Mac. GPUI offers those to the system before the window sees them. |
+| TI.5 | ✅ | Linux: a command waiting for text (`f`, `t`, `r`, surround) takes the character typed, composed or not, so `f` finds `о` on a Russian layout. One waiting for a name (a mark, a register including Insert's `<C-r>`, a macro) takes the key as pressed, so `mj` sets mark `j`. Each `{char}` binding says which it wants (`CharArg`), and the editor publishes what is awaited. The plugin API is unchanged: a `post_motion_char` operator gets text. |
+| TI.6 | 📝 | Check dead keys in Normal mode on a Mac. GPUI offers those to the system before the window sees them. Also check a command waiting for a character, which TI.5 leaves as it was there. |
 | TI.7 | ✅ | Linux, where keys are taken as pressed: Caps Lock changes an ASCII letter's case, as in a terminal. `j` is `J`, and with Shift it is `j` again. |
 
 ## Open

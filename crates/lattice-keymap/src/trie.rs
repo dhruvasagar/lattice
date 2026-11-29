@@ -62,7 +62,7 @@ use lattice_grammar::{CommandInvocation, SourceLocation};
 // (`keymap_registry.rs`, `keymap_replace.rs`,
 // `multibuffer_keymap.rs`). The matcher engine
 // (`KeymapTrie`, `KeymapLayer`, `BoundCommand`) now lives in `lattice-keymap::trie`.
-pub use lattice_protocol::ChordPattern;
+pub use lattice_protocol::{CharArg, ChordPattern};
 
 use lattice_protocol::{KeyChord, KeyKind, KeyMods};
 
@@ -236,8 +236,25 @@ impl NodeView {
 #[derive(Debug, Default)]
 struct TrieNode {
     children: HashMap<KeyChord, TrieNode>,
-    char_wildcard: Option<Box<TrieNode>>,
+    char_wildcard: Option<Box<Wildcard>>,
     binding: Option<Arc<BoundCommand>>,
+}
+
+/// A `{char}` descent, and what its bindings want the character for. A node
+/// has at most one, whatever its [`CharArg`].
+#[derive(Debug, Clone)]
+struct Wildcard {
+    arg: CharArg,
+    node: TrieNode,
+}
+
+impl Wildcard {
+    fn new(arg: CharArg) -> Box<Self> {
+        Box::new(Self {
+            arg,
+            node: TrieNode::default(),
+        })
+    }
 }
 
 impl Clone for TrieNode {
@@ -264,7 +281,9 @@ impl Clone for TrieNode {
 /// ```
 /// use std::sync::Arc;
 /// use lattice_grammar::{CommandId, CommandInvocation, SourceLocation};
-/// use lattice_keymap::{BoundCommand, ChordPattern, KeymapLayer, KeymapTrie, LookupResult};
+/// use lattice_keymap::{
+///     BoundCommand, CharArg, ChordPattern, KeymapLayer, KeymapTrie, LookupResult,
+/// };
 /// use lattice_protocol::KeyChord;
 ///
 /// let bound = |id| Arc::new(BoundCommand::from_invocation(
@@ -276,7 +295,7 @@ impl Clone for TrieNode {
 ///
 /// let mut trie = KeymapTrie::new();
 /// trie.insert(&[lit('g'), lit('g')], bound(1));             // gg
-/// trie.insert(&[lit('f'), ChordPattern::CharLiteral], bound(2)); // f{char}
+/// trie.insert(&[lit('f'), ChordPattern::CharLiteral(CharArg::Text)], bound(2)); // f{char}
 ///
 /// let k = KeyChord::char;
 /// assert!(matches!(trie.lookup(&[k('g')]), LookupResult::Partial));
@@ -314,9 +333,13 @@ impl KeymapTrie {
         for seg in path {
             node = match seg {
                 ChordPattern::Literal(chord) => node.children.entry(*chord).or_default(),
-                ChordPattern::CharLiteral => node
-                    .char_wildcard
-                    .get_or_insert_with(|| Box::new(TrieNode::default())),
+                ChordPattern::CharLiteral(arg) => {
+                    let wild = node
+                        .char_wildcard
+                        .get_or_insert_with(|| Wildcard::new(*arg));
+                    wild.arg = *arg;
+                    &mut wild.node
+                }
             };
         }
         node.binding = Some(bound);
@@ -333,7 +356,7 @@ impl KeymapTrie {
         for seg in path {
             node = match seg {
                 ChordPattern::Literal(chord) => node.children.get_mut(chord)?,
-                ChordPattern::CharLiteral => node.char_wildcard.as_deref_mut()?,
+                ChordPattern::CharLiteral(_) => &mut node.char_wildcard.as_deref_mut()?.node,
             };
         }
         node.binding.take()
@@ -354,7 +377,7 @@ impl KeymapTrie {
         for seg in path {
             node = match seg {
                 ChordPattern::Literal(chord) => node.children.get(chord)?,
-                ChordPattern::CharLiteral => node.char_wildcard.as_deref()?,
+                ChordPattern::CharLiteral(_) => &node.char_wildcard.as_deref()?.node,
             };
         }
         node.binding.as_ref()
@@ -384,7 +407,7 @@ impl KeymapTrie {
                 && let Some(wild) = node.char_wildcard.as_deref()
             {
                 captured.push(c);
-                node = wild;
+                node = &wild.node;
                 continue;
             }
             return LookupResult::Unbound;
@@ -419,7 +442,7 @@ impl KeymapTrie {
                 && matches!(chord.key, KeyKind::Char(_))
                 && let Some(wild) = node.char_wildcard.as_deref()
             {
-                node = wild;
+                node = &wild.node;
                 continue;
             }
             return None;
@@ -427,7 +450,70 @@ impl KeymapTrie {
         Some(node)
     }
 
-    /// DK.4: walk every binding registered strictly BELOW `prefix`,
+    /// What the next character is for, if a binding after `prefix` waits for
+    /// one. `None` when none does.
+    ///
+    /// A chord bound at the same point still wins over the `{char}`, as in
+    /// [`Self::lookup`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use lattice_grammar::{CommandId, CommandInvocation, SourceLocation};
+    /// use lattice_keymap::{BoundCommand, CharArg, ChordPattern, KeymapLayer, KeymapTrie};
+    /// use lattice_protocol::KeyChord;
+    ///
+    /// let bound = || Arc::new(BoundCommand::from_invocation(
+    ///     CommandInvocation::of(CommandId::new(1)), SourceLocation::synthetic("doc"),
+    ///     KeymapLayer::Builtin,
+    /// ));
+    /// let lit = |c| ChordPattern::Literal(KeyChord::char(c));
+    /// let mut trie = KeymapTrie::new();
+    /// trie.insert(&[lit('f'), ChordPattern::CharLiteral(CharArg::Text)], bound());
+    /// trie.insert(&[lit('m'), ChordPattern::CharLiteral(CharArg::Name)], bound());
+    ///
+    /// let after = |c| trie.char_arg(&[KeyChord::char(c)]);
+    /// assert_eq!(after('f'), Some(CharArg::Text));
+    /// assert_eq!(after('m'), Some(CharArg::Name));
+    /// assert_eq!(after('x'), None);
+    /// ```
+    pub fn char_arg(&self, prefix: &[KeyChord]) -> Option<CharArg> {
+        Self::char_arg_in(&[self], prefix)
+    }
+
+    /// [`Self::char_arg`] on the merge of `layers`, lowest priority first,
+    /// without building it.
+    ///
+    /// It walks every layer together. At each chord an exact child in any
+    /// layer wins over a wildcard in any other, as it would in the merge, so
+    /// walking each layer alone would give a different answer.
+    pub(crate) fn char_arg_in(layers: &[&Self], prefix: &[KeyChord]) -> Option<CharArg> {
+        let mut nodes: Vec<&TrieNode> = layers.iter().map(|trie| &trie.root).collect();
+        for chord in prefix {
+            let exact: Vec<&TrieNode> = nodes
+                .iter()
+                .filter_map(|node| node.children.get(chord))
+                .collect();
+            let bare_char = chord.mods.is_empty() && matches!(chord.key, KeyKind::Char(_));
+            nodes = if exact.is_empty() && bare_char {
+                nodes
+                    .iter()
+                    .filter_map(|node| Some(&node.char_wildcard.as_deref()?.node))
+                    .collect()
+            } else {
+                exact
+            };
+        }
+        nodes
+            .iter()
+            .rev()
+            .filter_map(|node| node.char_wildcard.as_deref())
+            .find(|wild| has_binding(&wild.node))
+            .map(|wild| wild.arg)
+    }
+
+    /// Walk every binding registered strictly BELOW `prefix`,
     /// invoking `f` with the SUFFIX path (the chords that follow
     /// `prefix`) and the binding at that path.
     ///
@@ -454,8 +540,8 @@ impl KeymapTrie {
             path.pop();
         }
         if let Some(wild) = node.char_wildcard.as_deref() {
-            path.push(ChordPattern::CharLiteral);
-            walk_node(wild, &mut path, &mut f);
+            path.push(ChordPattern::CharLiteral(wild.arg));
+            walk_node(&wild.node, &mut path, &mut f);
             path.pop();
         }
     }
@@ -487,8 +573,8 @@ impl KeymapTrie {
             // The wildcard has no chord of its own; callers render it as
             // `{char}` and read this slot rather than the field.
             chord: KeyChord::char('\0'),
-            binding: wild.binding.clone(),
-            descendants: count_node(wild) - usize::from(wild.binding.is_some()),
+            binding: wild.node.binding.clone(),
+            descendants: count_node(&wild.node) - usize::from(wild.node.binding.is_some()),
         });
         Some(NodeView {
             children,
@@ -576,8 +662,8 @@ where
         path.pop();
     }
     if let Some(wild) = node.char_wildcard.as_deref() {
-        path.push(ChordPattern::CharLiteral);
-        walk_node(wild, path, f);
+        path.push(ChordPattern::CharLiteral(wild.arg));
+        walk_node(&wild.node, path, f);
         path.pop();
     }
 }
@@ -593,9 +679,24 @@ fn merge_node(dst: &mut TrieNode, src: &TrieNode) {
     if let Some(src_wild) = src.char_wildcard.as_deref() {
         let dst_wild = dst
             .char_wildcard
-            .get_or_insert_with(|| Box::new(TrieNode::default()));
-        merge_node(dst_wild, src_wild);
+            .get_or_insert_with(|| Wildcard::new(src_wild.arg));
+        // Like the bindings, the overlay's argument wins. `remove` can leave
+        // a wildcard with no bindings, and that overrides nothing.
+        if has_binding(&src_wild.node) {
+            dst_wild.arg = src_wild.arg;
+        }
+        merge_node(&mut dst_wild.node, &src_wild.node);
     }
+}
+
+/// Whether anything is bound at `node` or below it.
+fn has_binding(node: &TrieNode) -> bool {
+    node.binding.is_some()
+        || node.children.values().any(has_binding)
+        || node
+            .char_wildcard
+            .as_deref()
+            .is_some_and(|wild| has_binding(&wild.node))
 }
 
 fn count_node(node: &TrieNode) -> usize {
@@ -604,7 +705,7 @@ fn count_node(node: &TrieNode) -> usize {
         n += count_node(child);
     }
     if let Some(wild) = node.char_wildcard.as_deref() {
-        n += count_node(wild);
+        n += count_node(&wild.node);
     }
     n
 }
@@ -691,7 +792,7 @@ mod tests {
     fn lookup_walks_wildcard_and_captures_char() {
         let mut t = KeymapTrie::new();
         t.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             fake_bound("find_char"),
         );
 
@@ -717,7 +818,7 @@ mod tests {
     fn lookup_prefers_exact_match_over_wildcard() {
         let mut t = KeymapTrie::new();
         t.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             fake_bound("find_char_wild"),
         );
         let exact = fake_bound("find_char_q_specific");
@@ -747,7 +848,7 @@ mod tests {
     fn wildcard_does_not_match_modifier_bearing_chord() {
         let mut t = KeymapTrie::new();
         t.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             fake_bound("find_char"),
         );
 
@@ -831,7 +932,7 @@ mod tests {
     fn merge_over_combines_wildcard_subtrees() {
         let mut base = KeymapTrie::new();
         base.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             fake_bound("base.find"),
         );
 
@@ -840,7 +941,7 @@ mod tests {
         // one. Same wildcard slot, different bound.
         let over_find = fake_bound("over.find");
         over.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             Arc::clone(&over_find),
         );
 
@@ -856,13 +957,84 @@ mod tests {
     }
 
     #[test]
+    fn char_arg_says_what_the_next_character_is_for() {
+        let mut t = KeymapTrie::new();
+        t.insert(
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
+            fake_bound("find"),
+        );
+        t.insert(
+            &[lit('q'), ChordPattern::CharLiteral(CharArg::Name)],
+            fake_bound("record"),
+        );
+        t.insert(&[lit('q'), lit(':')], fake_bound("history"));
+        // Two in a row, each for something else: `ys'a"`.
+        t.insert(
+            &[
+                lit('s'),
+                ChordPattern::CharLiteral(CharArg::Name),
+                ChordPattern::CharLiteral(CharArg::Text),
+            ],
+            fake_bound("surround"),
+        );
+        assert_eq!(t.char_arg(&[]), None);
+        assert_eq!(t.char_arg(&[pressed('f')]), Some(CharArg::Text));
+        assert_eq!(t.char_arg(&[pressed('q')]), Some(CharArg::Name));
+        assert_eq!(t.char_arg(&[pressed('q'), pressed(':')]), None);
+        assert_eq!(t.char_arg(&[pressed('s')]), Some(CharArg::Name));
+        assert_eq!(
+            t.char_arg(&[pressed('s'), pressed('a')]),
+            Some(CharArg::Text)
+        );
+        assert_eq!(t.char_arg(&[pressed('f'), pressed('x')]), None);
+        assert_eq!(t.char_arg(&[pressed('x')]), None);
+    }
+
+    /// Matching ignores the argument, so a rebind or an overlay with another
+    /// one takes the same slot, and its argument replaces the old one.
+    #[test]
+    fn the_winning_binding_decides_the_char_arg() {
+        let text = [lit('f'), ChordPattern::CharLiteral(CharArg::Text)];
+        let name = [lit('f'), ChordPattern::CharLiteral(CharArg::Name)];
+        assert_eq!(
+            text.clone().map(|p| p.slot()),
+            name.clone().map(|p| p.slot())
+        );
+
+        let mut base = KeymapTrie::new();
+        base.insert(&name, fake_bound("old"));
+        base.insert(&text, fake_bound("find"));
+        assert_eq!(base.binding_count(), 1);
+        assert_eq!(base.char_arg(&[pressed('f')]), Some(CharArg::Text));
+
+        let mut over = KeymapTrie::new();
+        over.insert(&name, fake_bound("over"));
+        let mut merged = base.clone();
+        merged.merge_over(&over);
+        assert_eq!(merged.char_arg(&[pressed('f')]), Some(CharArg::Name));
+        let mut paths = Vec::new();
+        merged.walk_bindings(|path, _| paths.push(path.to_vec()));
+        assert_eq!(paths, vec![name.to_vec()]);
+
+        // Removed, whichever argument it is named with: nothing waits, and
+        // the empty wildcard it leaves behind overrides nothing.
+        assert!(over.remove(&text).is_some());
+        assert_eq!(over.char_arg(&[pressed('f')]), None);
+        base.merge_over(&over);
+        assert_eq!(base.char_arg(&[pressed('f')]), Some(CharArg::Text));
+    }
+
+    #[test]
     fn binding_count_walks_every_terminal() {
         let mut t = KeymapTrie::new();
         t.insert(&[lit('j')], fake_bound("j"));
         t.insert(&[lit('k')], fake_bound("k"));
         t.insert(&[lit('g'), lit('d')], fake_bound("gd"));
         t.insert(&[lit('g'), lit('g')], fake_bound("gg"));
-        t.insert(&[lit('f'), ChordPattern::CharLiteral], fake_bound("find"));
+        t.insert(
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
+            fake_bound("find"),
+        );
         assert_eq!(t.binding_count(), 5);
     }
 
@@ -898,7 +1070,7 @@ mod tests {
     #[test]
     fn get_addresses_pattern_paths_exactly() {
         let mut t = KeymapTrie::new();
-        let wild = [lit('f'), ChordPattern::CharLiteral];
+        let wild = [lit('f'), ChordPattern::CharLiteral(CharArg::Text)];
         let exact = [lit('f'), lit('x')];
         let bound = fake_bound("get");
         t.insert(&wild, Arc::clone(&bound));

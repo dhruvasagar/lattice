@@ -12,7 +12,7 @@
 
 use lattice_core::Document as CoreDocument;
 use lattice_host::editor::Editor;
-use lattice_keymap::{BindingMode, ChordPattern, KeymapLayer};
+use lattice_keymap::{BindingMode, CharArg, ChordPattern, KeymapLayer};
 use lattice_protocol::chord::KeyChord;
 
 fn editor() -> Editor {
@@ -83,11 +83,11 @@ fn every_continuation_of_a_plugin_operator_is_scoped_to_its_mode() {
     };
     assert!(has(&[lit('a'), lit('p')]), "text object `gZap`: {scoped:?}");
     assert!(
-        has(&[lit('F'), ChordPattern::CharLiteral]),
+        has(&[lit('F'), ChordPattern::CharLiteral(CharArg::Text)]),
         "find-char `gZF{{char}}`: {scoped:?}"
     );
     assert!(
-        has(&[lit('\''), ChordPattern::CharLiteral]),
+        has(&[lit('\''), ChordPattern::CharLiteral(CharArg::Name)]),
         "mark `gZ'{{char}}`: {scoped:?}"
     );
 }

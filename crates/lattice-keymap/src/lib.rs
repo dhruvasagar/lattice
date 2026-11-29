@@ -89,7 +89,7 @@ pub use keymap_entry::{KeymapEntry, default_keymap, entries, lookup};
 pub use mode_id::ModeId;
 
 pub mod trie;
-pub use lattice_protocol::ChordPattern;
+pub use lattice_protocol::{CharArg, ChordPattern};
 pub use trie::{BoundCommand, KeymapLayer, KeymapTrie, LookupResult};
 
 pub mod registry;

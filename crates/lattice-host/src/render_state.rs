@@ -2525,15 +2525,11 @@ pub struct LifecycleRenderState {
 
 /// Translator inputs for the renderer's input loop.
 ///
-/// Phase 5.8.AF.5 / Slice 3c.final.B (group 5) — closes the
-/// audit's slice-D holdout for the `TranslateContext` `&'a` borrow
-/// batch (`builtins`, `keymap`, `partial_chord`). The translator
-/// runs on the renderer thread; in the slice-E end-state it can
-/// no longer borrow through `&Editor`. Publishing these inputs as
-/// owned/Arc-backed values lets `runtime.rs` build a
-/// `TranslateContext` from a single snapshot load per keystroke.
+/// The translator runs on the renderer thread, so it cannot borrow from
+/// `&Editor`. Publishing these as owned or `Arc`-backed values lets a peer
+/// build a `TranslateContext` from a single snapshot load per keystroke.
 ///
-/// All three fields are cheap to publish:
+/// They are cheap to publish:
 /// - `builtins` is `Copy` so the field is a plain move.
 /// - `keymap` is an `Arc<KeymapRegistry>`-backed handle; `Clone`
 ///   is one Arc bump and `resolve()` stays wait-free via the
@@ -2541,11 +2537,18 @@ pub struct LifecycleRenderState {
 /// - `partial_chord` is small (typically 0–2 entries during a
 ///   chord sequence) so the per-publish `Arc<[KeyChord]>` clone
 ///   is sub-µs.
+/// - `awaited_char` asks the keymap only while a command is half-typed.
 #[derive(Debug, Default, Clone)]
 pub struct TranslatorRenderState {
     pub builtins: lattice_grammar::builtins::Builtins,
     pub keymap: crate::keymap_registry::KeymapHandle,
     pub partial_chord: std::sync::Arc<[crate::chord::KeyChord]>,
+    /// What `partial_chord` waits for a character for, if it does
+    /// (`input::awaited_char`). Worked out at publish, off the UI thread,
+    /// and only while a command is half-typed. A window reads it to choose
+    /// between the character typed and the key pressed. A terminal only has
+    /// the character, so the TUI does not read it.
+    pub awaited_char: Option<lattice_keymap::CharArg>,
     /// D.5.b (2026-05-30): active buffer's minor modes,
     /// snapshotted at publish time and threaded into
     /// `TranslateContext` so chord bindings registered against
@@ -3583,6 +3586,7 @@ mod tests {
         // Keymap handle clones to an Arc-backed view; verify
         // we can dereference it without panic.
         let _ = &rs.translator.keymap;
+        assert_eq!(rs.translator.awaited_char, None, "`g` waits for a chord");
     }
 
     /// Slice 3c.final.B.9: buffer_locals map round-trip.

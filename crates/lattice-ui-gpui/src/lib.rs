@@ -1041,7 +1041,13 @@ impl GpuiApp {
         let composer = text_input::Composer::CURRENT;
         let terminal = ad.terminal_insert_active;
         text_input::InputState {
-            text_entry: text_input::takes_text(composer, ad.modal, ad.picker_open, terminal),
+            text_entry: text_input::takes_text(
+                composer,
+                ad.modal,
+                ad.picker_open,
+                terminal,
+                self.render_state.load().translator.awaited_char,
+            ),
             terminal,
             capture: ad.chord_capture,
             composer,
@@ -2524,6 +2530,12 @@ mod tests {
         assert!(app.input_state().text_entry);
         app.commit_text("ñ");
         assert_eq!(app.editor.command_line(), "ñ");
+
+        // Replace only takes characters, and a committed space is one.
+        let mut app = GpuiApp::new(Document::from_text("abcd\n"));
+        app.dispatch_chord(KeyChord::char('R'));
+        app.commit_text("é ñ");
+        assert_eq!(app.editor.document.snapshot().text(), "é ñd\n");
     }
 
     /// Press a key as GPUI's Linux backend delivers it: the window
@@ -2606,6 +2618,68 @@ mod tests {
         let mut app = GpuiApp::new(Document::from_text("a\nb\n"));
         press_on_linux(&mut app, "j", Some("о"));
         assert_eq!(app.editor.cursor.line, 1);
+    }
+
+    /// A command waiting for text takes the character typed, alone or
+    /// composed, and only one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_f_and_r_take_the_character_typed() {
+        let mut app = GpuiApp::new(Document::from_text("jaоbéc d\n"));
+        let at = |app: &GpuiApp| app.editor.cursor.byte as usize;
+        let text = "jaоbéc d";
+        // The `j` key, on a Russian layout.
+        press_on_linux(&mut app, "f", Some("f"));
+        press_on_linux(&mut app, "j", Some("о"));
+        assert_eq!(Some(at(&app)), text.find('о'));
+        // A dead key, then `e`.
+        press_on_linux(&mut app, "f", Some("f"));
+        press_on_linux(&mut app, "'", None);
+        assert!(app.input_state().text_entry, "`f` is still waiting");
+        press_on_linux(&mut app, "eacute", Some("é"));
+        assert_eq!(Some(at(&app)), text.find('é'));
+        // An input method can commit a space, or more than `f` wants.
+        press_on_linux(&mut app, "f", Some("f"));
+        assert!(app.commit_text(" x"));
+        assert_eq!(Some(at(&app)), text.find(' '));
+        assert_eq!(app.editor.document.snapshot().text(), "jaоbéc d\n");
+        assert!(!app.input_state().text_entry);
+
+        press_on_linux(&mut app, "r", Some("r"));
+        press_on_linux(&mut app, ";", Some("ö"));
+        assert_eq!(app.editor.document.snapshot().text(), "jaоbécöd\n");
+
+        // Escape still cancels.
+        press_on_linux(&mut app, "f", Some("f"));
+        press_on_linux(&mut app, "escape", None);
+        assert!(!app.input_state().text_entry);
+    }
+
+    /// A mark and a register are named by the key pressed, in Normal and in
+    /// Insert, on a Russian layout too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_names_take_the_key_pressed() {
+        let mut app = GpuiApp::new(Document::from_text("one\ntwo\n"));
+        press_on_linux(&mut app, "m", Some("m"));
+        press_on_linux(&mut app, "j", Some("о"));
+        press_on_linux(&mut app, "j", Some("о"));
+        assert_eq!(app.editor.cursor.line, 1);
+        press_on_linux(&mut app, "'", Some("'"));
+        press_on_linux(&mut app, "j", Some("о"));
+        assert_eq!(app.editor.cursor.line, 0, "back at mark `j`");
+
+        for (key, text) in [("\"", "\""), ("j", "о"), ("y", "y"), ("i", "i"), ("w", "w")] {
+            press_on_linux(&mut app, key, Some(text));
+        }
+        press_on_linux(&mut app, "i", Some("i"));
+        app.dispatch_keystroke("r", true, false, false, false);
+        assert!(!app.input_state().text_entry, "waiting for a register");
+        press_on_linux(&mut app, "j", Some("о"));
+        assert_eq!(app.editor.document.snapshot().text(), "oneone\ntwo\n");
+        assert!(app.input_state().text_entry, "Insert takes text again");
+        press_on_linux(&mut app, "j", Some("о"));
+        assert_eq!(app.editor.document.snapshot().text(), "oneоone\ntwo\n");
     }
 
     /// With Caps Lock on, `j` is `J`, and Shift makes it `j` again, as in a

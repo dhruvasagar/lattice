@@ -3,4 +3,4 @@
 //! Existing `use crate::keymap_trie::{...}` callers in this crate
 //! continue to work unchanged.
 pub use lattice_keymap::{BoundCommand, KeymapLayer, KeymapTrie, LookupResult};
-pub use lattice_protocol::ChordPattern;
+pub use lattice_protocol::{CharArg, ChordPattern};

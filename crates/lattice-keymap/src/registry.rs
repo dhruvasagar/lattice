@@ -90,7 +90,7 @@ use lattice_protocol::chord::{ChordParseError, KeyChord, parse_chord_sequence};
 
 use crate::resolution::{Continuation, KeymapResolution, LayerHit};
 use crate::{
-    BindingMode, BoundCommand, ChordPattern, KeymapLayer, KeymapTrie, LookupResult, ModeId,
+    BindingMode, BoundCommand, CharArg, ChordPattern, KeymapLayer, KeymapTrie, LookupResult, ModeId,
 };
 
 /// Privilege bundle a writer presents when calling
@@ -573,7 +573,7 @@ impl KeymapRegistry {
                     for seg in path {
                         match seg {
                             ChordPattern::Literal(c) => chords.push(*c),
-                            ChordPattern::CharLiteral => return,
+                            ChordPattern::CharLiteral(_) => return,
                         }
                     }
                     if chords.is_empty() {
@@ -633,7 +633,7 @@ fn build_reverse_cache_from_merged(merged: &MergedKeymap) -> ReverseCache {
                 // a wildcard. Returning from the closure
                 // skips THIS binding; the walker continues
                 // with the next one.
-                ChordPattern::CharLiteral => return,
+                ChordPattern::CharLiteral(_) => return,
             }
         }
         if chords.is_empty() {
@@ -680,7 +680,7 @@ fn render_chord_path(path: &[ChordPattern]) -> String {
     for seg in path {
         match seg {
             ChordPattern::Literal(c) => out.push_str(&c.to_string()),
-            ChordPattern::CharLiteral => out.push_str("{char}"),
+            ChordPattern::CharLiteral(_) => out.push_str("{char}"),
         }
     }
     out
@@ -746,7 +746,7 @@ pub fn overtypes_in_select(chord: &KeyChord) -> bool {
 /// wildcard in first position matches every printable, so it's never safe.
 fn select_safe(path: &[ChordPattern]) -> bool {
     match path.first() {
-        None | Some(ChordPattern::CharLiteral) => false,
+        None | Some(ChordPattern::CharLiteral(_)) => false,
         Some(ChordPattern::Literal(chord)) => !overtypes_in_select(chord),
     }
 }
@@ -1064,34 +1064,79 @@ impl KeymapHandle {
         chords: &[KeyChord],
         active_modes: &[ModeId],
     ) -> LookupResult {
+        self.in_context(mode, active_modes, |trie| trie.lookup(chords))
+            .unwrap_or(LookupResult::Unbound)
+    }
+
+    /// What the next character is for, if a command after `chords` waits for
+    /// one, in the **same composite** [`Self::lookup_with_context`] resolves
+    /// against. See [`KeymapTrie::char_arg`].
+    ///
+    /// It walks the layers instead of building that composite, which for the
+    /// built-in keymap costs far more than the question.
+    pub fn char_arg_with_context(
+        &self,
+        mode: BindingMode,
+        chords: &[KeyChord],
+        active_modes: &[ModeId],
+    ) -> Option<CharArg> {
+        self.with_layers(mode, active_modes, |layers| {
+            KeymapTrie::char_arg_in(layers, chords)
+        })
+    }
+
+    /// Run `query` on the layers `active_modes` see in `mode`, lowest
+    /// priority first. Every query that must agree on which binding wins
+    /// takes its layers from here.
+    ///
+    /// Always-on (Builtin + User + Buffer) comes first, then each gated mode
+    /// in `active_modes` order. The caller gives the active major first, then
+    /// minors in activation order, so a minor wins over the major and later
+    /// minors win over earlier ones.
+    fn with_layers<R>(
+        &self,
+        mode: BindingMode,
+        active_modes: &[ModeId],
+        query: impl FnOnce(&[&KeymapTrie]) -> R,
+    ) -> R {
         self.registry.ensure_derived_fresh();
         let always_on = self.registry.merged.load();
-        // Fast path: no gated modes active → use the cached
-        // always-on trie directly, no per-tick allocation.
-        if active_modes.is_empty() {
-            return match always_on.by_mode.get(&mode) {
-                Some(trie) => trie.lookup(chords),
-                None => LookupResult::Unbound,
-            };
-        }
-        // Per-tick fold: start from always-on (Builtin + User +
-        // Buffer), then overlay each gated mode in `active_modes`
-        // order — the caller supplies the active major first, then
-        // minors in activation order, so a minor overlays (wins
-        // over) the major and later minors win over earlier ones.
         let gated = self.registry.gated_mode_tries.load();
-        let mut composite = KeymapTrie::new();
-        if let Some(base) = always_on.by_mode.get(&mode) {
-            composite.merge_over(base);
+        let layers: Vec<&KeymapTrie> = always_on
+            .by_mode
+            .get(&mode)
+            .into_iter()
+            .chain(
+                active_modes
+                    .iter()
+                    .filter_map(|id| gated.get(id)?.get(&mode)),
+            )
+            .collect();
+        query(&layers)
+    }
+
+    /// Run `query` on the composite of those layers. `None` when no mode is
+    /// active and nothing is bound in `mode`.
+    fn in_context<R>(
+        &self,
+        mode: BindingMode,
+        active_modes: &[ModeId],
+        query: impl FnOnce(&KeymapTrie) -> R,
+    ) -> Option<R> {
+        // With no gated modes the composite is the cached always-on trie, so
+        // a plain key lookup allocates nothing here.
+        if active_modes.is_empty() {
+            self.registry.ensure_derived_fresh();
+            let always_on = self.registry.merged.load();
+            return always_on.by_mode.get(&mode).map(query);
         }
-        for mode_id in active_modes {
-            if let Some(per_mode) = gated.get(mode_id)
-                && let Some(trie) = per_mode.get(&mode)
-            {
+        self.with_layers(mode, active_modes, |layers| {
+            let mut composite = KeymapTrie::new();
+            for trie in layers {
                 composite.merge_over(trie);
             }
-        }
-        composite.lookup(chords)
+            Some(query(&composite))
+        })
     }
 
     /// WK.1: the immediate continuations of `chords` in the **same
@@ -1099,12 +1144,10 @@ impl KeymapHandle {
     ///
     /// This is which-key's source of truth, and design §2 makes it the
     /// feature's one correctness property: the popup is derived from the
-    /// trie the dispatcher walks, never from the static catalog. Both
-    /// halves of this function mirror `lookup_with_context` exactly —
-    /// the same always-on fast path, the same overlay order — and differ
-    /// only in the terminal step, where that one resolves a binding and
-    /// this one reports a node's children. Any other construction
-    /// reintroduces the `:describe-bindings` bug (a mode that shadows a
+    /// trie the dispatcher walks, never from the static catalog. Both ask
+    /// the same composite (`in_context`) and differ only in the question:
+    /// that one resolves a binding and this one reports a node's children.
+    /// Any other construction reintroduces the `:describe-bindings` bug (a mode that shadows a
     /// builtin chord not reflected, so the view advertises a binding
     /// that will not fire) in a more visible place.
     ///
@@ -1121,27 +1164,8 @@ impl KeymapHandle {
         chords: &[KeyChord],
         active_modes: &[ModeId],
     ) -> Option<crate::trie::NodeView> {
-        self.registry.ensure_derived_fresh();
-        let always_on = self.registry.merged.load();
-        if active_modes.is_empty() {
-            return always_on
-                .by_mode
-                .get(&mode)
-                .and_then(|trie| trie.node_view(chords));
-        }
-        let gated = self.registry.gated_mode_tries.load();
-        let mut composite = KeymapTrie::new();
-        if let Some(base) = always_on.by_mode.get(&mode) {
-            composite.merge_over(base);
-        }
-        for mode_id in active_modes {
-            if let Some(per_mode) = gated.get(mode_id)
-                && let Some(trie) = per_mode.get(&mode)
-            {
-                composite.merge_over(trie);
-            }
-        }
-        composite.node_view(chords)
+        self.in_context(mode, active_modes, |trie| trie.node_view(chords))
+            .flatten()
     }
 
     /// Register a binding at `(layer, mode, path)`. Replaces
@@ -2497,6 +2521,92 @@ mod tests {
         );
     }
 
+    /// A mode's argument counts only in a buffer where the mode is active.
+    #[test]
+    fn char_arg_follows_the_active_modes() {
+        let h = KeymapHandle::new();
+        let mode = ModeId::new("some-mode");
+        for (layer, arg) in [
+            (KeymapLayer::Builtin, CharArg::Text),
+            (KeymapLayer::MinorMode(mode), CharArg::Name),
+        ] {
+            h.bind(
+                layer,
+                BindingMode::Normal,
+                &[lit('f'), ChordPattern::CharLiteral(arg)],
+                invocation(1),
+                src("find"),
+            );
+        }
+        let arg = |mode, active: &[ModeId]| h.char_arg_with_context(mode, &[pressed('f')], active);
+        assert_eq!(arg(BindingMode::Normal, &[]), Some(CharArg::Text));
+        assert_eq!(arg(BindingMode::Normal, &[mode]), Some(CharArg::Name));
+        assert_eq!(arg(BindingMode::Insert, &[]), None);
+    }
+
+    /// `char_arg_with_context` does not build the composite, so compare it
+    /// with one, for every prefix of up to three keys. Layers bind an exact
+    /// key where another has a `{char}`, at the first key and later ones.
+    #[test]
+    fn char_arg_agrees_with_the_composite() {
+        let h = KeymapHandle::new();
+        let (low, high) = (ModeId::new("low-mode"), ModeId::new("high-mode"));
+        let text = || ChordPattern::CharLiteral(CharArg::Text);
+        let name = || ChordPattern::CharLiteral(CharArg::Name);
+        let bind = |layer, path: &[ChordPattern]| {
+            h.bind(layer, BindingMode::Normal, path, invocation(1), src("test"));
+        };
+        bind(KeymapLayer::Builtin, &[lit('a'), text()]);
+        bind(KeymapLayer::Builtin, &[lit('b'), text(), name()]);
+        bind(KeymapLayer::Builtin, &[text(), lit('a'), text()]);
+        bind(KeymapLayer::MinorMode(low), &[lit('a'), name()]);
+        bind(KeymapLayer::MinorMode(low), &[lit('b'), lit('a'), lit('b')]);
+        bind(KeymapLayer::MinorMode(low), &[lit('c'), lit('c')]);
+        bind(KeymapLayer::MinorMode(high), &[lit('b'), lit('b'), text()]);
+        bind(KeymapLayer::MinorMode(high), &[lit('a'), text()]);
+        // Leaves an empty wildcard, which must not win.
+        h.unbind(
+            KeymapLayer::MinorMode(high),
+            BindingMode::Normal,
+            &[lit('a'), text()],
+        );
+
+        // A key's wildcard is hidden by another layer's exact key: the
+        // built-in `b{char}` waits after `bc`, but not after `ba`.
+        let arg = |keys: &[KeyChord], active: &[ModeId]| {
+            h.char_arg_with_context(BindingMode::Normal, keys, active)
+        };
+        let (a, b, c) = (pressed('a'), pressed('b'), pressed('c'));
+        assert_eq!(arg(&[b, a], &[]), Some(CharArg::Name));
+        assert_eq!(arg(&[b, a], &[low]), None);
+        assert_eq!(arg(&[b, c], &[low]), Some(CharArg::Name));
+        assert_eq!(arg(&[b, b], &[low, high]), Some(CharArg::Text));
+        assert_eq!(arg(&[a], &[low, high]), Some(CharArg::Name));
+
+        let mut prefixes: Vec<Vec<KeyChord>> = vec![Vec::new()];
+        let mut from = 0;
+        for _ in 0..3 {
+            let to = prefixes.len();
+            for at in from..to {
+                for key in [a, b, c, KeyChord::ctrl('a')] {
+                    let mut longer = prefixes[at].clone();
+                    longer.push(key);
+                    prefixes.push(longer);
+                }
+            }
+            from = to;
+        }
+        assert_eq!(prefixes.len(), 1 + 4 + 16 + 64);
+        for active in [&[][..], &[low], &[high], &[low, high], &[high, low]] {
+            for keys in &prefixes {
+                let composite = h
+                    .in_context(BindingMode::Normal, active, |trie| trie.char_arg(keys))
+                    .flatten();
+                assert_eq!(arg(keys, active), composite, "{keys:?} with {active:?}");
+            }
+        }
+    }
+
     /// A wildcard descent (`f{char}`, `'{mark}`) renders as `{char}` rather
     /// than being dropped from the listing.
     #[test]
@@ -2505,7 +2615,11 @@ mod tests {
         h.bind(
             KeymapLayer::Builtin,
             BindingMode::Normal,
-            &[lit('g'), lit('\''), ChordPattern::CharLiteral],
+            &[
+                lit('g'),
+                lit('\''),
+                ChordPattern::CharLiteral(CharArg::Name),
+            ],
             invocation(1),
             src("mark"),
         );
@@ -3813,7 +3927,7 @@ mod tests {
         let (commands, motion, _) = motion_and_action();
         let h = KeymapHandle::new();
         h.set_command_registry(commands);
-        let path = [lit('f'), ChordPattern::CharLiteral];
+        let path = [lit('f'), ChordPattern::CharLiteral(CharArg::Text)];
         bind_normal(&h, &path, motion);
 
         assert_eq!(

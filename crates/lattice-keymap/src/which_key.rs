@@ -564,7 +564,7 @@ fn truncate_to(s: &str, w: usize) -> String {
 mod tests {
     use super::*;
     use crate::trie::{KeymapLayer, KeymapTrie};
-    use crate::{ChordPattern, ModeId};
+    use crate::{CharArg, ChordPattern, ModeId};
     use lattice_grammar::{CommandInvocation, SourceLocation};
     use lattice_protocol::ids::CommandId;
 
@@ -639,7 +639,7 @@ mod tests {
     fn node_view_reports_the_wildcard_descent() {
         let mut t = KeymapTrie::new();
         t.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             bound(1, KeymapLayer::Builtin),
         );
         let view = t.node_view(&[press('f')]).expect("f is a prefix");
@@ -791,7 +791,7 @@ mod tests {
         let mut t = KeymapTrie::new();
         t.insert(&[lit('f'), lit('z')], bound(1, KeymapLayer::Builtin));
         t.insert(
-            &[lit('f'), ChordPattern::CharLiteral],
+            &[lit('f'), ChordPattern::CharLiteral(CharArg::Text)],
             bound(2, KeymapLayer::Builtin),
         );
         let view = t.node_view(&[press('f')]).unwrap();

@@ -37,7 +37,7 @@ mod tree;
 mod working_tree;
 
 pub use bisect::{Bisect, BisectState, BisectStep, parse_bisect_step, parse_bisect_vars};
-pub use blob::GitBlob;
+pub use blob::{GitBlob, tree_path};
 pub use branch::Branch;
 pub use commit::Commit;
 pub use error::{Result, VcsError};

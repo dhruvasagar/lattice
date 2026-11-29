@@ -38,7 +38,7 @@ impl GitBaseline {
 
 impl DiffParticipantSource for GitBaseline {
     fn snapshot(&self) -> Rope {
-        let spec = format!("{}:{}", self.rev, self.rel_path.display());
+        let spec = format!("{}:{}", self.rev, lattice_vcs::tree_path(&self.rel_path));
         let result = std::process::Command::new("git")
             .args(["show", &spec])
             .current_dir(&self.workdir)

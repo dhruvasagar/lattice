@@ -4,6 +4,15 @@ use ropey::Rope;
 
 use crate::{Repository, Result};
 
+/// `path`, relative to the repository root, as git names it in a tree or
+/// the index. The part after the `:` in `HEAD:sub/a.txt` uses `/` on every
+/// platform, and git does not look for a Windows `sub\a.txt` there.
+pub fn tree_path(path: &Path) -> String {
+    path.display()
+        .to_string()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// Read the content of a git blob (file at a specific revision).
 pub struct GitBlob;
 
@@ -19,7 +28,7 @@ impl GitBlob {
     /// Read the file at `path` from a specific revision (e.g., `"HEAD"`,
     /// `"main~3"`). Uses `git show <rev>:<path>`.
     pub fn read_path(repo: &Repository, rev: &str, path: impl AsRef<Path>) -> Result<Rope> {
-        let spec = format!("{}:{}", rev, path.as_ref().display());
+        let spec = format!("{rev}:{}", tree_path(path.as_ref()));
         let text = repo.run_git_str(["show", &spec])?;
         Ok(Rope::from(text))
     }

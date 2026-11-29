@@ -291,9 +291,14 @@ impl VcsSubsystem {
                         };
 
                         // Compute path relative to repo root
-                        let rel_path = match path.strip_prefix(&workdir) {
-                            Ok(p) => p.to_path_buf(),
-                            Err(_) => continue,
+                        let Some(rel_path) = repo.relative_path(&path) else {
+                            tracing::debug!(
+                                target: "lattice_host::vcs",
+                                path = %path.display(),
+                                workdir = %workdir.display(),
+                                "no gutter: the file is outside the repository found for it",
+                            );
+                            continue;
                         };
 
                         // A file opened BY an explicit diff (`:diffsplit`

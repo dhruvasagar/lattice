@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lattice_core::Document as CoreDocument;
+use lattice_diff::HunkKind;
 use lattice_host::editor::Editor;
 
 fn git(repo: &Path, args: &[&str]) {
@@ -81,7 +82,20 @@ async fn a_file_named_on_the_command_line_gets_its_gutter() {
     ];
     for path in &spellings {
         let (editor, hunks) = hunks_at_boot(path).await;
-        assert_eq!(hunks, 1, "`lattice {}` shows its change", path.display());
+        let shown = path.display();
+        assert_eq!(hunks, 1, "`lattice {shown}` shows its change");
+        // Compared with an empty file, the whole file is one addition. That
+        // is what git not finding the file at HEAD looks like.
+        let session = editor
+            .diff_subsystem
+            .lookup(editor.document_buffer_id)
+            .expect("a gutter session");
+        let kind = session.current_hunks().hunks[0].kind;
+        assert_eq!(
+            kind,
+            HunkKind::Change,
+            "`lattice {shown}` found HEAD's file"
+        );
         let opened = editor.document.path().unwrap();
         assert!(
             opened.is_absolute(),

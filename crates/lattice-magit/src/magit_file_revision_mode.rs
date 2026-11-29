@@ -390,12 +390,13 @@ pub(crate) fn is_commit_ref(git_ref: &str) -> bool {
 /// One producer, because the preview path and the open path must ask git
 /// for the same object.
 fn blob_spec(git_ref: &str, path: &Path) -> String {
+    let path = lattice_vcs::tree_path(path);
     if git_ref == "staged" {
-        format!(":{}", path.display())
+        format!(":{path}")
     } else if let Some(stage) = ConflictStage::from_token(git_ref) {
-        format!(":{}:{}", stage.number(), path.display())
+        format!(":{}:{path}", stage.number())
     } else {
-        format!("{git_ref}:{}", path.display())
+        format!("{git_ref}:{path}")
     }
 }
 

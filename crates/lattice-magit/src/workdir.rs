@@ -69,13 +69,15 @@ pub(crate) fn magit_workdir_from(start: &Path) -> Option<PathBuf> {
 /// Takes the file's **parent** to `discover`, which is the whole point
 /// of this existing separately — see the module note. The relative
 /// path falls back to the input when it does not sit under the
-/// workdir, which is what a symlinked or otherwise unexpected path
-/// does; git will then reject it by name rather than silently acting
+/// workdir, however either is spelled
+/// ([`Repository::relative_path`]); git will then reject it by name rather than silently acting
 /// on something else.
 pub(crate) fn workdir_for_file(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let repo = Repository::discover(path.parent()?).ok()?;
     let workdir = repo.workdir()?.to_path_buf();
-    let rel = path.strip_prefix(&workdir).unwrap_or(path).to_path_buf();
+    let rel = repo
+        .relative_path(path)
+        .unwrap_or_else(|| path.to_path_buf());
     Some((workdir, rel))
 }
 

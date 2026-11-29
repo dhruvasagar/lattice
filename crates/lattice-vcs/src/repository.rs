@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::{Result, VcsError};
 
@@ -61,6 +61,30 @@ impl Repository {
     /// Returns `None` for bare repositories.
     pub fn workdir(&self) -> Option<&Path> {
         self.inner.workdir()
+    }
+
+    /// `path` relative to the working tree root, or `None` when it is
+    /// outside it or the repository is bare.
+    ///
+    /// The two can spell the same folder differently: on Windows,
+    /// `std::fs::canonicalize` adds a `\\?\` prefix that gix removes
+    /// from the root, and a symlink can lead into the repository. A path can
+    /// also hold a `..`, which git does not resolve in a name such as
+    /// `HEAD:sub/../a.txt`. So unless `path` is the root as written and then
+    /// plain names, their canonical forms are compared. Only the folder is
+    /// resolved: a tracked symlink keeps its own name.
+    pub fn relative_path(&self, path: &Path) -> Option<PathBuf> {
+        let root = self.workdir()?;
+        if let Ok(relative) = path.strip_prefix(root)
+            && relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Some(relative.to_path_buf());
+        }
+        let folder = std::fs::canonicalize(path.parent()?).ok()?;
+        let root = std::fs::canonicalize(root).ok()?;
+        Some(folder.strip_prefix(root).ok()?.join(path.file_name()?))
     }
 
     /// The absolute path of the repository's `.git` directory.

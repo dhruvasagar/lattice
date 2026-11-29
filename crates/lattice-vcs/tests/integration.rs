@@ -142,6 +142,75 @@ fn repository_discovery() {
     assert_eq!(sub_repo.workdir(), repo.workdir());
 }
 
+/// The path and the root can be spelled differently. On Windows this one's
+/// canonical path has a prefix gix's root does not, and on macOS the
+/// temporary folder is behind a symlink.
+#[test]
+fn a_canonical_path_is_relative_to_the_repository() {
+    let (dir, repo) = init_temp_repo();
+    std::fs::create_dir(dir.path().join("sub")).expect("create sub");
+    write_file(dir.path(), "sub/a.txt", "a\n");
+    let expected = Path::new("sub").join("a.txt");
+
+    let file = dir.path().join("sub").join("a.txt");
+    let canonical = std::fs::canonicalize(&file).expect("the file exists");
+    for path in [&file, &canonical] {
+        assert_eq!(repo.relative_path(path).as_ref(), Some(&expected));
+    }
+
+    // Git does not resolve a `..`, whether it stays in the repository or
+    // leaves it and comes back.
+    let back = dir.path().join("sub").join("..");
+    let name = dir.path().file_name().expect("the folder has a name");
+    for folder in [&back, &back.join("..").join(name)] {
+        let relative = repo.relative_path(&folder.join("a.txt"));
+        assert_eq!(relative.as_deref(), Some(Path::new("a.txt")));
+    }
+    let outside = back.join("..").join("a.txt");
+    assert_eq!(repo.relative_path(&outside), None);
+
+    // A file that does not exist yet, and one in another folder.
+    let new = canonical.with_file_name("new.txt");
+    let expected = Path::new("sub").join("new.txt");
+    assert_eq!(repo.relative_path(&new), Some(expected));
+    let elsewhere = tempfile::tempdir().expect("create temp dir");
+    assert_eq!(repo.relative_path(&elsewhere.path().join("a.txt")), None);
+}
+
+/// A symlink into the repository is the same mismatch on any Unix. A
+/// tracked symlink is not followed: git knows it by its own name.
+#[cfg(unix)]
+#[test]
+fn a_path_through_a_symlink_is_relative_to_the_repository() {
+    use std::os::unix::fs::symlink;
+    let (dir, repo) = init_temp_repo();
+    let elsewhere = tempfile::tempdir().expect("create temp dir");
+    let link = elsewhere.path().join("link");
+    symlink(dir.path(), &link).expect("link to the repository");
+    write_file(dir.path(), "a.txt", "a\n");
+    symlink("a.txt", dir.path().join("tracked-link")).expect("link to a file");
+
+    for name in ["a.txt", "tracked-link"] {
+        let relative = repo.relative_path(&link.join(name));
+        assert_eq!(relative.as_deref(), Some(Path::new(name)));
+    }
+}
+
+#[test]
+fn a_file_in_a_folder_is_read_at_a_revision() {
+    let (dir, repo) = init_temp_repo();
+    std::fs::create_dir(dir.path().join("sub")).expect("create sub");
+    write_file(dir.path(), "sub/a.txt", "a\n");
+    git_add(&repo, "sub/a.txt");
+    git_commit(&repo, "initial");
+
+    // Windows joins these with `\`.
+    let path = Path::new("sub").join("a.txt");
+    assert_eq!(lattice_vcs::tree_path(&path), "sub/a.txt");
+    let text = GitBlob::read_path(&repo, "HEAD", &path).expect("git finds it");
+    assert_eq!(text.to_string(), "a\n");
+}
+
 #[test]
 fn repository_outside_git_repo() {
     let dir = tempfile::tempdir().expect("create temp dir");

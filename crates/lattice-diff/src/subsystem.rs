@@ -1415,6 +1415,8 @@ pub struct DiffSubsystem {
     /// single owner of the bridge identity; the editor accesses
     /// it via [`Self::mode_bridge`] for the dispatch-tail drain.
     mode_bridge: Arc<crate::mode::DiffModeBridge>,
+    /// Fired when a scheduled recompute publishes; see [`Self::set_wake`].
+    wake: std::sync::OnceLock<Arc<tokio::sync::Notify>>,
 }
 
 impl Default for DiffSubsystem {
@@ -1427,6 +1429,7 @@ impl Default for DiffSubsystem {
             debouncers: Mutex::new(HashMap::new()),
             debounce_window: DEFAULT_DEBOUNCE_WINDOW,
             mode_bridge: Arc::new(crate::mode::DiffModeBridge::new()),
+            wake: std::sync::OnceLock::new(),
         }
     }
 }
@@ -1444,6 +1447,15 @@ pub type DiffSubsystemHandle = Arc<DiffSubsystem>;
 impl DiffSubsystem {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Fire `wake` whenever a scheduled recompute publishes, for any
+    /// session. A recompute lands after the action that asked for it, so
+    /// without a wake its signs wait for the user's next key. It belongs
+    /// to the subsystem, not to whoever opens a session, so that no kind
+    /// of session can be opened without one. The first call wins.
+    pub fn set_wake(&self, wake: Arc<tokio::sync::Notify>) {
+        let _ = self.wake.set(wake);
     }
 
     /// Construct a subsystem with a non-default debounce window.
@@ -3012,6 +3024,7 @@ impl DiffSubsystem {
         sources: Vec<Arc<dyn DiffParticipantSource>>,
     ) -> Option<JoinHandle<Option<Arc<HunkIndex>>>> {
         let session = self.lookup(buffer_id)?;
+        let wake = self.wake.get().cloned();
         Some(tokio::task::spawn_blocking(move || {
             // D.8.c (2026-05-31): snapshot every source inside
             // the blocking task — the engine wants `&[Rope]`,
@@ -3021,7 +3034,13 @@ impl DiffSubsystem {
             // task captures them so the descriptor's mutex
             // isn't held across the snapshot calls.
             let ropes: Vec<Rope> = sources.iter().map(|s| s.snapshot()).collect();
-            session.recompute_blocking(&ropes)
+            let published = session.recompute_blocking(&ropes);
+            if published.is_some()
+                && let Some(wake) = wake
+            {
+                wake.notify_one();
+            }
+            published
         }))
     }
 
@@ -3959,6 +3978,37 @@ mod tests {
         assert!(rev > 0, "session should have recomputed");
         let idx = session.current_hunks();
         assert_eq!(idx.len(), 1, "one hunk for the Change");
+    }
+
+    /// Every kind of session wakes the host when its result lands, the
+    /// gutter's comparison against HEAD included, and the signs are there
+    /// to read by then.
+    #[tokio::test]
+    async fn a_recompute_wakes_the_host_whatever_the_session_is_for() {
+        for gutter in [true, false] {
+            let sub = Arc::new(DiffSubsystem::with_debounce_window(Duration::from_millis(
+                1,
+            )));
+            let wake = Arc::new(tokio::sync::Notify::new());
+            sub.set_wake(wake.clone());
+            let descriptor = DiffDescriptor {
+                sources: vec![
+                    Arc::new(StaticSource::new(Rope::from_str("one\n"))),
+                    Arc::new(StaticSource::new(Rope::from_str("edited\n"))),
+                ],
+                watch: vec![bid(1)],
+                participants: vec![bid(1)],
+            };
+            let session = if gutter {
+                sub.register_gutter_with_sources(bid(1), DiffAlgorithm::Histogram, descriptor)
+            } else {
+                sub.register_with_sources(bid(1), DiffAlgorithm::Histogram, descriptor)
+            };
+            sub.note_buffer_edited(bid(1));
+            let woken = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
+            assert!(woken.is_ok(), "no wake (gutter session: {gutter})");
+            assert!(!session.sign_map().is_empty());
+        }
     }
 
     #[tokio::test]

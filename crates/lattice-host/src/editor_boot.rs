@@ -1803,6 +1803,7 @@ impl Editor {
         // `tokio::spawn`.
         let diff_subsystem: std::sync::Arc<crate::diff::subsystem::DiffSubsystem> =
             std::sync::Arc::default();
+        diff_subsystem.set_wake(async_landed.clone());
         // D.5.a (2026-05-30): the subsystem owns its diff-mode
         // bridge via `Default`. Editor accesses it through
         // `diff_subsystem.mode_bridge()` during the dispatch

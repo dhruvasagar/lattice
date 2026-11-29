@@ -561,6 +561,11 @@ struct IdentitySubStates<'a> {
     tabs: &'a std::sync::Arc<crate::render_state::TabsRenderState>,
 }
 
+/// Every buffer's diff signs, as the renderers read them.
+type DiffSignMapsByBuffer = std::sync::Arc<
+    std::collections::HashMap<BufferId, std::sync::Arc<crate::diff::overlay::DiffSignMap>>,
+>;
+
 /// CG.13: run a picker source's future until it completes or `cancel` flips,
 /// whichever is first — `None` when cancelled, with the future DROPPED.
 ///
@@ -1227,6 +1232,7 @@ impl Editor {
         // Hoist the modeline snapshot so the signature can read its
         // content pointer; it's then moved into the literal below.
         let modeline_snapshot = self.modeline.snapshot();
+        let diff_sign_maps = self.diff_sign_maps_by_buffer();
         let paint_revision = self.compute_paint_revision(
             IdentitySubStates {
                 panes: &panes_arc,
@@ -1236,6 +1242,7 @@ impl Editor {
                 tabs: &tabs_arc,
             },
             &modeline_snapshot,
+            &diff_sign_maps,
             static_overlay_version_val,
         );
         RenderState {
@@ -1913,7 +1920,7 @@ impl Editor {
             diff: std::sync::Arc::new(crate::render_state::DiffRenderState {
                 sign_map: self.diff_signs_for_active().unwrap_or_default(),
                 // D-fix.3b: per-buffer sign maps so BOTH diff panes tint.
-                sign_maps: self.diff_sign_maps_by_buffer(),
+                sign_maps: diff_sign_maps,
                 // D.3.g (2026-05-29): expose hunk count so the
                 // modeline diff segment can render
                 // `[diff: N hunks]` without holding an Editor
@@ -1983,6 +1990,7 @@ impl Editor {
         &self,
         sub_states: IdentitySubStates<'_>,
         modeline: &lattice_mode::ModelineSnapshot,
+        diff_sign_maps: &DiffSignMapsByBuffer,
         static_overlay_version: u64,
     ) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -2009,6 +2017,22 @@ impl Editor {
         // Diagnostics overlay (gutter / underline / inline summary):
         // each server push swaps the snapshot Arc.
         self.lsp_diagnostics.snapshot_revision().hash(&mut h);
+        // Diff signs land after the edit or command they answer. The
+        // modeline's `+N ~M` does not stand in for them: a change that
+        // moves to another line leaves the counts alone. Identity and
+        // revision, not entries, so the cost is per buffer and not per
+        // changed line. Summed, because a map has no order.
+        diff_sign_maps
+            .iter()
+            .map(|(buffer, signs)| {
+                let mut each = std::collections::hash_map::DefaultHasher::new();
+                buffer.hash(&mut each);
+                (std::sync::Arc::as_ptr(signs) as usize).hash(&mut each);
+                signs.revision().hash(&mut each);
+                each.finish()
+            })
+            .fold(0u64, u64::wrapping_add)
+            .hash(&mut h);
         // Static overlays (doc-highlights + search matches + substitute
         // preview), already content-hashed for the worker's bucket key.
         static_overlay_version.hash(&mut h);
@@ -5533,11 +5557,7 @@ impl Editor {
     /// session's `watch` list, when distinct from the primary — maps to the
     /// `baseline_sign_map()`. Inline `:diff` (single watched buffer) contributes
     /// only the current-side entry. Lock-free `ArcSwap` reads; renderer-hot.
-    fn diff_sign_maps_by_buffer(
-        &self,
-    ) -> std::sync::Arc<
-        std::collections::HashMap<BufferId, std::sync::Arc<crate::diff::overlay::DiffSignMap>>,
-    > {
+    fn diff_sign_maps_by_buffer(&self) -> DiffSignMapsByBuffer {
         let mut map: std::collections::HashMap<
             BufferId,
             std::sync::Arc<crate::diff::overlay::DiffSignMap>,
@@ -6982,33 +7002,6 @@ impl Editor {
                     sides[slot],
                 ));
             self.virtual_row_providers.register(m.buffer, provider);
-        }
-
-        // D-fix.3b.4: pane-group diffs don't spawn the inline
-        // `DiffOverlayRefreshTask`, so nothing wakes the render when an async
-        // recompute publishes fresh hunks + sign maps — the tints/signs would
-        // only appear on the next keystroke. Spawn a lightweight forwarder
-        // that, on every publish, fires the actor's off-keystroke wake
-        // (`async_landed` → re-runs `build_render_state` → rebuilds
-        // `diff.sign_maps`) plus the virtual-rows wake (fillers). Stored in
-        // `diff_forwarders` so teardown aborts it. Mirrors the inline path's
-        // forwarder, minus the overlay render (fillers own the visuals here).
-        {
-            let publish_notify = session.publish_notify();
-            let async_landed = self.async_landed.clone();
-            let virtual_rows_wake = self.virtual_rows_wake.0.clone();
-            let forwarder = tokio::spawn(async move {
-                loop {
-                    publish_notify.notified().await;
-                    async_landed.notify_one();
-                    virtual_rows_wake.notify_one();
-                }
-            });
-            if let Ok(mut map) = self.diff_forwarders.lock()
-                && let Some(prev) = map.insert(primary, forwarder)
-            {
-                prev.abort();
-            }
         }
 
         // Kick the initial compute so hunks publish without

@@ -79,7 +79,7 @@ use std::sync::Arc;
 
 pub mod gpui_chord;
 
-/// GD.4: which keys the platform composes into text, and the composition
+/// Which keys the platform composes into text, and the composition
 /// the window holds until it is committed.
 pub mod text_input;
 
@@ -1034,19 +1034,21 @@ impl GpuiApp {
         Some(self.dispatch_chord(chord))
     }
 
-    /// GD.4: what the key router needs to know right now — whether text is
+    /// What the key router needs to know right now — whether text is
     /// being entered, and the two states that take keys as pressed.
     pub fn input_state(&self) -> text_input::InputState {
         let ad = self.ad();
+        let composer = text_input::Composer::CURRENT;
+        let terminal = ad.terminal_insert_active;
         text_input::InputState {
-            text_entry: text_input::accepts_text(ad.modal) || ad.picker_open,
-            terminal: ad.terminal_insert_active,
+            text_entry: text_input::takes_text(composer, ad.modal, ad.picker_open, terminal),
+            terminal,
             capture: ad.chord_capture,
-            platform_composes: text_input::PLATFORM_COMPOSES,
+            composer,
         }
     }
 
-    /// GD.4: whether the keymap claims `key` + Option **as pressed** in the
+    /// Whether the keymap claims `key` + Option **as pressed** in the
     /// current state, so the chord stays a binding instead of becoming the
     /// character the platform types for it.
     pub fn option_chord_is_bound(&self, key: &str, shift: bool) -> bool {
@@ -1063,12 +1065,30 @@ impl GpuiApp {
         )
     }
 
-    /// GD.4: text the platform committed — a composed `é`, an emoji, an
-    /// input method's word — arrives as the chords typing it would be.
-    pub fn commit_text(&mut self, text: &str) {
+    /// Text the platform committed — a typed letter, a composed `é`, an
+    /// emoji, an input method's word — arrives as the chords typing it
+    /// would be.
+    ///
+    /// Text can arrive with no key behind it (the emoji panel, dictation,
+    /// an input method left on). Outside text entry its characters would
+    /// run as Normal-mode commands, so they are dropped there. That is
+    /// checked for each one, because a character can itself leave text
+    /// entry: a newline runs the `:` line. Returns whether any was typed.
+    pub fn commit_text(&mut self, text: &str) -> bool {
+        let mut typed = false;
         for chord in text_input::chords_for_text(text) {
+            if !self.input_state().text_entry {
+                tracing::debug!(
+                    text,
+                    typed,
+                    "lattice-gpui: platform text dropped, not in text entry"
+                );
+                break;
+            }
             self.dispatch_chord(chord);
+            typed = true;
         }
+        typed
     }
 
     /// Translate a canonical [`KeyChord`] into an [`Action`] (via
@@ -2482,7 +2502,7 @@ mod tests {
     /// `"i"` in Normal mode is canonical vim "enter Insert"; if
     /// the pipeline is wired correctly the editor's `modal` ends
     /// up in [`ModalState::Insert`].
-    /// GD.4: committed text lands wherever text is being entered — a
+    /// Committed text lands wherever text is being entered — a
     /// buffer in Insert, the `:` line in Command — as if typed.
     #[test]
     fn committed_text_is_typed_into_the_buffer_and_the_command_line() {
@@ -2504,6 +2524,132 @@ mod tests {
         assert!(app.input_state().text_entry);
         app.commit_text("ñ");
         assert_eq!(app.editor.command_line(), "ñ");
+    }
+
+    /// Press a key as GPUI's Linux backend delivers it: the window
+    /// dispatches it, or leaves it and GPUI inserts its `key_char`.
+    fn press_on_linux(app: &mut GpuiApp, key: &str, key_char: Option<&str>) {
+        let state = text_input::InputState {
+            composer: text_input::Composer::Xkb,
+            ..app.input_state()
+        };
+        match text_input::route_key(state, key, key_char, false, false, false, || false) {
+            text_input::KeyRoute::Dispatch => {
+                app.dispatch_keystroke(key, false, false, false, false);
+            }
+            text_input::KeyRoute::Platform => {
+                if let Some(text) = key_char {
+                    app.commit_text(text);
+                }
+            }
+        }
+    }
+
+    /// What is typed is the layout's character, not GPUI's name for the
+    /// key, in a buffer and on the `:` line. Space, Backspace and Escape
+    /// still work as keys.
+    #[test]
+    fn on_linux_the_window_types_what_the_layout_types() {
+        let typed = [
+            (";", Some("ö")),
+            ("ssharp", Some("ß")),
+            ("space", Some(" ")),
+            ("j", Some("о")),
+            ("e", Some("€")),
+            ("x", Some("x")),
+            ("backspace", None),
+            // A dead key, then `e`.
+            ("'", None),
+            ("eacute", Some("é")),
+            ("a", Some("A")),   // Caps Lock
+            ("add", Some("+")), // keypad
+        ];
+        let mut app = GpuiApp::new(Document::empty());
+        press_on_linux(&mut app, "i", Some("i"));
+        for (key, text) in typed {
+            press_on_linux(&mut app, key, text);
+        }
+        assert_eq!(app.editor.document.snapshot().text(), "öß о€éA+");
+        press_on_linux(&mut app, "escape", None);
+        assert!(!app.input_state().text_entry);
+
+        press_on_linux(&mut app, ":", Some(":"));
+        for (key, text) in typed {
+            press_on_linux(&mut app, key, text);
+        }
+        assert_eq!(app.editor.command_line(), "öß о€éA+");
+    }
+
+    /// Normal mode takes keys as pressed: the key a Russian layout types
+    /// `о` with is still `j`.
+    #[test]
+    fn on_linux_normal_mode_takes_keys_as_pressed() {
+        let mut app = GpuiApp::new(Document::from_text("a\nb\n"));
+        press_on_linux(&mut app, "j", Some("о"));
+        assert_eq!(app.editor.cursor.line, 1);
+    }
+
+    /// A program in a terminal gets the layout's character too, though the
+    /// modal state is Normal while it takes keys. The terminal echoes what
+    /// it is sent, so its screen shows what arrived.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_a_terminal_gets_what_the_layout_types() {
+        fn screen(app: &GpuiApp) -> String {
+            app.editor
+                .buffers
+                .with_terminal(app.editor.active_pane_buffer_id(), |t| {
+                    let snap = t.snapshot.load();
+                    (0..snap.cols).map(|c| snap.cell_at(0, c).ch).collect()
+                })
+                .unwrap_or_default()
+        }
+
+        let mut app = GpuiApp::new(Document::empty());
+        app.dispatch_action(lattice_host::action::Action::TerminalSpawn(Some(
+            "cat".to_string(),
+        )));
+        assert_eq!(app.ad().modal, lattice_grammar::ModalState::Normal);
+        assert!(app.input_state().terminal, "cat is taking keys");
+        for (key, text) in [(";", "ö"), ("ssharp", "ß"), ("j", "о"), ("add", "+")] {
+            press_on_linux(&mut app, key, Some(text));
+        }
+
+        let painted = app.editor.paint_request.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a current-thread runtime with only a timer");
+        // Woken by the terminal's own repaint signal. The limit only stops a
+        // failure from hanging.
+        let echoed = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                while !screen(&app).starts_with("ößо+") {
+                    painted.notified().await;
+                }
+            })
+            .await
+        });
+        assert!(echoed.is_ok(), "the terminal shows {:?}", screen(&app));
+
+        press_on_linux(&mut app, "escape", None);
+        assert!(!app.input_state().text_entry, "reading, not typing");
+        assert!(!app.commit_text("x"));
+    }
+
+    /// Text from the platform never runs as Normal-mode commands, even when
+    /// the start of it is what left text entry.
+    #[test]
+    fn platform_text_outside_text_entry_is_dropped() {
+        let mut app = GpuiApp::new(Document::from_text("one\ntwo\n"));
+        assert!(!app.commit_text("dd"));
+        assert_eq!(app.editor.document.snapshot().text(), "one\ntwo\n");
+
+        app.dispatch_keystroke(":", false, false, false, false);
+        assert!(app.commit_text("2\ndd"));
+        assert!(!app.input_state().text_entry, "the newline ran `:2`");
+        assert_eq!(app.editor.cursor.line, 1);
+        assert_eq!(app.editor.document.snapshot().text(), "one\ntwo\n");
     }
 
     /// Backspace removes one CHARACTER. It used to step back one byte, so
@@ -2576,7 +2722,7 @@ mod tests {
         );
     }
 
-    /// GD.4: nothing binds `<M-e>` in Insert, so Option-e is the platform's
+    /// Nothing binds `<M-e>` in Insert, so Option-e is the platform's
     /// to compose; outside text entry the question is not a text one.
     #[test]
     fn an_unbound_option_chord_is_not_claimed_by_the_keymap() {

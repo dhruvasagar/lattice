@@ -23,9 +23,14 @@ here.
 
 - **The window is the default from 0.9.8; `--tui` opens the terminal.** Both
   are first-class.
-- **Dead keys and input methods only work in the window on macOS.** On Linux
-  and Windows, the window takes each key as pressed and does not compose text
-  yet. Use `--tui` there: your terminal does the composing.
+- **In the window on Windows, dead keys and input methods do not work yet.**
+  The window takes each key as pressed, so some characters on a non-US layout
+  may not type correctly either. Use `--tui` there: your terminal works out
+  the text.
+- **Input methods in the window on Linux have not been tried with a real
+  one.** One left on can also take keys you press in Normal mode, so turn it
+  off there. Dead keys and the Compose key work while you type. Pressing
+  `<Esc>` right after a dead key types its accent first.
 - **`:lsp-install` covers 12 language servers.** Some need `npm` or Go, and
   the ones it downloads directly (`rust-analyzer`, `lua-language-server`,
   `taplo`, `marksman`) have no Windows download yet. Install any other server

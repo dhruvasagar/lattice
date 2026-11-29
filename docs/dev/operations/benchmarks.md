@@ -4435,6 +4435,25 @@ The GPUI pixel cache's per-frame cost (`crates/lattice-ui-gpui/benches/media_pix
 is built but not yet recorded: the run was cut short twice by memory pressure
 on the dev box.
 
+## Window text input (TI.1, 2026-11-29)
+
+`crates/lattice-ui-gpui/benches/text_input.rs`: what the window spends on the
+UI thread deciding where a key goes, and turning its text into chords. On
+Linux every typed character takes this path. Ryzen 7 9700X, WSL2.
+
+| Case | Median |
+|---|---|
+| `route_letter` (`a`) | 7.2 ns |
+| `route_named_letter` (`ß`, which GPUI names `ssharp`) | 11.6 ns |
+| `route_special` (Backspace) | 11.2 ns |
+| `type_one` (route `a`, then make its chord) | 16.3 ns |
+
+**It is lost in the dispatch it leads to**, which costs about 136 µs a key
+(above). Choosing a route allocates nothing. The numbers come from this bench
+built against `text_input.rs` and `gpui_chord.rs` alone, with criterion's
+default bench profile, not from a full `lattice-ui-gpui` build. They leave out
+GPUI's own call into the input handler.
+
 ---
 
 ## What's NOT here

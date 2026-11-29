@@ -214,9 +214,10 @@ every function and type.
 - **Language servers.** `:lsp-install` covers 12 servers. Some need `npm` or Go
   installed, and the ones it downloads directly aren't available for Windows
   yet. You can install any other server yourself.
-- **The window.** Dead keys and input methods only work on macOS so far. On
-  Linux and Windows, use `--tui` for them. GUI builds for ARM Linux and ARM
-  Windows may be missing from a release.
+- **The window.** On Windows, dead keys and input methods don't work yet, and
+  some characters on non-US layouts may not either; use `--tui` for them. On
+  Linux, input methods haven't been tried with a real one. GUI builds for ARM
+  Linux and ARM Windows may be missing from a release.
 - **The terminal.** Images and PDF pages are only drawn in the window. The
   terminal shows a text placeholder instead.
 

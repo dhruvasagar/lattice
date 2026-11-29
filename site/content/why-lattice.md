@@ -71,7 +71,7 @@ Lattice is an alpha. Vim editing, tree-sitter, both renderers and the plugin sys
 - **Stability:** expect rough edges, and breaking changes
 - **Plugin ecosystem:** the plugin API exists but the ecosystem is sparse
 - **Windows support:** CI runs the full test suite on Windows and release archives ship for it, but macOS and Linux are the primary development targets and have seen more daily-driver use
-- **The window:** dead keys and input methods only work on macOS so far; on Linux and Windows, use the terminal UI for them
+- **The window:** on Windows, dead keys and input methods don't work yet, and some characters on non-US layouts may not either, so use the terminal UI for them; on Linux, input methods haven't been tried with a real one
 - **Accessibility:** there is no screen reader support yet
 
 If those sound fine, read the [getting started guide](@/docs/start/getting-started.md).

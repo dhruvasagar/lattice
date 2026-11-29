@@ -173,11 +173,19 @@ name = "media_pixels"
 harness = false
 required-features = ["window", "bench-internals"]
 
+# The per-key cost of text routing, which runs on the UI thread. It needs no
+# window. See `benches/text_input.rs`.
+[[bench]]
+name = "text_input"
+harness = false
+
 [dev-dependencies]
 # The peer conformance scenarios live in the host and run here, through this
 # peer's own key and dispatch entry points (`lattice_host::peer_conformance`).
 lattice-host = { path = "../lattice-host", features = ["peer-conformance"] }
 criterion = { workspace = true }
+# To wait, with a limit, for a terminal's repaint signal.
+tokio = { workspace = true, features = ["rt", "time"] }
 # X5 bench reaches into lattice_syntax::StyledSpan / Style.
 lattice-syntax = { path = "../lattice-syntax" }
 

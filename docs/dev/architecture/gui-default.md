@@ -100,19 +100,38 @@ picker and an input method all arrive as finished characters. A window gets
 key-downs, and the operating system composes only for a view that registers
 as a text-input client and leaves the composing keys unhandled.
 
+A key-down does not even say which character a single key types. GPUI's `key`
+names the key, not its text. On Linux that is `;` for the German `ö`, `j` for
+the Russian `о`, `ssharp` for `ß` and `add` for the keypad's `+`. The text is
+in `key_char`.
+
 So the window routes each key-down (`lattice-ui-gpui::text_input`):
 
 - **Where text is entered** — Insert, Replace, the `:` line, search, a
-  prompt, a picker's query — a key whose name is one character is left to the
-  platform, which calls back with the text it types. That text is dispatched
-  as the chords typing it would be, so it reaches every text-entry state and
-  Insert-mode bindings on characters still see it.
+  prompt, a picker's query — a key that types is left to the platform, which
+  calls back with the text. That text is dispatched as the chords typing it
+  would be, so it reaches every text-entry state and Insert-mode bindings on
+  characters still see it.
 - **Everywhere else** the key is dispatched as pressed. The grammar never
-  passes through composition (paramount #3): an active input method does not
-  swallow `j`.
-- **`Option` + a printable key** runs a binding when the keymap claims the
-  chord as pressed (`input::binds_as_pressed`), and types what the platform
-  says otherwise. A terminal pane always takes it as Meta.
+  passes through composition (paramount #3), and `j` is still `j` on a
+  layout that types `о` with it.
+- **Text that arrives outside text entry is dropped**, and logged. It would
+  otherwise run as commands. This is checked for each character, because one
+  can end text entry itself (a newline runs the `:` line).
+
+A terminal whose program is taking keys is text entry **on Linux only**. Its
+modal state is Normal throughout, so the modal state alone does not say so. On
+macOS it stays out: once the window reports text entry, GPUI can offer an
+`Option` dead key to the system before the window sees it, and a shell needs
+that key as Meta.
+
+Which keys are left to the platform depends on how it composes (`Composer`):
+
+| | What GPUI does | Left to the platform |
+|---|---|---|
+| **macOS** | Offers the unhandled key to the system, which composes it | A key that types something and whose name is one character. With `Option`, only when the keymap does not claim the chord as pressed (`input::binds_as_pressed`). Nothing in a terminal |
+| **Linux** | Composes with xkb before the key-down, then inserts an unhandled key's `key_char`, but only with no modifier except Shift | Every key but special ones (Enter, Space, arrows, ...) and those pressed with Ctrl, Alt or Super. The name is no guide. A key with no text is a dead key or part of a Compose sequence, even Space, and dispatching it would end its own preview |
+| **Windows** | Composes from unhandled keys, and passes an unhandled `Alt` chord to the system, which may open a menu | Nothing yet, and no input handler is registered. It needs a capture of real key presses first |
 
 In-progress text (a dead key's accent, an input method's candidate) is window
 state, drawn underlined at the caret. Nothing crosses to the editor until it
@@ -125,17 +144,31 @@ per composition step for state only one peer can write); inserting it into
 the buffer and replacing it (each step an edit); an "Option is Meta" setting
 (the keymap can decide per key, so no setting is needed to have both).
 
-**macOS only for now** (`text_input::PLATFORM_COMPOSES`). The routing came
-from a capture on a Mac, and GPUI treats an unhandled key differently per
-platform (on Linux an unhandled `Alt` chord types nothing; on Windows it
-falls to the system menu). Elsewhere every key is dispatched as pressed and
-no handler is registered — byte-for-byte the behaviour before this section.
-Linux and Windows composition each need their own capture first.
+Also rejected for Linux: turning on the macOS rule, which drops every key
+whose name is longer than one character; reading `key_char` in our own
+dispatch, which fixes the letters but shows no accent while composing and
+loses a cancelled accent and most of an input method's text; and using
+`key_char` in every mode, which would make Normal-mode commands depend on the
+layout (paramount #3).
+
+**Input methods in Normal mode.** GPUI 0.2.2 turns an input method on when the
+window gets focus on Linux, whatever the mode, and whether or not a handler is
+registered. One left on can take Normal-mode keys before the window sees them.
+What it sends there is never drawn, and text it commits through the handler is
+dropped. On Wayland, GPUI delivers a one-byte commit as a key press instead, so
+that `j` still works.
+
+Sequencing:
+[`slice-plans/window-text-input.md`](../operations/slice-plans/window-text-input.md).
 
 Known limits: the in-progress text is drawn over the text at the caret
 rather than pushing it aside; on the `:` line and in a search it is anchored
 at the row's left edge, not the caret's column; the platform is not offered
-surrounding text, so reconverting committed text is unavailable.
+surrounding text, so reconverting committed text is unavailable; in a
+terminal, in-progress text is drawn at the program's cursor, but an input
+method's candidate list is not placed there; on Linux,
+Escape after a dead key types the accent first, because GPUI commits a
+cancelled accent before it sends the key.
 
 ### How it is checked
 

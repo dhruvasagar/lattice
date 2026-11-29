@@ -681,6 +681,40 @@ fn terminal_run_paint(
     }
 }
 
+/// The `(row, column)` of a terminal pane where text still being composed is
+/// drawn: the program's cursor. `None` when that is not on screen, because
+/// the pane is scrolled back or the row is above `row_start`. A program that
+/// hides its cursor still has one, so visibility is not considered.
+fn terminal_composition_cell(
+    snap: &lattice_terminal::TerminalSnapshot,
+    row_start: u16,
+) -> Option<(u32, u32)> {
+    if snap.scroll_offset != 0 || snap.cursor_row >= snap.rows || snap.cursor_col >= snap.cols {
+        return None;
+    }
+    let row = snap.cursor_row.checked_sub(row_start)?;
+    Some((u32::from(row), u32::from(snap.cursor_col)))
+}
+
+/// Text the platform is still composing, drawn at `(top, left)`: underlined,
+/// on the pane's background so it covers what is under it.
+fn composition_preview(
+    text: &str,
+    (top, left): (f32, f32),
+    row_px: f32,
+    theme: &GpuiTheme,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(top))
+        .left(px(left))
+        .h(px(row_px))
+        .bg(rgb(theme.background))
+        .text_color(rgb(theme.foreground))
+        .underline()
+        .child(SharedString::from(text.to_string()))
+}
+
 /// First grid row to paint for a terminal of `snap_rows` shown in a pane that
 /// can hold `pane_rows` rows (`0` = not yet published ⇒ no cap). Returns the
 /// START row so the BOTTOM `min(snap_rows, pane_rows)` rows render — recent
@@ -1412,10 +1446,10 @@ pub(crate) struct EditorView {
     last_cell_metrics: Option<(f32, f32)>,
     pub(crate) app: GpuiApp,
     focus_handle: FocusHandle,
-    /// GD.4: text the platform is still composing (a dead key's accent, an
+    /// Text the platform is still composing (a dead key's accent, an
     /// input method's candidate). Window state only — see `text_input`.
     composition: crate::text_input::Composition,
-    /// GD.4: the caret's cell as of the last render, `(top, left, row_px,
+    /// The caret's cell as of the last render, `(top, left, row_px,
     /// col_px)` in window pixels: where the in-progress text is drawn and
     /// where the platform is told to put its candidate list.
     caret_px: Option<(f32, f32, f32, f32)>,
@@ -1616,12 +1650,12 @@ impl EditorView {
             cx.notify();
             return;
         }
-        // GD.4: Ctrl-Cmd-Space is the macOS emoji and symbols panel. No
+        // Ctrl-Cmd-Space is the macOS emoji and symbols panel. No
         // menu item carries it here, so the window opens the panel itself;
         // what the user picks arrives through the input handler like any
         // other committed text. Only where text is entered — in Normal mode
         // a picked character would have nowhere to go.
-        if crate::text_input::PLATFORM_COMPOSES
+        if crate::text_input::Composer::CURRENT == crate::text_input::Composer::MacOs
             && ks.key.eq_ignore_ascii_case("space")
             && ks.modifiers.control
             && ks.modifiers.platform
@@ -1635,12 +1669,11 @@ impl EditorView {
             cx.stop_propagation();
             return;
         }
-        // GD.4: a key that types text where text is being entered is the
+        // A key that types text where text is being entered is the
         // platform's to compose. Returning WITHOUT stopping propagation is
-        // the hand-off: GPUI then offers the key to the OS text input,
-        // which calls back through `EntityInputHandler` with what it types
-        // (`é` for a dead key and a vowel, a candidate from an input
-        // method). Consuming every key here is why none of that worked.
+        // the hand-off: GPUI then calls back through `EntityInputHandler`
+        // with what the key types (`ö`, `é` for a dead key and a vowel, a
+        // candidate from an input method).
         let route = crate::text_input::route_key(
             self.app.input_state(),
             &ks.key,
@@ -3896,11 +3929,27 @@ impl EditorView {
         for row in rows {
             col = col.child(row);
         }
+        // Text being composed goes at the program's cursor. `render` draws it
+        // for every other kind of text entry, at the editor's cursor.
+        if insert_active
+            && self.composition.is_active()
+            && !self.app.ad().picker_open
+            && let Some((row, cell)) = terminal_composition_cell(&snap, row_start)
+            && let Some((_, col_px)) = self.last_cell_metrics
+        {
+            let at = text_cell_px(Some((0.0, 0.0)), (0.0, 0.0), cell, row, col_px, row_px);
+            col = col.relative().child(composition_preview(
+                self.composition.marked(),
+                at,
+                row_px,
+                theme,
+            ));
+        }
         col.into_any_element()
     }
 }
 
-/// GD.4: the window as the platform's text-input client.
+/// The window as the platform's text-input client.
 ///
 /// The platform calls these for keys `on_key_down` left unhandled (see
 /// `text_input::route_key`). The document it thinks it is editing is just
@@ -3962,21 +4011,11 @@ impl gpui::EntityInputHandler for EditorView {
         cx: &mut Context<Self>,
     ) {
         self.composition.clear();
-        // Text can arrive with no key behind it (the emoji panel, a
-        // dictation). Outside text entry its characters would run as
-        // Normal-mode commands, so it is dropped there.
-        if !self.app.input_state().text_entry {
-            tracing::debug!(
-                text,
-                "lattice-gpui: platform text dropped, not in text entry"
-            );
-            cx.notify();
-            return;
-        }
-        tracing::debug!(text, "lattice-gpui: text committed by the platform");
-        self.app.commit_text(text);
+        let typed = self.app.commit_text(text);
         cx.notify();
-        self.quit_if_requested(cx);
+        if typed {
+            self.quit_if_requested(cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -3987,8 +4026,8 @@ impl gpui::EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        tracing::debug!(text = new_text, "lattice-gpui: composing");
-        self.composition.set(new_text);
+        let taken = self.composition.set(self.app.input_state(), new_text);
+        tracing::debug!(text = new_text, taken, "lattice-gpui: composing");
         cx.notify();
     }
 
@@ -6020,7 +6059,7 @@ impl Render for EditorView {
                     .child(overlay),
             );
         }
-        // GD.4: the caret's cell, for the composition overlay and for the
+        // The caret's cell, for the composition overlay and for the
         // platform's candidate window. On the `:` line and in a search the
         // caret is on the bottom row, whose column this does not track;
         // the row's left edge is close enough to place a candidate list.
@@ -6049,31 +6088,27 @@ impl Render for EditorView {
                 )
             };
             self.caret_px = Some((top, left, estimated_row_px, glyph_advance_px));
-            if self.composition.is_active() {
-                // Underlined, on the pane's background so it covers the
-                // text it will displace rather than tangling with it.
+            // A terminal draws its own, at its program's cursor.
+            let in_terminal = ad.terminal_insert_active && !ad.picker_open;
+            if self.composition.is_active() && !in_terminal {
                 root = root.child(
-                    div()
-                        .absolute()
-                        .top(px(top))
-                        .left(px(left))
-                        .h(px(estimated_row_px))
-                        .bg(rgb(theme.background))
-                        .text_color(rgb(theme.foreground))
-                        .text_size(px(font_size_px))
-                        .underline()
-                        .child(SharedString::from(self.composition.marked().to_string())),
+                    composition_preview(
+                        self.composition.marked(),
+                        (top, left),
+                        estimated_row_px,
+                        &theme,
+                    )
+                    .text_size(px(font_size_px)),
                 );
             }
         }
-        // GD.4: register this view as the window's text input for the
-        // frame. `handle_input` must be called during paint, which is what
-        // the canvas is for; it draws nothing and takes no mouse events.
+        // Register this view as the window's text input for the frame.
+        // `handle_input` must be called during paint, which is what the
+        // canvas is for; it draws nothing and takes no mouse events.
         //
-        // macOS only (`PLATFORM_COMPOSES`): elsewhere no key is routed to
-        // the platform, and a registered handler would still receive an
-        // input method's commits, which is a change no one has looked at.
-        if crate::text_input::PLATFORM_COMPOSES {
+        // Wherever keys are left to the platform this must be registered
+        // too, or the text they type is lost.
+        if crate::text_input::Composer::CURRENT != crate::text_input::Composer::None {
             let focus = self.focus_handle.clone();
             let view = cx.entity();
             root = root.child(
@@ -7743,6 +7778,23 @@ mod modeline_tests {
             "the current match inverts"
         );
         assert!(!current.underline);
+    }
+
+    #[test]
+    fn composing_text_is_drawn_at_a_terminals_own_cursor() {
+        let mut snap = lattice_terminal::TerminalSnapshot::empty_sized(50, 80);
+        snap.cursor_row = 30;
+        snap.cursor_col = 7;
+        snap.cursor_visible = false;
+        assert_eq!(super::terminal_composition_cell(&snap, 0), Some((30, 7)));
+        assert_eq!(
+            super::terminal_composition_cell(&snap, 26),
+            Some((4, 7)),
+            "a short pane shows only the bottom rows"
+        );
+        assert_eq!(super::terminal_composition_cell(&snap, 31), None);
+        snap.scroll_offset = 1;
+        assert_eq!(super::terminal_composition_cell(&snap, 0), None);
     }
 
     /// `icon_color_to_rgb` maps the renderer-neutral named `IconColor`s

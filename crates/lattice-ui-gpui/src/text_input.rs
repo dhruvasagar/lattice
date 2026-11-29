@@ -1,38 +1,38 @@
-//! GD.4 — which keys the window dispatches itself, and which it leaves for
-//! the platform's text input to turn into text.
+//! Which keys the window dispatches itself, and which it leaves for the
+//! platform's text input to turn into text.
 //!
 //! A key-down is not always a character. `Option-e` then `e` is `é`; a held
 //! `e` is an accent picker; an input method turns several keys into one
-//! word. The operating system does that work, and it hands the result to
-//! the window's input handler — but only for keys the key-down handler did
-//! not consume. Before this module the window consumed every key, so the
-//! platform never composed anything: a dead key typed its base letter.
+//! word. Even a single key can be misnamed: on Linux, GPUI calls the German
+//! `ö` key `;` and the Russian `о` key `j`. The platform knows what was
+//! really typed and hands it to the window's input handler, but only for
+//! keys the key-down handler did not consume.
 //!
-//! The rule, decided with Dhruva (2026-10-13):
+//! The rule:
 //!
 //! - **Composition applies where text is entered** — Insert, Replace, the
 //!   `:` line, search, a prompt, a picker's query. Normal, Visual and
-//!   operator-pending keep receiving keys as pressed, so an input method
-//!   never swallows `j` (paramount #3: the grammar does not pass through
-//!   composition).
-//! - **`Option` + a printable key runs a binding if one claims it as
-//!   pressed, and types what the platform says otherwise.** The host's
-//!   keymap already answers "is `<M-x>` bound here"; the unbound case used
-//!   to fall back to the bare letter, and now falls to the platform.
+//!   operator-pending keep receiving keys as pressed, so the grammar does
+//!   not pass through composition (paramount #3).
+//! - **Which keys are text depends on the platform** ([`Composer`]), because
+//!   GPUI reports and inserts text differently on each.
 //! - **In-progress text lives in the window** ([`Composition`]). Nothing
 //!   crosses to the editor until text is committed, so composing costs no
 //!   edit, undo entry, reparse or LSP change (paramount #1).
 //!
 //! This module is the pure half: no GPUI types, so it builds and is tested
 //! without the `window` feature. `window.rs` holds the handler GPUI calls.
+//! See `docs/dev/architecture/gui-default.md`, "Text input in the window".
 
 use lattice_grammar::ModalState;
 use lattice_host::chord::{KeyChord, KeyKind, KeyMods, SpecialKey};
 
+use crate::gpui_chord::special_key;
+
 /// Where a key-down goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyRoute {
-    /// The window resolves it against the keymap, as every key was before.
+    /// The window resolves it against the keymap, as pressed.
     Dispatch,
     /// The window leaves it unhandled; the platform composes it and calls
     /// the input handler with the text it types.
@@ -42,7 +42,7 @@ pub enum KeyRoute {
 /// What [`route_key`] needs to know about the editor when a key arrives.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InputState {
-    /// Text is being entered — see [`accepts_text`].
+    /// Text is being entered — see [`takes_text`].
     pub text_entry: bool,
     /// The focused pane is a terminal taking keys. A shell wants `Option`
     /// as Meta (`M-b`, `M-f`), never as a way to type `∫`.
@@ -50,26 +50,60 @@ pub struct InputState {
     /// The next key is being captured (`:describe-key`), so it must arrive
     /// exactly as pressed.
     pub capture: bool,
-    /// This platform's text input is wired up — see [`PLATFORM_COMPOSES`].
-    pub platform_composes: bool,
+    /// How this platform composes text.
+    pub composer: Composer,
 }
 
-/// Whether the window hands text keys to the platform on this OS.
+/// How the platform turns keys into text, which decides the keys
+/// [`route_key`] leaves to it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Composer {
+    /// Not wired up: every key is dispatched as pressed, and the window
+    /// registers no input handler. Windows, until real key presses have
+    /// been captured there: GPUI passes an unhandled `Alt` chord to the
+    /// system, which may open a menu.
+    #[default]
+    None,
+    /// macOS composes the unhandled key itself. `Option` + a key is part of
+    /// typing: a dead key, or a symbol.
+    MacOs,
+    /// Linux and FreeBSD: GPUI composes before the key-down, and inserts an
+    /// unhandled key's `key_char`, but only with no modifier except Shift.
+    /// A dead key or a Compose sequence in progress has no `key_char`.
+    Xkb,
+}
+
+impl Composer {
+    /// This build's platform.
+    pub const CURRENT: Self = if cfg!(target_os = "macos") {
+        Self::MacOs
+    } else if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        Self::Xkb
+    } else {
+        Self::None
+    };
+}
+
+/// Whether typed keys are text: in a modal state that takes it, in a
+/// picker's query, or in a terminal taking keys.
 ///
-/// **macOS only, deliberately.** The routing was designed from a capture
-/// taken on a Mac and has been seen nowhere else, and GPUI treats an
-/// unhandled key differently per platform: on Linux an unhandled `Alt`
-/// chord types nothing, on Windows it falls to the system menu. Until
-/// Linux and Windows each get their own capture, every key there is
-/// dispatched as pressed, exactly as before this module existed, and the
-/// window registers no input handler.
-pub const PLATFORM_COMPOSES: bool = cfg!(target_os = "macos");
+/// The last two are not modal states. While a program in a terminal takes
+/// keys, `modal` stays Normal.
+///
+/// A terminal counts only with [`Composer::Xkb`]. On macOS, telling the
+/// platform there is text to enter would let it take an `Option` dead key
+/// before the window sees it, and a shell needs that key as Meta.
+pub fn takes_text(
+    composer: Composer,
+    modal: ModalState,
+    picker_open: bool,
+    terminal: bool,
+) -> bool {
+    accepts_text(modal) || picker_open || (terminal && composer == Composer::Xkb)
+}
 
 /// Whether `modal` is a state in which typed keys are text.
-///
-/// A picker's query is text too, but a picker is not a modal state; the
-/// caller ORs that in.
-pub fn accepts_text(modal: ModalState) -> bool {
+fn accepts_text(modal: ModalState) -> bool {
     matches!(
         modal,
         ModalState::Insert
@@ -87,11 +121,11 @@ pub fn accepts_text(modal: ModalState) -> bool {
 /// is asked only for an `Option` chord in a text-entry state, and answers
 /// whether the keymap claims the chord with its modifier.
 ///
-/// Only a key whose NAME is a single character takes the platform route.
-/// `enter`, `tab`, `space` and `backspace` type something too, but they
-/// are keys the keymap binds (completion accept, snippet jump, auto-pair
-/// delete), and while a composition is open GPUI offers every key to the
-/// platform first regardless.
+/// Special keys (`enter`, `tab`, `space`, `backspace`) are always
+/// dispatched, even the ones that type something: the keymap binds them
+/// (completion accept, snippet jump, auto-pair delete). While a composition
+/// is open the platform gets every key first regardless, except that on
+/// Linux a Compose sequence can include Space, which then has no `key_char`.
 pub fn route_key(
     state: InputState,
     key: &str,
@@ -101,16 +135,34 @@ pub fn route_key(
     platform: bool,
     bound_as_pressed: impl FnOnce() -> bool,
 ) -> KeyRoute {
-    if !state.platform_composes || !state.text_entry || state.capture || control || platform {
+    if !state.text_entry || state.capture || control || platform {
         return KeyRoute::Dispatch;
     }
-    if key_char.is_none_or(str::is_empty) || key.chars().count() != 1 {
-        return KeyRoute::Dispatch;
+    let types = key_char.is_some_and(|text| !text.is_empty());
+    let to_platform = match state.composer {
+        Composer::None => false,
+        // Anything but a single-character name is a special key here.
+        Composer::MacOs => {
+            types && key.chars().count() == 1 && !(alt && (state.terminal || bound_as_pressed()))
+        }
+        // The name says nothing about the text: `ß` is `ssharp`, a composed
+        // `é` is `eacute`, and the keypad's `+` is `add`. A key with no text
+        // that is not special is composing (a dead key), or types nothing
+        // either way (Print, Menu). It must not be dispatched: GPUI may name
+        // a dead key `'`, and dispatching it would end its own preview.
+        Composer::Xkb => {
+            !alt && match special_key(key) {
+                None => true,
+                Some(SpecialKey::Space) => !types,
+                Some(_) => false,
+            }
+        }
+    };
+    if to_platform {
+        KeyRoute::Platform
+    } else {
+        KeyRoute::Dispatch
     }
-    if alt && (state.terminal || bound_as_pressed()) {
-        return KeyRoute::Dispatch;
-    }
-    KeyRoute::Platform
 }
 
 /// The chords that typing `text` is: one per character, each exactly what
@@ -120,17 +172,21 @@ pub fn route_key(
 /// committed text behave as typed text in every state — it reaches the
 /// `:` line and a search as well as a buffer, and Insert-mode bindings on
 /// characters (auto-pairs, completion triggers) still see it.
+///
+/// macOS pads a cancelled dead key's accent with a no-break space (`´\u{a0}`)
+/// that the user did not type, so one that ends longer text is dropped. One
+/// on its own was typed (`AltGr` + Space on some Linux layouts).
 pub fn chords_for_text(text: &str) -> Vec<KeyChord> {
+    let text = match text.strip_suffix('\u{a0}') {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => text,
+    };
     text.chars()
         .filter_map(|c| {
             let kind = match c {
                 '\r' | '\n' => KeyKind::Special(SpecialKey::Enter),
                 '\t' => KeyKind::Special(SpecialKey::Tab),
                 ' ' => KeyKind::Special(SpecialKey::Space),
-                // A no-break space is what macOS appends to a dead key's
-                // spacing form (`´\u{a0}`); a cancelled dead key commits
-                // the accent alone.
-                '\u{a0}' => return None,
                 c if c.is_control() => return None,
                 c => KeyKind::Char(c),
             };
@@ -157,10 +213,16 @@ impl Composition {
         !self.marked.is_empty()
     }
 
-    /// Replace the in-progress text. An empty string ends the composition.
-    pub fn set(&mut self, text: &str) {
+    /// Replace the in-progress text. An empty string ends the composition,
+    /// and so does any text outside text entry: on Linux an input method or
+    /// a dead key composes whatever the editor's mode, and Normal mode must
+    /// not draw it. Returns whether the text was taken.
+    pub fn set(&mut self, state: InputState, text: &str) -> bool {
         self.marked.clear();
-        self.marked.push_str(text);
+        if state.text_entry {
+            self.marked.push_str(text);
+        }
+        state.text_entry
     }
 
     /// End the composition without committing. Returns whether there was
@@ -185,20 +247,20 @@ mod tests {
         text_entry: true,
         terminal: false,
         capture: false,
-        platform_composes: true,
+        composer: Composer::MacOs,
     };
     const NORMAL: InputState = InputState {
         text_entry: false,
         terminal: false,
         capture: false,
-        platform_composes: true,
+        composer: Composer::MacOs,
     };
 
     fn never() -> bool {
         panic!("the keymap must not be asked for this key")
     }
 
-    /// The cases below are the 2026-10-13 capture from a Mac, key for key.
+    /// Keys as a Mac sent them.
     #[test]
     fn plain_text_keys_go_to_the_platform_only_where_text_is_entered() {
         assert_eq!(
@@ -301,13 +363,12 @@ mod tests {
         );
     }
 
-    /// Off macOS nothing is routed to the platform: every key is dispatched
-    /// as pressed, as it was before this module, and the keymap is never
-    /// asked the Option question.
+    /// Every key is dispatched as pressed, and the keymap is never asked
+    /// the Option question.
     #[test]
     fn a_platform_without_wired_text_input_dispatches_every_key() {
         let other = InputState {
-            platform_composes: false,
+            composer: Composer::None,
             ..INSERT
         };
         assert_eq!(
@@ -336,6 +397,147 @@ mod tests {
         // A cancelled dead key commits its spacing form; the no-break
         // space macOS pads it with is not text the user typed.
         assert_eq!(chords_for_text("´\u{a0}"), vec![c('´')]);
+        // On its own, or inside text, it was typed.
+        assert_eq!(chords_for_text("\u{a0}"), vec![c('\u{a0}')]);
+        assert_eq!(
+            chords_for_text("a\u{a0}b"),
+            vec![c('a'), c('\u{a0}'), c('b')]
+        );
+    }
+
+    const XKB: InputState = InputState {
+        composer: Composer::Xkb,
+        ..INSERT
+    };
+
+    /// `(key, key_char)` as GPUI's Linux backend reports them. They come from
+    /// running its key naming and compose step over the real xkb layouts.
+    /// Each name is wrong for, or unrelated to, what the key types.
+    #[test]
+    fn on_linux_a_key_is_text_whatever_gpui_calls_it() {
+        for (key, text) in [
+            ("a", "a"),
+            ("a", "A"),                 // Shift or Caps Lock
+            (";", "ö"),                 // de
+            (":", "Ö"),                 // de
+            ("ssharp", "ß"),            // de
+            ("e", "€"),                 // de, AltGr
+            ("eacute", "é"),            // fr, and any composed é
+            ("j", "о"),                 // ru, Cyrillic
+            ("a", "α"),                 // gr
+            ("apostrophe", "'"),        // a dead key, then Space
+            ("acute", "´"),             // a dead key twice
+            ("U2014", "—"),             // Compose - - -
+            ("nobreakspace", "\u{a0}"), // fr(oss), AltGr + Space
+            ("add", "+"),               // keypad
+            ("decimal", "."),           // keypad
+            ("7", "7"),                 // keypad
+        ] {
+            assert_eq!(
+                route_key(XKB, key, Some(text), false, false, false, never),
+                KeyRoute::Platform,
+                "{key} types {text}"
+            );
+            let normal = InputState {
+                text_entry: false,
+                ..XKB
+            };
+            assert_eq!(
+                route_key(normal, key, Some(text), false, false, false, never),
+                KeyRoute::Dispatch,
+                "{key} in Normal mode"
+            );
+        }
+    }
+
+    /// A key that only continues a composition has no text. Dispatching it
+    /// would type a stray `'` (us(intl)) and end the accent's preview.
+    #[test]
+    fn on_linux_a_composing_key_is_not_dispatched() {
+        for key in ["dead_acute", "'", "[", "multi_key", "o", "-", "space"] {
+            assert_eq!(
+                route_key(XKB, key, None, false, false, false, never),
+                KeyRoute::Platform,
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn on_linux_special_keys_and_chords_are_dispatched() {
+        for (key, text) in [
+            ("space", Some(" ")),
+            ("enter", None),
+            ("tab", None),
+            ("backspace", None),
+            ("escape", None),
+            ("delete", None),
+            ("left", None),
+            ("pageup", None),
+            ("home", None),
+            ("f5", None),
+        ] {
+            assert_eq!(
+                route_key(XKB, key, text, false, false, false, never),
+                KeyRoute::Dispatch,
+                "{key}"
+            );
+        }
+        // GPUI inserts nothing for a key with Alt, Ctrl or Super, so leaving
+        // one unhandled would lose it, bound or not.
+        for (control, alt, platform) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert_eq!(
+                route_key(XKB, ";", Some("ö"), control, alt, platform, never),
+                KeyRoute::Dispatch
+            );
+        }
+        let capture = InputState {
+            capture: true,
+            ..XKB
+        };
+        assert_eq!(
+            route_key(capture, ";", Some("ö"), false, false, false, never),
+            KeyRoute::Dispatch
+        );
+        let terminal = InputState {
+            terminal: true,
+            ..XKB
+        };
+        assert_eq!(
+            route_key(terminal, ";", Some("ö"), false, false, false, never),
+            KeyRoute::Platform,
+            "a shell gets the letter too"
+        );
+        assert_eq!(
+            route_key(terminal, "b", Some("b"), false, true, false, never),
+            KeyRoute::Dispatch
+        );
+    }
+
+    /// A terminal's modal state is Normal while its program takes keys.
+    #[test]
+    fn a_terminal_takes_text_on_linux_only() {
+        let normal = ModalState::Normal;
+        assert!(takes_text(Composer::Xkb, normal, false, true));
+        assert!(!takes_text(Composer::MacOs, normal, false, true));
+        assert!(!takes_text(Composer::None, normal, false, true));
+        for composer in [Composer::None, Composer::MacOs, Composer::Xkb] {
+            assert!(!takes_text(composer, normal, false, false));
+            assert!(takes_text(composer, normal, true, false), "a picker");
+            assert!(takes_text(composer, ModalState::Insert, false, false));
+        }
+    }
+
+    #[test]
+    fn text_composed_outside_text_entry_is_not_shown() {
+        let mut comp = Composition::default();
+        assert!(comp.set(XKB, "´"));
+        assert!(!comp.set(NORMAL, "´"), "not taken in Normal mode");
+        assert!(!comp.is_active(), "and the old preview is gone");
     }
 
     #[test]
@@ -343,10 +545,10 @@ mod tests {
         let mut comp = Composition::default();
         assert!(!comp.is_active());
         assert!(!comp.clear(), "nothing to end");
-        comp.set("´");
+        assert!(comp.set(INSERT, "´"));
         assert!(comp.is_active());
         assert_eq!(comp.utf16_len(), 1);
-        comp.set("😀");
+        assert!(comp.set(INSERT, "😀"));
         assert_eq!(comp.utf16_len(), 2, "one emoji is two UTF-16 units");
         assert!(comp.clear());
         assert_eq!(comp.marked(), "");

@@ -62,6 +62,41 @@
 
 use lattice_host::chord::{KeyChord, KeyKind, KeyMods, SpecialKey};
 
+/// The special key GPUI's `key` names, or `None` for a key that is not one.
+///
+/// GPUI uses lowercase names; any case is accepted.
+pub fn special_key(key: &str) -> Option<SpecialKey> {
+    // Every name below is ASCII and short, so a longer one is not special.
+    // Lowercasing in place keeps this free of allocation: it runs per key.
+    let mut buf = [0u8; 16];
+    let lower = buf.get_mut(..key.len())?;
+    lower.copy_from_slice(key.as_bytes());
+    lower.make_ascii_lowercase();
+    match std::str::from_utf8(lower).ok()? {
+        "escape" | "esc" => Some(SpecialKey::Esc),
+        "enter" | "return" => Some(SpecialKey::Enter),
+        "tab" => Some(SpecialKey::Tab),
+        "backspace" => Some(SpecialKey::Backspace),
+        "space" => Some(SpecialKey::Space),
+        "up" => Some(SpecialKey::Up),
+        "down" => Some(SpecialKey::Down),
+        "left" => Some(SpecialKey::Left),
+        "right" => Some(SpecialKey::Right),
+        "home" => Some(SpecialKey::Home),
+        "end" => Some(SpecialKey::End),
+        "pageup" => Some(SpecialKey::PageUp),
+        "pagedown" => Some(SpecialKey::PageDown),
+        "insert" => Some(SpecialKey::Insert),
+        "delete" => Some(SpecialKey::Delete),
+        s => s
+            .strip_prefix('f')
+            .filter(|n| (1..=2).contains(&n.len()))
+            .and_then(|n| n.parse::<u8>().ok())
+            .filter(|n| (1..=24).contains(n))
+            .map(SpecialKey::F),
+    }
+}
+
 /// Normalise a GPUI [`Keystroke`]-shaped input into a canonical
 /// [`KeyChord`].
 ///
@@ -103,34 +138,9 @@ pub fn from_keystroke(
         return None;
     }
 
-    // Special-key id match first (case-insensitive). GPUI uses
-    // lowercase by convention but the adapter is tolerant.
-    let lower = key.to_ascii_lowercase();
-    let special = match lower.as_str() {
-        "escape" | "esc" => Some(SpecialKey::Esc),
-        "enter" | "return" => Some(SpecialKey::Enter),
-        "tab" => Some(SpecialKey::Tab),
-        "backspace" => Some(SpecialKey::Backspace),
-        "space" => Some(SpecialKey::Space),
-        "up" => Some(SpecialKey::Up),
-        "down" => Some(SpecialKey::Down),
-        "left" => Some(SpecialKey::Left),
-        "right" => Some(SpecialKey::Right),
-        "home" => Some(SpecialKey::Home),
-        "end" => Some(SpecialKey::End),
-        "pageup" => Some(SpecialKey::PageUp),
-        "pagedown" => Some(SpecialKey::PageDown),
-        "insert" => Some(SpecialKey::Insert),
-        "delete" => Some(SpecialKey::Delete),
-        s if s.starts_with('f') && s.len() >= 2 && s.len() <= 3 => s[1..]
-            .parse::<u8>()
-            .ok()
-            .filter(|&n| (1..=24).contains(&n))
-            .map(SpecialKey::F),
-        _ => None,
-    };
-
-    if let Some(sk) = special {
+    // Special names before characters: they are what `key` is checked
+    // against first.
+    if let Some(sk) = special_key(key) {
         // Specials preserve shift -- `<S-Tab>` is distinct from
         // `<Tab>`. Other modifiers ride through unchanged.
         // Bare space collapses to `Char(' ')` so the keymap
@@ -150,6 +160,7 @@ pub fn from_keystroke(
     // every other symbolic chord (`:` etc.). Map common names
     // to their literal char form so the keymap trie (which
     // binds `lit_char('=')`) finds them.
+    let lower = key.to_ascii_lowercase();
     let symbol_char: Option<char> = match lower.as_str() {
         "equal" => Some('='),
         "plus" => Some('+'),

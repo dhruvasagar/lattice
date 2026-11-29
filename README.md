@@ -69,8 +69,8 @@ written in Rust.
 | **Diff and merge** | [Two- and three-way diffs](https://dhruvasagar.github.io/lattice/docs/git/diff-mode/) side by side, with hunks moved by `do` / `dp`. Git conflicts open with ours and theirs on either side. Changes since `HEAD` are marked in the gutter |
 | **Build and run** | A [terminal](https://dhruvasagar.github.io/lattice/docs/terminal/terminal-mode/) whose scrollback you move through with vim motions. [`:compile`](https://dhruvasagar.github.io/lattice/docs/code/compilation-mode/) runs any command and collects its errors into a [list](https://dhruvasagar.github.io/lattice/docs/code/error-list/) you can step through |
 | **Writing** | Markdown with readable links and [table editing](https://dhruvasagar.github.io/lattice/docs/editing/table-mode/). [Org-mode](#plugins-org-mode-and-your-own) is a plugin you install in two lines |
-| **Language models** | Anthropic, Gemini, or any OpenAI-compatible server, including a local one. [Chat in a buffer, or ask with a vim operator](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/); you review edits as diffs |
-| **AI agents** | [Claude Code](https://dhruvasagar.github.io/lattice/docs/terminal/claude-code-mode/) with its edits reviewed as diffs, [opencode](https://dhruvasagar.github.io/lattice/docs/terminal/opencode-mode/) and pi in a terminal buffer, and an ACP conversation buffer. Agents can also use your plugins' tools [over MCP](https://dhruvasagar.github.io/lattice/docs/llm/llm-tools-mode/) |
+| **Language models** | [Ask about any text, or rewrite it, with a vim operator](#language-models-and-agents), or chat in a buffer. Works with Anthropic, Gemini, or any OpenAI-compatible server, including a local one. Add tools for your project, the web and MCP servers, and review edits as diffs |
+| **AI agents** | [Claude Code](https://dhruvasagar.github.io/lattice/docs/llm/claude-code-mode/) with its edits reviewed as diffs, [opencode](https://dhruvasagar.github.io/lattice/docs/llm/opencode-mode/) in a conversation buffer, and pi in a terminal buffer. Agents can also use your plugins' tools [over MCP](https://dhruvasagar.github.io/lattice/docs/llm/llm-tools-mode/) |
 | **Plugins and config** | Sandboxed [WebAssembly plugins](https://dhruvasagar.github.io/lattice/docs/config/plugins/), six of them [bundled](https://dhruvasagar.github.io/lattice/docs/config/core-plugins/). Settings go in [TOML](https://dhruvasagar.github.io/lattice/docs/config/options/), and anything programmable goes in an [`init.rs`](https://dhruvasagar.github.io/lattice/docs/config/init/). `:reload-config` applies both without a restart |
 | **Built-in help** | Every command, option, mode and key [describes itself](https://dhruvasagar.github.io/lattice/docs/start/help/). [Which-key](https://dhruvasagar.github.io/lattice/docs/start/which-key-mode/) shows what can follow a prefix, and `:tutor` teaches by doing |
 | **Two renderers** | A GPU window and a full terminal UI, running the same editor. [21 themes](https://dhruvasagar.github.io/lattice/docs/appearance/themes/) with live preview, mouse support, and ligatures in the window |
@@ -110,28 +110,48 @@ plugins. You do need Rust and its `wasm32-wasip2` target to write an `init.rs`
 or build a plugin from source. `lattice --scaffold-init` checks your setup,
 and adds the target if you have `rustup`.
 
-## Language models, in the grammar
+## Language models and agents
 
-Lattice calls a model's HTTP API itself — Anthropic, Gemini, or any
-OpenAI-compatible server, a local one included. There is no agent process in
-between, so the request is yours: `:llm-inspect` shows exactly what would be
-sent, and the model, system prompt, context and tools are settings you change
-per buffer.
+Lattice calls a model's HTTP API itself: Anthropic, Gemini, or any
+OpenAI-compatible server, including a local one such as Ollama. No agent
+program sits in between. The model, system prompt, context and tools are
+settings you can change per buffer, and `:llm-inspect` shows the exact request.
 
-- **Asking is an operator.** `<leader>aaip` asks about a paragraph,
-  `<leader>aa` in Visual about the selection, from any buffer — a compiler
-  error, a terminal, a search result. The answer opens in a chat beside you,
-  streams under the text, goes to a register, or to the echo area.
-- **Every surface is a buffer.** The chat, the running requests, the attached
-  context, the MCP servers. Search, yank and split them like anything else.
-- **Nothing changes unseen.** A model's edit, or a rewrite, is a diff you
-  accept or reject; a shell command asks first, showing all of it.
-- **Keys never leak.** Not to logs, `:llm-inspect`, saved sessions, exports or
-  error text. `llm.exclude` keeps files like `.env` from ever being sent.
-- **Nothing blocks typing.** Requests run off the UI thread; replies stream.
+There are three ways to use a model:
 
-Tools (read, edit, run) and external MCP servers are opt-in. The whole story:
-[the language models guide](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/).
+|                                 |                                                                                                                                       |
+|---------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| **Ask** (`<leader>aa{motion}`)  | `<leader>aaip` asks about a paragraph, from any buffer: code, a compiler error, a terminal. The answer opens beside you, or goes under the text, to a register or to the echo area |
+| **Rewrite** (`<leader>ar{motion}`) | Say what to change. The result opens as a diff: edit it, then accept or reject it. One `u` undoes it                                |
+| **Chat** (`:llm`)               | A buffer with a transcript and a prompt. [Fork it, retry with another model, save it, resume it, or export it](https://dhruvasagar.github.io/lattice/docs/llm/llm-chat-mode/) to Markdown or org |
+
+- **It's all buffers.** Chats, running requests, attached context and tool
+  servers can all be searched, yanked from and split like anything else.
+  Replies stream in while you keep typing.
+- **Tools are off until you choose them.** `:llm coding` opens a chat that can
+  read, search and edit the project, run commands and fetch web pages; web
+  search needs [a backend](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/#web-search-and-web-fetch).
+  Plugins and your own [MCP servers](https://dhruvasagar.github.io/lattice/docs/llm/llm-tools-mode/)
+  can add more.
+- **You stay in control.** An edit opens as a diff, and a command asks first,
+  showing all of it. You can trust a chat's edits, or allow and deny specific
+  tools and commands. A project's config can limit a model's tools, but can't
+  give it more.
+- **Keys and secrets stay private.** Keys never appear in logs,
+  `:llm-inspect`, saved chats, exports or error text. `llm.exclude` keeps
+  files like `.env` out of asks, context, rewrites and the read tools.
+
+**Prefer a coding agent?** [`:claude`](https://dhruvasagar.github.io/lattice/docs/llm/claude-code-mode/)
+runs Claude Code with its edits reviewed as diffs in the editor.
+[`:opencode`](https://dhruvasagar.github.io/lattice/docs/llm/opencode-mode/)
+opens a conversation buffer, where edits opencode asks to make open as diffs.
+`:pi` runs pi in a terminal buffer. With `llm.serve_tools` on, `lattice --mcp` lets outside
+agents use your plugins' tools, and any edit those tools propose opens as a
+diff for you to review.
+
+Start with [the language models guide](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/).
+Setup takes a few lines of config, and the guide also
+[compares models with agents](https://dhruvasagar.github.io/lattice/docs/llm/llm-guide/#how-it-relates-to-the-agent-integrations).
 
 ## Plugins: org-mode and your own
 

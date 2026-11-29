@@ -30,6 +30,7 @@ full treatment, and [`:tutor`](help:tutor-mode) teaches it hands-on.
 | Save and quit           | `:x` `<CR>`  (or `:wq`)                   |
 | Quit (discard)          | `:q!` `<CR>`                             |
 | Run a command           | `:` opens the command line               |
+| Ask a language model    | `:llm`, once [set up](#asking-a-language-model) |
 | Get help                | `:help` `<CR>`, or `:help <topic>`       |
 | Learn interactively     | `:tutor` `<CR>`                          |
 
@@ -146,6 +147,43 @@ learn it:
 
 ---
 
+## Asking a language model
+
+Lattice can call a language model directly: Anthropic, Gemini, or any
+OpenAI-compatible server, including one on your own machine. Nothing is
+sent until you set one up and ask it something. For Anthropic, put this
+in `~/.config/lattice/lattice.toml`:
+
+```toml
+[llm]
+default_provider = "anthropic"
+model            = "claude-sonnet-4-5"
+
+[llm.providers.anthropic]
+api_key_env = "ANTHROPIC_API_KEY"
+```
+
+Set that variable in the shell you start lattice from. Then, with
+`<leader>` as `<Space>` unless you change it:
+
+| Keys or command      | What it does                                        |
+|----------------------|-----------------------------------------------------|
+| `:llm`               | Open a chat                                         |
+| `:llm coding`        | Open a chat that can read and edit the project, run commands and fetch web pages |
+| `<leader>aa{motion}` | Ask about that text; `<leader>aaip` is a paragraph  |
+| `<leader>ar{motion}` | Rewrite that text, and review the change as a diff  |
+| `:llm-inspect`       | See exactly what a request sends                    |
+
+A model has no tools unless you choose some, as `:llm coding` does. Its
+edits open as diffs, and commands ask before they run. The
+[language models guide](help:llm-guide) covers the rest, including other
+providers, local models, web search, MCP servers and privacy.
+
+To use a coding agent instead, see [Claude Code](help:claude-code-mode)
+or [opencode](help:opencode-mode).
+
+---
+
 ## Where to go next
 
 - [`:tutor`](help:tutor-mode) — the interactive lessons. Start here.
@@ -157,5 +195,7 @@ learn it:
   ranges, `:s`ubstitute, `:g`lobal, argument schemas.
 - [`buffers`](help:buffers) — buffers, splits, panes, the file tree.
 - [`options`](help:options) — configuration and the `:set` model.
+- [`llm-guide`](help:llm-guide) — language models: chats, asking,
+  rewriting, tools and privacy.
 - [`help`](help:help) — the introspection commands (`:describe-*`,
   `:apropos`, `:keymap`) in depth.

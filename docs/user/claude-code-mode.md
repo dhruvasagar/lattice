@@ -253,6 +253,8 @@ accept or reject) is stable; only the wire details may still shift.
 
 - [`opencode-mode`](help:opencode-mode) — the other agent integration (lattice drives
   `opencode acp` and owns the conversation as a buffer).
+- [`llm-guide`](help:llm-guide) — calling a language model directly, with no
+  agent in between, and how that compares with running one.
 - [`terminal-mode`](help:terminal-mode) — the terminal buffer the agent runs in.
 - [`diff-mode`](help:diff-mode) — the side-by-side diff UI used to review edits.
 - [`docs/dev/architecture/ide-protocol.md`](../dev/architecture/ide-protocol.md)

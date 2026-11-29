@@ -99,11 +99,12 @@ def write_version_data():
 # --------------------------------------------------------------------------
 
 def load_nav():
-    """Return (sections, topic_section, labels).
+    """Return (sections, topic_section, labels, moved).
 
     topic_section maps a bare topic name -> (section slug, group title).
     The slug is what every link resolver needs to turn `help:folding` into a
     real path; the group title is what the reference sidebar nests under.
+    moved maps a topic -> the section slug its page used to be published in.
     """
     path = os.path.join(site_dir, 'data', 'nav.toml')
     with open(path, 'rb') as fh:
@@ -121,10 +122,10 @@ def load_nav():
                     die(f'{topic!r} listed twice in nav.toml')
                 topic_section[topic] = (slug, group.get('title', ''))
 
-    return sections, topic_section, labels
+    return sections, topic_section, labels, nav.get('moved', {})
 
 
-def validate_nav(topic_section, labels):
+def validate_nav(topic_section, labels, moved):
     """nav.toml and docs/user/ must agree exactly, in both directions."""
     on_disk = {
         os.path.basename(f)[:-3]
@@ -135,6 +136,11 @@ def validate_nav(topic_section, labels):
     missing = sorted(on_disk - listed)
     phantom = sorted(listed - on_disk)
     bad_labels = sorted(set(labels) - on_disk)
+    # A page that "moved" to where it already is would redirect to itself.
+    bad_moved = sorted(
+        t for t, old in moved.items()
+        if t not in topic_section or topic_section[t][0] == old
+    )
 
     problems = []
     if missing:
@@ -152,6 +158,12 @@ def validate_nav(topic_section, labels):
         problems.append(
             'site/data/nav.toml [labels] name unknown topics:\n    '
             + '\n    '.join(bad_labels)
+        )
+    if bad_moved:
+        problems.append(
+            'site/data/nav.toml [moved] names unknown topics, or topics that '
+            'are still in that section:\n    '
+            + '\n    '.join(bad_moved)
         )
     if problems:
         die('\n\n  '.join(problems))
@@ -347,7 +359,7 @@ def reset_generated_dirs(sections, dev_sections):
 # Sync
 # --------------------------------------------------------------------------
 
-def sync_user_docs(topic_section, labels, dev_pages, page_section):
+def sync_user_docs(topic_section, labels, moved, dev_pages, page_section):
     meta = {}      # topic -> (title, summary)
     headings = {}  # topic -> [h2/h3 text], fed to the search index
     # Sidebar/landing order is manifest order; Zola sorts on `weight`.
@@ -374,6 +386,8 @@ def sync_user_docs(topic_section, labels, dev_pages, page_section):
         lines = ['+++', f'title = "{toml_escape(title)}"']
         if summary:
             lines.append(f'description = "{toml_escape(summary)}"')
+        if topic in moved:
+            lines.append(f'aliases = ["docs/{moved[topic]}/{topic}"]')
         lines.extend([
             f'weight = {weights[topic]}',
             '[extra]',
@@ -1149,8 +1163,8 @@ def sync_media():
 
 def main():
     print('Reading navigation manifest...')
-    sections, topic_section, labels = load_nav()
-    validate_nav(topic_section, labels)
+    sections, topic_section, labels, moved = load_nav()
+    validate_nav(topic_section, labels, moved)
     guides = sum(
         len(g['docs']) for s in sections if s['slug'] != 'reference'
         for g in s.get('group', [])
@@ -1171,7 +1185,7 @@ def main():
     sync_plugin_pages(topic_section)
 
     print('Syncing user docs...')
-    meta, headings = sync_user_docs(topic_section, labels, dev_pages, page_section)
+    meta, headings = sync_user_docs(topic_section, labels, moved, dev_pages, page_section)
     write_section_landings(sections, meta, labels)
     write_search_index(sections, meta, labels, headings)
 

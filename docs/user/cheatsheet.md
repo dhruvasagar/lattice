@@ -1,5 +1,5 @@
 ---
-summary: "One-page keystroke reference: modes, motions, operators, git, LSP."
+summary: "One-page keystroke reference: modes, motions, operators, diffs, LSP, language models."
 related: [modal-editing, ex-commands]
 ---
 
@@ -171,6 +171,24 @@ Prefix motions and operators with a number: `3j` (down 3), `d5w` (delete 5 words
 | — | `:lsp-rename` | Rename symbol |
 | — | `:lsp-format` | Format buffer |
 
+## Language models
+
+`<leader>` is `<Space>` unless you change it. Set up a provider first:
+see the [language models guide](help:llm-guide).
+
+| Key | Command | Action |
+|---|---|---|
+| — | `:llm [profile]` | Open a chat; `:llm coding` can use project tools |
+| `<leader>aa{motion}` | `:llm-ask` | Ask about the text |
+| `<leader>ar{motion}` | `:llm-rewrite` | Rewrite the text, reviewed as a diff |
+| `<leader>ac{motion}` | `:llm-context-add` | Attach text to this buffer's requests |
+| `<leader>as` | `:llm-send` | Send the buffer up to the cursor's line |
+| `<leader>am` | `:llm-menu` | Change the model and other settings |
+| `<leader>ai` | `:llm-inspect` | See exactly what is sent |
+| `<CR>` / `<C-c>` (chat, Insert) | — | Send / stop the reply |
+| — | `:llm-requests` | List requests, and stop one with `dd` |
+| — | `:diff-accept` / `:diff-reject` | Accept / reject a proposed edit |
+
 ## Macros
 
 | Key | Action |
@@ -222,3 +240,4 @@ Prefix motions and operators with a number: `3j` (down 3), `d5w` (delete 5 words
 - [Full modal editing reference](help:modal-editing)
 - [Ex-commands reference](help:ex-commands)
 - [All options](help:options)
+- [Language models](help:llm-guide)

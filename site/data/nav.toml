@@ -13,6 +13,9 @@
 #   * what the sidebar calls it       (-> [labels], only where the doc's own
 #                                         H1 reads badly out of context)
 #
+# Moving a topic to another section changes its URL. Name the old section in
+# [moved] and the old URL redirects to the new one.
+#
 # `site/scripts/sync-docs.sh` reads this file, routes each doc to its section,
 # and resolves every `help:<topic>` cross-link to the topic's new path. The
 # sync FAILS if a doc in docs/user/ is missing here, or if an entry here names
@@ -139,10 +142,10 @@ docs = [
 
 [[section]]
 slug = "llm"
-title = "Language models"
-description = "Call a model directly from the editor: chat in a buffer, ask about any text with a vim operator, review every edit, and control exactly what is sent."
+title = "AI: models & agents"
+description = "Call a language model directly: chat in a buffer, ask about or rewrite any text with a vim operator, review its edits, and see exactly what is sent. Or run a coding agent, such as Claude Code or opencode, inside the editor."
 [[section.group]]
-title = "Using models"
+title = "Language models"
 docs = [
   "llm-guide",
   "llm",
@@ -158,17 +161,21 @@ docs = [
   "llm-inspect-mode",
   "llm-requests-mode",
 ]
+[[section.group]]
+title = "Coding agents"
+docs = [
+  "claude-code-mode",
+  "opencode-mode",
+]
 
 [[section]]
 slug = "terminal"
-title = "Terminal & AI agents"
-description = "Shells as buffers, one-off shell commands, coding agents wired to the editor, and background-work notifications."
+title = "Terminal"
+description = "Shells as buffers, one-off shell commands, and background-work notifications."
 [[section.group]]
 docs = [
   "terminal-mode",
   "shell-command-mode",
-  "claude-code-mode",
-  "opencode-mode",
   "notifications",
 ]
 
@@ -420,6 +427,11 @@ docs = [
 # parenthetical, a bare mode name where the feature name is clearer, or a
 # title that duplicates its section. Everything else uses the doc's H1.
 # ---------------------------------------------------------------------------
+
+# topic = the section its page used to be in
+[moved]
+"claude-code-mode" = "terminal"
+"opencode-mode"    = "terminal"
 
 [labels]
 "yank-ring"            = "Yank ring"

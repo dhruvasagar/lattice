@@ -19,8 +19,11 @@ use lattice_keymap::KeymapHandle;
 use lattice_mode::{ModeRegistry, PluginMetaSink};
 use lattice_picker::PickerRegistry;
 use lattice_plugin_host::{PluginHost, TrustTier};
-use lattice_plugin_loader::{LoaderServices, PluginLoader, PluginLoaderHandle};
-use lattice_runtime::EventBus;
+use lattice_plugin_loader::{
+    LoaderServices, PluginLoader, PluginLoaderHandle, PluginStatusChanged,
+};
+use lattice_protocol::{Event, EventKind};
+use lattice_runtime::{EventBus, EventFilter, SubscriptionTarget};
 
 fn picker_wasm() -> Option<Vec<u8>> {
     let path = concat!(
@@ -58,6 +61,14 @@ fn write_plugin_dir(root: &std::path::Path, id: &str, provides: &str, wasm: &[u8
 /// plus the command-registry handle the assertions drive the `apply` closures
 /// through.
 fn loader_with_ex_commands(base: &std::path::Path) -> (PluginLoaderHandle, CommandRegistryHandle) {
+    loader_on_bus(base, Arc::new(EventBus::new()))
+}
+
+/// [`loader_with_ex_commands`], announcing its loads on `bus`.
+fn loader_on_bus(
+    base: &std::path::Path,
+    bus: Arc<EventBus>,
+) -> (PluginLoaderHandle, CommandRegistryHandle) {
     let host = Arc::new(PluginHost::with_dirs(base.join("cache"), base.join("data")).unwrap());
     let commands: CommandRegistryHandle =
         Arc::new(arc_swap::ArcSwap::from_pointee(CommandRegistry::new()));
@@ -66,7 +77,7 @@ fn loader_with_ex_commands(base: &std::path::Path) -> (PluginLoaderHandle, Comma
         LoaderServices {
             parser_factories: Some(lattice_compilation::CompilationParserFactories::new_handle()),
             runtime: Some(tokio::runtime::Handle::current()),
-            bus: Some(Arc::new(EventBus::new())),
+            bus: Some(bus),
             picker_registry: Some(Arc::new(arc_swap::ArcSwap::from_pointee(
                 PickerRegistry::new(),
             ))),
@@ -244,7 +255,16 @@ async fn load_command_echoes_then_loads_asynchronously() {
         return;
     };
     let base = tempfile::tempdir().unwrap();
-    let (loader, commands) = loader_with_ex_commands(base.path());
+    let bus = Arc::new(EventBus::new());
+    // Subscribed before the load starts, so neither outcome can be missed.
+    let (loaded_tx, mut loaded) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    bus.subscribe(
+        EventFilter::kind(EventKind::PluginLoaded),
+        SubscriptionTarget::Channel(loaded_tx),
+    );
+    let (status_tx, mut status) = tokio::sync::mpsc::unbounded_channel::<PluginStatusChanged>();
+    bus.subscribe_typed(status_tx);
+    let (loader, commands) = loader_on_bus(base.path(), bus);
 
     let dir = base.path().join("plugins").join("picker-fixture");
     std::fs::create_dir_all(&dir).unwrap();
@@ -262,17 +282,31 @@ async fn load_command_echoes_then_loads_asynchronously() {
     assert_eq!(*level, EchoLevel::Info);
     assert!(text.contains("loading"), "immediate loading echo: {text}");
 
-    // The spawned load completes shortly after — poll until it lands.
-    let mut loaded = false;
-    for _ in 0..50 {
-        if loader.is_loaded("picker-fixture") {
-            loaded = true;
-            break;
+    // The load compiles the component, which can take many seconds on a busy
+    // machine. So wait for the loader to announce how it ended, not for a
+    // length of time. The limit only stops a load that never ends from
+    // hanging the suite.
+    let outcome = async {
+        loop {
+            tokio::select! {
+                Some(event) = loaded.recv() => {
+                    if matches!(&event, Event::PluginLoaded { name, .. } if name == "picker-fixture") {
+                        return;
+                    }
+                }
+                Some(_) = status.recv() => {
+                    if let Some(failed) = loader.failed_loads().first() {
+                        panic!("`:plugin-load` failed: {}", failed.error);
+                    }
+                }
+            }
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    };
+    tokio::time::timeout(Duration::from_secs(300), outcome)
+        .await
+        .expect("the load ends, in success or failure");
     assert!(
-        loaded,
-        "the async :plugin-load eventually registers the plugin"
+        loader.is_loaded("picker-fixture"),
+        "the plugin is registered once its load is announced"
     );
 }

@@ -117,10 +117,15 @@ Vim/Helix/Zed/VSCode convention):
 
 The line itself also gets a subtle background **tint** matching the
 hunk kind, layered behind syntax highlighting and any selection /
-search highlight so everything stays legible. Both sides of a
-side-by-side diff are tinted — additions/changes on the right, the
-matching removals on the left. The sign column is reserved whenever a
-diff is active so the layout doesn't shift as hunks come and go.
+search highlight so everything stays legible. Every pane of a diff is
+marked, each on its own lines. Lines only the older side has are marked as
+deleted, and lines only a newer side has as added. The older side is the
+file you marked first with `:diffthis`, or the one you ran `:diffsplit
+<base>` in. In a three-way `:diffsplit` it is the *base*. In a
+[git conflict](help:diff-conflict-mode) the working file is the newer
+side, so a line the merge brought in shows as added there. The sign column
+is reserved whenever a diff is active so the layout doesn't shift as hunks
+come and go.
 
 ## Folding the unchanged code
 

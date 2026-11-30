@@ -691,6 +691,27 @@ code path — the edit invalidates and recomputes uniformly.
 | `:Gdiff [<ref>]` | (post-D.7) diff current buffer vs git ref (default `HEAD`) |
 | `:describe-diff` | Open help buffer showing active sessions, algorithms, hunk counts |
 
+**Marking each file.** A hunk has one line range per file, by slot. Each
+file's signs, row tint and changed words are read from its own slot's
+range, and the modeline's count follows the focused file's signs.
+
+- *The slot comes from the sources, never from the session key.* The key
+  is slot 1 of a `:diffsplit`, but slot 0 of a `:diffthis` group and of a
+  git conflict. Code that took the key for slot 1 marked the first file of
+  a group, and a conflict's working file, with the line numbers of the file
+  in slot 1, and left the other panes unmarked.
+  `DiffSubsystem::session_side` gives a buffer's session and its slot.
+- *Slot 0 is the older side, except in a conflict.* Its extra lines are
+  marked removed and the other files' are marked added. In a conflict, slot
+  0 is the working file, the result of the merge, so the marks swap: a line
+  the merge brought in is added there.
+- *A file leaving takes its signs with it.* The files after it move down
+  a slot at once, but new hunks come after the debounce. Dropping that
+  slot's signs keeps each remaining file on its own until they arrive.
+- *`diff-conflict-mode` asks the hunks, not the signs.* A side that
+  deleted its lines has none to mark, and the conflict still needs
+  resolving.
+
 **Closing a diff.** `diff-mode` owns `dq` and its handler, which returns
 the `Effect::DiffClose` that `:diff-close` also emits. Closing panes is
 the host's (`Editor::do_diff_close`).

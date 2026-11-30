@@ -60,8 +60,9 @@ conditional.
 
 ## What activates it
 
-A diff session whose sign map contains conflict regions. In practice:
-a merge or rebase that left conflict markers in a file you then diff.
+A diff with a conflict in it. In practice: a merge or rebase that left
+conflict markers in a file you then diff. It counts even when one side
+deleted the lines, so that side has nothing to mark.
 
 ## Walking the conflicts
 
@@ -88,8 +89,8 @@ the same motion in any diff.
 
 ## Not implemented yet
 
-- **A dedicated conflict gutter.** Conflict regions carry the diff
-  sign map's conflict kind, but there is no separate marker column
+- **A dedicated conflict gutter.** Conflict regions have their own
+  sign in the diff column, but there is no separate marker column
   distinguishing a conflict from a change at a glance.
 
 ## See also

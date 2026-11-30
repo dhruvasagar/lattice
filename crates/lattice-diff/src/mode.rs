@@ -565,20 +565,16 @@ impl Mode for DiffConflictMode {
     }
 }
 
-/// DX.8 (2026-06-24): the `diff-conflict-mode` activation predicate.
+/// Whether a diff has a conflict to resolve, which is when its files get
+/// `diff-conflict-mode`.
 ///
-/// A diff session warrants conflict resolution iff its published sign map
-/// carries at least one [`crate::overlay::DiffSignKind::Conflict`] region.
-/// A pure function over the sign map — trivially testable and safe to
-/// consult anywhere — so the bridge can gate `diff-conflict-mode`
-/// activation on it (follow-up) the same way `DiffModeBridge` gates
-/// `diff-mode` on session participation.
-pub fn sign_map_has_conflicts(sign_map: &crate::overlay::DiffSignMap) -> bool {
-    use crate::overlay::DiffSignKind;
-    sign_map
-        .entries()
+/// Asked of the hunks, not of one file's signs. A side that deleted its
+/// lines has none to sign, and the conflict still needs resolving.
+pub fn has_conflicts(hunks: &crate::HunkIndex) -> bool {
+    hunks
+        .hunks
         .iter()
-        .any(|(_line, kind)| matches!(kind, DiffSignKind::Conflict))
+        .any(|h| h.kind == crate::HunkKind::Conflict)
 }
 
 /// Register the diff modes against `registry`. Called from
@@ -1060,10 +1056,10 @@ impl DiffModeBridge {
         }
     }
 
-    /// CR.3 (2026-06-24): reconcile `diff-conflict-mode` activation for
-    /// `session_key` against its latest sign map. `has_conflicts` comes
-    /// from [`sign_map_has_conflicts`]; the host calls this each cycle off
-    /// the active session's published sign map. Idempotent on an unchanged
+    /// Reconcile `diff-conflict-mode` activation for
+    /// `session_key` against its latest hunks. `has_conflicts` comes
+    /// from [`has_conflicts`]; the host calls this each cycle off
+    /// the active session's published hunks. Idempotent on an unchanged
     /// state (no transition → nothing queued), so per-cycle calls are
     /// cheap. On the `false → true` transition it queues a `Conflict`
     /// Activate for each participant (refcounted, so a buffer shared by
@@ -1150,28 +1146,30 @@ mod tests {
         BufferId(n)
     }
 
-    /// DX.8: the `diff-conflict-mode` activation predicate fires iff the
-    /// session's sign map carries a `Conflict` region — not for a clean,
-    /// add-only, or change/remove-only map. This is the gate a future
-    /// bridge consults to toggle the mode.
+    /// A conflict counts even when one side of it has no lines; the hunks
+    /// of a two-way diff never do.
     #[test]
-    fn conflict_predicate_detects_conflict_regions() {
-        use crate::overlay::{DiffSignKind, DiffSignMap};
-
-        let with_conflict =
-            DiffSignMap::from_entries(vec![(1, DiffSignKind::Add), (3, DiffSignKind::Conflict)]);
-        assert!(sign_map_has_conflicts(&with_conflict));
-
-        // Add / Change / Remove are 2-way diff signs, NOT conflicts.
-        let no_conflict = DiffSignMap::from_entries(vec![
-            (1, DiffSignKind::Add),
-            (2, DiffSignKind::Change),
-            (5, DiffSignKind::Remove),
-        ]);
-        assert!(!sign_map_has_conflicts(&no_conflict));
-
-        // A clean buffer has no conflict.
-        assert!(!sign_map_has_conflicts(&DiffSignMap::default()));
+    fn only_a_conflict_hunk_is_a_conflict() {
+        use crate::{DiffAlgorithm, Hunk, HunkIndex, HunkKind, LineRange};
+        let index = |kind, side: (u32, u32)| HunkIndex {
+            hunks: vec![Hunk {
+                kind,
+                ranges: smallvec::smallvec![
+                    LineRange::new(1, 5),
+                    LineRange::new(side.0, side.1),
+                    LineRange::new(1, 2)
+                ],
+                refine: Default::default(),
+            }],
+            algorithm: DiffAlgorithm::Histogram,
+            revision: 1,
+        };
+        assert!(has_conflicts(&index(HunkKind::Conflict, (1, 2))));
+        assert!(has_conflicts(&index(HunkKind::Conflict, (1, 1))));
+        for kind in [HunkKind::Add, HunkKind::Change, HunkKind::Remove] {
+            assert!(!has_conflicts(&index(kind, (1, 2))), "{kind:?}");
+        }
+        assert!(!has_conflicts(&HunkIndex::empty(DiffAlgorithm::Histogram)));
     }
 
     /// DX.8: `register_diff_modes` registers BOTH `diff-mode` and the new

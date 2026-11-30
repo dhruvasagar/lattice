@@ -959,23 +959,15 @@ pub struct DiffSession {
     /// collapses to one consumer wake, which matches the
     /// expected debounce behavior on the worker side.
     publish_notify: Arc<tokio::sync::Notify>,
-    /// D.3.d.0 (2026-05-29): published per-line sign
-    /// classification derived from the current `HunkIndex`.
-    /// Renderers read via `sign_map()` (lock-free `ArcSwap`
-    /// load) per-frame; the
-    /// [`crate::overlay::DiffOverlayRefreshTask`] writes
-    /// this cell on every hunk publish, keeping it in lockstep
-    /// with `hunks`. Initialised to an empty map at session
-    /// construction; first refresh populates it once the
-    /// initial recompute completes.
-    sign_map: ArcSwap<crate::overlay::DiffSignMap>,
-    /// D-fix.3b (2026-06-26): the BASELINE-side sign map (hunks'
-    /// `ranges[0]`: `Remove`→removed, `Change`→changed). `sign_map`
-    /// above covers the current/proposed (right) pane; this covers the
-    /// baseline (left) pane so a side-by-side diff tints BOTH sides.
-    /// Published in lockstep with `sign_map` by `recompute_blocking`.
-    /// Empty for inline `:diff` (no separate baseline pane).
-    baseline_sign_map: ArcSwap<crate::overlay::DiffSignMap>,
+    /// Each file's signs, by its slot in [`Hunk::ranges`], published in
+    /// lockstep with `hunks` and read through [`Self::sign_map`], without
+    /// a lock. Empty until the first result, and whenever there are no
+    /// hunks.
+    sign_maps: ArcSwap<Vec<Arc<crate::overlay::DiffSignMap>>>,
+    /// What [`Self::sign_map`] returns for a slot with no signs. One value
+    /// for the session's life: a paint is asked for when a map's identity
+    /// changes, so a fresh one each time would never let the screen settle.
+    no_signs: Arc<crate::overlay::DiffSignMap>,
     /// D-fix.5 (2026-06-26): per-slot current line count, slot `i` =
     /// `sources[i].len_lines()` of the rope that produced the latest
     /// `HunkIndex`. Published in lockstep with `hunks` at the
@@ -1030,8 +1022,8 @@ impl DiffSession {
             hunks: ArcSwap::from_pointee(HunkIndex::empty(algorithm)),
             next_revision: AtomicU64::new(1),
             publish_notify: Arc::new(tokio::sync::Notify::new()),
-            sign_map: ArcSwap::from_pointee(crate::overlay::DiffSignMap::default()),
-            baseline_sign_map: ArcSwap::from_pointee(crate::overlay::DiffSignMap::default()),
+            sign_maps: ArcSwap::from_pointee(Vec::new()),
+            no_signs: Arc::default(),
             slot_line_counts: ArcSwap::from_pointee(Vec::new()),
             pane_group_id: Mutex::new(None),
             completion: Mutex::new(None),
@@ -1142,30 +1134,39 @@ impl DiffSession {
             .expect("DiffSession pane_group_id mutex poisoned")
     }
 
-    /// D.3.d.0 (2026-05-29): snapshot the latest published
-    /// `DiffSignMap`. Lock-free `ArcSwap::load_full`; renderer
-    /// hot path. The map is refreshed in lockstep with
-    /// `hunks` by [`crate::overlay::DiffOverlayRefreshTask`].
-    pub fn sign_map(&self) -> Arc<crate::overlay::DiffSignMap> {
-        self.sign_map.load_full()
+    /// The latest signs for the file in `slot`
+    /// ([`DiffSubsystem::session_side`] finds a buffer's slot).
+    pub fn sign_map(&self, slot: usize) -> Arc<crate::overlay::DiffSignMap> {
+        self.sign_maps
+            .load()
+            .get(slot)
+            .unwrap_or(&self.no_signs)
+            .clone()
     }
 
-    /// D.3.d.0: publish a freshly-computed sign map.
-    /// Unconditional store (no revision gate) — the
-    /// `DiffOverlayRefreshTask` already serialises map
-    /// updates with `hunks` publishes, so out-of-order
-    /// landing isn't possible from the refresh-task side.
-    /// Direct callers (tests, future consumers) bear the
-    /// ordering responsibility.
-    pub fn publish_sign_map(&self, map: Arc<crate::overlay::DiffSignMap>) {
-        self.sign_map.store(map);
+    /// Publish every file's signs from `hunks`. Not gated on the revision:
+    /// the caller has just published these hunks or read them back.
+    pub fn publish_sign_maps(&self, hunks: &HunkIndex) {
+        let slots = hunks.hunks.first().map_or(0, |h| h.ranges.len());
+        let layout = self.conflict_layout();
+        self.sign_maps.store(Arc::new(
+            (0..slots)
+                .map(|slot| Arc::new(crate::overlay::compute_diff_sign_map(hunks, slot, layout)))
+                .collect(),
+        ));
     }
 
-    /// D-fix.3b: snapshot the latest published BASELINE-side sign map
-    /// (the left/baseline pane of a side-by-side diff). Lock-free
-    /// `ArcSwap::load_full`; renderer hot path. Empty for inline `:diff`.
-    pub fn baseline_sign_map(&self) -> Arc<crate::overlay::DiffSignMap> {
-        self.baseline_sign_map.load_full()
+    /// Drop the signs of the file that was in `slot`. The files after it
+    /// move down a slot at once, and the next result comes after a
+    /// debounce, so until then each would show its neighbour's signs.
+    fn remove_sign_map(&self, slot: usize) {
+        self.sign_maps.rcu(|maps| {
+            let mut maps = Vec::clone(maps);
+            if slot < maps.len() {
+                maps.remove(slot);
+            }
+            maps
+        });
     }
 
     /// D-fix.5 (2026-06-26): the line count of the rope at `slot` that
@@ -1183,12 +1184,6 @@ impl DiffSession {
     /// slice it just diffed (slot `i` ⇒ `sources[i].len_lines()`).
     pub fn publish_slot_line_counts(&self, counts: Vec<u32>) {
         self.slot_line_counts.store(Arc::new(counts));
-    }
-
-    /// D-fix.3b: publish a freshly-computed baseline-side sign map.
-    /// Stored in lockstep with `publish_sign_map` by `recompute_blocking`.
-    pub fn publish_baseline_sign_map(&self, map: Arc<crate::overlay::DiffSignMap>) {
-        self.baseline_sign_map.store(map);
     }
 
     /// D.3.a.1: shared `Notify` fired on every successful
@@ -1322,21 +1317,11 @@ impl DiffSession {
             revision,
         });
         if self.take_if_newer(Arc::clone(&idx)) {
-            // D-fix.3a (2026-06-26): publish the current-side sign map in
-            // lockstep with the hunks, here at the single recompute choke
-            // point, so EVERY session gets line tints + gutter signs — inline
-            // `:diff` AND pane-group (`:diffsplit` / Claude Code `openDiff`).
-            // Previously only `DiffOverlayRefreshTask` (spawned solely on the
-            // inline `:diff` path) published the sign map, so pane-group diffs
-            // computed hunks but left `sign_map()` empty → no in-buffer diff
-            // highlighting. (The refresh task still owns deletion-block
-            // overlay rendering for inline diffs; this publish is idempotent
-            // with its own, computed from the same hunks.)
-            self.publish_sign_map(Arc::new(crate::overlay::compute_diff_sign_map(&idx)));
-            // D-fix.3b: the baseline-side map (left pane) in lockstep.
-            self.publish_baseline_sign_map(Arc::new(
-                crate::overlay::compute_baseline_diff_sign_map(&idx),
-            ));
+            // The signs go out with the hunks here, where every diff's
+            // result lands, so that each kind of diff has them. The overlay's
+            // refresh task publishes the same ones again, but only an inline
+            // `:diff` has one.
+            self.publish_sign_maps(&idx);
             // D-fix.5: per-slot line counts in lockstep, from the same
             // ropes that produced the hunks. The `UnchangedFoldSource`
             // reads slot `i`'s count to bound its complement-of-hunks
@@ -1345,10 +1330,9 @@ impl DiffSession {
             // + per-hunk context window absorb that off-by-one at EOF.
             self.publish_slot_line_counts(sources.iter().map(|r| r.len_lines() as u32).collect());
             // Wake readers only now. Woken on the hunks alone, the render
-            // that answers could read the previous sign map, and nothing
-            // would wake it again: the gutter, the line tints and
-            // `diff-conflict-mode` (which reads the sign map) then waited
-            // for the user's next key.
+            // that answers could read the previous signs, and nothing would
+            // wake it again, so the gutter and the line tints would wait for
+            // the user's next key.
             self.publish_notify.notify_one();
             Some(idx)
         } else {
@@ -1751,6 +1735,41 @@ impl DiffSubsystem {
     pub fn participant_slot(&self, buffer_id: BufferId) -> Option<usize> {
         let descriptor = self.descriptor_for_participant(buffer_id)?;
         pane_index_of(&descriptor, buffer_id)
+    }
+
+    /// Each buffer `session` diffs, with its slot in [`Hunk::ranges`].
+    ///
+    /// Read from the sources, because the buffer a session is stored under
+    /// does not say: that is slot 1 of a `:diffsplit` but slot 0 of a
+    /// `:diffthis` and of a git conflict. When no source is that buffer, it
+    /// is the current side, slot 1.
+    pub fn session_slots(&self, session: &DiffSession) -> Vec<(BufferId, usize)> {
+        let key = session.buffer_id();
+        let mut slots: Vec<(BufferId, usize)> = self
+            .lookup_descriptor(key)
+            .map(|d| {
+                d.sources
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, s)| Some((s.buffer_id()?, slot)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !slots.iter().any(|(b, _)| *b == key) {
+            slots.push((key, 1));
+        }
+        slots
+    }
+
+    /// The session `buffer_id` is in, whichever of its files it is stored
+    /// under, and the buffer's slot there ([`Self::session_slots`]).
+    pub fn session_side(&self, buffer_id: BufferId) -> Option<(Arc<DiffSession>, usize)> {
+        let session = self.lookup_session_for(buffer_id)?;
+        let (_, slot) = self
+            .session_slots(&session)
+            .into_iter()
+            .find(|(b, _)| *b == buffer_id)?;
+        Some((session, slot))
     }
 
     /// D-fix.5: the line (on `buffer_id`'s own side) of the first hunk —
@@ -2763,6 +2782,9 @@ impl DiffSubsystem {
             descriptor.watch.retain(|&b| b != buffer_id);
             descriptor.participants.retain(|&b| b != buffer_id);
         }
+        if let Some(session) = self.lookup(session_key) {
+            session.remove_sign_map(slot);
+        }
 
         // Auto-drop on N → 0.
         let new_arity = {
@@ -3425,19 +3447,17 @@ mod tests {
 
     #[test]
     fn recompute_blocking_publishes_sign_map_for_changed_ropes() {
-        // D-fix.3a: the sign map is published in lockstep with the hunks at the
-        // recompute choke point, so pane-group diffs (which never spawn the
-        // inline `DiffOverlayRefreshTask`) still get in-buffer tints + gutter
-        // signs — not just inline `:diff`.
+        // A diff with no `DiffOverlayRefreshTask`, which only an inline
+        // `:diff` has, gets its signs from here.
         let s = DiffSession::new(bid(1), DiffAlgorithm::Histogram);
         assert!(
-            s.sign_map().sign_at(1).is_none(),
+            s.sign_map(1).sign_at(1).is_none(),
             "no signs before the first recompute"
         );
         let a = Rope::from("alpha\nbeta\ngamma\n");
         let b = Rope::from("alpha\nBETA\ngamma\n");
         s.recompute_blocking(&[a, b]).expect("first publish takes");
-        let signs = s.sign_map();
+        let signs = s.sign_map(1);
         assert_eq!(
             signs.sign_at(1),
             Some(crate::overlay::DiffSignKind::Change),
@@ -4050,7 +4070,7 @@ mod tests {
             sub.note_buffer_edited(bid(1));
             let woken = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
             assert!(woken.is_ok(), "no wake (gutter session: {gutter})");
-            assert!(!session.sign_map().is_empty());
+            assert!(!session.sign_map(1).is_empty());
         }
     }
 

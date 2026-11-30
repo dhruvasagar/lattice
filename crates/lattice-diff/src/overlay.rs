@@ -65,7 +65,7 @@ use lattice_core::BufferId;
 use tokio::task::JoinHandle;
 use tracing::debug;
 
-use crate::subsystem::{DiffParticipantSource, DiffSession};
+use crate::subsystem::{ConflictLayout, DiffParticipantSource, DiffSession};
 
 // ──────────────────────────────────────────────────────────────
 // D.3.d.0 (2026-05-29): per-line sign classification.
@@ -108,11 +108,9 @@ pub enum DiffSignKind {
 /// line so renderer-side lookup (per-row) is `O(log n)` via
 /// binary search.
 ///
-/// Build via [`compute_diff_sign_map`] — pure function of an
-/// `Arc<HunkIndex>`. Published per-session via
-/// `DiffSession::sign_map_cell` (D.3.d.0); the
-/// [`DiffOverlayRefreshTask`] refreshes it on every hunk
-/// publish so renderers see consistent decorations.
+/// Build via [`compute_diff_sign_map`], a pure function of a
+/// [`HunkIndex`]. A session publishes one for each file it diffs, with
+/// its hunks ([`DiffSession::publish_sign_maps`]).
 #[derive(Clone, Debug, Default)]
 pub struct DiffSignMap {
     entries: Vec<(u32, DiffSignKind)>,
@@ -165,80 +163,46 @@ impl DiffSignMap {
     }
 }
 
-/// D.3.d.0: derive a `DiffSignMap` from a `HunkIndex`.
+/// The signs for the file in `slot`: its own lines in each hunk, read from
+/// `ranges[slot]`, so they are line numbers in that file and no other.
 ///
-/// Walks each hunk's current-side range (`ranges[1]`):
-/// - `Add` → every line in the range gets `Add`.
-/// - `Change` / `Conflict` → every line in the range gets
-///   `Change` (the current-side rows are the replacements).
-/// - `Remove` → no current-side lines exist; the deletion is
-///   surfaced through the virtual-row deletion block (D.3.b)
-///   and gets no sign in the sign map. Renderers wanting to
-///   sign the *insertion point* of a removed hunk should
-///   render based on the deletion block's anchor line (a
-///   future D.3.d.1 detail) — keeping the sign map a
-///   strictly-current-rope decoration here avoids
-///   double-counting at the deletion anchor.
+/// - A `Change` or `Conflict` marks its lines in every file.
+/// - An `Add` or `Remove` is relative to slot 0. An `Add` marks the files
+///   after it, and a `Remove` marks slot 0.
 ///
-/// Entries are sorted by line before return so
-/// `DiffSignMap::sign_at` binary-searches cheaply.
-pub fn compute_diff_sign_map(hunks: &HunkIndex) -> DiffSignMap {
+/// Slot 0 is the older side of a diff, so its extra lines are removed and
+/// the other files' are added. [`ConflictLayout::Resolve`] is the other way
+/// round, because slot 0 is the working file, the result of the merge. A
+/// line the merge brought in is missing from one copy, so it is added in
+/// the working file.
+///
+/// A `Remove` does not mark a later file that still has the lines: nothing
+/// changed there. Nor does it mark where they were; the deleted-lines rows
+/// of an inline diff show that.
+///
+/// Entries are sorted by line, as [`DiffSignMap::sign_at`] needs.
+pub fn compute_diff_sign_map(
+    hunks: &HunkIndex,
+    slot: usize,
+    layout: ConflictLayout,
+) -> DiffSignMap {
+    let (only_first, only_later) = match layout {
+        ConflictLayout::Merge => (DiffSignKind::Remove, DiffSignKind::Add),
+        ConflictLayout::Resolve => (DiffSignKind::Add, DiffSignKind::Remove),
+    };
     let mut entries: Vec<(u32, DiffSignKind)> = Vec::new();
     for hunk in &hunks.hunks {
-        let Some(current_range) = hunk.ranges.get(1) else {
+        let Some(range) = hunk.ranges.get(slot) else {
             continue;
         };
         let kind = match hunk.kind {
-            HunkKind::Add => DiffSignKind::Add,
-            HunkKind::Change => DiffSignKind::Change,
-            // D.6.f (2026-05-31): three-way Conflict gets its
-            // own classification so renderers can decorate it
-            // distinctly from a plain Change. Two-way sessions
-            // never see Conflict hunks (`compute_two_way`
-            // doesn't emit them) so this arm only fires for
-            // three-way overlays.
-            HunkKind::Conflict => DiffSignKind::Conflict,
-            HunkKind::Remove => continue,
-        };
-        for line in current_range.start..current_range.end {
-            entries.push((line, kind));
-        }
-    }
-    entries.sort_by_key(|(l, _)| *l);
-    DiffSignMap {
-        entries,
-        revision: hunks.revision,
-    }
-}
-
-/// D-fix.3b: derive the BASELINE-side `DiffSignMap` from a `HunkIndex`.
-///
-/// The mirror of [`compute_diff_sign_map`], walking each hunk's
-/// baseline-side range (`ranges[0]`) instead of the current side — so the
-/// baseline (left) pane of a side-by-side diff tints the lines that were
-/// removed / changed relative to the proposed text:
-/// - `Remove` → every baseline line in the range gets `Remove` (these are
-///   the deleted lines; they DO exist on the baseline side, unlike the
-///   current side where `compute_diff_sign_map` skips them).
-/// - `Change` / `Conflict` → every baseline line gets `Change` / `Conflict`.
-/// - `Add` → no baseline-side line exists (the addition isn't in the
-///   baseline), so it contributes nothing here.
-///
-/// Entries are sorted by line so `DiffSignMap::sign_at` binary-searches.
-pub fn compute_baseline_diff_sign_map(hunks: &HunkIndex) -> DiffSignMap {
-    let mut entries: Vec<(u32, DiffSignKind)> = Vec::new();
-    for hunk in &hunks.hunks {
-        let Some(baseline_range) = hunk.ranges.first() else {
-            continue;
-        };
-        let kind = match hunk.kind {
-            HunkKind::Remove => DiffSignKind::Remove,
             HunkKind::Change => DiffSignKind::Change,
             HunkKind::Conflict => DiffSignKind::Conflict,
-            // An `Add` has no baseline-side line to sign.
-            HunkKind::Add => continue,
+            HunkKind::Remove if slot == 0 => only_first,
+            HunkKind::Add if slot > 0 => only_later,
+            HunkKind::Add | HunkKind::Remove => continue,
         };
-        for line in baseline_range.start..baseline_range.end {
+        for line in range.start..range.end {
             entries.push((line, kind));
         }
     }
@@ -625,14 +589,9 @@ impl DiffOverlayRefreshTask {
         syntax: Option<&SyntaxContext>,
     ) {
         let hunks = session.current_hunks();
-        // D.3.d.0: derive the per-line sign classification
-        // from the same `HunkIndex` revision the deletion
-        // blocks are rendered against. Publishing the sign
-        // map FIRST (before deletion-block rows) means a
-        // renderer reading both in the same paint pass
-        // sees consistent state — same revision on both.
-        let sign_map = compute_diff_sign_map(&hunks);
-        session.publish_sign_map(Arc::new(sign_map));
+        // Signs and deletion blocks come from the same hunks, and the signs
+        // are published first, so a paint that reads both sees one revision.
+        session.publish_sign_maps(&hunks);
         let (rendered_revision, rows) =
             DiffOverlayVirtualRowProvider::render_rows(session, baseline, syntax);
         debug!(
@@ -950,7 +909,7 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 7,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert!(map.is_empty());
         assert_eq!(map.revision(), 7);
         assert_eq!(map.sign_at(0), None);
@@ -967,7 +926,7 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert_eq!(map.len(), 3);
         assert_eq!(map.sign_at(10), Some(DiffSignKind::Add));
         assert_eq!(map.sign_at(11), Some(DiffSignKind::Add));
@@ -986,7 +945,7 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert_eq!(map.len(), 2);
         assert_eq!(map.sign_at(20), Some(DiffSignKind::Change));
         assert_eq!(map.sign_at(21), Some(DiffSignKind::Change));
@@ -1009,17 +968,13 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert!(map.is_empty());
     }
 
     #[test]
-    fn baseline_sign_map_signs_removed_and_changed_on_the_baseline_side() {
-        // D-fix.3b: the baseline-side map tints the LEFT pane. Removed lines
-        // (which have NO current-side row, so `compute_diff_sign_map` emits
-        // nothing) DO appear here on their baseline `ranges[0]` lines; a
-        // Change signs its baseline lines; an Add (no baseline line)
-        // contributes nothing.
+    fn slot_0_is_signed_on_its_removed_and_changed_lines() {
+        // Removed lines exist only in slot 0, so only its signs have them.
         let idx = HunkIndex {
             hunks: vec![
                 Hunk {
@@ -1041,9 +996,8 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_baseline_diff_sign_map(&idx);
-        // Removed baseline lines 5,6,7 are signed Remove (the current-side
-        // map emits nothing for a Remove).
+        let map = compute_diff_sign_map(&idx, 0, ConflictLayout::Merge);
+        // Removed baseline lines 5,6,7 are signed Remove.
         assert_eq!(map.sign_at(5), Some(DiffSignKind::Remove));
         assert_eq!(map.sign_at(7), Some(DiffSignKind::Remove));
         // Changed baseline lines 0,1 are signed Change.
@@ -1073,7 +1027,7 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert_eq!(map.len(), 2);
         assert_eq!(map.sign_at(0), Some(DiffSignKind::Conflict));
         assert_eq!(map.sign_at(1), Some(DiffSignKind::Conflict));
@@ -1102,7 +1056,7 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert_eq!(map.len(), 2);
         assert_eq!(map.sign_at(5), Some(DiffSignKind::Conflict));
         assert_eq!(map.sign_at(6), Some(DiffSignKind::Conflict));
@@ -1136,7 +1090,7 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         assert_eq!(map.sign_at(0), Some(DiffSignKind::Change));
         assert_eq!(map.sign_at(5), Some(DiffSignKind::Conflict));
     }
@@ -1162,24 +1116,72 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 1,
         };
-        let map = compute_diff_sign_map(&idx);
+        let map = compute_diff_sign_map(&idx, 1, ConflictLayout::Merge);
         let lines: Vec<u32> = map.entries().iter().map(|(l, _)| *l).collect();
         assert_eq!(lines, vec![10, 11, 100, 101]);
         assert_eq!(map.sign_at(10), Some(DiffSignKind::Add));
         assert_eq!(map.sign_at(100), Some(DiffSignKind::Change));
     }
 
+    /// Each file of a three-way diff is signed on its own lines. In a
+    /// conflict the working file (slot 0) is the newer side, so what only
+    /// it has was added and what only a copy has was removed.
     #[test]
-    fn session_sign_map_starts_empty() {
+    fn each_slot_is_signed_on_its_own_lines() {
+        use DiffSignKind::{Add, Change, Conflict, Remove};
+        let hunk = |kind, a: (u32, u32), b: (u32, u32), c: (u32, u32)| Hunk {
+            kind,
+            ranges: smallvec![
+                LineRange::new(a.0, a.1),
+                LineRange::new(b.0, b.1),
+                LineRange::new(c.0, c.1)
+            ],
+            refine: Default::default(),
+        };
+        let idx = HunkIndex {
+            hunks: vec![
+                // Only the third file dropped this line.
+                hunk(HunkKind::Remove, (0, 1), (0, 1), (0, 0)),
+                hunk(HunkKind::Add, (2, 2), (2, 3), (1, 1)),
+                hunk(HunkKind::Change, (4, 5), (5, 6), (3, 4)),
+                hunk(HunkKind::Conflict, (6, 8), (7, 7), (5, 6)),
+            ],
+            algorithm: DiffAlgorithm::Histogram,
+            revision: 1,
+        };
+        let signs = |slot, layout| compute_diff_sign_map(&idx, slot, layout).entries().to_vec();
+        let merge = ConflictLayout::Merge;
+        assert_eq!(
+            signs(0, merge),
+            [(0, Remove), (4, Change), (6, Conflict), (7, Conflict)]
+        );
+        assert_eq!(signs(1, merge), [(2, Add), (5, Change)]);
+        assert_eq!(signs(2, merge), [(3, Change), (5, Conflict)]);
+        assert_eq!(signs(3, merge), [], "no such slot");
+
+        let resolve = ConflictLayout::Resolve;
+        assert_eq!(
+            signs(0, resolve),
+            [(0, Add), (4, Change), (6, Conflict), (7, Conflict)]
+        );
+        assert_eq!(signs(1, resolve), [(2, Remove), (5, Change)]);
+    }
+
+    /// With nothing to sign, every read is the same value. A paint is asked
+    /// for when a map's identity changes.
+    #[test]
+    fn a_slot_with_no_signs_always_reads_the_same_map() {
         let s = DiffSession::new(bid(1), DiffAlgorithm::Histogram);
-        let map = s.sign_map();
-        assert!(map.is_empty());
+        assert!(s.sign_map(0).is_empty());
+        assert!(Arc::ptr_eq(&s.sign_map(0), &s.sign_map(1)));
+        s.publish_sign_maps(&HunkIndex::empty(DiffAlgorithm::Histogram));
+        assert!(Arc::ptr_eq(&s.sign_map(0), &s.sign_map(1)));
     }
 
     #[test]
-    fn session_publish_sign_map_round_trips() {
+    fn published_signs_are_read_back_by_slot() {
         let s = DiffSession::new(bid(1), DiffAlgorithm::Histogram);
-        let new = compute_diff_sign_map(&HunkIndex {
+        s.publish_sign_maps(&HunkIndex {
             hunks: vec![Hunk {
                 kind: HunkKind::Add,
                 ranges: smallvec![LineRange::new(0, 0), LineRange::new(5, 7)],
@@ -1188,11 +1190,11 @@ mod tests {
             algorithm: DiffAlgorithm::Histogram,
             revision: 4,
         });
-        s.publish_sign_map(Arc::new(new));
-        let snap = s.sign_map();
-        assert_eq!(snap.len(), 2);
-        assert_eq!(snap.revision(), 4);
-        assert_eq!(snap.sign_at(5), Some(DiffSignKind::Add));
+        assert!(s.sign_map(0).is_empty(), "an add is not in slot 0");
+        let signs = s.sign_map(1);
+        assert_eq!(signs.len(), 2);
+        assert_eq!(signs.revision(), 4);
+        assert_eq!(signs.sign_at(5), Some(DiffSignKind::Add));
     }
 
     #[test]

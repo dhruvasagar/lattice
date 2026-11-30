@@ -603,7 +603,11 @@ pub fn changed_lines(before: &str, after: &str) -> lattice_diff::overlay::DiffSi
     ) else {
         return lattice_diff::overlay::DiffSignMap::default();
     };
-    lattice_diff::overlay::compute_diff_sign_map(&idx)
+    lattice_diff::overlay::compute_diff_sign_map(
+        &idx,
+        1,
+        lattice_diff::subsystem::ConflictLayout::Merge,
+    )
 }
 
 /// PD.7b: text the diff removed, grouped by the post-image line the

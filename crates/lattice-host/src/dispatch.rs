@@ -5520,61 +5520,50 @@ impl Editor {
         }
     }
 
-    /// D.3.d.0 (2026-05-29): snapshot the active document's
-    /// diff sign map, if any. Returns `None` when no session
-    /// is open for the active buffer; renderers fall back to
-    /// the no-gutter path. Lock-free `ArcSwap::load_full`;
-    /// renderer hot path.
+    /// The active document's signs in the diff it is in, from whichever
+    /// side, or `None` when it is in none. The modeline counts these.
     pub fn diff_signs_for_active(
         &self,
     ) -> Option<std::sync::Arc<crate::diff::overlay::DiffSignMap>> {
-        let session = self.diff_subsystem.lookup(self.document_buffer_id)?;
-        Some(session.sign_map())
+        let (session, slot) = self.diff_subsystem.session_side(self.document_buffer_id)?;
+        Some(session.sign_map(slot))
     }
 
-    /// D-fix.3b: build the per-buffer sign-map snapshot for EVERY live diff
-    /// session so a side-by-side diff tints BOTH panes. For each session the
-    /// primary (current/proposed/right) buffer maps to the current-side
-    /// `sign_map()`; the baseline (left) buffer — slot 0 of a multi-pane
-    /// session's `watch` list, when distinct from the primary — maps to the
-    /// `baseline_sign_map()`. Inline `:diff` (single watched buffer) contributes
-    /// only the current-side entry. Lock-free `ArcSwap` reads; renderer-hot.
+    /// Every buffer's change signs. Each file of a diff has the signs for
+    /// its own slot, so all of its panes are marked, each on its own lines.
+    ///
+    /// A buffer whose text is itself a diff (magit's diff, revision and
+    /// commit views) publishes its signs directly. No session attaches to
+    /// one, but if one did, it would win: it follows the live text.
     fn diff_sign_maps_by_buffer(&self) -> DiffSignMapsByBuffer {
         let mut map: std::collections::HashMap<
             BufferId,
             std::sync::Arc<crate::diff::overlay::DiffSignMap>,
         > = std::collections::HashMap::new();
-        // MG.21a: mode-published maps for buffers whose *content* is a
-        // unified diff (magit's diff / revision / stash-show / commit
-        // views). Seeded first so a real session — which tracks a live
-        // rope and is therefore the authority — overwrites on collision.
-        // The two sets cannot actually collide today: a session attaches
-        // to a file buffer, these are synthetic. Ordering is here so that
-        // stays true by construction rather than by coincidence.
-        for (bid, signs) in self.provider_diff_signs.iter() {
-            map.insert(*bid, signs.clone());
-        }
         for session in self.diff_subsystem.iter_sessions() {
-            let primary = session.buffer_id();
-            map.insert(primary, session.sign_map());
-            // The baseline (left) pane is slot 0 of a multi-pane session's
-            // watch list; tint it from the baseline-side map.
-            if let Some(desc) = self.diff_subsystem.lookup_descriptor(primary)
-                && let Some(&baseline) = desc.watch.first()
-                && baseline != primary
-            {
-                map.insert(baseline, session.baseline_sign_map());
+            for (buffer, slot) in self.diff_subsystem.session_slots(&session) {
+                let signs = session.sign_map(slot);
+                // A buffer in two diffs shows the one stored under it, the
+                // one `session_side` finds.
+                if buffer == session.buffer_id() {
+                    map.insert(buffer, signs);
+                } else {
+                    map.entry(buffer).or_insert(signs);
+                }
             }
+        }
+        for (buffer, signs) in self.provider_diff_signs.iter() {
+            map.entry(*buffer).or_insert_with(|| signs.clone());
         }
         std::sync::Arc::new(map)
     }
 
     /// Intra-line refinement for `buffer_id` when it is a pane of a live
-    /// diff session: the proposed (primary) side marks the bytes that were
-    /// added, the baseline side the bytes that were removed, indexed by
-    /// absolute line as the cells build reads it. `None` for a buffer in no
-    /// session. The second value is the hunk revision, for the cells
-    /// version.
+    /// diff session: slot 1 marks the bytes that were added, slot 0 the
+    /// bytes that were removed, indexed by absolute line as the cells build
+    /// reads it. `None` for a buffer in no session, and for a third file: a
+    /// three-way diff has no refinement. The second value is the hunk
+    /// revision, for the cells version.
     ///
     /// Built once per published `HunkIndex` and cached (keyed on that
     /// `Arc`, held, so a later session cannot alias it), because a pane's
@@ -5591,16 +5580,14 @@ impl Editor {
             .unwrap_or_else(|e| e.into_inner());
         let found = self
             .diff_subsystem
-            .iter_sessions()
-            .into_iter()
-            .find_map(|session| {
-                let primary = session.buffer_id();
-                if primary == buffer_id {
-                    return Some((session.current_hunks(), RefineKind::Added));
-                }
-                let desc = self.diff_subsystem.lookup_descriptor(primary)?;
-                (desc.watch.first() == Some(&buffer_id) && buffer_id != primary)
-                    .then(|| (session.current_hunks(), RefineKind::Removed))
+            .session_side(buffer_id)
+            .and_then(|(session, slot)| {
+                let kind = match slot {
+                    0 => RefineKind::Removed,
+                    1 => RefineKind::Added,
+                    _ => return None,
+                };
+                Some((session.current_hunks(), kind))
             });
         let Some((hunks, kind)) = found else {
             cache.remove(&buffer_id);
@@ -5664,10 +5651,9 @@ impl Editor {
         }
     }
 
-    /// CR.3 (2026-06-24): reconcile `diff-conflict-mode` activation for
-    /// the active session against its published sign map. Runs each
-    /// publish cycle alongside [`Self::sync_diff_modeline_element`] (which
-    /// already reads the same `DiffSignMap`). `DiffModeBridge::note_conflict_state`
+    /// Reconcile `diff-conflict-mode` activation for the active session
+    /// against its published hunks. Runs each publish cycle alongside
+    /// [`Self::sync_diff_modeline_element`]. `DiffModeBridge::note_conflict_state`
     /// is transition-only, so re-running every cycle is cheap + idempotent;
     /// the queued toggles drain through
     /// [`Self::apply_pending_diff_mode_changes`] at the dispatch tail. Only
@@ -5679,7 +5665,7 @@ impl Editor {
             return;
         };
         let session_key = session.buffer_id();
-        let has_conflicts = crate::diff::mode::sign_map_has_conflicts(&session.sign_map());
+        let has_conflicts = crate::diff::mode::has_conflicts(&session.current_hunks());
         let participants = self
             .diff_subsystem
             .session_participants(session_key)
@@ -52603,6 +52589,50 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         assert!(!cache.contains_key(&proposed) && !cache.contains_key(&baseline));
+    }
+
+    /// `:diffthis` marks the changed words on each file's own line too. It
+    /// is stored under its first file, the other way round from a review,
+    /// and an added line puts the change on a different line in each.
+    #[tokio::test]
+    async fn a_diffthis_marks_the_changed_words_in_each_file() {
+        use lattice_cells::RefineKind;
+        let dir = tempfile::TempDir::new().expect("a temp dir");
+        let paths = [dir.path().join("a.txt"), dir.path().join("b.txt")];
+        std::fs::write(&paths[0], "top\nalpha beta delta\n").expect("write a");
+        std::fs::write(&paths[1], "added\ntop\nalpha gamma delta\n").expect("write b");
+        let mut editor =
+            Editor::boot(lattice_core::Document::open(&paths[0]).expect("open the first file"));
+        let first = editor.document_buffer_id;
+        editor.do_diffthis();
+        let pane = editor
+            .pane_tree
+            .split_active(lattice_core::ui::pane::SplitOrientation::Vertical);
+        editor.activate_pane(pane);
+        editor.do_edit(Some(paths[1].clone()), false);
+        let second = editor.document_buffer_id;
+        assert_ne!(first, second, "precondition: two files");
+        editor.do_diffthis();
+        let session = editor.diff_subsystem.lookup(first).expect("a diff");
+        session
+            .recompute_blocking(
+                &paths.each_ref().map(|p| {
+                    ropey::Rope::from_str(&std::fs::read_to_string(p).expect("read it back"))
+                }),
+            )
+            .expect("a new result");
+
+        let marked = |buffer| {
+            let (by_line, _) = editor.diff_refinement_for(buffer).expect("refined");
+            let marked: Vec<_> = by_line
+                .iter()
+                .enumerate()
+                .flat_map(|(line, spans)| spans.iter().map(move |s| (line, s.start, s.end, s.kind)))
+                .collect();
+            marked
+        };
+        assert_eq!(marked(first), [(1, 6, 10, RefineKind::Removed)], "`beta`");
+        assert_eq!(marked(second), [(2, 6, 11, RefineKind::Added)], "`gamma`");
     }
 
     /// A review diff says what it is and what ends it: a headerline on

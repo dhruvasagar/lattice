@@ -1,18 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
-//! T-snap-1 (2026-05-27): criterion bench guarding the
-//! Insert→Normal mode-transition cost called out in
+//! What going from Insert to Normal costs in a terminal: building the
+//! copy of the scrollback that Normal works on. See
 //! `docs/dev/architecture/terminal-as-document.md` §6.
 //!
-//! Target: `term_snapshot_build` p99 ≤ 2.0 ms at the default
-//! 10 000-line scrollback × 200 cols. A regression above that
-//! gate means the rope build is no longer free on the
-//! mode-transition path and needs to move to a background task
-//! (gating Normal-mode motions on completion, same shape as
-//! cold-start LSP).
+//! The target for `term_snapshot_build` is 10 ms at the default
+//! 10 000-line scrollback × 200 cols. No CI job enforces it. Above it,
+//! the build should move to a background task, with Normal-mode motions
+//! waiting for it as they do for a language server's cold start.
 //!
 //! Two sizes are measured:
-//!   - `default` (10 000 × 200) — CI gate.
-//!   - `stress`  (50 000 × 400) — stress observation; not gated.
+//!   - `default` (10 000 × 200), which the target is for.
+//!   - `stress`  (50 000 × 400), which has no target.
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use lattice_terminal::SharedTerm;

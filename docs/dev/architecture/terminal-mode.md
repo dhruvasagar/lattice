@@ -330,12 +330,19 @@ scrollback. It happens each time you stop typing.
 | 10,000 lines x 200 columns (the default scrollback) | 5.24 ms |
 | 50,000 lines x 400 columns | 67.8 ms |
 
-**The target is unsettled.** [`terminal-as-document.md`](terminal-as-document.md)
-§6 gives 10 ms for the default scrollback, and the benchmark's own
-comment gives 2 ms. No CI job enforces either. The copy is built while
-the key is handled, not in the background, so a large scrollback takes
-longer than a frame. Section 6 of that doc describes how to move it to
-the background if needed.
+**The target is 10 ms** for the default scrollback, as in
+[`terminal-as-document.md`](terminal-as-document.md) §6. The M1 Pro meets
+it, and so did the Linux development machine, at about 8.7 ms. No CI job
+enforces it. 10 ms fits in a frame at 60 Hz (16.6 ms) but not at 120 Hz
+(8.3 ms). The copy is built while the key is handled, not in the
+background, so leaving Insert can miss one frame at 120 Hz, and a large
+scrollback misses several. Section 6 of that doc describes how to move it
+to the background if needed.
+
+This is not a typing delay, so it can't be compared with the input
+latency or throughput other terminals publish. It is the price of giving
+Normal mode an ordinary text buffer to work on. Alacritty's vi mode makes
+no copy: it moves a cursor over the grid itself.
 
 Parsing, building frames and encoding keys have no benchmarks.
 

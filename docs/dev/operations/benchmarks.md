@@ -1931,10 +1931,9 @@ dev box before treating it as a real breach.
 | `term_snapshot_build/default_10k_200` | 5.24 ms |
 | `term_snapshot_build/stress_50k_400` | 67.8 ms |
 
-The doc's terminal Cargo note pins CI at p99 ≤ 2.0 ms at 10k×200; the
-median here is **5.24 ms**, ~2.6× over that pin. This is a
-laptop-native number on a bench the doc's §8.2-adjacent pin was
-written for the dev box — flag for review, not an automatic breach.
+The target is 10 ms at 10k×200, which no CI job enforces. The median
+here is **5.24 ms**, inside it. See
+[`terminal-mode.md`](../architecture/terminal-mode.md) §14.
 
 ### Plugin host (WASM Component Model)
 

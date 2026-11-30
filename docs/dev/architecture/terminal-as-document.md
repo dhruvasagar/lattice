@@ -130,7 +130,7 @@ Build cost is bounded by `terminal.scrollback-lines × cols` —
 default 10 000 × 200 ≈ 2 MB. With ropey's batched append
 (`from_iter` or pre-sized `Rope::from(&str)` over a single
 `String`), build time is well inside Insert→Normal transition
-budget. Bench gate: ≤ 2 ms p99 at 10k × 200 (see §6).
+budget. Target: 10 ms at 10k × 200 (see §6).
 
 Trailing blank cells on each row are **stripped** before
 appending — alacritty pads short lines with spaces; without the
@@ -337,11 +337,12 @@ Once the SyntheticDoc is in place:
 - **Hot path (per-keystroke):** Identical to today. Motions run
   on the rope, same as code buffers. No new per-keystroke work.
 - **Mode transition (Insert → Normal):** New cost. Rope build
-  from `scrollback-lines × cols`. Bench gate `term_snapshot_
-  build_p99_ms ≤ 10.0` at 10k × 200 — measured baseline
-  ~8.7 ms (T-snap-1, 2026-05-27). Well inside the 60 Hz frame
-  budget (16.6 ms); the transition is one-shot so the user
-  perceives at most one frame of latency on `<Esc>` / `<C-\><C-n>`.
+  from `scrollback-lines × cols`. The target for
+  `term_snapshot_build` is 10 ms at 10k × 200, which no CI job
+  enforces. Measured: ~8.7 ms on the Linux development machine,
+  5.24 ms on an M1 Pro. That is inside a frame at 60 Hz (16.6 ms);
+  at 120 Hz (8.3 ms) it can miss one. The transition is one-shot,
+  so that is at most one frame on `<Esc>` / `<C-\><C-n>`.
   The stress observation at 50k × 400 measures ~65 ms — if a
   user opts into that scrollback × cols, the design fallback
   applies: move the rope build off the dispatch path into a
@@ -405,9 +406,9 @@ This fragment owns *what* and *why*; the slice plan owns
 - **Integration tests via the TUI peer**: `<C-v>` blockwise
   selection on terminal scrollback paints the same rectangle as
   today; search highlights match; marks survive a round-trip.
-- **Bench**: `term_snapshot_build_p99_ms` at
-  `(10 000, 200)` and `(50 000, 400)`. CI gate at the former;
-  the latter is a stress observation.
+- **Bench**: `term_snapshot_build` at `(10 000, 200)`, which the
+  10 ms target is for, and `(50 000, 400)`, a stress observation.
+  No CI job enforces the target.
 - **Regression locks** before T-clean-1: side-by-side test that
   every motion currently implemented in the bespoke path lands
   the same cursor position via the central path. Lock holds

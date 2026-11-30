@@ -737,12 +737,22 @@ mod tests {
         std::fs::write(tmp.join("a.rs"), "").unwrap();
         assert!(!picker_lists(&app, "a.rs"), "precondition: not listed yet");
 
-        app.apply(Action::PickerRefresh);
+        // Started without `apply`, whose tail drains the refresh: a fast walk
+        // has landed by then, and `searching…` is already off. Nothing can
+        // drain it before this check.
+        let _ = app.editor.do_picker_refresh();
         assert!(
             app.editor.picker.as_ref().unwrap().loading,
             "searching… while it re-reads"
         );
         settle_refresh(&mut app, |a| picker_lists(a, "a.rs"));
+        assert!(!app.editor.picker.as_ref().unwrap().loading);
+
+        // The action `<C-o>` runs does the same, however soon the walk lands.
+        std::fs::write(tmp.join("d.rs"), "").unwrap();
+        assert!(!picker_lists(&app, "d.rs"), "precondition: not listed yet");
+        app.apply(Action::PickerRefresh);
+        settle_refresh(&mut app, |a| picker_lists(a, "d.rs"));
 
         let p = app.editor.picker.as_ref().unwrap();
         assert_eq!(p.query, ".rs");

@@ -296,7 +296,7 @@ fn unmemoised(c: &mut Criterion) {
     group.finish();
 }
 
-/// LL.13b: a typed key, start to publish, while a stream writes at the inline
+/// A typed key, start to publish, while a stream writes at the inline
 /// sink's pacing (one append a frame, `lattice_ai::llm::sink::FRAME`). The
 /// keystroke ratchet's bar, with sustained streaming beside it:
 ///
@@ -308,9 +308,10 @@ fn unmemoised(c: &mut Criterion) {
 ///   file): contention for the CPU and the runtime only.
 ///
 /// Each iteration types a character and deletes it, so the document keeps its
-/// size; the number is the pair.
+/// size; the number is the pair. A stream that stops writing fails the
+/// benchmark: without its writes, the number is `idle` under another name.
 fn keystroke_while_streaming(c: &mut Criterion) {
-    use lattice_core::tracked::{Stickiness, TrackedRangeChange, TrackedRangeId};
+    use lattice_core::tracked::{AppendOutcome, Stickiness, TrackedRangeChange, TrackedRangeId};
     use lattice_host::action::Action;
     use std::sync::atomic::{AtomicBool, Ordering};
     const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
@@ -336,19 +337,22 @@ fn keystroke_while_streaming(c: &mut Criterion) {
         let streamer = target.map(|doc| {
             let stop = stop.clone();
             let id = TrackedRangeId::next();
-            // Above the viewport's cursor line, so the caret moves with it.
-            let at = 10usize;
-            let _ = lattice_runtime::block_on(doc.update_tracked_ranges(vec![
-                TrackedRangeChange::Track {
-                    id,
-                    bytes: at..at,
-                    stickiness: Stickiness::NeverGrows,
-                },
-            ]));
+            // Near the top of the document typed in, or at the end of the chat.
+            let at = (doc.snapshot().buffer.byte_len() as usize).min(10);
+            lattice_runtime::block_on(doc.update_tracked_ranges(vec![TrackedRangeChange::Track {
+                id,
+                bytes: at..at,
+                stickiness: Stickiness::NeverGrows,
+            }]))
+            .expect("the anchor is tracked");
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
-                    let _ =
+                    let wrote =
                         lattice_runtime::block_on(doc.append_to_tracked(id, "tok ".to_string()));
+                    assert!(
+                        matches!(wrote, Ok(AppendOutcome::Appended)),
+                        "the stream stopped writing: {wrote:?}"
+                    );
                     std::thread::sleep(FRAME);
                 }
             })
@@ -364,7 +368,7 @@ fn keystroke_while_streaming(c: &mut Criterion) {
         });
         stop.store(true, Ordering::Relaxed);
         if let Some(t) = streamer {
-            let _ = t.join();
+            t.join().expect("the stream kept writing");
         }
     }
     group.finish();

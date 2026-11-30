@@ -22,6 +22,8 @@
 //! span, is **collapsed**: the text it named is gone. It stays in the set,
 //! flagged, so its owner can tell "deleted" from "never tracked"; a snippet
 //! drops a nested placeholder this way when the user overtypes its parent.
+//! A range that reaches past the end of the text when it is tracked is
+//! collapsed too, so a range in the document never lies outside its text.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,9 +63,10 @@ pub struct TrackedRange {
     pub end: usize,
     /// How the range treats text inserted at its edges.
     pub stickiness: Stickiness,
-    /// The text the range named was replaced by an edit that covered more
-    /// than the range. A collapsed range keeps moving with later edits but
-    /// no longer names anything.
+    /// The text the range named is gone: an edit that covered more than the
+    /// range replaced it, or the text was already too short for the range
+    /// when it was tracked. A collapsed range keeps moving with later edits
+    /// but no longer names anything.
     pub collapsed: bool,
     /// The linked group the range belongs to, if any: an edit inside it is
     /// copied into every other live range of the group.
@@ -143,9 +146,9 @@ impl TrackedRange {
 pub enum AppendOutcome {
     /// The text went in at the range's end and the range grew over it.
     Appended,
-    /// The range's text was replaced by an edit that covered more than it
-    /// (the user deleted the insertion point): nothing was written, and the
-    /// stream should stop.
+    /// The range's text is gone ([`TrackedRange::collapsed`]), as when the
+    /// user deletes the insertion point: nothing was written, and the stream
+    /// should stop.
     Collapsed,
     /// No such range, or a document kind without text of its own: nothing
     /// was written.
@@ -165,7 +168,9 @@ pub enum TrackedRangeChange {
     Track {
         /// The caller-allocated id.
         id: TrackedRangeId,
-        /// The range, in absolute bytes of the current text.
+        /// The range, in absolute bytes of the current text. One that
+        /// reaches past its end is collapsed
+        /// ([`Document::update_tracked_ranges`](crate::Document::update_tracked_ranges)).
         bytes: std::ops::Range<usize>,
         /// How it treats text typed at its edges.
         stickiness: Stickiness,
@@ -295,6 +300,15 @@ impl TrackedRanges {
         if let Some(r) = self.ranges.get_mut(&id) {
             r.start = start;
             r.end = end;
+        }
+    }
+
+    /// Collapse every range that reaches past `len`, the length of the text.
+    pub(crate) fn collapse_past(&mut self, len: usize) {
+        for r in self.ranges.values_mut().filter(|r| r.end > len) {
+            r.start = r.start.min(len);
+            r.end = r.start;
+            r.collapsed = true;
         }
     }
 

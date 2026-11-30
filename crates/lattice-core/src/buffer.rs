@@ -436,12 +436,15 @@ impl Buffer {
     /// Convert an absolute byte offset into a [`Position`] (line + byte
     /// within that line). The inverse of [`Self::position_to_byte`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Despite the `Result` return type this never returns `Err`: a `byte`
-    /// greater than [`Self::byte_len`] panics inside ropey. Callers pass
-    /// offsets derived from the buffer itself.
+    /// [`ProtocolError::OffsetOutOfBounds`] if `byte` is greater than
+    /// [`Self::byte_len`]. The end of the text is a position.
     pub fn byte_to_position(&self, byte: usize) -> CoreResult<Position> {
+        let len = self.rope.len_bytes();
+        if byte > len {
+            return Err(ProtocolError::OffsetOutOfBounds { offset: byte, len }.into());
+        }
         let line = self.rope.byte_to_line(byte);
         let line_start = self.rope.line_to_byte(line);
         Ok(Position {
@@ -1171,6 +1174,22 @@ mod tests {
             transform_position(Position::new(0, 5), &edit),
             Position::new(0, 1)
         );
+    }
+
+    /// An offset past the end is an error, not a panic: callers convert
+    /// offsets that another writer may have left behind. The end itself is a
+    /// position.
+    #[test]
+    fn a_byte_past_the_end_is_an_error() {
+        let buf = Buffer::from_text("ab\ncd");
+        assert_eq!(buf.byte_to_position(5).unwrap(), Position::new(1, 2));
+        let err = buf.byte_to_position(6).unwrap_err().to_string();
+        assert!(err.contains('6') && err.contains('5'), "{err}");
+        assert_eq!(
+            Buffer::from_text("").byte_to_position(0).unwrap(),
+            Position::ZERO
+        );
+        assert!(Buffer::from_text("").byte_to_position(1).is_err());
     }
 
     #[test]

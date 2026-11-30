@@ -241,7 +241,7 @@ Confidence intervals overlap in every row: a few compares over a handful of pane
 
 ---
 
-## LL.13b — a typed key while an answer streams (2026-11-07)
+## LL.13b — a typed key while an answer streams (2026-11-07, re-measured 2026-11-30)
 
 `dispatch_publish::keystroke_while_streaming` (`lattice-host/benches/dispatch_publish.rs`), beside
 the keystroke ratchet: a character typed and deleted through `dispatch_fused`, then the publish, in
@@ -249,12 +249,17 @@ a 2 000-line document, while another thread appends at the inline sink's pacing 
 
 | Variant | Time per type + delete + publish |
 |---|---|
-| `idle` (nothing streaming) | 508 µs |
-| `same_buffer` (inline output into the document typed in) | 512 µs |
-| `other_document` (a chat beside it) | 509 µs |
+| `idle` (nothing streaming) | 485 µs |
+| `same_buffer` (inline output into the document typed in) | 503 µs |
+| `other_document` (a chat beside it) | 490 µs |
 
-The three overlap within their confidence intervals: a stream costs a key nothing measurable, in
-the buffer it writes into or beside it.
+A stream into another document costs a key nothing measurable: its confidence interval overlaps
+`idle`'s. One into the document being typed in costs about 18 µs (4%), and those intervals do not
+overlap. Both are far below a frame.
+
+The first `other_document` number (509 µs) had no stream behind it. The benchmark anchored its
+stream past the end of the five-byte chat, so the first append panicked the chat's actor and every
+later one failed unnoticed. The benchmark now anchors inside the text and fails if a write does.
 
 ---
 

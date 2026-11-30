@@ -303,3 +303,49 @@ async fn a_batch_positioned_before_an_append_is_rebased_in_the_actor() {
     );
     assert_eq!(handle.snapshot().buffer.as_string(), "Zab\nnew\n");
 }
+
+/// A range is positioned against a snapshot and sent to the actor, and
+/// another writer's edit can be ahead of it in the mailbox. If that edit
+/// shortened the text, the range lands past the end. The append that follows
+/// is refused, and the document still takes edits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_range_behind_an_edit_that_shortens_the_text_does_not_end_the_actor() {
+    use lattice_core::tracked::{AppendOutcome, Stickiness, TrackedRangeChange, TrackedRangeId};
+    use lattice_protocol::position::Range;
+
+    let handle = spawn_document(
+        lattice_core::BufferId(1),
+        Document::from_text("chat\nmore text\n"),
+        empty_registry(),
+    );
+    let at = handle.snapshot().buffer.byte_len() as usize;
+    let shorten = handle.apply_edit(Edit::delete(Range::new(
+        Position::new(1, 0),
+        Position::new(2, 0),
+    )));
+    let id = TrackedRangeId::next();
+    let track = handle.update_tracked_ranges(vec![TrackedRangeChange::Track {
+        id,
+        bytes: at..at,
+        stickiness: Stickiness::NeverGrows,
+    }]);
+    shorten.await.unwrap();
+    track.await.unwrap();
+
+    let snap = handle.snapshot();
+    let range = snap.tracked_ranges.get(id).unwrap();
+    assert!(range.collapsed, "the text it named is gone");
+    assert_eq!(
+        snap.buffer.byte_to_position(range.start).unwrap(),
+        Position::new(1, 0)
+    );
+    assert_eq!(
+        handle.append_to_tracked(id, "x".into()).await.unwrap(),
+        AppendOutcome::Collapsed
+    );
+    handle
+        .apply_edit(Edit::insert(Position::new(0, 0), "Z"))
+        .await
+        .unwrap();
+    assert_eq!(handle.snapshot().buffer.as_string(), "Zchat\n");
+}

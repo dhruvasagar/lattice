@@ -432,8 +432,15 @@ impl Document {
     /// Change the tracked ranges: start or stop tracking, or change a
     /// range's stickiness. Bumps [`Self::version`] (a published snapshot
     /// must show the change) but not [`Self::text_version`].
+    ///
+    /// A range that reaches past the end of the text is collapsed inside it.
+    /// Its owner read it against a snapshot, and an edit has shortened the
+    /// text since, so what it named is gone. Edits move every range with the
+    /// text, so checking here is enough to keep them all inside it.
     pub fn update_tracked_ranges(&mut self, f: impl FnOnce(&mut TrackedRanges)) {
-        f(Arc::make_mut(&mut self.tracked));
+        let tracked = Arc::make_mut(&mut self.tracked);
+        f(tracked);
+        tracked.collapse_past(self.buffer.byte_len() as usize);
         self.version += 1;
     }
 
@@ -1263,6 +1270,39 @@ mod tests {
         d.undo().unwrap();
         assert_eq!(d.text(), "x + x", "one undo takes back both");
         assert!(d.linked_edits().is_empty());
+    }
+
+    /// A range read against longer text, then tracked after an edit
+    /// shortened it, is kept inside the text and collapsed: its text is
+    /// gone. Every reader can then convert it, and an append refuses it. One
+    /// that still fits is left alone, as is one that ends with the text.
+    #[test]
+    fn a_range_tracked_past_the_text_is_collapsed_inside_it() {
+        use crate::tracked::{AppendOutcome, Stickiness, TrackedRangeId};
+        let mut d = Document::from_text("héllo");
+        let len = d.buffer().byte_len() as usize;
+        let ids: Vec<TrackedRangeId> = (0..4).map(|_| TrackedRangeId::next()).collect();
+        d.update_tracked_ranges(|t| {
+            t.insert(ids[0], 10..20, Stickiness::NeverGrows);
+            t.insert(ids[1], 3..20, Stickiness::NeverGrows);
+            t.insert(ids[2], 1..3, Stickiness::NeverGrows);
+            t.insert(ids[3], len..len, Stickiness::NeverGrows);
+        });
+        let kept = |d: &Document, id| d.tracked_ranges().get(id).map(|r| (r.bytes(), r.collapsed));
+        assert_eq!(kept(&d, ids[0]), Some((len..len, true)), "wholly past");
+        assert_eq!(kept(&d, ids[1]), Some((3..3, true)), "partly past");
+        assert_eq!(kept(&d, ids[2]), Some((1..3, false)), "inside");
+        assert_eq!(kept(&d, ids[3]), Some((len..len, false)), "at the end");
+
+        assert_eq!(
+            d.append_to_tracked(ids[0], "x").unwrap(),
+            AppendOutcome::Collapsed
+        );
+        assert_eq!(
+            d.append_to_tracked(ids[3], "!").unwrap(),
+            AppendOutcome::Appended
+        );
+        assert_eq!(d.text(), "héllo!");
     }
 
     /// With nothing tracked, an edit does not touch the shared set — a

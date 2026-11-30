@@ -696,6 +696,12 @@ inside the document actor's mailbox turn: a new operation, append text at the en
 tracked range `id` and grow the range. If the range is collapsed, the write is refused
 and the stream stops (§5).
 
+Creating the anchor has the same race. Its offset is read from a snapshot, and an edit
+already in the mailbox may shorten the text first. The document therefore collapses any
+range that reaches past its end when it is tracked, and every edit moves the ranges
+with the text, so none ever lies outside it. A stream anchored too late stops as if
+its place had been deleted.
+
 **Contiguity corrects an earlier statement.** The UX review said typed text "stays
 ahead of the stream, which continues after it". That would interleave the user's
 characters into the response. With the anchor above, the response stays one contiguous

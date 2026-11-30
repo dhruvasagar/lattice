@@ -27,6 +27,16 @@ pub enum ProtocolError {
         line_count: u32,
     },
 
+    /// A byte offset lies past the end of the text.
+    /// `lattice_core::Buffer::byte_to_position` raises it.
+    #[error("byte offset {offset} is out of bounds (the text is {len} bytes)")]
+    OffsetOutOfBounds {
+        /// The offending offset.
+        offset: usize,
+        /// How long the text is, in bytes. The end itself is in bounds.
+        len: usize,
+    },
+
     /// A write was computed against an older document version than the
     /// current one (optimistic concurrency).
     #[error("stale version: client supplied {client}, document is at {actual}")]

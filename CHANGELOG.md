@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.8 — 2026-11-30
 
 ### Added
 - **`dq` ends a diff and leaves the main file.** In any pane of a two- or three-way diff, `dq` (or `:diff-close`) ends the diff, closes its other panes and puts you back in the file you started from: the one you ran `:diffsplit` or the first `:diffthis` in, or the working file for magit's `dv` and for a git conflict. Other files stay open in `:ls` with any unsaved edits, and panes outside the diff stay. The read-only copies a diff opens, such as git's version of the file, are deleted; if you changed one, `dq` refuses and `:diff-close!` discards the change. A review waiting for an answer still ends with `:diff-accept` or `:diff-reject`.

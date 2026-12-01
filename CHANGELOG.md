@@ -8,6 +8,7 @@
 ### Fixed
 - **Folds from a language server stay while you type.** Lattice asked the server for folds again and again for the same edit, giving up on the previous request each time, and treated a request it gave up on as "this file has no folds". While the server caught up, folds could switch to the syntax ones and back, and in a large file working out the syntax ones slowed typing. It now asks once per edit and keeps the folds it has until the server answers. A file opened before its server is ready gets the server's folds without an edit first, and an empty answer no longer waits for a keypress to take effect.
 - **Blocks that start with the same line fold separately.** Every block with the same first line, such as `fn new() -> Self {`, took the first one's open or closed state on your next edit, so closing one of the others did not last. Matching folds to the ones they replace is also much faster in files with thousands of them.
+- **Files with many folds no longer slow down each time folds arrive.** With more than 99 folds in a file, opening it, switching to it and every answer from a language server compared each fold with every other to apply `foldlevel`. With about 13,000 folds, that took around 60 ms each time; it now takes about half a millisecond, or nothing when no fold is new.
 
 ## 0.10.8 — 2026-11-30
 

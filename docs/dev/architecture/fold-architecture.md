@@ -331,11 +331,13 @@ Mostly the rules vim already uses, generalised:
   regardless of foldmethod — a `0` default would open every
   search result, project diff and agent transcript collapsed
   to nothing. `99` is the effective-infinity value the vim
-  idiom settled on, and it preserves shipped behaviour. It
-  also makes the common path free: a fold's level is bounded
-  by the fold count, so `level >= folds.len()` short-circuits
-  the quadratic level pass, which is what keeps it off the
-  post-reparse path.
+  idiom settled on, and it preserves shipped behaviour.
+
+  Being deeper than any real nesting does **not** make the
+  level pass free. `level >= folds.len()` skips it without
+  knowing any depths, which at 99 covers only files with few
+  folds. So the pass is also skipped when no fold is new, and
+  otherwise `fold_levels` is O(n log n).
 - **Identity collisions resolve last-write-wins on
   closed-state.** When two providers emit folds with the
   same `(start_line, end_line)` (rare — would require a

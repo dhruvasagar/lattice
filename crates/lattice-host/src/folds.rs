@@ -532,26 +532,45 @@ impl UnclaimedFolds {
 /// that has only one level of structure to show. Equal ranges are
 /// siblings, not parent and child.
 ///
-/// O(n²) in the fold count — the same shape as the closed-state
-/// carry-over `recompute_folds` already runs over the same list, so this
-/// adds a constant factor rather than a complexity class. Both callers
-/// skip it entirely at the default `foldlevel` (see
-/// [`level_opens_everything`]), which is the case that runs after every
-/// reparse.
+/// Folds from different sources may overlap without nesting, so a stack of
+/// open folds would miscount. Visited outermost first, every fold that can
+/// contain this one comes before it, and contains it if it ends no earlier.
+/// Counting those through a Fenwick tree over the end lines is O(n log n).
+/// Comparing every pair is not an option: a large file has thousands of
+/// folds, and the default `foldlevel` does not skip this once there are
+/// more folds than its value (see [`level_opens_everything`]).
 pub fn fold_levels(folds: &[Fold]) -> Vec<u32> {
-    folds
-        .iter()
-        .map(|f| {
-            1 + folds
-                .iter()
-                .filter(|o| {
-                    o.start_line <= f.start_line
-                        && o.end_line >= f.end_line
-                        && (o.start_line < f.start_line || o.end_line > f.end_line)
-                })
-                .count() as u32
-        })
-        .collect()
+    let lines = |i: usize| (folds[i].start_line, folds[i].end_line);
+    let mut outermost_first: Vec<usize> = (0..folds.len()).collect();
+    outermost_first.sort_unstable_by_key(|&i| (lines(i).0, std::cmp::Reverse(lines(i).1)));
+    let mut ends: Vec<u32> = folds.iter().map(|f| f.end_line).collect();
+    ends.sort_unstable();
+    ends.dedup();
+
+    // `tree[n]` counts visited folds by end line, latest end line first, so
+    // a prefix sum is "how many end no earlier than this one".
+    let mut tree = vec![0u32; ends.len() + 1];
+    let slot = |end: u32| ends.len() - ends.partition_point(|&e| e < end);
+    let mut levels = vec![0; folds.len()];
+    for same_lines in outermost_first.chunk_by(|&a, &b| lines(a) == lines(b)) {
+        let end = slot(lines(same_lines[0]).1);
+        let mut containing = 0;
+        let mut at = end;
+        while at > 0 {
+            containing += tree[at];
+            at &= at - 1;
+        }
+        for &i in same_lines {
+            levels[i] = containing + 1;
+        }
+        // Added only now: folds over the same lines are siblings.
+        let mut at = end;
+        while at < tree.len() {
+            tree[at] += same_lines.len() as u32;
+            at += at & at.wrapping_neg();
+        }
+    }
+    levels
 }
 
 /// Close every fold deeper than `level`, open the rest.
@@ -578,10 +597,9 @@ pub fn apply_fold_level(folds: &mut [Fold], level: u32) {
 /// Can any fold in `folds` be deeper than `level`?
 ///
 /// A fold's level is bounded by the number of folds, so `level >= len`
-/// answers "no" without computing anything. This is the default case —
-/// `foldlevel` ships at 99 — and it is the one that runs after every
-/// reparse, so the quadratic level pass never touches the path a user
-/// is typing on.
+/// answers "no" without computing anything. At the default `foldlevel`, 99,
+/// that covers small files only: one with a hundred folds is past it,
+/// however shallow they are.
 fn level_opens_everything(folds: &[Fold], level: u32) -> bool {
     level as usize >= folds.len()
 }
@@ -632,7 +650,7 @@ pub enum FoldRecomputeCause {
 /// close; it does not get a vote on a provider's own intent. Reopening
 /// is the bulk [`apply_fold_level`] path, which is a user action.
 pub fn apply_fold_level_to_new(folds: &mut [Fold], carried: &[bool], level: u32) {
-    if level_opens_everything(folds, level) {
+    if level_opens_everything(folds, level) || !carried.contains(&false) {
         return;
     }
     let levels = fold_levels(folds);
@@ -1304,6 +1322,46 @@ mod tests {
                 .unwrap();
         }
         b
+    }
+
+    /// [`fold_levels`] as its definition reads: one more than the number of
+    /// folds that properly contain each.
+    fn fold_levels_by_definition(folds: &[Fold]) -> Vec<u32> {
+        let contains = |o: &Fold, f: &Fold| {
+            o.start_line <= f.start_line
+                && o.end_line >= f.end_line
+                && (o.start_line, o.end_line) != (f.start_line, f.end_line)
+        };
+        folds
+            .iter()
+            .map(|f| 1 + folds.iter().filter(|o| contains(o, f)).count() as u32)
+            .collect()
+    }
+
+    /// Nested, overlapping, repeated and unsorted folds. The lines are drawn
+    /// from a small range so that all four happen often.
+    #[test]
+    fn fold_levels_match_their_definition() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as u32 % below
+        };
+        for round in 0..300 {
+            let folds: Vec<Fold> = (0..round % 40)
+                .map(|_| {
+                    let start = random(20);
+                    fold(0, start, start + 1 + random(12), false)
+                })
+                .collect();
+            assert_eq!(
+                fold_levels(&folds),
+                fold_levels_by_definition(&folds),
+                "{folds:?}"
+            );
+        }
     }
 
     /// A computed fold, and whether it is closed.

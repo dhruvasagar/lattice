@@ -36,7 +36,7 @@ it does not depend on which thread ran the search.
 | **FI.1** | One `foldingRange` request per text. A request given up, or never sent, is not an answer | ✅ |
 | **FI.2** | Folds move with the text on the edit itself. They are worked out again when the parse or the server's answer for that text lands, without a keypress | 📝 |
 | **FI.3** | Open/closed state is matched through a lookup, by one helper for the active and inactive paths. Lands before FI.2, which gives server folds identities that repeat | ✅ |
-| **FI.3b** | `foldlevel` no longer compares every pair of folds | 📝 |
+| **FI.3b** | `foldlevel` no longer compares every pair of folds | ✅ |
 | **FI.4** | The syntax fold search skips nodes that fit on one line. Kept only if the gain in Lattice is worth it | 📝 |
 | **FI.5** | Release builds before and after: typical and p99 times, held keys, Enter, peak memory. Reported before any release | 📝 |
 
@@ -65,6 +65,19 @@ folds that share one identity.
 In a separate program, matching `dispatch.rs`'s 10,309 folds took 11 to
 13 ms after a letter and 26 to 27 ms after Enter. A lookup took 0.2 to
 0.4 ms. The `carry_closed_state` benchmark covers the shipped code.
+
+## FI.3b fold levels
+
+Found while designing FI.2. At the default `foldlevel`, 99, working out
+how deeply each fold is nested was meant to be skipped, since no fold is
+that deep. The check compares 99 with the number of folds, so any file
+with a hundred folds or more ran it, comparing every pair. Each server
+reply rebuilds as `Populate`, which runs it even when no fold is new.
+
+In a separate program, 12,985 folds (`dispatch.rs`, from the server) took
+about 60 ms and take 0.5 ms; 4,000 took 5.6 ms and take 0.09 ms.
+`fold_levels_match_their_definition` checks random nested, overlapping
+and repeated folds against the definition.
 
 ## Not in this series
 

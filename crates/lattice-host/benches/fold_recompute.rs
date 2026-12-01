@@ -1,6 +1,6 @@
 //! D.3.f.2 (2026-05-29) / DX.3-C7 (2026-06-24): fold-recompute hot-path bench.
 //!
-//! Four workloads back the §6.5 / `fold-architecture.md`
+//! Five workloads back the §6.5 / `fold-architecture.md`
 //! claims that the registry indirection + hunk-overlay
 //! emission stays well inside the one-frame keystroke→glyph ceiling (8.3 ms at 120 Hz) at
 //! the v1 expected scales (N hunks ≤ 100 typical, ≤ 1000
@@ -34,6 +34,9 @@
 //!   large file. `same_lines` is typing within a line. `moved` is a
 //!   rebuild that finds every fold a line away from where it was.
 //!
+//! - **`fold_levels`** — nesting depths, which `foldlevel` needs
+//!   when a rebuild finds new folds, at the same fold counts.
+//!
 //! Run:
 //!
 //!   cargo bench -p lattice-host --bench fold_recompute
@@ -55,7 +58,7 @@ use lattice_diff::{DiffAlgorithm, Hunk, HunkIndex, HunkKind, LineRange};
 use lattice_host::diff::fold::{HUNK_FOLD_NAMESPACE, HunkFoldSource, hunk_fold_identity};
 use lattice_host::diff::subsystem::DiffSession;
 use lattice_host::editor::Editor;
-use lattice_host::folds::carry_closed_state;
+use lattice_host::folds::{carry_closed_state, fold_levels};
 
 /// Build a synthetic `HunkIndex` with `n` Add hunks of 4
 /// current-side lines each, spaced 16 lines apart. Matches
@@ -170,6 +173,29 @@ fn bench_carry_closed_state(c: &mut Criterion) {
     group.finish();
 }
 
+/// Blocks of five folds nested three deep.
+fn bench_fold_levels(c: &mut Criterion) {
+    let mut group = c.benchmark_group("fold_levels");
+    for &n in &[100u32, 1_000, 10_000] {
+        let folds: Vec<Fold> = (0..n)
+            .map(|i| {
+                let (from, to) = [(0, 9), (1, 8), (2, 4), (5, 7), (6, 7)][i as usize % 5];
+                let block = i / 5 * 10;
+                Fold {
+                    start_line: block + from,
+                    end_line: block + to,
+                    closed: false,
+                    identity: Some(u64::from(i)),
+                }
+            })
+            .collect();
+        group.bench_with_input(BenchmarkId::new("folds", n), &(), |b, _| {
+            b.iter(|| fold_levels(black_box(&folds)));
+        });
+    }
+    group.finish();
+}
+
 // Sanity: the per-buffer hunk-fold id namespace is the constant we
 // expect (would fail to compile if the API drifted).
 #[allow(dead_code)]
@@ -180,6 +206,7 @@ criterion_group!(
     bench_overlay_only_at_n_hunks,
     bench_hunk_source_compute_pure,
     bench_fold_identity_hash,
-    bench_carry_closed_state
+    bench_carry_closed_state,
+    bench_fold_levels
 );
 criterion_main!(benches);

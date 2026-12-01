@@ -80,6 +80,9 @@ couple first-match-wins foreground precedence to background
 precedence, which is a different question. Two lists on two axes stay
 two.
 
+A file in a diff session, or compared with `HEAD`, is refined only while
+`diff-highlight-mode` is on for it (`diff-system.md` §3.4.7).
+
 Two theme elements, following the existing naming:
 `diff.add.refine.bg`, `diff.remove.refine.bg` — a stronger version of
 the row tint they sit inside.

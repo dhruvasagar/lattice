@@ -458,6 +458,42 @@ is: a gutter session's file is not being diffed, so it gets only
 diff. With a single mode for both, every tracked file opened in a
 repository resolved `foldmethod=diff` and lost its own folds.
 
+**Colouring the text is a third mode, outside the invariant.**
+`diff-highlight-mode` colours the changed rows and the changed words.
+Signs sit beside the text and cost the reader nothing, so they can
+follow the session. A background behind code competes with its syntax
+colours, which is worth it only while comparing. So `diff-mode`
+*implies* the highlight, a tracked file does not have it, and the user
+can toggle it on either.
+
+- *The mode is an option, and the host decides once.* It contributes
+  `ui.diff.highlight`, resolved per buffer. The host reads that in two
+  places, because rows and words are drawn by different paths:
+  `Editor::diff_line_tints` publishes `DiffRenderState::line_tints`, the
+  subset of `sign_maps` whose rows are coloured, and
+  `Editor::diff_refinement_for` returns no refinement where it is off.
+  Both renderers take their rows from `line_tints` and their gutter from
+  `sign_maps`. When they took both from `sign_maps`, having a session was
+  enough to be coloured: every tracked file was, and no mode could turn
+  it off.
+- *Only the mode sets the option* (`customizable = false`, as for
+  `read-only`). Turning a mode off removes its contribution and nothing
+  more, so with the global value on, `:diff-highlight-mode` would report
+  "disabled" and leave the colours.
+- *Text that is itself a diff is not covered.* A magit view has no session;
+  its colours come from the spans it publishes, and are how the text
+  reads. `ui.diff.line-backgrounds` governs its row backgrounds, and those
+  of a highlighted file.
+- *The highlight ends with the diff*, like anything implied, even if the
+  user had turned it on beforehand. Keeping it would mean recording who
+  turned a mode on, for every mode, and one command puts it back.
+
+Rejected: a check for the mode in each renderer (two places to keep
+alike, and the words are built in the cells worker, which knows no
+modes), and folding this into `ui.diff.line-backgrounds` (its default is
+on, which magit needs, and it is a global preference, not a state to
+toggle per buffer).
+
 The role decides which lookup a caller uses. Anything that ends,
 edits or joins a diff (`:diffoff`, `dq`, a verdict, `do` / `dp`,
 conflict resolution, `:diffthis`) asks `lookup_diff_for` or
@@ -692,8 +728,9 @@ code path — the edit invalidates and recomputes uniformly.
 | `:describe-diff` | Open help buffer showing active sessions, algorithms, hunk counts |
 
 **Marking each file.** A hunk has one line range per file, by slot. Each
-file's signs, row tint and changed words are read from its own slot's
-range, and the modeline's count follows the focused file's signs.
+file's signs, and the rows and words `diff-highlight-mode` colours
+(§3.4.7), are read from its own slot's range. The modeline's count
+follows the focused file's signs.
 
 - *The slot comes from the sources, never from the session key.* The key
   is slot 1 of a `:diffsplit`, but slot 0 of a `:diffthis` group and of a

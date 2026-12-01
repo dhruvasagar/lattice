@@ -137,6 +137,7 @@ docs = [
   "magit-transient",
   "diff-mode",
   "diff-gutter-mode",
+  "diff-highlight-mode",
   "diff-conflict-mode",
 ]
 
@@ -482,6 +483,7 @@ docs = [
 "pdf-mode"             = "PDFs"
 "viewer-mode"          = "Keys every viewer shares"
 "diff-gutter-mode"     = "The change gutter"
+"diff-highlight-mode"  = "Colours in the text"
 "diff-conflict-mode"   = "Resolving conflicts"
 "llm-guide"            = "Start here"
 "llm"                  = "Configuring models"

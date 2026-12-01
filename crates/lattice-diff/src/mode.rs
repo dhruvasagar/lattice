@@ -8,7 +8,13 @@
 //! participates in a diff session — one the user opened, not the
 //! gutter's comparison against HEAD ([`SessionRole`]) — ⟺ `diff-mode` is
 //! active on it. A tracked file that is not being diffed therefore never
-//! has `diff-mode`, and never its `foldmethod=diff`. The toggle lives inside the
+//! has `diff-mode`, and never its `foldmethod=diff`.
+//!
+//! `diff-highlight-mode`, which colours the text itself, is not part of
+//! the invariant. `diff-mode` turns it on with itself, and from then on
+//! it is the user's to toggle, in a diff or on a tracked file.
+//!
+//! The toggle for the other two lives inside the
 //! [`DiffSubsystem`] (`register_with_sources` /
 //! `drop_session`) so every present and future `:diff*`
 //! ex-command (`:diff <buf>`, `:diffthis`, `:diffsplit`,
@@ -224,10 +230,49 @@ impl Mode for DiffGutterMode {
     }
 }
 
+/// `diff-highlight-mode` minor: colours a buffer's text by its hunks, the
+/// changed rows and the changed words within them.
+///
+/// Apart from [`DiffGutterMode`] because the two differ in what they cost
+/// the reader. Signs sit beside the text and can stay on all day; a
+/// background behind the code competes with its syntax colours, so it is
+/// for reading a diff. [`DiffMode`] implies it, and on any other file with
+/// hunks it is off until `:diff-highlight-mode`.
+///
+/// The mode is the option it contributes. The host reads
+/// [`UiDiffHighlight`](crate::options::UiDiffHighlight) when it publishes,
+/// so neither renderer knows about the mode.
+pub struct DiffHighlightMode;
+
+impl DiffHighlightMode {
+    pub fn mode_id() -> ModeId {
+        ModeId::new("diff-highlight-mode")
+    }
+}
+
+impl Mode for DiffHighlightMode {
+    type Guard = ();
+    fn id(&self) -> ModeId {
+        Self::mode_id()
+    }
+    fn kind(&self) -> ModeKind {
+        ModeKind::Minor
+    }
+    fn options(&self) -> lattice_config::OptionOverrideSet {
+        lattice_config::overrides! {
+            crate::options::UiDiffHighlight = true,
+        }
+    }
+    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// `diff-mode` minor: a buffer in a diff session the user opened. Carries
 /// `do` / `dp`, the diff's folds, and `foldmethod=diff` while it lasts.
 /// The hunk signs and `]c` / `[c` are [`DiffGutterMode`]'s, which every
-/// diffed buffer also has.
+/// diffed buffer also has. Its colours are [`DiffHighlightMode`]'s, which
+/// comes on with this mode and can be turned off on its own.
 pub struct DiffMode;
 
 impl DiffMode {
@@ -262,6 +307,14 @@ impl Mode for DiffMode {
     }
     fn kind(&self) -> ModeKind {
         ModeKind::Minor
+    }
+    /// A diff opens highlighted, as vimdiff does, and the highlight goes
+    /// when the diff ends. Implied, not queued by the bridge beside
+    /// `diff-mode`, so the two change in one step, and turning the
+    /// highlight off leaves the diff alone.
+    fn implies(&self) -> &[ModeId] {
+        static IMPLIED: OnceLock<Vec<ModeId>> = OnceLock::new();
+        IMPLIED.get_or_init(|| vec![DiffHighlightMode::mode_id()])
     }
     /// While a buffer is diffed, its folds are the diff's and nothing
     /// else's, as vim's `:diffthis` sets `foldmethod=diff`.
@@ -579,13 +632,15 @@ pub fn has_conflicts(hunks: &crate::HunkIndex) -> bool {
 
 /// Register the diff modes against `registry`. Called from
 /// [`crate::install::install`] (the Phase-B install list) alongside the
-/// other feature-crate `register_*_modes` helpers. Registers both
-/// `diff-mode` (the 2-way base surface) and the `diff-conflict-mode`
-/// shell (DX.8).
+/// other feature-crate `register_*_modes` helpers. `diff-mode` implies
+/// `diff-highlight-mode`, so it cannot be registered without it.
 pub fn register_diff_modes(registry: &mut ModeRegistry) {
     registry
         .register(DiffGutterMode)
         .expect("diff-gutter-mode must register without conflict");
+    registry
+        .register(DiffHighlightMode)
+        .expect("diff-highlight-mode must register without conflict");
     registry
         .register(DiffMode)
         .expect("diff-mode must register without conflict");
@@ -1189,6 +1244,22 @@ mod tests {
             "diff-conflict-mode registered"
         );
         assert!(DiffConflictMode::mode_id().as_str().ends_with("-mode"));
+    }
+
+    /// A diff brings the highlight and the gutter does not.
+    #[test]
+    fn only_diff_mode_brings_the_highlight() {
+        let mut registry = ModeRegistry::new();
+        register_diff_modes(&mut registry);
+        let highlight = DiffHighlightMode::mode_id();
+        assert!(registry.is_registered(highlight));
+        assert_eq!(Mode::implies(&DiffMode), [highlight]);
+        assert!(Mode::implies(&DiffGutterMode).is_empty());
+        assert!(Mode::implies(&DiffConflictMode).is_empty());
+        // Nor by contributing the option itself, which the toggle could
+        // not then turn off.
+        assert_eq!(Mode::options(&DiffHighlightMode).iter().count(), 1);
+        assert_eq!(Mode::options(&DiffGutterMode).iter().count(), 0);
     }
 
     /// The `diff-mode` keymap entries map `do`/`dp`/`dq` to the

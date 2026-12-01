@@ -42,6 +42,9 @@ outside a diff they fall through to the normal `d` operator.
 tracked file's gutter, its signs against `HEAD` and `]c` / `[c`, is
 [`diff-gutter-mode`](help:diff-gutter-mode), which every diffed buffer
 also has. So a file you are only editing keeps its own folds.
+[`diff-highlight-mode`](help:diff-highlight-mode), which colours the
+changed lines, comes on with `diff-mode` and can be turned off in any
+pane without ending the diff.
 
 ---
 
@@ -117,7 +120,9 @@ Vim/Helix/Zed/VSCode convention):
 
 The line itself also gets a subtle background **tint** matching the
 hunk kind, layered behind syntax highlighting and any selection /
-search highlight so everything stays legible. Every pane of a diff is
+search highlight. `:diff-highlight-mode` turns the colours off and on
+for one pane; [`diff-highlight-mode`](help:diff-highlight-mode) has
+the details. Every pane of a diff is
 marked, each on its own lines. Lines only the older side has are marked as
 deleted, and lines only a newer side has as added. The older side is the
 file you marked first with `:diffthis`, or the one you ran `:diffsplit

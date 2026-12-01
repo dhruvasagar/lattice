@@ -5,6 +5,9 @@
 ### Changed
 - **Building Lattice from source takes less time.** The build tried to compile 34 test and bundled plugins even without the `wasm32-wasip2` target, when none of them could succeed. It now skips them and says so once. With the target installed, they share the dependencies they have in common instead of each compiling its own copy. Plugins that do not compile still fail the build.
 
+### Fixed
+- **Folds from a language server stay while you type.** Lattice asked the server for folds again and again for the same edit, giving up on the previous request each time, and treated a request it gave up on as "this file has no folds". While the server caught up, folds could switch to the syntax ones and back, and in a large file working out the syntax ones slowed typing. It now asks once per edit and keeps the folds it has until the server answers. A file opened before its server is ready gets the server's folds without an edit first, and an empty answer no longer waits for a keypress to take effect.
+
 ## 0.10.8 — 2026-11-30
 
 ### Added

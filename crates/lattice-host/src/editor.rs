@@ -294,6 +294,24 @@ pub struct CellMetrics {
     pub col_px: f32,
 }
 
+/// A `foldingRange` request in flight, and the text it asks about.
+#[derive(Debug)]
+pub struct PendingFoldingRange {
+    pub buffer_id: BufferId,
+    pub text_version: u64,
+    /// Cancelled when a request for newer text replaces this one.
+    pub token: CancellationToken,
+    pub task: tokio::task::JoinHandle<()>,
+}
+
+impl PendingFoldingRange {
+    /// Whether this request will still answer for `text_version` of
+    /// `buffer_id`.
+    pub fn is_waiting_for(&self, buffer_id: BufferId, text_version: u64) -> bool {
+        (self.buffer_id, self.text_version) == (buffer_id, text_version) && !self.task.is_finished()
+    }
+}
+
 /// RF.3b: a code-action request's `otherwise`, waiting on the server's
 /// answer. Run only if the answer offers nothing AND the buffer is still the
 /// one, at the text version, the request was made for (refactor.md §9.1).
@@ -1699,25 +1717,16 @@ pub struct Editor {
     /// Cursor position at which the most recent
     /// `documentHighlight` request was issued.
     pub last_document_highlight_issue_cursor: Option<ProtoPosition>,
-    /// Per-buffer cache of the last
-    /// `textDocument/foldingRange` response.
-    ///
-    /// Phase 5.8.AF.5 / Slice 3b.1: `PerBufferCache<T>` so the
-    /// spawned LSP request task can write results directly when
-    /// the response arrives -- no channel, no UI-thread drain.
-    /// Renderers read wait-free via
-    /// `rs.lsp.folds.get_for(buffer_id)`.
+    /// Per-buffer cache of the server's last answer to
+    /// `textDocument/foldingRange`. Only answers go in: a request given up
+    /// or never sent leaves the previous one here. Its task writes it when
+    /// the answer arrives, with no channel and no UI-thread drain, and
+    /// renderers read it wait-free via `rs.lsp.folds.get_for(buffer_id)`.
     pub lsp_folds_cache: crate::per_buffer_cache::PerBufferCache<LspFoldsCache>,
-    /// Phase 5.8.AF.5 / Slice 3b.1: the old drain
-    /// (`drain_pending_folding_range`) called `recompute_folds()`
-    /// inline after writing the cache so `self.folds` reflected
-    /// the latest LSP response. The new shape has the task
-    /// writing the cache off-thread; this tuple lets
-    /// `maybe_request_folding_range` detect when the cache
-    /// version has changed and trigger `recompute_folds()` on
-    /// the renderer thread (where `&mut self.folds` is safe).
-    /// `Some((buffer_id, document_version))` records the cache
-    /// state last reflected into `self.folds`.
+    /// The `(buffer_id, document_version)` answer in
+    /// [`Self::lsp_folds_cache`] that [`Self::folds`] was last rebuilt from.
+    /// The task cannot touch `folds`, so `maybe_request_folding_range`
+    /// compares the two and rebuilds once per answer.
     pub last_recomputed_lsp_fold_version: Option<(BufferId, u64)>,
     /// OA.4d: `(buffer, text_version)` the current [`Editor::folds`] were
     /// computed from, so the tick can notice when they no longer match.
@@ -2284,10 +2293,9 @@ pub struct Editor {
     // retired -- the spawned task now writes directly into
     // `lsp_document_highlights` (`ArcSwapOption`) when the
     // response arrives. No channel, no drain.
-    pub pending_folding_range_token: Option<CancellationToken>,
-    // Phase 5.8.AF.5 / Slice 3b.1: `pending_folding_range_rx`
-    // retired -- the spawned task writes directly into
-    // `lsp_folds_cache` via `PerBufferCacheExt::insert_for`.
+    /// The `foldingRange` request in flight. Its task writes the answer
+    /// into [`Self::lsp_folds_cache`].
+    pub pending_folding_range: Option<PendingFoldingRange>,
     pub pending_document_links_token: Option<CancellationToken>,
     // Phase 5.8.AF.5 / Slice 3b.4: `pending_document_links_rx`
     // retired -- spawned task writes directly into

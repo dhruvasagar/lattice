@@ -181,6 +181,32 @@ the previous `self.folds` size. At expected scales
 (P ≤ 200, O ≤ 100, F ≤ 300) the recompute fits inside the
 one-frame keystroke ceiling (8.3 ms at 120 Hz); bench gate enforces this.
 
+### 4.1 Server folds
+
+`foldmethod=lsp` reads `lsp_folds_cache`, and the cache holds
+**answers**. Two things are not answers, and neither writes an
+entry:
+
+- a request given up because the text moved on;
+- a file with no server that folds.
+
+An **empty** answer is one: the server says the file has no folds,
+so the buffer uses its syntax folds. That is why the distinction
+matters. Recording "gave up" as "none" swaps a buffer's fold source
+while the user types. The folds change on screen and change back
+when the server catches up, and the source it swaps to searches the
+whole file. A server error is logged and recorded as empty, because
+a buffer must not wait on a server that cannot answer. The exception
+is `ContentModified`, which is retried first (three attempts in
+all): the server gave up because its copy of something changed, and
+that can be another file, so no edit here may follow to ask again.
+
+**One request per text.** The pump runs on every tick, several times
+per keystroke, so it must not treat "no answer yet" as "ask again".
+A request in flight for the current text is left alone; only newer
+text cancels it. Cancelling to ask the same question again starves a
+server slower than the ticks: it never gets to answer.
+
 ## 5. Composition rules
 
 Mostly the rules vim already uses, generalised:

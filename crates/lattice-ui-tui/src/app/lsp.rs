@@ -1251,28 +1251,18 @@ impl App {
 
     /// `:lsp-progress-cancel [server]` -- send
     /// `window/workDoneProgress/cancel` for every cancellable
-    /// 4.4.f: per-tick `foldingRange` pump. Only fires when:
-    /// - `:set foldmethod=lsp` is active for the buffer, AND
+    /// Per-tick `foldingRange` pump. Asks only when:
+    /// - `foldmethod=lsp` is in effect for the buffer, AND
     /// - `lsp-folding-mode` is enabled, AND
-    /// - the buffer's document version differs from the cached
-    ///   version (or there's no cache), AND
-    /// - no in-flight request is already chasing this version.
+    /// - the cached answer is not for the current text, AND
+    /// - no request in flight already asks about the current text.
     ///
-    /// Single-flight: each new request cancels its predecessor.
-    /// The drain seats the response into `lsp_folds_cache` and
-    /// triggers `recompute_folds` so the fold list refreshes
-    /// without the user having to do anything.
+    /// A request for newer text cancels the one before it, which then
+    /// answers nothing.
     pub fn maybe_request_folding_range(&mut self) {
         // 5.8.AA.i: migrated to host.
         self.mutate_editor(|e| e.maybe_request_folding_range());
     }
-
-    // Phase 5.8.AF.5 / Slice 3b.1: `App::drain_pending_folding_range`
-    // retired -- the spawned LSP request task writes directly
-    // into `lsp_folds_cache` via `PerBufferCacheExt::insert_for`.
-    // No drain needed; the `recompute_folds()` side-effect now
-    // fires from `maybe_request_folding_range` on cache-version
-    // flip.
 
     /// 4.4.h: per-tick `semanticTokens/full` pump. Fires when
     /// `lsp-semantic-tokens-mode` is on AND the buffer's

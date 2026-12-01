@@ -887,7 +887,6 @@ pub struct App {
     // the document version bumps.
     // Phase 5.B.17: `lsp_folds_cache` moved to
     // `editor.lsp_folds_cache`.
-    // Phase 5.B.19: `pending_folding_range_token/rx` moved to `editor.*`.
     // 4.4.g: per-buffer `inlayHint` cache. Refilled by the
     // per-tick pump when the document version changes; the
     // renderer overlay splices each hint as virtual text.

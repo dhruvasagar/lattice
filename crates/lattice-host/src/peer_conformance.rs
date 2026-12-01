@@ -40,6 +40,8 @@ mod completion;
 pub use completion::*;
 mod diff;
 pub use diff::*;
+mod folds;
+pub use folds::*;
 mod snippet;
 pub use snippet::*;
 mod llm;
@@ -495,6 +497,9 @@ macro_rules! peer_conformance_tests {
             conflict_keys_walk_conflicts_only,
             a_tracked_file_keeps_its_own_folds,
             dq_ends_a_conflict_and_keeps_the_working_file,
+            a_server_that_attaches_late_still_gives_its_folds,
+            a_text_change_asks_the_server_for_folds_once,
+            typing_ahead_of_the_server_keeps_its_folds,
             ctrl_space_completes_from_buffer_words,
             ctrl_space_completes_from_tree_sitter_symbols,
             ctrl_space_completes_paths_inside_a_string,

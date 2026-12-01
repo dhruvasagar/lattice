@@ -15633,15 +15633,6 @@ impl Editor {
         }
     }
 
-    // Phase 5.8.AF.5 / Slice 3b.1: `drain_pending_folding_range`
-    // retired. The spawned task in `maybe_request_folding_range`
-    // writes directly into `lsp_folds_cache` via
-    // `PerBufferCacheExt::insert_for`. The `recompute_folds()`
-    // side-effect that the old drain ran now fires from
-    // `maybe_request_folding_range` on the first tick after the
-    // cache version flips -- tracked via
-    // `last_recomputed_lsp_fold_version`.
-
     // Phase 5.8.AF.5 / Slice 3b.2: `drain_pending_semantic_tokens`
     // retired. The spawned task in `maybe_request_semantic_tokens`
     // writes directly into `lsp_semantic_tokens_cache` via
@@ -18347,11 +18338,18 @@ impl Editor {
         });
     }
 
-    /// 4.4.f: per-tick `foldingRange` pump.
+    /// Per-tick `textDocument/foldingRange` pump.
     ///
-    /// Phase 5.8.AF.5 / Slice 3b.1: spawned task writes directly
-    /// into `lsp_folds_cache` (`PerBufferCache<...>`) via
-    /// `insert_for`. No channel, no UI-thread drain.
+    /// The spawned task writes the server's answer straight into
+    /// `lsp_folds_cache` and wakes the actor; the tick that follows rebuilds
+    /// the folds from it.
+    ///
+    /// The cache holds **answers**. A request given up because the text moved
+    /// on, and a file with no server to ask, are not answers, so neither
+    /// writes one: an empty entry means the server said the file has no
+    /// folds, and hands the buffer to the syntax provider. One written for
+    /// anything else swaps a buffer's fold source while the user types, and
+    /// the syntax provider's whole-file search is the slow one.
     pub fn maybe_request_folding_range(&mut self) {
         use crate::per_buffer_cache::PerBufferCacheExt;
         if !matches!(self.foldmethod(), lattice_core::FoldMethod::Lsp) {
@@ -18360,6 +18358,7 @@ impl Editor {
         if !self.lsp_folding_mode_enabled_for(self.document_buffer_id) {
             return;
         }
+        let buffer_id = self.document_buffer_id;
         let snapshot = self.document.snapshot();
         // Gate on `text_version`, NOT the general `version`. `set_selections`
         // bumps `version` on every caret / selection change (never `text_version`
@@ -18369,81 +18368,75 @@ impl Editor {
         // flood, each response re-waking `run_tick_pending` via `async_landed`.
         // Cursor-dependent requests (`documentHighlight`) gate on `self.cursor`
         // separately and are unaffected. See lsp-architecture.md §12 (AW.6).
-        let version = snapshot.text_version;
-        if let Some(cache) = self.lsp_folds_cache.get_for(self.document_buffer_id)
-            && cache.document_version == version
+        let text_version = snapshot.text_version;
+        let cached = self.lsp_folds_cache.get_for(buffer_id);
+        if cached
+            .as_ref()
+            .is_some_and(|c| c.document_version == text_version)
         {
-            // Slice 3b.1: cache is current. The OLD drain called
-            // `recompute_folds()` after writing the cache; since
-            // the task now writes off-thread, we run that
-            // side-effect here on the renderer tick exactly once
-            // per (buffer, version) transition.
-            let key = (self.document_buffer_id, version);
+            // The task writes off-thread, so the rebuild runs here, once per
+            // answer.
+            let key = (buffer_id, text_version);
             if self.last_recomputed_lsp_fold_version != Some(key) {
                 self.recompute_folds();
                 self.last_recomputed_lsp_fold_version = Some(key);
             }
             return;
         }
-        let Some(uri) = self.buffer_uris.get(&self.document_buffer_id).cloned() else {
+        // Already asked about this text: wait. A tick runs several times per
+        // keystroke, and cancelling to ask the same question again leaves a
+        // slow server answering none of them.
+        if self
+            .pending_folding_range
+            .as_ref()
+            .is_some_and(|p| p.is_waiting_for(buffer_id, text_version))
+        {
+            return;
+        }
+        let Some(uri) = self.buffer_uris.get(&buffer_id).cloned() else {
             return;
         };
-        if let Some(token) = self.pending_folding_range_token.take() {
-            token.cancel();
+        if let Some(superseded) = self.pending_folding_range.take() {
+            superseded.token.cancel();
         }
-        let buffer_id = self.document_buffer_id;
+        // Wait-free: reads the supervisor's published snapshot.
+        let Some(handle) = self
+            .lsp
+            .servers_for(&uri)
+            .into_iter()
+            .find(|h| h.capabilities().supports_folding_range())
+        else {
+            // The server that answered for an earlier text is gone, and so
+            // are its folds.
+            if cached.is_some() {
+                self.lsp_folds_cache.remove_for(buffer_id);
+                self.recompute_folds();
+            }
+            return;
+        };
         let token = lattice_protocol::CancellationToken::new();
-        self.pending_folding_range_token = Some(token.clone());
-        let lsp = self.lsp.clone();
-        // Slice 3b.1: clone the cache slot Arc into the task.
         let cache_slot = self.lsp_folds_cache.clone();
-        // L1-tail: wake the render pipeline when folds land off-keystroke
-        // (same contract as L1a/L1b). Fired only on the data-landed arm —
-        // the `_ =>` empty/cancel write keeps the existing masked
-        // behaviour, so a superseded request can't flicker the markers.
         let async_landed = self.async_landed.clone();
-        lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
-            let handles: Vec<lattice_lsp::ServerHandle> = lsp.servers_for(&uri);
-            let Some(handle) = handles
-                .into_iter()
-                .find(|h| h.capabilities().supports_folding_range())
-            else {
-                cache_slot.insert_for(
-                    buffer_id,
-                    lattice_lsp::cache::LspFoldsCache {
-                        document_version: version,
-                        folds: Vec::new(),
-                    },
-                );
+        let task_token = token.clone();
+        let task = lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
+            let Some(ranges) = ask_for_folding_ranges(&handle, uri, &task_token).await else {
                 return;
             };
-            let params = lattice_lsp::lsp_types::FoldingRangeParams {
-                text_document: lattice_lsp::lsp_types::TextDocumentIdentifier { uri: uri.clone() },
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            };
-            match handle.folding_range(params, token.clone()).await {
-                Ok(Some(ranges)) if !ranges.is_empty() => {
-                    let folds = ranges.into_iter().map(folding_range_to_fold).collect();
-                    cache_slot.insert_for(
-                        buffer_id,
-                        lattice_lsp::cache::LspFoldsCache {
-                            document_version: version,
-                            folds,
-                        },
-                    );
-                    async_landed.notify_one();
-                }
-                _ => {
-                    cache_slot.insert_for(
-                        buffer_id,
-                        lattice_lsp::cache::LspFoldsCache {
-                            document_version: version,
-                            folds: Vec::new(),
-                        },
-                    );
-                }
-            }
+            cache_slot.insert_for(
+                buffer_id,
+                lattice_lsp::cache::LspFoldsCache {
+                    document_version: text_version,
+                    folds: ranges.into_iter().map(folding_range_to_fold).collect(),
+                },
+            );
+            // An empty answer too: it changes where the folds come from.
+            async_landed.notify_one();
+        });
+        self.pending_folding_range = Some(crate::editor::PendingFoldingRange {
+            buffer_id,
+            text_version,
+            token,
+            task,
         });
     }
 
@@ -20784,13 +20777,10 @@ impl Editor {
         // retired -- writes happen directly from the spawned
         // request task into `lsp_document_highlights`'s
         // `ArcSwapOption`.
-        // 5.8.AF.5 / Slice 3b.1: `drain_pending_inlay_hint` +
-        // `drain_pending_folding_range` retired -- writes happen
-        // directly from the spawned request tasks into
-        // `lsp_inlay_hints_cache` / `lsp_folds_cache` via
-        // `PerBufferCacheExt::insert_for`. The folding-range
-        // `recompute_folds()` side-effect now runs in
-        // `maybe_request_folding_range` on cache-version flip.
+        // Inlay hints and server folds need no drain either: their request
+        // tasks write straight into `lsp_inlay_hints_cache` /
+        // `lsp_folds_cache`. `maybe_request_folding_range` rebuilds the
+        // folds when an answer lands.
         // 5.8.AF.5 / Slice 3b.5: `drain_pending_pull_diagnostics`
         // retired -- writes happen directly from the spawned
         // request task into `lsp_pull_diagnostics_cache` +
@@ -48226,6 +48216,54 @@ pub fn folding_range_to_fold(r: lattice_lsp::lsp_types::FoldingRange) -> lattice
         end_line: r.end_line,
         closed: false,
         identity: Some(hasher.finish()),
+    }
+}
+
+/// Asks `handle` for the folds of the text it holds now.
+///
+/// `None` is no answer: `token` was cancelled because the text moved on, and
+/// the request that replaced this one owns the result. An empty list is an
+/// answer, the file has no folds.
+///
+/// `ContentModified` is the server giving up because its copy of something
+/// changed, which can be another file, so this text may never be asked about
+/// again by an edit. It is retried a few times. Any other error is logged
+/// and answered as "no folds", so the buffer falls back to its syntax folds
+/// instead of waiting on a server that cannot answer.
+async fn ask_for_folding_ranges(
+    handle: &lattice_lsp::ServerHandle,
+    uri: lattice_lsp::lsp_types::Uri,
+    token: &lattice_protocol::CancellationToken,
+) -> Option<Vec<lattice_lsp::lsp_types::FoldingRange>> {
+    const ATTEMPTS: u32 = 3;
+    let params = lattice_lsp::lsp_types::FoldingRangeParams {
+        text_document: lattice_lsp::lsp_types::TextDocumentIdentifier { uri },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    let mut attempt = 1;
+    loop {
+        let reply = handle.folding_range(params.clone(), token.clone()).await;
+        if token.is_cancelled() {
+            return None;
+        }
+        match reply {
+            Ok(ranges) => return Some(ranges.unwrap_or_default()),
+            Err(lattice_lsp::LspError::Server(e))
+                if e.code == lattice_protocol::jsonrpc::error_codes::CONTENT_MODIFIED
+                    && attempt < ATTEMPTS =>
+            {
+                attempt += 1;
+            }
+            Err(error) => {
+                tracing::debug!(
+                    target: "lattice_host::lsp",
+                    %error,
+                    "foldingRange failed; using the syntax folds"
+                );
+                return Some(Vec::new());
+            }
+        }
     }
 }
 

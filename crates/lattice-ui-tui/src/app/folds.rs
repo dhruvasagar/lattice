@@ -1708,11 +1708,10 @@ mod tests {
         }
 
         /// The failure mode the `Edit` cause could have re-introduced through
-        /// the back door: `recompute_folds_because` still stamps
-        /// `last_folded_text_version`, so the per-tick
-        /// `maybe_refold_after_async_population` sees a current stamp and does
-        /// NOT re-run the same pass as `Populate` a frame later. Without the
-        /// stamp the fold would reopen on the keystroke and close again on the
+        /// the back door: `recompute_folds_because` records what the folds
+        /// came from, so the per-tick `maybe_refold` finds them up to date
+        /// and does NOT re-run the same pass as `Populate` a frame later.
+        /// Without the record the fold would reopen on the keystroke and close again on the
         /// next tick — a flicker, which is worse than the bug.
         #[test]
         fn the_tick_does_not_re_close_what_the_edit_path_left_open() {
@@ -1722,7 +1721,7 @@ mod tests {
             press(&mut a, KeyEvent::from(KeyCode::Char('x')));
             assert!(!fold_at(&a, 0).closed);
 
-            a.editor.maybe_refold_after_async_population();
+            a.editor.maybe_refold();
 
             assert!(
                 !fold_at(&a, 0).closed,

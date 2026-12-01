@@ -2914,41 +2914,6 @@ mod tests {
         );
     }
 
-    /// matching entries), and a stable identity hash.
-    #[test]
-    fn folding_range_to_fold_preserves_extents_and_keys_identity() {
-        let r = lattice_lsp::lsp_types::FoldingRange {
-            start_line: 2,
-            end_line: 5,
-            start_character: None,
-            end_character: None,
-            kind: Some(lattice_lsp::lsp_types::FoldingRangeKind::Comment),
-            collapsed_text: None,
-        };
-        let f = crate::app::folding_range_to_fold(r.clone());
-        assert_eq!(f.start_line, 2);
-        assert_eq!(f.end_line, 5);
-        assert!(!f.closed);
-        assert!(f.identity.is_some());
-
-        // Same shape -> same identity, so closed-state survives
-        // re-fetches.
-        let f2 = crate::app::folding_range_to_fold(r);
-        assert_eq!(f.identity, f2.identity);
-
-        // Different end-line -> different identity.
-        let r3 = lattice_lsp::lsp_types::FoldingRange {
-            start_line: 2,
-            end_line: 9,
-            start_character: None,
-            end_character: None,
-            kind: Some(lattice_lsp::lsp_types::FoldingRangeKind::Comment),
-            collapsed_text: None,
-        };
-        let f3 = crate::app::folding_range_to_fold(r3);
-        assert_ne!(f.identity, f3.identity);
-    }
-
     /// 4.4.f: activating `lsp-folding-mode` swaps `foldmethod`
     /// to `lsp` and stashes the prior value (inside the mode's
     /// typed `LspFoldingGuard`); deactivating drops the Guard,
@@ -2982,14 +2947,12 @@ mod tests {
         use lattice_core::FoldMethod;
         let mut app = app_with("fn a() {}\nfn b() {}\nfn c() {}\n", 5);
         app.set_foldmethod_for_test(FoldMethod::Lsp);
-        let fold = crate::app::folding_range_to_fold(lattice_lsp::lsp_types::FoldingRange {
+        let fold = lattice_core::Fold {
             start_line: 0,
             end_line: 1,
-            start_character: None,
-            end_character: None,
-            kind: None,
-            collapsed_text: None,
-        });
+            closed: false,
+            identity: Some(1),
+        };
         // 5.8.AF.5 / Slice 3b.1: `lsp_folds_cache` is now a
         // `PerBufferCache<...>`; use `insert_for` + publish.
         {

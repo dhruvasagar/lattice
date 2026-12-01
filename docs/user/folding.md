@@ -74,8 +74,8 @@ in a doc-mode buffer).
 Folds are produced by a **fold provider** that walks the buffer.
 There are four built-in providers, plus `diff`:
 
-1. **`manual`** — only the folds the user creates with `zf`. Stable
-   line ranges; not affected by buffer content.
+1. **`manual`** — only the folds the user creates with `zf`. They
+   move with their text.
 2. **`indent`** — folds wherever the indent level rises. The fold
    ends when the indent returns to that level or below. Works
    across every language; trades precision for universal coverage.
@@ -115,22 +115,27 @@ Overlay folds use the same `z*` vocabulary as everything else — `za` on
 a hunk collapses it, `zR` opens all of them — and they disappear when
 the diff or multibuffer closes.
 
-### Identity, not position
+### Folds follow your edits
 
-When the buffer changes, folds get recomputed. To keep your
-open / closed choices stable across edits, each computed fold
-carries an **identity**: a hash of its start-line text plus
-indent depth. After recompute, lattice matches new folds to old
-ones by identity and transfers their open / closed state. So:
+Every edit moves folds with their text at once, and they stay open
+or closed as you left them. With `foldmethod=syntax` or `lsp`, the
+folds themselves are worked out again when the parse or the
+language server's answer for that edit arrives, so a new block
+becomes foldable a moment after you type it. Nothing waits for
+another key.
+
+To keep your open / closed choices, each new fold is matched to the
+old one it replaces, mostly by its first line's text. So:
 
 - Adding a line to fold A doesn't reopen the closed fold B
-  elsewhere.
-- Renaming a heading from `# Configuration` to `# Config` creates
-  a new identity; the old one's closed state doesn't transfer.
-  This matches vim and emacs (and is rare in practice).
-- Two headings with identical text at the same depth share the
-  same identity and the same open / closed state. v1 documented
-  limitation; same as vim.
+  elsewhere, and neither does adding one above it.
+- Two blocks with the same first line, such as two
+  `fn new() -> Self {`, open and close separately.
+- Renaming a heading keeps its fold's state as long as the fold
+  still covers the same lines.
+
+Deleting a block deletes its fold. A `zf` fold left with one line is
+deleted too, and undoing that edit does not bring it back.
 
 ---
 
@@ -455,10 +460,10 @@ Visual count = 3, matched by walking visible lines forward.
 
 ### Edits that change a fold's identity
 
-If you rename `# Configuration` to `# Config`, the heading text
-hash changes, so the new computed fold has a different identity.
-Its open / closed state defaults to **open** (the recompute
-doesn't find a match in the old folds). Same as vim.
+If you rename `# Configuration` to `# Config`, the new computed
+fold has a different identity. It keeps its open / closed state if
+it covers the same lines as before. If its lines change too, before
+folds are next worked out, it counts as a new fold and opens.
 
 ### Empty / single-line ranges
 

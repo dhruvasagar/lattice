@@ -1723,23 +1723,27 @@ pub struct Editor {
     /// the answer arrives, with no channel and no UI-thread drain, and
     /// renderers read it wait-free via `rs.lsp.folds.get_for(buffer_id)`.
     pub lsp_folds_cache: crate::per_buffer_cache::PerBufferCache<LspFoldsCache>,
-    /// The `(buffer_id, document_version)` answer in
-    /// [`Self::lsp_folds_cache`] that [`Self::folds`] was last rebuilt from.
-    /// The task cannot touch `folds`, so `maybe_request_folding_range`
-    /// compares the two and rebuilds once per answer.
-    pub last_recomputed_lsp_fold_version: Option<(BufferId, u64)>,
-    /// OA.4d: `(buffer, text_version)` the current [`Editor::folds`] were
-    /// computed from, so the tick can notice when they no longer match.
-    ///
-    /// Folds are otherwise seeded in two places, and neither covers a view
-    /// that fills in ASYNCHRONOUSLY: `activate_buffer` seeds them when the
-    /// buffer is activated — which for a provider view is while it is still
-    /// EMPTY, before the scan lands — and `maybe_reparse_syntax` recomputes
-    /// on the edit path, which a view nobody typed into never takes. So the
-    /// agenda had no folds at all until something forced a redraw, and
-    /// `<Tab>` was a no-op because there was nothing under the cursor to
-    /// cycle.
-    pub last_folded_text_version: Option<(BufferId, u64)>,
+    /// What [`Self::folds`] were last worked out from, `None` to work them
+    /// out again whatever it was. The tick compares it with what they could
+    /// be worked out from now, and rebuilds them when the two differ
+    /// ([`Self::maybe_refold`]). That covers text that changed without a
+    /// key, such as a view filled in by a scan, and a parse or a server's
+    /// answer that arrived after the edit it is for.
+    pub folds_from: Option<crate::folds::FoldsFrom>,
+    /// What each buffer keeps between fold rebuilds. A plain map, and not
+    /// in [`Self::buffer_locals`], because an edit changes it: that would
+    /// tell every publish the buffer locals had changed.
+    pub held_folds: HashMap<BufferId, crate::folds::HeldFolds>,
+    /// Why this text's folds were first worked out. A parse or an answer
+    /// that arrives later is for the same change, so it rebuilds them for
+    /// the same reason.
+    pub fold_cause: Option<(
+        (BufferId, u64, lattice_core::FoldMethod),
+        crate::folds::FoldRecomputeCause,
+    )>,
+    /// The parse (`None` for no tree) behind this buffer's entry in
+    /// [`Self::code_block_lines`].
+    pub code_blocks_from: Option<(BufferId, Option<u64>)>,
     /// Per-buffer `inlayHint` cache.
     ///
     /// Phase 5.8.AF.5 / Slice 3b.1: see `lsp_folds_cache` note.

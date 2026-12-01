@@ -35,6 +35,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use lattice_core::Buffer;
 use lattice_core::IndentUnit;
+use lattice_protocol::edit::EditDelta;
 use lattice_syntax::SyntaxSnapshot;
 use streaming_iterator::StreamingIterator;
 use tree_sitter::QueryCursor;
@@ -64,6 +65,77 @@ fn syntax_fold_identity(node_kind: &str, start_line_text: &str) -> u64 {
     node_kind.hash(&mut h);
     start_line_text.trim().hash(&mut h);
     h.finish()
+}
+
+/// A fold for a region the language server reported in `buffer`, or `None`
+/// for one that hides nothing or is past the end of the text.
+///
+/// Its identity is the region's kind and the text of its first line, as for
+/// a syntax fold, and deliberately not its lines. Every answer after a line
+/// is added above a block reports it somewhere new, and an identity made of
+/// lines would lose the block's closed state each time.
+pub fn server_fold(region: &lattice_lsp::lsp_types::FoldingRange, buffer: &Buffer) -> Option<Fold> {
+    if region.end_line <= region.start_line || region.end_line >= buffer.rope_line_count() {
+        return None;
+    }
+    let mut h = DefaultHasher::new();
+    "lsp".hash(&mut h);
+    region
+        .kind
+        .as_ref()
+        .map(std::mem::discriminant)
+        .hash(&mut h);
+    buffer.line(region.start_line)?.trim().hash(&mut h);
+    Some(Fold {
+        start_line: region.start_line,
+        end_line: region.end_line,
+        closed: false,
+        identity: Some(h.finish()),
+    })
+}
+
+/// What a buffer's main folds, the ones `foldmethod` picks, can be worked
+/// out from right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldInput {
+    /// The text alone, which is always ready.
+    Text,
+    /// A finished parse of the current text.
+    Tree,
+    /// The server's answer for the current text.
+    Server,
+    /// A parse or an answer for the current text that has yet to arrive.
+    Pending,
+}
+
+/// What `Editor::folds` were worked out from. When this no longer holds,
+/// the next tick works them out again: that is how folds follow a parse or
+/// an answer that arrives with no key pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldsFrom {
+    pub buffer_id: lattice_core::BufferId,
+    pub text_version: u64,
+    pub input: FoldInput,
+}
+
+/// What a buffer keeps between fold rebuilds, so that one which cannot work
+/// out the main folds yet has them anyway. Moved with the text by every
+/// edit (`move_folds`).
+#[derive(Debug, Clone)]
+pub struct HeldFolds {
+    pub method: lattice_core::FoldMethod,
+    /// The text these are right for. Text can change without going through
+    /// the edit path, and then they are not used.
+    pub text_version: u64,
+    /// The main folds, without overlays, which are always worked out
+    /// afresh. `None` when they come from the text alone, and so are too.
+    pub main: Option<Vec<Fold>>,
+    /// Folds that edits dropped since the main folds were last up to date.
+    /// Formatting, or an undo, can delete a block and put it back. Its fold
+    /// should come back closed if it was.
+    pub dropped: Vec<Fold>,
+    /// Whether any overlay contributed folds.
+    pub overlaid: bool,
 }
 
 /// Run the indent-based fold algorithm against `buffer` and return every fold
@@ -387,6 +459,126 @@ pub fn compute_code_block_lines(syntax: &SyntaxSnapshot) -> Option<Vec<u32>> {
     Some(lines.into_iter().collect())
 }
 
+// ── Moving folds with the text ────────────────────────────────
+
+/// Move `folds` with an edit, so each stays on its own lines until folds
+/// are worked out again. Returns the computed folds that no longer cover
+/// more than one line, as they were. They are gone from `folds`: what they
+/// covered was deleted.
+///
+/// Open/closed state never changes here. Folds the user made are moved and
+/// dropped by the same rules, but not returned: nothing will work them out
+/// again.
+///
+/// One pass over `folds`, and none for an edit that adds or removes no
+/// lines, which is most typing.
+pub fn move_folds(folds: &mut Vec<Fold>, delta: &EditDelta) -> Vec<Fold> {
+    let edit = LineEdit::new(delta);
+    let mut dropped = Vec::new();
+    if edit.old_end == edit.new_end {
+        return dropped;
+    }
+    folds.retain_mut(|fold| {
+        let (start, end) = (
+            edit.moved_start(fold.start_line, fold.identity.is_none()),
+            edit.moved_end(fold.end_line),
+        );
+        if let (Some(start), Some(end)) = (start, end)
+            && start < end
+        {
+            fold.start_line = start;
+            fold.end_line = end;
+            return true;
+        }
+        if fold.identity.is_some() {
+            dropped.push(*fold);
+        }
+        false
+    });
+    dropped
+}
+
+/// An edit as folds see it: the lines from `start` to `old_end` became the
+/// lines from `start` to `new_end`.
+struct LineEdit {
+    start: u32,
+    old_end: u32,
+    new_end: u32,
+    /// Text before the edit stays on its first line.
+    keeps_first_line: bool,
+    /// Nothing was inserted.
+    deletes: bool,
+    /// Nothing was removed, and the edit is before all of its line's text.
+    pushes_line_down: bool,
+    /// The last line that holds text the edit put there.
+    last_new_line: u32,
+}
+
+impl LineEdit {
+    fn new(delta: &EditDelta) -> Self {
+        let (start, old_end, new_end) = (
+            delta.start_position,
+            delta.old_end_position,
+            delta.new_end_position,
+        );
+        Self {
+            start: start.line,
+            old_end: old_end.line,
+            new_end: new_end.line,
+            keeps_first_line: start.byte > 0,
+            deletes: new_end == start,
+            pushes_line_down: old_end == start && start.byte == 0,
+            last_new_line: if new_end.byte == 0 && new_end.line > start.line {
+                new_end.line - 1
+            } else {
+                new_end.line
+            },
+        }
+    }
+
+    /// Where a line outside the edit, or on its last line, ends up. `None`
+    /// for one whose text the edit took.
+    fn kept(&self, line: u32) -> Option<u32> {
+        if line < self.start {
+            Some(line)
+        } else if line > self.old_end {
+            Some(line - self.old_end + self.new_end)
+        } else if line == self.old_end {
+            // Its text after the edit, if any, follows what was inserted.
+            // An edit within one line leaves the line where it is, unless
+            // it went in before all of the line's text.
+            let moves = self.start < self.old_end || self.pushes_line_down;
+            Some(if moves { self.new_end } else { line })
+        } else {
+            (line == self.start && self.keeps_first_line).then_some(line)
+        }
+    }
+
+    fn moved_start(&self, line: u32, hand_made: bool) -> Option<u32> {
+        self.kept(line).or_else(|| {
+            if self.deletes {
+                // A block without its first line is not that block. A fold
+                // the user made is over lines, and still covers the rest.
+                hand_made.then_some(self.start)
+            } else {
+                Some(line.min(self.last_new_line))
+            }
+        })
+    }
+
+    fn moved_end(&self, line: u32) -> Option<u32> {
+        self.kept(line).or_else(|| {
+            if !self.deletes {
+                Some(line.min(self.last_new_line))
+            } else if self.keeps_first_line {
+                Some(self.start)
+            } else {
+                self.start.checked_sub(1)
+            }
+        })
+    }
+}
+
 // ── Open/closed state across a rebuild ────────────────────────
 
 /// Give each rebuilt fold the open/closed state of the fold it replaces.
@@ -408,10 +600,14 @@ pub fn compute_code_block_lines(syntax: &SyntaxSnapshot) -> Option<Vec<u32>> {
 /// Step 4 has no such limit. Two sources can emit the same range, and those
 /// folds open and close together.
 ///
+/// Last, by identity alone, come the folds that edits `dropped` since the
+/// previous rebuild. Their lines mean nothing any more: whatever is there
+/// now is something else.
+///
 /// `prev` need not be sorted. Each step is a search or a lookup rather than
 /// a scan of `prev`: a large file has thousands of folds, and this runs
 /// whenever they are rebuilt.
-pub fn carry_closed_state(next: &mut [Fold], prev: &[Fold]) -> Vec<bool> {
+pub fn carry_closed_state(next: &mut [Fold], prev: &[Fold], dropped: &[Fold]) -> Vec<bool> {
     let mut carried = vec![false; next.len()];
     let mut unclaimed = UnclaimedFolds::new(prev);
     let steps: [ClaimFold; 3] = [
@@ -440,6 +636,18 @@ pub fn carry_closed_state(next: &mut [Fold], prev: &[Fold]) -> Vec<bool> {
         for (fold, carried) in next.iter_mut().zip(&mut carried) {
             if !*carried && let Some(closed) = by_lines.get(&(fold.start_line, fold.end_line)) {
                 fold.closed = *closed;
+                *carried = true;
+            }
+        }
+    }
+    if !dropped.is_empty() {
+        let mut unclaimed = UnclaimedFolds::new(dropped);
+        for (fold, carried) in next.iter_mut().zip(&mut carried) {
+            if !*carried
+                && let Some(identity) = fold.identity
+                && let Some(closed) = unclaimed.claim_next(identity, fold)
+            {
+                fold.closed = closed;
                 *carried = true;
             }
         }
@@ -1374,11 +1582,192 @@ mod tests {
         }
     }
 
+    /// Where the fold over lines `start` to `end` of a 12-line buffer goes
+    /// when `edit` is applied, `None` if it is dropped. `hand_made` folds
+    /// and computed ones differ only in what losing their first line does.
+    fn moved(edit: &Edit, (start, end): (u32, u32), hand_made: bool) -> Option<(u32, u32)> {
+        let mut b = buf(&"0123456789\n".repeat(12));
+        let delta = b.apply_edit(edit).unwrap().delta;
+        let before = Fold {
+            identity: (!hand_made).then_some(1),
+            ..fold(1, start, end, true)
+        };
+        let mut folds = vec![before];
+        let dropped = move_folds(&mut folds, &delta);
+        let returned: Vec<_> = dropped.iter().map(lines_and_state).collect();
+        let expected = (folds.is_empty() && !hand_made).then(|| lines_and_state(&before));
+        assert_eq!(
+            returned,
+            Vec::from_iter(expected),
+            "a computed fold is returned exactly when it is dropped"
+        );
+        folds.first().map(|f| {
+            assert!(f.closed, "moving never opens a fold");
+            (f.start_line, f.end_line)
+        })
+    }
+
+    fn lines_and_state(f: &Fold) -> (u32, u32, bool) {
+        (f.start_line, f.end_line, f.closed)
+    }
+
+    fn at(line: u32, byte: u32) -> Position {
+        Position::new(line, byte)
+    }
+
+    fn replace(from: Position, to: Position, text: &str) -> Edit {
+        Edit::replace(lattice_protocol::position::Range::new(from, to), text)
+    }
+
+    #[test]
+    fn a_fold_moves_with_lines_added_above_it() {
+        let edits = [
+            // `O` further up, and on the fold's own first line.
+            Edit::insert(at(3, 0), "new\n"),
+            Edit::insert(at(5, 0), "new\n"),
+            // `o` on the line above.
+            Edit::insert(at(4, 10), "\nnew"),
+        ];
+        for edit in edits {
+            assert_eq!(moved(&edit, (5, 8), false), Some((6, 9)), "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn a_fold_grows_with_lines_added_inside_it() {
+        // Enter in its first line, in its body, and before its last line.
+        for position in [at(5, 4), at(6, 4), at(8, 0)] {
+            let edit = Edit::insert(position, "\n");
+            assert_eq!(moved(&edit, (5, 8), false), Some((5, 9)), "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn a_fold_ignores_lines_added_below_it() {
+        // `o` on its last line, `O` on the line after, and further down.
+        let edits = [
+            Edit::insert(at(8, 10), "\nnew"),
+            Edit::insert(at(9, 0), "new\n"),
+            Edit::insert(at(10, 4), "\n"),
+        ];
+        for edit in edits {
+            assert_eq!(moved(&edit, (5, 8), false), Some((5, 8)), "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn an_edit_that_keeps_the_line_count_moves_nothing() {
+        let edits = [
+            Edit::insert(at(5, 0), "x"),
+            replace(at(2, 0), at(7, 0), "a\nb\nc\nd\ne\n"),
+        ];
+        for edit in edits {
+            assert_eq!(moved(&edit, (5, 8), false), Some((5, 8)), "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn deleting_lines_above_or_inside_a_fold_moves_or_shrinks_it() {
+        let cases = [
+            // `dd` well above, then on the line just above.
+            (at(1, 0), at(2, 0), (4, 7)),
+            (at(4, 0), at(5, 0), (4, 7)),
+            // `dd` in its body, on its last line, and just below it.
+            (at(6, 0), at(7, 0), (5, 7)),
+            (at(8, 0), at(9, 0), (5, 7)),
+            (at(9, 0), at(10, 0), (5, 8)),
+            // `J` on its first line, and on the line above.
+            (at(5, 10), at(6, 0), (5, 7)),
+            (at(4, 10), at(5, 0), (4, 7)),
+            // Across its end, from its body.
+            (at(7, 0), at(10, 0), (5, 6)),
+            (at(7, 4), at(10, 4), (5, 7)),
+        ];
+        for (from, to, expected) in cases {
+            for hand_made in [false, true] {
+                assert_eq!(
+                    moved(&replace(from, to, ""), (5, 8), hand_made),
+                    Some(expected),
+                    "{from:?}..{to:?}, hand made: {hand_made}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deleting_a_folds_first_line_drops_it_unless_it_is_hand_made() {
+        for (from, to, expected) in [(at(5, 0), at(6, 0), (5, 7)), (at(3, 0), at(7, 0), (3, 4))] {
+            let edit = replace(from, to, "");
+            assert_eq!(moved(&edit, (5, 8), false), None);
+            assert_eq!(moved(&edit, (5, 8), true), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_fold_left_with_one_line_or_none_is_dropped() {
+        for (from, to) in [
+            // Exactly its lines, and more, up to the whole buffer.
+            (at(5, 0), at(9, 0)),
+            (at(4, 0), at(10, 0)),
+            (at(0, 0), at(12, 0)),
+            // All but its last line, and all but its first.
+            (at(5, 0), at(8, 0)),
+            (at(6, 0), at(9, 0)),
+            // Its lines joined into one.
+            (at(5, 4), at(8, 4)),
+        ] {
+            for hand_made in [false, true] {
+                assert_eq!(
+                    moved(&replace(from, to, ""), (5, 8), hand_made),
+                    None,
+                    "{from:?}..{to:?}, hand made: {hand_made}"
+                );
+            }
+        }
+    }
+
+    /// Formatting replaces text it mostly keeps, so a fold inside stays put
+    /// as far as the new text reaches.
+    #[test]
+    fn replacing_a_block_keeps_the_folds_inside_it() {
+        let longer = replace(at(5, 0), at(9, 0), "a\nb\nc\nd\ne\n");
+        assert_eq!(moved(&longer, (5, 8), false), Some((5, 8)));
+        let shorter = replace(at(5, 0), at(9, 0), "a\nb\nc\n");
+        assert_eq!(moved(&shorter, (5, 8), false), Some((5, 7)));
+        let one_line = replace(at(5, 0), at(9, 0), "a\n");
+        assert_eq!(moved(&one_line, (5, 8), false), None);
+        // The fold below it moves.
+        assert_eq!(moved(&shorter, (9, 11), false), Some((8, 10)));
+    }
+
+    /// Undoing what moved a fold puts it back.
+    #[test]
+    fn undoing_an_edit_moves_folds_back() {
+        let original = buf(&"0123456789\n".repeat(12));
+        for edit in [
+            Edit::insert(at(5, 0), "a\nb\n"),
+            Edit::insert(at(6, 4), "\n"),
+            replace(at(6, 0), at(7, 0), ""),
+            replace(at(1, 0), at(3, 0), ""),
+        ] {
+            let mut b = original.clone();
+            let mut folds = vec![fold(1, 5, 8, true), fold(2, 9, 11, false)];
+            let before: Vec<_> = folds.iter().map(lines_and_state).collect();
+            let applied = b.apply_edit(&edit).unwrap();
+            move_folds(&mut folds, &applied.delta);
+            let undo = Edit::replace(applied.inserted_range, applied.replaced_text.clone());
+            let undone = b.apply_edit(&undo).unwrap();
+            move_folds(&mut folds, &undone.delta);
+            let after: Vec<_> = folds.iter().map(lines_and_state).collect();
+            assert_eq!(after, before, "{edit:?}");
+        }
+    }
+
     /// The folds in `next` as rebuilt (open), each with the state it took
     /// from `prev`: `None` for a new fold.
     fn carried(next: &[Fold], prev: &[Fold]) -> Vec<Option<bool>> {
         let mut next = next.to_vec();
-        let carried = carry_closed_state(&mut next, prev);
+        let carried = carry_closed_state(&mut next, prev, &[]);
         assert_eq!(carried.len(), next.len());
         next.iter()
             .zip(carried)
@@ -1441,6 +1830,55 @@ mod tests {
         }];
         let next = [fold(7, 2, 6, false), fold(8, 2, 6, false)];
         assert_eq!(carried(&next, &prev), [Some(true), Some(true)]);
+    }
+
+    #[test]
+    fn a_dropped_fold_is_matched_by_identity_and_never_by_lines() {
+        let dropped = [fold(7, 0, 4, true)];
+        let mut next = [fold(7, 2, 6, false), fold(8, 0, 4, false)];
+        assert_eq!(carry_closed_state(&mut next, &[], &dropped), [true, false]);
+        assert!(next[0].closed && !next[1].closed);
+        // One that is still there comes first.
+        let mut next = [fold(7, 2, 6, false)];
+        carry_closed_state(&mut next, &[fold(7, 1, 5, false)], &dropped);
+        assert!(!next[0].closed);
+    }
+
+    fn region(start_line: u32, end_line: u32) -> lattice_lsp::lsp_types::FoldingRange {
+        lattice_lsp::lsp_types::FoldingRange {
+            start_line,
+            end_line,
+            start_character: None,
+            end_character: None,
+            kind: None,
+            collapsed_text: None,
+        }
+    }
+
+    #[test]
+    fn a_server_fold_is_the_same_fold_after_it_moves_or_grows() {
+        let before = server_fold(&region(0, 2), &buf("fn a() {\n  x\n}\n")).unwrap();
+        assert_eq!(lines_and_state(&before), (0, 2, false));
+        let after = server_fold(&region(1, 4), &buf("\n  fn a() {\n  x\n  y\n}\n"));
+        assert_eq!(after.unwrap().identity, before.identity);
+
+        let other = server_fold(&region(0, 2), &buf("fn b() {\n  x\n}\n"));
+        assert_ne!(other.unwrap().identity, before.identity);
+        let comment = lattice_lsp::lsp_types::FoldingRange {
+            kind: Some(lattice_lsp::lsp_types::FoldingRangeKind::Comment),
+            ..region(0, 2)
+        };
+        let comment = server_fold(&comment, &buf("fn a() {\n  x\n}\n"));
+        assert_ne!(comment.unwrap().identity, before.identity);
+    }
+
+    #[test]
+    fn a_server_region_that_hides_nothing_or_is_out_of_range_is_not_a_fold() {
+        let b = buf("a\nb\nc");
+        assert!(server_fold(&region(1, 1), &b).is_none());
+        assert!(server_fold(&region(2, 1), &b).is_none());
+        assert!(server_fold(&region(1, 3), &b).is_none());
+        assert!(server_fold(&region(1, 2), &b).is_some());
     }
 
     /// Every fold sharing one identity is the worst case for a search that

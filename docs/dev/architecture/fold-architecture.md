@@ -150,16 +150,17 @@ when `DiffSubsystem::open_session` runs, deregisters when
 
 ## 4. Recompute algorithm
 
-`Editor::recompute_folds()` (called on document edit, after
-diff publish, after LSP fold cache update, on
-`:set foldmethod=` change):
+`Editor::recompute_folds()` runs when what the folds were worked
+out from changes (§4.3), after a diff publish, and on a
+`:set foldmethod=` change:
 
 1. Build `FoldContext` by gathering inputs that any
    registered provider might need: the document snapshot,
-   the path, the syntax snapshot (if any), the LSP fold
-   cache (if any), the diff hunks (if a session is open).
+   the path, the syntax snapshot (if any), and the server's
+   answer, if it is for this text.
 2. Look up the primary provider keyed on `self.foldmethod`.
-   Run it. (`Manual` returns `vec![]`.)
+   Run it. (`Manual` returns `vec![]`.) If its input has not
+   arrived yet, use the main folds it produced last (§4.3).
 3. Iterate `overlays` in registration order. Run each.
 4. Concatenate the results into one `Vec<Fold>`.
 5. Carry over closed-state (§4.2): each new fold takes the
@@ -226,6 +227,66 @@ first one, and the next rebuild undoes a `zc` on any of the others.
 Step 4 has no such limit. Two sources can emit the same range, and
 those folds open and close together.
 
+A server fold's identity is its region's kind and first line, as for
+a syntax fold. It used to be the region's lines, which a line added
+above changes, so one Enter reopened every server fold below it.
+
+Last, by identity alone, come folds that edits have dropped since
+the main folds were last up to date. Formatting can delete a block
+and put it back in one edit, and its fold should come back closed if
+it was. Never by lines: what is on them now is something else.
+
+### 4.3 Folds follow edits first, results second
+
+A parse and a server's answer both arrive after the edit they are
+for. Working folds out during the keystroke therefore read a tree
+for the text before the edit: the folds were on its lines, closed
+over the wrong ones, and nothing corrected them until the next
+edit. So there are two steps.
+
+**The edit moves the folds.** `publish_document_changed` passes each
+`EditDelta` to `folds::move_folds`, in the order applied. Folds
+below the edit shift, folds around it grow or shrink, and a fold
+left with one line or none is dropped. A computed fold is also
+dropped with its first line, because without it the block is not
+that block. A `zf` fold is over lines rather than a block, so it
+keeps the rest. Replaced text is mostly text that was kept, such as
+by formatting, so folds in it stay as far as the new text reaches.
+This is one pass, and none for an edit that keeps the line count.
+
+**The result rebuilds them.** `Editor::folds_from` records the
+buffer, the text version, and the *input* the main folds came from:
+
+| Input | Means |
+|---|---|
+| `Text` | the text alone (`indent`, `markdown`, or a language with no fold query) |
+| `Tree` | a finished parse of this text (`SyntaxSnapshot::tree_reflects`, because the snapshot published before the parse carries the new `text_version` too) |
+| `Server` | the server's non-empty answer for this text |
+| `Pending` | a parse or an answer for this text that has yet to arrive |
+
+Every tick compares that with what the input would be now
+(`maybe_refold`) and rebuilds when they differ. A finished parse and
+a server's answer each wake a tick, so neither needs a key, and
+neither rebuilds twice. With `foldmethod=lsp`, an answer for older
+text means `Pending`, because the server has folds for this file. An
+empty answer, or none, means the tree.
+
+While the input is `Pending`, the main folds are the ones last
+worked out, moved with the edits since (`Editor::held_folds`, one
+entry per buffer, used only for the text version it is right for).
+Overlays still run. With no overlay folds there is nothing to do at
+all, and that is the path a key takes. With nothing held, such as
+when a file has just opened, folds come from whatever there is.
+
+Code-block tint reads the same tree, so it refreshes once per parse
+too, whatever `foldmethod` is.
+
+**Cost.** For `syntax` and `lsp`, the key pays for moving folds only.
+A rebuild costs the primary's own work plus the merge, on the actor
+thread, once per result. A key that arrives during one waits for the
+rest of it. `indent` and `markdown` have nothing to wait for, so
+they still rebuild on the key.
+
 ## 5. Composition rules
 
 Mostly the rules vim already uses, generalised:
@@ -288,8 +349,7 @@ Mostly the rules vim already uses, generalised:
 - **…and "appear later" excludes folds the user's own edit
   created.** `recompute_folds_because` takes a
   `FoldRecomputeCause`: `Populate` (activation, a late syntax
-  attach, an async provider batch, an LSP folding-range
-  response) lets `foldlevel` seed what it has not seen;
+  attach, an async provider batch) lets `foldlevel` seed what it has not seen;
   `Edit` — passed by the one caller on the edit path,
   `maybe_reparse_syntax` — does not.
 
@@ -311,12 +371,12 @@ Mostly the rules vim already uses, generalised:
   other vimrc, which is the behaviour this rules out rather than
   reproduces.
 
-  The `Edit` pass still stamps `last_folded_text_version`, so
-  the per-tick `maybe_refold_after_async_population` sees a
-  current stamp and does not re-run the same recompute as
-  `Populate` a frame later — reopening on the keystroke and
-  closing on the next tick would be a flicker, and worse than
-  the bug.
+  The cause belongs to the text, not to one rebuild. The first
+  rebuild for a text version records it (`Editor::fold_cause`),
+  and a parse or a server's answer that arrives later for that
+  version rebuilds for the same reason. Otherwise a block the
+  user typed would open on the edit and close when its parse
+  landed: a flicker, and worse than the bug.
 
   Providers that want their folds collapsed regardless say so
   themselves with `closed: true` — diff-mode's unchanged
@@ -688,12 +748,14 @@ side.
   overlays produce identity collisions, that order
   determines who wins. Alphabetical-by-provider-id may be
   more deterministic; revisit if it bites.
-- **Async compute**. All providers today are sync because
-  the budget fits. LSP fold provider is async-fed (cache
-  lookup is sync against an async-populated cache);
-  hypothetical plugin providers that need async resolution
-  will need a Promise-shaped variant. Deferred until a
-  real consumer asks.
+- **Async compute**. Providers are sync, and their inputs are
+  async (§4.3). A search of a very large file's tree can
+  still take longer than a frame on the actor thread. If
+  measurement confirms it, the search belongs on the syntax
+  worker, so that its result arrives with the parse: see
+  [`fold-integrity.md`](../operations/slice-plans/fold-integrity.md).
+  Plugin providers that need async resolution would need a
+  Promise-shaped variant; deferred until one asks.
 
 ## 9. Slice plan
 

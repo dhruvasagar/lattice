@@ -1580,28 +1580,6 @@ pub(crate) fn cursor_inside_range(cursor: Position, range: &lattice_lsp::lsp_typ
     here >= start && here < end
 }
 
-/// 4.4.f: convert an LSP `FoldingRange` to our `Fold`. LSP
-/// returns line-based extents; the identity hash combines
-/// start_line + end_line + kind so closed-state survives
-/// re-fetches that produce the same logical fold.
-pub(crate) fn folding_range_to_fold(r: lattice_lsp::lsp_types::FoldingRange) -> Fold {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    r.start_line.hash(&mut hasher);
-    r.end_line.hash(&mut hasher);
-    // Spec omits a stable u32 for `kind`; hash the string form
-    // when present so a fold's kind change still re-keys.
-    if let Some(kind) = r.kind.as_ref() {
-        std::mem::discriminant(kind).hash(&mut hasher);
-    }
-    Fold {
-        start_line: r.start_line,
-        end_line: r.end_line,
-        closed: false,
-        identity: Some(hasher.finish()),
-    }
-}
-
 /// 4.4.e: flatten an LSP `SelectionRange` (linked list via
 /// `parent`) into a `Vec<Range>` ordered innermost-first.
 pub(crate) fn flatten_selection_range_chain(

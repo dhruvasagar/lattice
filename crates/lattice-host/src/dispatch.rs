@@ -7409,11 +7409,9 @@ impl Editor {
         locals.insert(crate::modes::DocumentLastParsedTextVersion(version));
         locals.insert(crate::modes::DocumentLastSyncedSyntaxVersion(version));
         if is_active {
-            // Drop the fold stamp BEFORE recomputing: `recompute_folds` stamps
-            // it, and `maybe_refold_after_async_population` compares against
-            // that stamp. Leaving a stamp that matches the unchanged text
-            // version is exactly why a re-attached buffer highlighted but never
-            // folded.
+            // The handle is new and the text is not, so nothing kept for this
+            // text says its folds and code blocks are out of date. Without
+            // this, a re-attached buffer highlights and never folds.
             //
             // LA.3 was specified to DELETE this on the reasoning that "folds
             // follow activation". They do when a major activates — and a
@@ -7422,7 +7420,9 @@ impl Editor {
             // `a_language_registered_after_boot_attaches_to_an_already_open_buffer`
             // on its fold assertion, which is the whole reason that assertion
             // was strengthened from a version stamp to actual fold ranges.
-            self.last_folded_text_version = None;
+            self.folds_from = None;
+            self.fold_cause = None;
+            self.code_blocks_from = None;
             self.recompute_folds();
         }
     }
@@ -9531,6 +9531,7 @@ impl Editor {
         self.mode_guards
             .purge_buffer(lattice_protocol::ids::BufferId::new(id.0 as u64));
         self.buffer_locals.remove(&id);
+        self.held_folds.remove(&id);
         self.resolved_options.remove(&id);
         self.on_disk_fingerprints.remove(&id);
         self.autoread_pending.remove(&id);
@@ -17819,6 +17820,7 @@ impl Editor {
                     self.active_modes.remove(&old_id);
                     self.deferred_mode_activations.retain(|(b, _)| *b != old_id);
                     self.buffer_locals.remove(&old_id);
+                    self.held_folds.remove(&old_id);
                     self.resolved_options.remove(&old_id);
                     self.on_disk_fingerprints.remove(&old_id);
                     self.autoread_pending.remove(&old_id);
@@ -18174,6 +18176,7 @@ impl Editor {
         self.visual_anchor = None;
         self.replace_history.clear();
         self.folds.clear();
+        self.held_folds.remove(&self.document_buffer_id);
         // M.10.3.fix1 (2026-06-03): do NOT clear `position_history`
         // here. The jump list is a SESSION-wide construct that
         // walks across files (vim's `<C-o>` after `gd`, `*`,
@@ -18341,8 +18344,8 @@ impl Editor {
     /// Per-tick `textDocument/foldingRange` pump.
     ///
     /// The spawned task writes the server's answer straight into
-    /// `lsp_folds_cache` and wakes the actor; the tick that follows rebuilds
-    /// the folds from it.
+    /// `lsp_folds_cache` and wakes the actor. The tick that follows rebuilds
+    /// the folds from it ([`Self::maybe_refold`]).
     ///
     /// The cache holds **answers**. A request given up because the text moved
     /// on, and a file with no server to ask, are not answers, so neither
@@ -18374,13 +18377,6 @@ impl Editor {
             .as_ref()
             .is_some_and(|c| c.document_version == text_version)
         {
-            // The task writes off-thread, so the rebuild runs here, once per
-            // answer.
-            let key = (buffer_id, text_version);
-            if self.last_recomputed_lsp_fold_version != Some(key) {
-                self.recompute_folds();
-                self.last_recomputed_lsp_fold_version = Some(key);
-            }
             return;
         }
         // Already asked about this text: wait. A tick runs several times per
@@ -18410,7 +18406,7 @@ impl Editor {
             // are its folds.
             if cached.is_some() {
                 self.lsp_folds_cache.remove_for(buffer_id);
-                self.recompute_folds();
+                self.maybe_refold();
             }
             return;
         };
@@ -18418,6 +18414,7 @@ impl Editor {
         let cache_slot = self.lsp_folds_cache.clone();
         let async_landed = self.async_landed.clone();
         let task_token = token.clone();
+        let buffer = snapshot.buffer.clone();
         let task = lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
             let Some(ranges) = ask_for_folding_ranges(&handle, uri, &task_token).await else {
                 return;
@@ -18426,7 +18423,10 @@ impl Editor {
                 buffer_id,
                 lattice_lsp::cache::LspFoldsCache {
                     document_version: text_version,
-                    folds: ranges.into_iter().map(folding_range_to_fold).collect(),
+                    folds: ranges
+                        .iter()
+                        .filter_map(|r| crate::folds::server_fold(r, &buffer))
+                        .collect(),
                 },
             );
             // An empty answer too: it changes where the folds come from.
@@ -20736,7 +20736,7 @@ impl Editor {
         self.drain_catalog_changes();
         signals.extend(self.drain_pending_config_reload());
         signals.extend(self.activate_late_registered_minors());
-        self.maybe_refold_after_async_population();
+        self.maybe_refold();
         // OA.4d: folds must follow the document, including when the document
         // filled in without anyone typing.
         //
@@ -23082,11 +23082,18 @@ impl Editor {
     /// the user's own keystroke just created must not close under their
     /// cursor, which is what `foldlevel=0` org buffers did on every `o`.
     pub fn recompute_folds_because(&mut self, cause: crate::folds::FoldRecomputeCause) {
-        // OA.4d: stamp what these folds were computed from, so the tick can
-        // tell whether they still match the document.
-        self.last_folded_text_version =
-            Some((self.document_buffer_id, self.document.text_version()));
+        let from = self.folds_from_now();
+        self.folds_from = Some(from);
+        self.refresh_code_block_lines();
         let fm = self.foldmethod();
+        let text = (from.buffer_id, from.text_version, fm);
+        if self.fold_cause.is_none_or(|(for_text, _)| for_text != text) {
+            self.fold_cause = Some((text, cause));
+        }
+        let held = self
+            .held_folds
+            .remove(&from.buffer_id)
+            .filter(|h| (h.method, h.text_version) == (fm, from.text_version));
         // Pre-refactor parity: `foldmethod=manual` preserves the
         // existing fold list verbatim (vim behaviour — the user has
         // hand-curated `zf` folds and any leftover computed folds
@@ -23125,16 +23132,11 @@ impl Editor {
         let syntax_snapshot = self
             .document_syntax_for(self.document_buffer_id)
             .map(|h| h.snapshot());
-        let lsp_folds_vec: Option<Vec<Fold>> = {
-            use crate::per_buffer_cache::PerBufferCacheExt;
-            if self.lsp_folding_mode_enabled_for(self.document_buffer_id) {
-                self.lsp_folds_cache
-                    .get_for(self.document_buffer_id)
-                    .map(|c| c.folds.clone())
-            } else {
-                None
-            }
-        };
+        // Only an answer for this text. One for older text has its regions
+        // on the wrong lines.
+        let server_answer = matches!(from.input, crate::folds::FoldInput::Server)
+            .then(|| self.server_folds())
+            .flatten();
         // DX.3-C7 (2026-06-24): diff hunk folds are no longer loaded into
         // `FoldContext` here. They are a mode-owned `HunkFoldSource`
         // (registered by `diff-mode::on_activate` via the
@@ -23148,41 +23150,52 @@ impl Editor {
             indent: self.indent_unit(self.document_buffer_id),
             path: path_buf.as_deref(),
             syntax: syntax_snapshot.as_deref(),
-            lsp_folds: lsp_folds_vec.as_deref(),
+            lsp_folds: server_answer.as_deref().map(|c| c.folds.as_slice()),
         };
 
-        let mut next: Vec<Fold> = Vec::new();
-        if let Some(primary) = fold_reg.primary(fm) {
-            next.extend(primary.compute(&ctx));
-        }
-        for overlay in fold_reg.overlays() {
-            next.extend(overlay.compute(&ctx));
-        }
+        let pending = matches!(from.input, crate::folds::FoldInput::Pending);
+        let (held_main, dropped, was_overlaid) = match held {
+            Some(h) => (h.main.filter(|_| pending), h.dropped, h.overlaid),
+            None => (None, Vec::new(), true),
+        };
+        let overlays: Vec<Fold> = fold_reg
+            .overlays()
+            .flat_map(|overlay| overlay.compute(&ctx))
+            .collect();
+        let overlaid = !overlays.is_empty();
+        // Nothing to work out: the edit already moved these, and no overlay
+        // adds to them. This is the path a key takes, so it ends here.
+        let unchanged = held_main.is_some() && !overlaid && !was_overlaid;
+        // The tree or the answer for this text may not be here yet. Until it
+        // is, the folds we have, moved with the edits since, beat working
+        // them out from one for older text, which has them on the wrong
+        // lines. With none to keep, that is still better than nothing.
+        let main = held_main.unwrap_or_else(|| {
+            fold_reg
+                .primary(fm)
+                .map(|primary| primary.compute(&ctx))
+                .unwrap_or_default()
+        });
         drop(fold_reg);
-
-        // MC.2b: refresh this buffer's fenced/indented code-block line set from
-        // the SAME syntax snapshot, on the same reparse-driven trigger folds
-        // ride (actor thread, off the paint path). An empty result clears the
-        // entry, so a buffer that stops being markdown — or loses its blocks —
-        // drops its tint on the next recompute.
-        {
-            let lines = syntax_snapshot
-                .as_deref()
-                .and_then(crate::folds::compute_code_block_lines)
-                .unwrap_or_default();
-            let bid = self.document_buffer_id;
-            let mut map = (*self.code_block_lines).clone();
-            if lines.is_empty() {
-                map.remove(&bid);
-            } else {
-                map.insert(bid, std::sync::Arc::new(lines));
-            }
-            self.code_block_lines = std::sync::Arc::new(map);
+        if unchanged {
+            self.held_folds.insert(
+                from.buffer_id,
+                crate::folds::HeldFolds {
+                    method: fm,
+                    text_version: from.text_version,
+                    main: Some(main),
+                    dropped,
+                    overlaid,
+                },
+            );
+            return;
         }
+        let mut next = main.clone();
+        next.extend(overlays);
 
         // Which of `next` the user has not seen yet, so `foldlevel` can seed
         // them without disturbing the ones they have.
-        let carried = crate::folds::carry_closed_state(&mut next, &self.folds);
+        let carried = crate::folds::carry_closed_state(&mut next, &self.folds, &dropped);
         // FL.1: new structure obeys `foldlevel`; carried-over folds keep
         // the state the user put them in. Doing this before the manual
         // (`zf`) folds are appended keeps hand-made folds out of it
@@ -23204,6 +23217,140 @@ impl Editor {
                 .then_with(|| b.end_line.cmp(&a.end_line))
         });
         self.folds = next;
+        self.held_folds.insert(
+            from.buffer_id,
+            crate::folds::HeldFolds {
+                method: fm,
+                text_version: from.text_version,
+                main: (from.input != crate::folds::FoldInput::Text).then_some(main),
+                dropped: if pending { dropped } else { Vec::new() },
+                overlaid,
+            },
+        );
+    }
+
+    /// What the active buffer's main folds could be worked out from now.
+    fn folds_from_now(&self) -> crate::folds::FoldsFrom {
+        use crate::folds::FoldInput;
+        let text_version = self.document.text_version();
+        let from_tree = || {
+            let Some(syntax) = self.document_syntax_for(self.document_buffer_id) else {
+                return FoldInput::Text;
+            };
+            let syntax = syntax.snapshot();
+            if syntax
+                .registry()
+                .folds_query(syntax.lang().name())
+                .is_none()
+            {
+                // `foldmethod=syntax` reads the text for this language.
+                FoldInput::Text
+            } else if syntax.tree().is_some() && syntax.tree_reflects(text_version) {
+                FoldInput::Tree
+            } else {
+                FoldInput::Pending
+            }
+        };
+        let input = match self.foldmethod() {
+            FoldMethod::Lsp => match self.server_folds() {
+                Some(answer) if answer.folds.is_empty() => from_tree(),
+                Some(answer) if answer.document_version == text_version => FoldInput::Server,
+                // It has folds for this file, and has been or will be asked
+                // about this text.
+                Some(_) => FoldInput::Pending,
+                None => from_tree(),
+            },
+            FoldMethod::Syntax => from_tree(),
+            _ => FoldInput::Text,
+        };
+        crate::folds::FoldsFrom {
+            buffer_id: self.document_buffer_id,
+            text_version,
+            input,
+        }
+    }
+
+    /// The server's last answer about the active buffer's folds, which may
+    /// be for older text. `None` with no answer, or with folding by server
+    /// turned off.
+    fn server_folds(&self) -> Option<std::sync::Arc<lattice_lsp::cache::LspFoldsCache>> {
+        use crate::per_buffer_cache::PerBufferCacheExt;
+        self.lsp_folding_mode_enabled_for(self.document_buffer_id)
+            .then(|| self.lsp_folds_cache.get_for(self.document_buffer_id))
+            .flatten()
+    }
+
+    /// Move the active buffer's folds with edits just applied to it, so
+    /// they are on the right lines before anything is worked out again.
+    fn move_folds(&mut self, applied: &[lattice_core::buffer::AppliedEdit]) {
+        let mut held = self.held_folds.get_mut(&self.document_buffer_id);
+        for edit in applied {
+            let dropped = crate::folds::move_folds(&mut self.folds, &edit.delta);
+            if let Some(held) = held.as_deref_mut() {
+                held.dropped.extend(dropped);
+                if let Some(main) = held.main.as_mut() {
+                    crate::folds::move_folds(main, &edit.delta);
+                }
+            }
+        }
+        if let Some(held) = held {
+            held.text_version = self.document.text_version();
+        }
+    }
+
+    /// Refresh the active buffer's fenced and indented code-block lines, once
+    /// per parse and whatever `foldmethod` is. On the actor thread, off the
+    /// paint path. No lines clears the entry, so a buffer that stops being
+    /// markdown, or loses its blocks, loses its tint.
+    fn refresh_code_block_lines(&mut self) {
+        let buffer_id = self.document_buffer_id;
+        let syntax = self.document_syntax_for(buffer_id).map(|h| h.snapshot());
+        let parse = syntax
+            .as_deref()
+            .filter(|s| s.tree().is_some())
+            .map(|s| s.parsed_text_version());
+        if self.code_blocks_from == Some((buffer_id, parse)) {
+            return;
+        }
+        self.code_blocks_from = Some((buffer_id, parse));
+        let lines = syntax
+            .as_deref()
+            .and_then(crate::folds::compute_code_block_lines)
+            .unwrap_or_default();
+        let mut map = (*self.code_block_lines).clone();
+        if lines.is_empty() {
+            map.remove(&buffer_id);
+        } else {
+            map.insert(buffer_id, std::sync::Arc::new(lines));
+        }
+        self.code_block_lines = std::sync::Arc::new(map);
+    }
+
+    /// Rebuild the active buffer's folds when what they were worked out from
+    /// is out of date, and refresh its code-block lines after a parse. Runs
+    /// on every tick, and a finished parse and a server's answer each wake
+    /// one, so folds follow both with no key pressed.
+    ///
+    /// Not gated on there being no folds: text replaced from outside the
+    /// edit path leaves a list that is full and wrong.
+    ///
+    /// `Manual` is not skipped. [`Self::recompute_folds`] keeps the user's
+    /// `zf` folds under it and still runs overlays, which is where all of a
+    /// multibuffer's folds come from.
+    pub fn maybe_refold(&mut self) {
+        self.refresh_code_block_lines();
+        let now = self.folds_from_now();
+        if self.folds_from == Some(now) {
+            return;
+        }
+        let text = (now.buffer_id, now.text_version, self.foldmethod());
+        let cause = self
+            .fold_cause
+            .filter(|(for_text, _)| *for_text == text)
+            .map_or(crate::folds::FoldRecomputeCause::Populate, |(_, cause)| {
+                cause
+            });
+        self.recompute_folds_because(cause);
     }
 
     /// D-fix.5: recompute fold overlays for a buffer that may NOT be the
@@ -23226,25 +23373,6 @@ impl Editor {
     /// be the active buffer's, as a proxy — see the comment at the read
     /// for why that stopped being safe once mode-contributed `foldmethod`
     /// became buffer-scoped.
-    /// OA.4d: recompute folds when the active document has moved past the
-    /// version they were built from.
-    ///
-    /// Deliberately version-gated rather than `folds.is_empty()`-gated, which
-    /// was the tempting one-liner: a `gr` that REPLACES a view's rows leaves a
-    /// non-empty but stale fold list, and an emptiness check would keep it.
-    ///
-    /// `Manual` is NOT skipped here, and that was a bug on the first cut.
-    /// `recompute_folds` has its own, sharper policy: `Manual` preserves
-    /// hand-curated `zf` folds but STILL runs registered overlay sources — and
-    /// a multibuffer's folds are exactly such an overlay. Bailing on `Manual`
-    /// meant the agenda, which has no foldmethod of its own, never refolded.
-    pub fn maybe_refold_after_async_population(&mut self) {
-        let key = (self.document_buffer_id, self.document.text_version());
-        if self.last_folded_text_version != Some(key) {
-            self.recompute_folds();
-        }
-    }
-
     pub fn recompute_folds_for_buffer(&mut self, buffer_id: lattice_core::BufferId) {
         if buffer_id == self.document_buffer_id
             && matches!(
@@ -23328,7 +23456,7 @@ impl Editor {
             .and_then(|l| l.get::<crate::modes::DocumentFolds>())
             .map(|f| f.0.clone())
             .unwrap_or_default();
-        crate::folds::carry_closed_state(&mut next, &prev);
+        crate::folds::carry_closed_state(&mut next, &prev, &[]);
         for p in &prev {
             if p.identity.is_none() {
                 next.push(*p);
@@ -23421,7 +23549,7 @@ impl Editor {
         for (buffer_id, version) in to_refresh {
             // The active document's own edit path already refolded THIS
             // text, as an `Edit`: `maybe_reparse_syntax` runs before the
-            // tick and stamps `last_folded_text_version`. Recomputing it here
+            // tick and records it in `folds_from`. Recomputing it here
             // is not just redundant, it is the bug 0c2183a1 fixed coming back
             // by another door — `recompute_folds_for_buffer` delegates to
             // `recompute_folds`, a `Populate`, so `foldlevel=0` closed the
@@ -23435,7 +23563,9 @@ impl Editor {
             // handle, the case this pass exists for — never goes through the
             // edit path, so its stamp is behind and it still refolds.
             let folded_by_the_edit = buffer_id == self.document_buffer_id
-                && self.last_folded_text_version == Some((buffer_id, self.document.text_version()));
+                && self.folds_from.is_some_and(|from| {
+                    (from.buffer_id, from.text_version) == (buffer_id, self.document.text_version())
+                });
             if !folded_by_the_edit {
                 self.recompute_folds_for_buffer(buffer_id);
             }
@@ -24391,7 +24521,11 @@ impl Editor {
     /// downstream subscribers (notably the per-server LSP fan-in)
     /// can sync without re-walking the buffer or holding the
     /// supervisor lock.
+    ///
+    /// Moves the buffer's folds first, so whatever reads them next finds
+    /// them on the edited text's lines.
     pub fn publish_document_changed(&mut self, applied: &[lattice_core::buffer::AppliedEdit]) {
+        self.move_folds(applied);
         let snap = self.document.snapshot();
         let path = snap.path().map(|p| p.to_path_buf());
         let edits: Vec<lattice_protocol::event::AppliedEdit> = applied
@@ -24507,9 +24641,8 @@ impl Editor {
         // The edit path, and the ONE caller that passes `Edit`: this runs
         // because the user's keystroke changed the text. `foldlevel` must not
         // close the structure that keystroke just created (see
-        // `FoldRecomputeCause`). Stamping still happens inside, so the tick's
-        // `maybe_refold_after_async_population` sees a current stamp and does
-        // not re-run the same pass as `Populate` a frame later.
+        // `FoldRecomputeCause`), now or when the parse or the server's answer
+        // for this text arrives: the cause is kept for it.
         self.recompute_folds_because(crate::folds::FoldRecomputeCause::Edit);
     }
 
@@ -48168,26 +48301,6 @@ fn expand_tilde(path: &std::path::Path) -> std::path::PathBuf {
     lattice_core::home::expand_tilde_path(path)
 }
 
-/// Translate an LSP `FoldingRange` into the renderer-neutral
-/// `Fold` shape. Hashes (start_line, end_line, kind) for stable
-/// fold identity across re-fetches. Phase 5.8.AA.i: hoisted from
-/// `lattice-ui-tui::app::folding_range_to_fold`.
-pub fn folding_range_to_fold(r: lattice_lsp::lsp_types::FoldingRange) -> lattice_core::Fold {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    r.start_line.hash(&mut hasher);
-    r.end_line.hash(&mut hasher);
-    if let Some(kind) = r.kind.as_ref() {
-        std::mem::discriminant(kind).hash(&mut hasher);
-    }
-    lattice_core::Fold {
-        start_line: r.start_line,
-        end_line: r.end_line,
-        closed: false,
-        identity: Some(hasher.finish()),
-    }
-}
-
 /// Asks `handle` for the folds of the text it holds now.
 ///
 /// `None` is no answer: `token` was cancelled because the text moved on, and
@@ -61247,7 +61360,7 @@ mod tests {
         // FOLDS FOLLOW THE TREE. Boot computed folds with no grammar and
         // stamped them against the text version; re-attaching syntax does not
         // change that version, so a stamp left in place means
-        // `maybe_refold_after_async_population` sees a match and never refolds.
+        // `maybe_refold` sees a match and never refolds.
         // The buffer then highlights correctly and has no fold structure —
         // which is exactly what was reported after the highlighting fix landed.
         assert!(

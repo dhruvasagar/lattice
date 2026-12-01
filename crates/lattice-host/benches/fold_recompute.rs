@@ -164,7 +164,7 @@ fn bench_carry_closed_state(c: &mut Criterion) {
             group.bench_with_input(BenchmarkId::new(name, n), &(), |b, _| {
                 b.iter_batched_ref(
                     || next.clone(),
-                    |next| carry_closed_state(black_box(next), black_box(&prev)),
+                    |next| carry_closed_state(black_box(next), black_box(&prev), &[]),
                     BatchSize::LargeInput,
                 );
             });

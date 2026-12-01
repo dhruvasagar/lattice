@@ -34,7 +34,7 @@ it does not depend on which thread ran the search.
 | Slice | What | Status |
 |---|---|---|
 | **FI.1** | One `foldingRange` request per text. A request given up, or never sent, is not an answer | ✅ |
-| **FI.2** | Folds move with the text on the edit itself. They are worked out again when the parse or the server's answer for that text lands, without a keypress | 📝 |
+| **FI.2** | Folds move with the text on the edit itself. They are worked out again when the parse or the server's answer for that text lands, without a keypress | ✅ |
 | **FI.3** | Open/closed state is matched through a lookup, by one helper for the active and inactive paths. Lands before FI.2, which gives server folds identities that repeat | ✅ |
 | **FI.3b** | `foldlevel` no longer compares every pair of folds | ✅ |
 | **FI.4** | The syntax fold search skips nodes that fit on one line. Kept only if the gain in Lattice is worth it | 📝 |
@@ -54,6 +54,26 @@ when "no server yet" is.
 server also caused one more rebuild a tick after each edit, which could
 land after the parse and correct folds worked out from the old tree.
 Nothing replaces that until FI.2 rebuilds on the parse itself.
+
+## FI.2 folds follow edits
+
+Design: `fold-architecture.md` §4.3. Unit tests in `folds.rs` cover each
+rule for moving a fold, and undo. Scenarios on both renderers:
+
+- `closed_syntax_folds_follow_their_text` and
+  `closed_server_folds_follow_their_text`: eleven edits (open a line
+  above and below, Enter, paste, a counted paste, delete, delete across a
+  fold, undo, redo). Each checks the lines and that every fold is still
+  closed, on the edit and again after the result, with no key between.
+- `a_typed_block_folds_open_once_parsed`: a new block folds with no
+  further key, open even at `foldlevel=0`.
+
+Each of these parts was turned off on its own, and at least one scenario
+failed each time: moving folds, rebuilding on the tick, keeping folds
+while waiting, and keeping the cause.
+
+A `zf` fold left with one line is dropped, because the rest of the fold
+code expects folds to span at least two.
 
 ## FI.3 matching
 

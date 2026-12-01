@@ -375,6 +375,7 @@ docs = [
   "operations/verify",
   "operations/releasing",
   "architecture/release-pipeline",
+  "architecture/ci-pipeline",
   "operations/embedded-docs-budget",
   "architecture/api-docs",
 ]

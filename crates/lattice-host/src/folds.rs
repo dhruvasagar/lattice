@@ -304,6 +304,16 @@ fn atx_heading_depth(line: &str) -> Option<u32> {
 /// authoritative, just nothing to fold" so it doesn't fall through
 /// to indent.
 pub fn compute_syntax_folds(syntax: &SyntaxSnapshot) -> Option<Vec<Fold>> {
+    let kinds = syntax.registry().fold_kinds(syntax.lang().name());
+    syntax_folds(syntax, kinds)
+}
+
+/// [`compute_syntax_folds`], finding the nodes by `kinds`
+/// ([`lattice_syntax::registry::LangRegistry::fold_kinds`]), or by the
+/// query if there are none. Both give the same folds. They differ only in
+/// time: most of a file's nodes are inside a single line, where the query
+/// still looks and a search by kind does not.
+fn syntax_folds(syntax: &SyntaxSnapshot, kinds: Option<&[bool]>) -> Option<Vec<Fold>> {
     let tree = syntax.tree()?;
     let source = syntax.source();
     let registry = syntax.registry();
@@ -315,9 +325,6 @@ pub fn compute_syntax_folds(syntax: &SyntaxSnapshot) -> Option<Vec<Fold>> {
     // query without a `@codeblock`-only region silently folding. A query with
     // no `@fold` capture folds nothing, which is the correct answer for it.
     let fold_cap = query.capture_index_for_name("fold");
-
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), source);
 
     // Precompute line-start byte offsets in ONE pass so the per-fold
     // start-line-text lookup below is O(1). The old code called
@@ -350,49 +357,61 @@ pub fn compute_syntax_folds(syntax: &SyntaxSnapshot) -> Option<Vec<Fold>> {
     let mut folds: Vec<Fold> = Vec::new();
     let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
 
-    while let Some(m) = matches.next() {
-        for cap in m.captures {
-            // Ignore non-`@fold` captures (e.g. `@codeblock`) sharing this query.
-            if Some(cap.index) != fold_cap {
-                continue;
-            }
-            let node = cap.node;
-            let start_line = node.start_position().row as u32;
-            let end_line = node.end_position().row as u32;
-            // Tree-sitter's `end_position` lands on the line *after*
-            // the node's last content character when the node ends
-            // with a newline (e.g. block_comment, fenced_code_block).
-            // Pull back one line so the user-facing fold range
-            // corresponds to lines that actually contain the node's
-            // content.
-            let end_line = if end_line > start_line && node.end_byte() > 0 {
-                let last_byte = node.end_byte().saturating_sub(1);
-                if source.get(last_byte) == Some(&b'\n') {
-                    end_line.saturating_sub(1)
-                } else {
-                    end_line
-                }
+    let mut add = |node: tree_sitter::Node<'_>| {
+        let start_line = node.start_position().row as u32;
+        let end_line = node.end_position().row as u32;
+        // Tree-sitter's `end_position` lands on the line *after*
+        // the node's last content character when the node ends
+        // with a newline (e.g. block_comment, fenced_code_block).
+        // Pull back one line so the user-facing fold range
+        // corresponds to lines that actually contain the node's
+        // content.
+        let end_line = if end_line > start_line && node.end_byte() > 0 {
+            let last_byte = node.end_byte().saturating_sub(1);
+            if source.get(last_byte) == Some(&b'\n') {
+                end_line.saturating_sub(1)
             } else {
                 end_line
-            };
-            // Skip single-line captures: nothing to hide.
-            if end_line <= start_line {
-                continue;
             }
-            // De-dup: tree-sitter can emit the same node range under
-            // multiple patterns; folds are keyed on byte range so
-            // duplicates would just bloat the vec.
-            if !seen.insert((start_line, end_line)) {
-                continue;
+        } else {
+            end_line
+        };
+        // Skip single-line captures: nothing to hide.
+        if end_line <= start_line {
+            return;
+        }
+        // De-dup: tree-sitter can emit the same node range under
+        // multiple patterns, and nested nodes can cover the same lines.
+        // The first one found gives the fold its identity.
+        if !seen.insert((start_line, end_line)) {
+            return;
+        }
+        let identity = syntax_fold_identity(node.kind(), line_text(start_line));
+        folds.push(Fold {
+            start_line,
+            end_line,
+            closed: false,
+            identity: Some(identity),
+        });
+    };
+
+    if let Some(kinds) = kinds {
+        for_each_multiline_node(tree, |node| {
+            // `get`: an error node's id is past the end.
+            if kinds.get(node.kind_id() as usize) == Some(&true) {
+                add(node);
             }
-            let start_line_text = line_text(start_line);
-            let identity = syntax_fold_identity(node.kind(), start_line_text);
-            folds.push(Fold {
-                start_line,
-                end_line,
-                closed: false,
-                identity: Some(identity),
-            });
+        });
+    } else {
+        let mut cursor = QueryCursor::new();
+        let mut matches = cursor.matches(query, tree.root_node(), source);
+        while let Some(m) = matches.next() {
+            for cap in m.captures {
+                // Ignore non-`@fold` captures (e.g. `@codeblock`) sharing this query.
+                if Some(cap.index) == fold_cap {
+                    add(cap.node);
+                }
+            }
         }
     }
     folds.sort_by(|a, b| {
@@ -401,6 +420,32 @@ pub fn compute_syntax_folds(syntax: &SyntaxSnapshot) -> Option<Vec<Fold>> {
             .then_with(|| b.end_line.cmp(&a.end_line))
     });
     Some(folds)
+}
+
+/// Call `visit` with each node of `tree` that covers more than one line,
+/// parents before their children, as a query finds them. A node on one line
+/// is skipped with everything inside it, because a child is never larger
+/// than its parent.
+fn for_each_multiline_node<'t>(
+    tree: &'t tree_sitter::Tree,
+    mut visit: impl FnMut(tree_sitter::Node<'t>),
+) {
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        let multiline = node.end_position().row > node.start_position().row;
+        if multiline {
+            visit(node);
+        }
+        if multiline && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
+            }
+        }
+    }
 }
 
 /// MC.2: the source lines that lie inside a fenced (or indented) code block,
@@ -2643,6 +2688,133 @@ impl Buffer {
             compute_code_block_lines(syntax.snapshot()).is_none(),
             "a language without a @codeblock capture must have no code-block tint"
         );
+    }
+
+    /// Code in each bundled language that folds in several ways, with
+    /// blocks inside blocks, blocks on the same lines, and one-line blocks.
+    const SAMPLES: &[(lattice_syntax::Lang, &str)] = &[
+        (
+            lattice_syntax::Lang::Rust,
+            "use a::{\n    b,\n};\n/* x\n   y */\nimpl A {\n    fn f() -> B { B {} }\n    fn g(&self) {\n        match x {\n            1 => {\n                y!(\n                    z\n                );\n            }\n            _ => if a { b } else { c },\n        }\n    }\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Python,
+            "from a import (\n    b,\n)\n\n@deco\ndef f(\n    a,\n):\n    if a:\n        for b in a:\n            g(\n                b\n            )\n    return {\n        'a': [1, 2],\n    }\n\nclass A:\n    x = 1\n    y = 2\n",
+        ),
+        (
+            lattice_syntax::Lang::JavaScript,
+            "class A {\n  m(a) {\n    return [\n      () => {\n        f({\n          a: 1,\n        });\n      },\n    ];\n  }\n}\nfunction g() { return {}; }\n",
+        ),
+        (
+            lattice_syntax::Lang::TypeScript,
+            "interface A {\n  a: string;\n}\nenum B {\n  C,\n}\nfunction f(a: A) {\n  if (a) {\n    for (const b of a) {\n      g(b);\n    }\n  }\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Tsx,
+            "interface A {\n  b: string;\n}\nfunction F() {\n  if (a) {\n    return null;\n  }\n  return (\n    <div>\n      <p>a</p>\n    </div>\n  );\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Bash,
+            "f() {\n  if true; then\n    for a in b; do\n      echo $a\n    done\n  fi\n}\ncat <<E\na\nb\nE\n",
+        ),
+        (
+            lattice_syntax::Lang::C,
+            "struct a {\n  int b;\n};\nint f(void) {\n  if (a) {\n    while (b) {\n      c();\n    }\n  }\n  return 0;\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Cpp,
+            "class A {\n  void f() {\n    for (;;) {\n      g();\n    }\n  }\n  void h() {}\n};\n",
+        ),
+        (
+            lattice_syntax::Lang::Css,
+            "@media print {\n  a {\n    b: c;\n  }\n}\nd { e: f; }\n",
+        ),
+        (
+            lattice_syntax::Lang::Go,
+            "package a\n\ntype T struct {\n\tb int\n}\n\nfunc f() T {\n\tif a {\n\t\treturn T{\n\t\t\tb: 1,\n\t\t}\n\t}\n\treturn T{}\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Html,
+            "<!-- a\n b -->\n<div>\n  <p>a</p>\n  <ul>\n    <li>b\n    </li>\n  </ul>\n</div>\n",
+        ),
+        (
+            lattice_syntax::Lang::Java,
+            "class A {\n  A() {\n  }\n  void f() {\n    try {\n      g();\n    } catch (E e) {\n      h();\n    }\n  }\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Json,
+            "{\n  \"a\": [\n    {\n      \"b\": {}\n    },\n    {}\n  ]\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Lua,
+            "local function f()\n  if a then\n    for i = 1, 2 do\n      g()\n    end\n  end\nend\n",
+        ),
+        (
+            lattice_syntax::Lang::Ruby,
+            "class A\n  def f\n    if a\n      b.each do |c|\n        c { 1 }\n      end\n    end\n  end\nend\n",
+        ),
+        (
+            lattice_syntax::Lang::Sql,
+            "SELECT a,\n  b\nFROM c;\nCREATE TABLE d (\n  e INT\n);\n",
+        ),
+        (
+            lattice_syntax::Lang::Toml,
+            "[a]\nb = 1\nc = 2\n\n[[d]]\ne = [\n  1,\n]\n",
+        ),
+        (
+            lattice_syntax::Lang::Wit,
+            "interface a {\n  record b {\n    c: u32,\n  }\n  enum d {\n    e,\n  }\n}\n",
+        ),
+        (
+            lattice_syntax::Lang::Yaml,
+            "a:\n  b:\n    - c\n    - d: e\n      f: g\nh: i\n",
+        ),
+        (
+            lattice_syntax::Lang::Markdown,
+            "# A\n\n- b\n- c\n  - d\n\n## E\n\n```rust\nfn f() {}\n```\n\n> g\n> h\n\n    i\n    j\n\n# K\n\nl\n",
+        ),
+    ];
+
+    fn detailed(folds: Option<Vec<Fold>>) -> Vec<(u32, u32, Option<u64>)> {
+        folds
+            .expect("a fold query")
+            .iter()
+            .map(|f| (f.start_line, f.end_line, f.identity))
+            .collect()
+    }
+
+    /// Finding folds by node kind gives what the query gives, identities
+    /// included, in each bundled language. Each sample is also cut off and
+    /// has a character removed at every point, because code being typed is
+    /// usually broken, and error nodes nest in ways that working code
+    /// does not.
+    #[test]
+    fn folds_found_by_kind_are_those_the_query_finds() {
+        for &(lang, sample) in SAMPLES {
+            let mut syntax = lattice_syntax::Syntax::for_language(lang)
+                .unwrap()
+                .expect("a grammar");
+            let mut compare = |text: &str| {
+                // Parsed afresh: this is not about incremental parsing.
+                syntax.parse(text);
+                let snapshot = syntax.snapshot();
+                let kinds = snapshot.registry().fold_kinds(snapshot.lang().name());
+                assert!(kinds.is_some(), "{lang:?} has fold kinds");
+                let by_kind = detailed(syntax_folds(snapshot, kinds));
+                let by_query = detailed(syntax_folds(snapshot, None));
+                assert_eq!(by_kind, by_query, "{lang:?}: {text:?}");
+                by_kind.len()
+            };
+            assert!(compare(sample) >= 2, "{lang:?}: the sample has folds");
+            for (at, c) in sample.char_indices() {
+                compare(&sample[..at]);
+                compare(&format!(
+                    "{}{}",
+                    &sample[..at],
+                    &sample[at + c.len_utf8()..]
+                ));
+            }
+        }
     }
 
     #[test]

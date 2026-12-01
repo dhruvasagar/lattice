@@ -3299,8 +3299,10 @@ per-hunk emission shape surfaces immediately.
 `carry_closed_state` times matching rebuilt folds to the ones they
 replace, at 100, 1,000 and 10,000 folds: `same_lines` for typing within
 a line, and `moved` for a rebuild that finds every fold a line away.
-`fold_levels` times working out nesting depths at the same counts. Their
-baselines come from the nightly run; none are recorded here yet.
+`fold_levels` times working out nesting depths at the same counts.
+`syntax_folds` times finding a Rust file's folds in its tree, at 1,000,
+10,000 and 60,000 lines. Their baselines come from the nightly run; none
+are recorded here yet.
 
 `overlay_only_at_n_hunks` measures the end-to-end
 `Editor::recompute_folds` cost with foldmethod=Manual + a published

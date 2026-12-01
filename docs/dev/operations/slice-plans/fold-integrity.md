@@ -37,7 +37,7 @@ it does not depend on which thread ran the search.
 | **FI.2** | Folds move with the text on the edit itself. They are worked out again when the parse or the server's answer for that text lands, without a keypress | ✅ |
 | **FI.3** | Open/closed state is matched through a lookup, by one helper for the active and inactive paths. Lands before FI.2, which gives server folds identities that repeat | ✅ |
 | **FI.3b** | `foldlevel` no longer compares every pair of folds | ✅ |
-| **FI.4** | The syntax fold search skips nodes that fit on one line. Kept only if the gain in Lattice is worth it | 📝 |
+| **FI.4** | The syntax fold search skips nodes that fit on one line. Kept, because the gain in Lattice is large | ✅ |
 | **FI.5** | Release builds before and after: typical and p99 times, held keys, Enter, peak memory. Reported before any release | 📝 |
 
 ## FI.1 server requests
@@ -74,6 +74,28 @@ while waiting, and keeping the cause.
 
 A `zf` fold left with one line is dropped, because the rest of the fold
 code expects folds to span at least two.
+
+## FI.4 search
+
+Design: `fold-architecture.md` §4.4. `folds_found_by_kind_are_those_the_query_finds`
+runs both searches on code in each bundled language, and on that code cut
+off, or with a character removed, at every point. Making the walk skip
+two-line nodes too fails it. The registry tests cover which query shapes
+are read as plain lists, and that every bundled language's query is one.
+
+Measured in Lattice before it was committed: release builds of `5f56ba6f`
+with and without it, same compiler and settings, one run each. A second
+key was pressed 1 to 150 ms after the first, with syntax folds and no
+server. Times are from the key to the screen:
+
+| Lines | Over 8.3 ms: without, with | p95: without, with |
+|---|---|---|
+| 8,412 | 14 of 90, 0 of 90 | 12.2 ms, 4.4 ms |
+| 20,000 | 29 of 90, 4 of 90 | 23.7 ms, 7.9 ms |
+| 63,526 | 66 of 90, 33 of 90 | 77.8 ms, 25.8 ms |
+
+It does not bring the two largest files under a frame. That is FI.5's
+question.
 
 ## FI.3 matching
 

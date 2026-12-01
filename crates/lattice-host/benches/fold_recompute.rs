@@ -37,6 +37,11 @@
 //! - **`fold_levels`** — nesting depths, which `foldlevel` needs
 //!   when a rebuild finds new folds, at the same fold counts.
 //!
+//! - **`syntax_folds`** — finding a Rust file's folds in its tree,
+//!   which each parse is followed by. Each function is 20 lines,
+//!   and most of its nodes are inside a single line, as in real
+//!   code.
+//!
 //! Run:
 //!
 //!   cargo bench -p lattice-host --bench fold_recompute
@@ -58,7 +63,7 @@ use lattice_diff::{DiffAlgorithm, Hunk, HunkIndex, HunkKind, LineRange};
 use lattice_host::diff::fold::{HUNK_FOLD_NAMESPACE, HunkFoldSource, hunk_fold_identity};
 use lattice_host::diff::subsystem::DiffSession;
 use lattice_host::editor::Editor;
-use lattice_host::folds::{carry_closed_state, fold_levels};
+use lattice_host::folds::{carry_closed_state, compute_syntax_folds, fold_levels};
 
 /// Build a synthetic `HunkIndex` with `n` Add hunks of 4
 /// current-side lines each, spaced 16 lines apart. Matches
@@ -196,6 +201,28 @@ fn bench_fold_levels(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_syntax_folds(c: &mut Criterion) {
+    let mut group = c.benchmark_group("syntax_folds");
+    for &lines in &[1_000u32, 10_000, 60_000] {
+        let text: String = (0..lines / 20)
+            .map(|i| {
+                format!(
+                    "/// Number {i}.\nfn f{i}(a: &str, b: Option<u32>) -> Result<u32, String> {{\n{}    match b {{\n        Some(n) if n > {i} => {{\n            Ok(n + 1)\n        }}\n        _ => Err(a.to_string()),\n    }}\n}}\n\n",
+                    "    let x = a.len().saturating_sub(b.unwrap_or(1) as usize);\n".repeat(10),
+                )
+            })
+            .collect();
+        let mut syntax = lattice_syntax::Syntax::for_language(lattice_syntax::Lang::Rust)
+            .expect("the Rust grammar loads")
+            .expect("Rust has a grammar");
+        syntax.parse(&text);
+        group.bench_with_input(BenchmarkId::new("lines", lines), &(), |b, _| {
+            b.iter(|| compute_syntax_folds(black_box(syntax.snapshot())));
+        });
+    }
+    group.finish();
+}
+
 // Sanity: the per-buffer hunk-fold id namespace is the constant we
 // expect (would fail to compile if the API drifted).
 #[allow(dead_code)]
@@ -207,6 +234,7 @@ criterion_group!(
     bench_hunk_source_compute_pure,
     bench_fold_identity_hash,
     bench_carry_closed_state,
-    bench_fold_levels
+    bench_fold_levels,
+    bench_syntax_folds
 );
 criterion_main!(benches);

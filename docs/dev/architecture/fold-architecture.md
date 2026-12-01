@@ -287,6 +287,33 @@ thread, once per result. A key that arrives during one waits for the
 rest of it. `indent` and `markdown` have nothing to wait for, so
 they still rebuild on the key.
 
+### 4.4 Finding syntax folds
+
+A fold query visits every node in the tree. Most nodes are inside a
+single line, where nothing can fold, and a query cannot be told to
+skip them.
+
+A query that only lists node kinds, such as
+`[(block) (enum_item)] @fold`, needs no query engine. Walking the tree
+finds the same nodes, and it can skip a node that fits on one line
+along with everything inside it, because a child is never larger than
+its parent. Every bundled language's fold query is such a list.
+
+`LangRegistry::fold_kinds` works this out once, when a language's
+queries compile. A compiled query does not say which nodes its
+patterns match, so it reads the query's text. It accepts only
+`(kind) @name` and `[(kind) (kind)] @name`. Anything else, such as a
+parent, a field, a predicate, a quantifier, a wildcard or a supertype,
+gives `None`, and the query runs as before. So a plugin language's
+more complex query still works and is only slower: a shape that is not
+recognised costs time, and never gives wrong folds.
+
+Both searches visit a parent before its children. That matters when
+nested nodes cover the same lines, because the first one found names
+the fold. A test runs both on code in each bundled language, including
+that code cut off, or with a character removed, at every point, and
+checks that they give the same folds and identities.
+
 ## 5. Composition rules
 
 Mostly the rules vim already uses, generalised:

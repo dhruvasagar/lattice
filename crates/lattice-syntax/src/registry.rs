@@ -182,6 +182,8 @@ pub(crate) struct LangConfig {
     /// not every language we register has folds.scm yet (e.g.
     /// `markdown_inline`, which is purely inline content).
     pub(crate) folds: Option<Query>,
+    /// What [`LangRegistry::fold_kinds`] returns.
+    pub(crate) fold_kinds: Option<Box<[bool]>>,
     /// Compiled `highlights.scm` query for the hand-rolled native
     /// highlighter (Step 3 of Option B). Same query string the
     /// legacy `HighlightConfiguration` consumes, but compiled
@@ -662,6 +664,19 @@ impl LangRegistry {
         self.lookup(name).and_then(|c| c.folds.as_ref())
     }
 
+    /// Which nodes `name`'s fold query captures as `@fold`, indexed by
+    /// [`tree_sitter::Node::kind_id`], when the query picks nodes by kind
+    /// alone. Only named nodes count: an anonymous one can share a kind's
+    /// name but never its id.
+    ///
+    /// With these a search can skip any node on one line along with
+    /// everything inside it, which a query cannot. `None` when the query
+    /// looks at anything else, such as a node's parent or text. Run the
+    /// query then.
+    pub fn fold_kinds(&self, name: &str) -> Option<&[bool]> {
+        self.lookup(name).and_then(|c| c.fold_kinds.as_deref())
+    }
+
     /// Compiled `highlights.scm` query for the native pipeline.
     pub fn highlights_query(&self, name: &str) -> Option<&Query> {
         self.lookup(name).map(|c| &c.highlights)
@@ -777,6 +792,94 @@ impl LangRegistry {
     }
 }
 
+/// The node kinds `query` captures as `@capture`, indexed by kind id, if
+/// every pattern in it is `(kind) @name` or `[(kind) (kind)] @name`.
+/// `None` for anything else.
+///
+/// Read from the text, because a compiled query does not say which nodes
+/// its patterns match. Anything not recognised is `None`, which costs the
+/// caller speed and never a wrong answer.
+fn node_kinds_captured(language: &Language, query: &str, capture: &str) -> Option<Box<[bool]>> {
+    fn is_name(token: &str) -> bool {
+        let mut chars = token.chars();
+        // `(_)`, which is any node, must not count as a name.
+        token != "_"
+            && chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    }
+    // A `;` in a string is not a comment, and neither is it a plain kind.
+    if query.contains('"') {
+        return None;
+    }
+    let mut spaced = String::with_capacity(query.len() * 2);
+    for line in query.lines() {
+        for c in line.split(';').next().unwrap_or_default().chars() {
+            if matches!(c, '(' | ')' | '[' | ']') {
+                spaced.extend([' ', c, ' ']);
+            } else {
+                spaced.push(c);
+            }
+        }
+        spaced.push(' ');
+    }
+    let mut tokens = spaced.split_whitespace().peekable();
+
+    let mut names = std::collections::HashSet::new();
+    while let Some(open) = tokens.next() {
+        let mut pattern = Vec::new();
+        match open {
+            "(" => {
+                pattern.push(tokens.next()?);
+                tokens.next_if_eq(&")")?;
+            }
+            "[" => {
+                while tokens.next_if_eq(&"(").is_some() {
+                    pattern.push(tokens.next()?);
+                    tokens.next_if_eq(&")")?;
+                }
+                tokens.next_if_eq(&"]")?;
+            }
+            _ => return None,
+        }
+        if !pattern.iter().all(|name| is_name(name)) {
+            return None;
+        }
+        let mut captured = false;
+        while let Some(token) = tokens.next_if(|t| t.starts_with('@')) {
+            let token = &token[1..];
+            if !is_name(token) {
+                return None;
+            }
+            captured |= token == capture;
+        }
+        if captured {
+            names.extend(pattern);
+        }
+    }
+
+    for name in &names {
+        let id = language.id_for_node_kind(name, true);
+        // `(ERROR)` and `(MISSING)` are not kinds, and a supertype stands
+        // for kinds with other names.
+        if id == 0 || id == u16::MAX || language.node_kind_is_supertype(id) {
+            return None;
+        }
+    }
+    let count = u16::try_from(language.node_kind_count()).ok()?;
+    Some(
+        (0..count)
+            .map(|id| {
+                language.node_kind_is_named(id)
+                    && language
+                        .node_kind_for_id(id)
+                        .is_some_and(|kind| names.contains(kind))
+            })
+            .collect(),
+    )
+}
+
 // Crate-private per-language config builder. The positional arg list
 // grows by one optional query source per query type (folds, symbols,
 // textobjects, ...); past the clippy default of 7 it's still clearer
@@ -791,6 +894,7 @@ fn build_config(
     symbols: Option<&str>,
     textobjects: Option<&str>,
 ) -> Result<LangConfig, SyntaxError> {
+    let fold_kinds = folds.and_then(|src| node_kinds_captured(&language, src, "fold"));
     let folds = match folds {
         Some(src) => Some(
             Query::new(&language, src)
@@ -846,6 +950,7 @@ fn build_config(
     Ok(LangConfig {
         language,
         folds,
+        fold_kinds,
         highlights: highlights_query,
         highlight_styles,
         highlight_priorities,
@@ -984,11 +1089,74 @@ mod tests {
         ];
         for lang in with_folds {
             assert!(r.folds_query(lang).is_some(), "{lang} folds.scm");
+            // Each picks nodes by kind alone, which is what keeps folding
+            // a large file fast. A pattern that does more is allowed, but
+            // it makes every rebuild run the query over the whole tree.
+            assert!(
+                r.fold_kinds(lang)
+                    .is_some_and(|kinds| kinds.contains(&true)),
+                "{lang} fold kinds"
+            );
         }
         assert!(
             r.folds_query("markdown_inline").is_none(),
             "markdown_inline should not ship a folds.scm"
         );
+    }
+
+    #[test]
+    fn node_kinds_are_read_only_from_patterns_that_are_kinds_alone() {
+        let language: Language = tree_sitter_rust::LANGUAGE.into();
+        let kinds = |query: &str| {
+            // Each is a query tree-sitter accepts, so a `None` below is
+            // about its shape and not a mistake in it.
+            Query::new(&language, query).expect(query);
+            node_kinds_captured(&language, query, "fold").map(|kinds| {
+                let mut names: Vec<&str> = (0..kinds.len() as u16)
+                    .filter(|id| kinds[*id as usize])
+                    .filter_map(|id| language.node_kind_for_id(id))
+                    .collect();
+                names.sort_unstable();
+                names.dedup();
+                names
+            })
+        };
+
+        assert_eq!(kinds("(block)@fold"), Some(vec!["block"]));
+        assert_eq!(
+            kinds("; (match_block)\n[(block) ; why\n (enum_item)] @fold\n(use_list) @fold"),
+            Some(vec!["block", "enum_item", "use_list"])
+        );
+        // Two captures, and patterns for something else.
+        assert_eq!(
+            kinds("(block) @codeblock @fold\n(use_list) @codeblock\n(enum_item)"),
+            Some(vec!["block"])
+        );
+        assert_eq!(kinds(""), Some(Vec::new()));
+
+        for query in [
+            "(function_item (block) @fold)",
+            "(function_item body: (block) @fold)",
+            "((block) @fold (#eq? @fold \"{}\"))",
+            "((block) @fold)",
+            "(block)+ @fold",
+            "((line_comment) @fold . (line_comment))",
+            "\"fn\" @fold",
+            "(_) @fold",
+            "_ @fold",
+            "(ERROR) @fold",
+            "(MISSING) @fold",
+            "[(block) \"fn\"] @fold",
+            "[(function_item (block)) (enum_item)] @fold",
+            "(function_item !body) @fold",
+            // A supertype.
+            "(_expression) @fold",
+            "(_expression/block) @fold",
+            // One is enough for the whole query.
+            "(block) @fold\n(enum_item (visibility_modifier)) @codeblock",
+        ] {
+            assert_eq!(kinds(query), None, "{query}");
+        }
     }
 
     #[test]
@@ -1210,6 +1378,10 @@ pub(crate) fn compile_plugin_config(
     let config = LangConfig {
         language: spec.grammar.clone(),
         folds: opt("folds.scm", &spec.folds)?,
+        fold_kinds: spec
+            .folds
+            .as_deref()
+            .and_then(|src| node_kinds_captured(&spec.grammar, src, "fold")),
         highlights,
         highlight_styles,
         highlight_priorities,

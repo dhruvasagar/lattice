@@ -1087,4 +1087,4 @@ Verified and accepted (no change):
   up, and `Editor::remove_buffer` (all seven removal sites) publishes the close.
 - ✅ `lattice-multibuffer` does not build with `--no-default-features`. `clock_report` read
   scan-view state but was not gated with it; it is now, as is the scan-view test, and CI's
-  `bench-compile` job type-checks the opt-out build on Linux.
+  `test` job type-checks the opt-out build on Linux.

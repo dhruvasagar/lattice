@@ -10,7 +10,7 @@ Status: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred · ❌ drop
 | CIS.1 | `bench-baseline` moves to a nightly workflow | ✅ |
 | CIS.2 | Cache rules: one step per job, saved only from `main` | ✅ |
 | CIS.3 | Guests: check for the target first, share a build dir, matching lockfiles | ✅ |
-| CIS.4 | `bench-compile` becomes `clippy --all-targets` in `test` | 📝 |
+| CIS.4 | `bench-compile` becomes `clippy --all-targets` in `test` | ✅ |
 | CIS.5 | Guests move to a test-only crate | 📝 |
 | CIS.6 | Release: separate terminal and GUI jobs, Intel macOS cross-compiled | 📝 |
 | CIS.7 | Measure `test` on Windows with `--timings`, then choose | 📝 |

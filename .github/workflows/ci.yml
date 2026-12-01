@@ -5,7 +5,7 @@
 # 1. **Correctness.** `cargo test --workspace` -- the full suite on
 #    every push, across the cross-platform matrix (Linux / macOS /
 #    Windows). Workspace currently runs ~1090+ tests in <1s.
-# 2. **Lint hygiene.** `cargo clippy --workspace --tests`. The
+# 2. **Lint hygiene.** `cargo clippy --workspace --all-targets`. The
 #    workspace lints in `Cargo.toml` ([workspace.lints]) are the
 #    authoritative gate: `unsafe_code` and `unused_must_use` are
 #    `deny` (build-failing), `unwrap_used` / `panic` / `todo` are
@@ -32,10 +32,9 @@
 # 4. **Docs.** `cargo doc --no-deps`. Builds the rustdoc output to
 #    catch obvious breakage; rustdoc warnings stay warnings so a
 #    toolchain bump that adds new lints doesn't fail the build.
-# 5. **Benchmark surface.** `cargo check --benches` per crate that
-#    has benches. Fast (type-check only) -- catches bench rot when
-#    refactors break the criterion harness without anyone running
-#    `cargo bench` locally.
+# 5. **Benchmark surface.** The clippy step's `--all-targets` type-checks
+#    every bench. It catches bench rot when refactors break the criterion
+#    harness without anyone running `cargo bench` locally.
 # 6. **GPUI cross-platform build (5.7.A.1).** `cargo build -p
 #    lattice-ui-gpui --features window` on Linux / macOS / Windows.
 #    The `window` feature is opt-in (see `crates/lattice-ui-gpui/Cargo.toml`)
@@ -171,11 +170,29 @@ jobs:
         # test binary, so a failure in an early crate hides every later
         # crate's result and each CI round surfaces only one problem.
         run: cargo test --workspace --locked --no-fail-fast
-      - name: cargo clippy --workspace --tests
+      - name: cargo clippy --workspace --all-targets
+        # `--all-targets` also type-checks every bench, so a refactor that
+        # breaks one fails here. Nothing in this workflow links or runs the
+        # benches: they build under the release profile, which takes over an
+        # hour, so the nightly `bench-baseline.yml` does it. A bench that
+        # type-checks but does not link is found there.
+        #
         # No `-D warnings` here -- the workspace `[workspace.lints]`
         # block is the authoritative gate. See the comment block
         # at the top of this file.
-        run: cargo clippy --workspace --tests --locked
+        #
+        # Runs even when the tests fail, so a failing test cannot hide a
+        # lint error or a broken bench until the next push.
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked
+      - name: cargo check lattice-multibuffer without its default features
+        # Its providers are cargo features (`search`, `scan-view`), and the
+        # workspace build always turns them on, so nothing else builds the
+        # opt-out. A module that used a gated one without the gate (the clock
+        # report reads scan-view state) broke it unnoticed. One crate, type
+        # check only, on the dependencies clippy just checked.
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo check -p lattice-multibuffer --no-default-features --tests --locked
 
       - name: Send Status to Discord
         uses: appleboy/discord-action@v1.2.0
@@ -244,49 +261,6 @@ jobs:
         # the concern the step above is written around. See
         # scripts/doc-coverage.sh and docs/dev/architecture/api-docs.md §3.1.
         run: scripts/doc-coverage.sh
-
-  bench-compile:
-    name: bench-compile (${{ matrix.os }})
-    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore(release): v')) }}"
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
-          cache: false
-          rustflags: ""
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # See the mold note in the `test` job.
-      - name: Install mold linker (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
-      - name: cargo check --workspace --benches
-        # Type-check every bench target to catch bench-code rot. Does
-        # not execute the benches -- that's the nightly `bench-baseline.yml`.
-        #
-        # `check`, not `bench --no-run`: benches build under the release
-        # profile (opt-level 3, thin LTO, one codegen unit), so a
-        # compile-only gate spent 3.5-4h per run on the Windows runner
-        # producing optimised binaries nobody ran -- the slowest job in
-        # CI by hours. `check` stops before codegen. What it gives up is
-        # a link-only failure in a bench target, which bench-baseline
-        # still catches overnight.
-        run: cargo check --workspace --benches --locked
-      - name: cargo check lattice-multibuffer without its default features
-        # Its providers are cargo features (`search`, `scan-view`), and the
-        # workspace build always turns them on, so nothing else builds the
-        # opt-out. A module that used a gated one without the gate (the clock
-        # report reads scan-view state) broke it unnoticed. One crate, type
-        # check only, on the cache this job already warmed.
-        if: runner.os == 'Linux'
-        run: cargo check -p lattice-multibuffer --no-default-features --tests --locked
 
   keystroke-ratchet:
     # Paramount goal #1's ratchet clause: "CI records the measured

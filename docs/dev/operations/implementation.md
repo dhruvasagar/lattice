@@ -1603,13 +1603,13 @@ Default classifications:
 **CI** (`.github/workflows/ci.yml`) gates every push/PR on:
 
 - `cargo test --workspace --locked` + `cargo clippy --workspace
-  --tests --locked -- -D warnings` across a cross-platform matrix
-  (ubuntu-latest, macos-latest, windows-latest; `fail-fast: false`).
+  --all-targets --locked` across a cross-platform matrix (ubuntu-latest,
+  macos-latest, windows-latest; `fail-fast: false`). `--all-targets`
+  type-checks the benches, which catches bench rot. Warnings do not fail
+  the build; the `deny` lints in `[workspace.lints]` do.
 - `cargo fmt --all -- --check` -- rejects unformatted code.
 - `cargo doc --no-deps --workspace` with `RUSTDOCFLAGS=-D warnings`
   -- catches broken intra-doc links before merge.
-- `cargo bench --workspace --no-run` per platform -- bench-compile
-  rot detection.
 - `bench-baseline` (nightly, its own workflow; not a push gate) runs the
   benches in `--quick` mode and uploads the criterion reports as
   artifacts. Groundwork for the regression gate when stable bench

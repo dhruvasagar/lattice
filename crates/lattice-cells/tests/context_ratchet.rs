@@ -1,4 +1,4 @@
-//! TC.7 — the CI gate on sticky-context resolution.
+//! The CI gate on sticky-context resolution.
 //!
 //! Companion to `benches/context.rs`, which records the descriptive numbers.
 //! This is the GATE, in the shape the repo already uses for its other perf
@@ -9,11 +9,9 @@
 //! a superlinear term, an accidental clone of the scope list — without
 //! tripping on runner variance or debug-build inflation.
 //!
-//! TC.7's checklist called for this and it was never written. The bench alone
-//! cannot fail a build: `bench-compile` only checks that benches compile, and
-//! `bench-baseline` runs on `main` and is explicitly record-only. So the
-//! "ratchet" the slice claimed did not exist in any form that could catch
-//! anything.
+//! The bench alone cannot fail a build: CI only type-checks benches on a push,
+//! and the nightly `bench-baseline` workflow records numbers without comparing
+//! them.
 //!
 //! `resolve_context` is the one part of this feature on the **keystroke path**
 //! — the host calls it per pane on every pane-inputs publish, and a cursor

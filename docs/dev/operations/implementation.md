@@ -1610,10 +1610,10 @@ Default classifications:
   -- catches broken intra-doc links before merge.
 - `cargo bench --workspace --no-run` per platform -- bench-compile
   rot detection.
-- `bench-baseline` on push-to-main runs the benches in `--quick`
-  mode and uploads the criterion reports as artifacts. Groundwork
-  for the regression gate when stable bench infrastructure
-  (self-hosted runner or `bencher.dev`) lands.
+- `bench-baseline` (nightly, its own workflow; not a push gate) runs the
+  benches in `--quick` mode and uploads the criterion reports as
+  artifacts. Groundwork for the regression gate when stable bench
+  infrastructure (self-hosted runner or `bencher.dev`) lands.
 
 Current bench coverage: motions (word_forward / backward / end /
 first_non_blank / counted), operators (dw / dd / d_whole / yw / cw / diw /

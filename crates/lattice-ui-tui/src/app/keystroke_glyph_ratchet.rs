@@ -6,10 +6,9 @@
 //! > and fails on regression; the bar only moves down, toward the
 //! > I/O-hardware floor we can't beat.
 //!
-//! Until this file that clause had no implementation. `ci.yml`'s
-//! `bench-baseline` job records a criterion artifact and explicitly
-//! declines to gate on it ("shared-tenant runners have ~20% bench
-//! variance"), and the one existing ceiling
+//! This file implements that clause, which nothing else covers. The nightly
+//! `bench-baseline` workflow records criterion numbers without gating on
+//! them, because shared runners vary by about 20%. The other ceiling
 //! (`lattice-host/tests/keystroke_publish_ratchet.rs`) covers only the
 //! *publish* step, at one file size, at 25 ms — three frames.
 //!

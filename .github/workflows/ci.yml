@@ -31,9 +31,7 @@
 #    has benches. Fast (type-check only) -- catches bench rot when
 #    refactors break the criterion harness without anyone running
 #    `cargo bench` locally.
-# 6. **Bench baseline (main only).** Records criterion numbers as
-#    a build artifact for future regression tooling to diff against.
-# 7. **GPUI cross-platform build (5.7.A.1).** `cargo build -p
+# 6. **GPUI cross-platform build (5.7.A.1).** `cargo build -p
 #    lattice-ui-gpui --features window` on Linux / macOS / Windows.
 #    The `window` feature is opt-in (see `crates/lattice-ui-gpui/Cargo.toml`)
 #    so the main `test` matrix above does not exercise it; this job
@@ -45,12 +43,16 @@
 #    the binary -- CI runners have no display server -- but compile +
 #    link is the meaningful platform signal.
 #
-# 6. **Keystroke→glyph ratchet** (`keystroke-ratchet` job) --
+# 7. **Keystroke→glyph ratchet** (`keystroke-ratchet` job) --
 #    paramount goal #1's third clause. Records the p50/p95/p99
 #    distribution of a full keystroke→glyph cycle at three file
 #    sizes and gates each against a checked-in baseline. Serial and
 #    in its own job because a wall-clock gate cannot share a runner
 #    (measured: 0.64ms parallel vs 35ms serial for one corpus).
+#
+# Recording criterion numbers is not a gate, so it is not here: it runs
+# nightly, in `bench-baseline.yml`. `docs/dev/architecture/ci-pipeline.md`
+# has the rules for what runs on a push and what may be cached.
 #
 # What is NOT gated yet:
 #
@@ -80,10 +82,9 @@ on:
   #
   # So the release commit's own push to main runs nothing: `release.sh`
   # pushes it and its tag together, and the tag's run is the one that
-  # gates. Every job but `bench-baseline` (main-only, so not run by the
-  # release) carries the `if:` that says so. It tests the ref as well as
-  # the message because a called workflow sees its CALLER's context — the
-  # tag push carries the same head commit, and must still run.
+  # gates. Every job carries the `if:` that says so. It tests the ref as
+  # well as the message because a called workflow sees its CALLER's context
+  # — the tag push carries the same head commit, and must still run.
   workflow_call:
 
 # Cancel any prior in-flight run for the same ref.
@@ -251,8 +252,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
       - name: cargo check --workspace --benches
         # Type-check every bench target to catch bench-code rot. Does
-        # not execute the benches -- that's the bench-baseline job
-        # below, gated on push-to-main only.
+        # not execute the benches -- that's the nightly `bench-baseline.yml`.
         #
         # `check`, not `bench --no-run`: benches build under the release
         # profile (opt-level 3, thin LTO, one codegen unit), so a
@@ -260,7 +260,7 @@ jobs:
         # producing optimised binaries nobody ran -- the slowest job in
         # CI by hours. `check` stops before codegen. What it gives up is
         # a link-only failure in a bench target, which bench-baseline
-        # still catches on every push to main.
+        # still catches overnight.
         run: cargo check --workspace --benches --locked
       - name: cargo check lattice-multibuffer without its default features
         # Its providers are cargo features (`search`, `scan-view`), and the
@@ -326,77 +326,6 @@ jobs:
           name: keystroke-glyph-distribution
           path: keystroke-glyph-distribution.txt
           retention-days: 90
-
-  bench-baseline:
-    name: bench-baseline
-    runs-on: ubuntu-latest
-    # Record baselines only on main pushes -- PR runs would compete
-    # with each other for shared-runner time and the numbers
-    # wouldn't be useful for regression detection (variance dwarfs
-    # signal). Once self-hosted runners or a stable bench harness
-    # exist, this becomes a `bench-compare` job that fails on
-    # regression.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
-          rustflags: ""
-      - uses: Swatinem/rust-cache@v2
-      # See the mold note in the `test` job.
-      - name: Install mold linker (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
-      - name: Drop the previous run's criterion data
-        # `rust-cache` restores `target/`, and a `target/criterion/` left
-        # by an earlier run comes back with it — incomplete: the `base/`
-        # directories are there and their `sample.json` is not. Criterion
-        # takes any `base/` as a baseline to compare against, so every
-        # bench logged "Failed to access file .../base/sample.json".
-        #
-        # A fresh run does write `sample.json`, `--quick` included (two
-        # quick runs back to back compare cleanly), so the damage is in
-        # what the cache keeps, not in criterion. Nothing was lost by it:
-        # this job records, it does not compare (shared-runner variance
-        # dwarfs the signal, per the note above). Starting clean makes
-        # that explicit and keeps a deleted bench's numbers out of the
-        # uploaded artifact.
-        run: rm -rf target/criterion
-      - name: cargo bench --workspace
-        # Quick mode: small sample sizes, ~10x faster than full
-        # criterion. Trades p99 fidelity for CI runtime; full runs
-        # happen locally with `cargo bench` when a regression is
-        # suspected.
-        #
-        # `--bench '*'`: only the `[[bench]]` targets, which are all
-        # criterion (`harness = false`). A bare `cargo bench` also runs
-        # every crate's lib target under the libtest harness, and that
-        # harness rejects `--quick` ("Unrecognized option") — the job
-        # failed there, after a full bench-profile compile. NOT
-        # `--benches`: that means "every target with `bench = true`",
-        # which is the default for a lib, so it changes nothing.
-        #
-        # `--exclude lattice-ui-gpui`: naming targets makes cargo REFUSE
-        # a bench whose `required-features` are off where a bare
-        # `cargo bench` skips it, and `editor_element_frame` needs
-        # `window` — real gpui and its display libraries, which this job
-        # does not install. It was never run here; now it says so.
-        #
-        # `--no-fail-fast`: one panicking bench must not hide the rest.
-        #
-        # `--noplot`: criterion panics while plotting a bench whose samples
-        # are all equal. With no spread, the density it plots is 0 / 0.
-        # `--quick` takes few samples and the fastest benches take tens of
-        # nanoseconds, so it can happen on any run. The measurements
-        # uploaded below are JSON and don't need the plots.
-        run: cargo bench --workspace --exclude lattice-ui-gpui --bench '*' --locked --no-fail-fast -- --quick --noplot
-      - name: Upload criterion results
-        uses: actions/upload-artifact@v4
-        with:
-          name: criterion-results
-          path: target/criterion/
-          retention-days: 30
 
   gpui-window-build:
     # Phase 5.7.A.1: validate the GPUI peer renderer (`lattice-ui-gpui`)

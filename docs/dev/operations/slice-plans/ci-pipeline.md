@@ -7,7 +7,7 @@ Status: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred · ❌ drop
 
 | Slice | What | Status |
 | --- | --- | --- |
-| CIS.1 | `bench-baseline` moves to a nightly workflow | 📝 |
+| CIS.1 | `bench-baseline` moves to a nightly workflow | ✅ |
 | CIS.2 | Cache rules: one step per job, saved only from `main` | 📝 |
 | CIS.3 | Guests: check for the target first, share a build dir, matching lockfiles | 📝 |
 | CIS.4 | `bench-compile` becomes `clippy --all-targets` in `test` | 📝 |

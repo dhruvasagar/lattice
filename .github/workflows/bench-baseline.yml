@@ -1,0 +1,115 @@
+# Records criterion numbers for `main` and uploads them as an artifact.
+#
+# Nightly rather than per push: nothing compares these numbers, and building
+# the benches under the release profile takes 1.5-2 hours for about 3 minutes
+# of measuring. Performance is gated on every push, by `ci.yml`'s
+# keystroke→glyph ratchet and the ceiling tests in its `test` job. See
+# docs/dev/architecture/ci-pipeline.md.
+#
+# This is also the only job that links the benches, so a bench that
+# type-checks but does not link is found here.
+name: bench-baseline
+
+on:
+  schedule:
+    # 20:30 UTC. Off the hour, when GitHub's scheduler is least busy.
+    - cron: '30 20 * * *'
+  # Record a commit now. Never skipped, unlike a scheduled run.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # the previous successful run, below
+
+concurrency:
+  group: bench-baseline-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: anything new to record?
+    runs-on: ubuntu-latest
+    outputs:
+      record: ${{ steps.check.outputs.record }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          record=true
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            # Compare with the newest SCHEDULED success. A scheduled run that
+            # skipped counts too: it skipped because this same commit had
+            # already been recorded. If the lookup fails, record: a repeated
+            # measurement costs runner time, a missed one loses data.
+            last=$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/bench-baseline.yml/runs?event=schedule&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""') || {
+              echo "::warning::could not look up the last recorded commit; recording anyway"
+              last=""
+            }
+            if [[ "$last" == "$GITHUB_SHA" ]]; then
+              echo "$GITHUB_SHA is already recorded."
+              record=false
+            fi
+          fi
+          echo "record=$record" >> "$GITHUB_OUTPUT"
+
+  bench-baseline:
+    name: bench-baseline
+    needs: check
+    if: needs.check.outputs.record == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # No build cache: see the caching rules in ci-pipeline.md.
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          cache: false
+          # Disable the action's default `RUSTFLAGS=-D warnings`; see the
+          # note at the top of ci.yml.
+          rustflags: ""
+      # `.cargo/config.toml` links through mold on Linux, and the runners do
+      # not have it.
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+      - name: cargo bench --workspace
+        # Quick mode: small sample sizes, ~10x faster than full
+        # criterion. Trades p99 fidelity for CI runtime; full runs
+        # happen locally with `cargo bench` when a regression is
+        # suspected.
+        #
+        # `--bench '*'`: only the `[[bench]]` targets, which are all
+        # criterion (`harness = false`). A bare `cargo bench` also runs
+        # every crate's lib target under the libtest harness, and that
+        # harness rejects `--quick` ("Unrecognized option") — the job
+        # failed there, after a full bench-profile compile. NOT
+        # `--benches`: that means "every target with `bench = true`",
+        # which is the default for a lib, so it changes nothing.
+        #
+        # `--exclude lattice-ui-gpui`: naming targets makes cargo REFUSE
+        # a bench whose `required-features` are off where a bare
+        # `cargo bench` skips it, and `editor_element_frame` needs
+        # `window` — real gpui and its display libraries, which this job
+        # does not install.
+        #
+        # `--no-fail-fast`: one panicking bench must not hide the rest.
+        #
+        # `--noplot`: criterion panics while plotting a bench whose samples
+        # are all equal. With no spread, the density it plots is 0 / 0.
+        # `--quick` takes few samples and the fastest benches take tens of
+        # nanoseconds, so it can happen on any run. The measurements
+        # uploaded below are JSON and don't need the plots.
+        run: cargo bench --workspace --exclude lattice-ui-gpui --bench '*' --locked --no-fail-fast -- --quick --noplot
+      - name: Upload criterion results
+        uses: actions/upload-artifact@v4
+        with:
+          name: criterion-results
+          path: target/criterion/
+          retention-days: 30

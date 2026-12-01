@@ -14,6 +14,7 @@ Status: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred · ❌ drop
 | CIS.5 | Guests move to a test-only crate | 📝 |
 | CIS.6 | Release: separate terminal and GUI jobs, Intel macOS cross-compiled | 📝 |
 | CIS.7 | Measure `test` on Windows with `--timings`, then choose | 📝 |
+| CIS.8 | `keystroke-ratchet` reports its real result and records its measurements (order and limits not agreed) | 📝 |
 
 **CIS.1–4 are pushed together and measured before CIS.5 starts:** one run
 that starts without caches, then one that restores them.
@@ -60,4 +61,50 @@ builds when the target was missing (it used to start 34), tried all 34 when
 rustc could not answer, and failed the build when the target was installed and
 a guest did not compile.
 
-CI measurements are added after CIS.1–4 are pushed.
+**CIS.1–4 in CI, with caches** (run 46611576766, 2026-12-01). The run took
+29 min and passed. Seven of the eight caching jobs restored caches saved
+before these changes. `doc` found none, because its key is new. This is
+compared with the warm baseline. There is no empty-cache run yet.
+
+| Job | Before | After |
+| --- | --- | --- |
+| Whole run | 90 (56 without `bench-baseline`) | 29 |
+| `test` Windows / Linux / macOS | 56 / 33 / 19 | 29 / 26 / 29 |
+| `gpui-window-build` Windows / Linux / macOS | 7 / 15* / 12 | 3 / 2 / 2 |
+| `keystroke-ratchet` | 6 | 2 |
+| `doc` (no cache after) | 4 | 7 |
+
+\* No build cache in the earlier run, so this is not like for like.
+
+- In `test`, `lattice-plugin-loader` started compiling after 2.8 min on
+  Windows (was 18.9), 2.8 on Linux (11.0) and 1.8 on macOS (6.1).
+- **macOS `test` was slower** although the loader started sooner: its first
+  build took 18.1 min, against 10.2. The cause is not known. macOS `test`
+  took 19–52 min in earlier runs, so one run cannot tell a slow runner from
+  a regression. macOS `gpui-window-build` also queued for 10 min.
+- All 399 test results passed on each OS, with 2 more tests per OS than
+  before. These are the two CIS.3 added.
+- Every job that builds `lattice-plugin-host` without the WASM target gave
+  one warning. None tried to build a guest.
+- `doc` saved the shared rustdoc cache. `deploy-docs` found it being saved
+  and skipped its own copy. Restoring it has not been seen yet.
+- The Linux `lattice-multibuffer` check compiles about 100 dependencies that
+  the old `test` cache lacks. That adds about a minute per run until the
+  cache is replaced.
+- The caches this run used or saved total 7.2 GB. The repository holds
+  10.9 GB, because old entries have not been evicted yet.
+
+**CIS.8: the ratchet has been failing unseen.** The `tee` pipe dates from
+2026-08-18, when the gate was added. The job showed as passing in all 8 `main`
+runs checked, but 2–4 of its 5 checks failed in each. The artifact step looks
+for `[ratchet]` at the start of a line, and libtest prints the test's name
+there first, so all 25 artifacts checked are empty.
+
+Job logs still held 14 more results from October and November, one per
+sampled day. Two passed. The limits were measured on an M1 Pro, and the
+results vary a lot between CI runners, so some failures may only be slower
+hardware. The 10,000-line median stays at 1.4–2.7 ms. Against it, the
+100,000-line median is 1.3–1.8 times as long up to 2026-11-10, and 1.7–2.7
+times from 2026-11-17. **That may be a real slowdown on large files, but it
+is not proven:** runners and toolchains also changed. It needs a same-machine
+comparison before any limit is changed.

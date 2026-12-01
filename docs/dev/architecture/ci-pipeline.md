@@ -40,9 +40,11 @@ It keeps the release profile (thin LTO, one codegen unit). A cheaper profile
 would be fast enough for every push, but its numbers would describe a binary
 we do not ship.
 
-Performance is still gated on every push, by the keystroke→glyph ratchet and
-the ceiling tests in the `test` job. The benchmark recording never gated
-anything.
+On every push, performance is gated only by the ceiling tests in the `test`
+job. The `keystroke-ratchet` job is meant to gate it too, but it cannot fail:
+its test is piped into `tee` in a shell without `pipefail`, so the step
+reports `tee`'s result. The file of measurements it uploads is also empty. The
+slice plan tracks both (CIS.8). The benchmark recording never gated anything.
 
 **Accepted cost:** benchmark numbers are nightly, not per push, and a bench
 that type-checks but does not link is found overnight.
@@ -149,6 +151,7 @@ state, such as the current directory.
 ## Paramount goals
 
 This is build infrastructure, so it does not affect how the editor behaves.
-The **performance** gates still run on every push, and the plugin tests that
+The **performance** ceiling tests still run on every push (the keystroke
+ratchet does not gate yet: see rule 1), and the plugin tests that
 protect **extensibility** must still run wherever the WASM target is
 installed.

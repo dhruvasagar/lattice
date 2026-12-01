@@ -7760,8 +7760,8 @@ The granular pre-Phase-4 polish plan, plus the upcoming Phase 4 work:
 - [x] Criterion benches for runtime, motions, operators, search
 - [x] Cross-platform CI matrix (Linux / macOS / Windows) + fmt + doc gates
 - [x] Bench compile-check (catches bench-code rot per platform)
-- [x] Bench baseline artifact recorded on every push to main
-- [x] Keystroke→glyph ratchet (`keystroke-ratchet` job): records the p50/p95/p99 distribution at three file sizes and gates each against a committed baseline
+- [x] Bench baseline artifact recorded nightly
+- [ ] Keystroke→glyph ratchet (`keystroke-ratchet` job). Built, but it does not gate: a failure is reported as a pass, and the uploaded measurements are empty ([CIS.8](slice-plans/ci-pipeline.md)). Meant to: records the p50/p95/p99 distribution at three file sizes and gates each against a committed baseline
 - [ ] Whole-suite bench regression gate (needs a stable runner; shared CI variance dwarfs signal)
 - [ ] Allocation-discipline checks on the render hot path (dhat-based)
 

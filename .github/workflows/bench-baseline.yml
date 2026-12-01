@@ -2,8 +2,7 @@
 #
 # Nightly rather than per push: nothing compares these numbers, and building
 # the benches under the release profile takes 1.5-2 hours for about 3 minutes
-# of measuring. Performance is gated on every push, by `ci.yml`'s
-# keystroke→glyph ratchet and the ceiling tests in its `test` job. See
+# of measuring. What gates performance on a push, and what does not yet, is in
 # docs/dev/architecture/ci-pipeline.md.
 #
 # This is also the only job that links the benches, so a bench that

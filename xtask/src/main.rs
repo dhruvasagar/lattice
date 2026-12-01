@@ -331,6 +331,12 @@ fn build_one(plugin_dir: &Path) -> Result<(), String> {
         // output out from under the path we stage from.
         .arg("--target-dir")
         .arg(plugin_dir.join("target"))
+        // Intermediate files go where `lattice-plugin-host`'s build script
+        // puts them, so dependencies the plugins share compile once.
+        .env(
+            "CARGO_BUILD_BUILD_DIR",
+            workspace_root().join("target").join("guests"),
+        )
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_BUILD_RUSTFLAGS")

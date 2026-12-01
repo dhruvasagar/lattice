@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Building Lattice from source takes less time.** The build tried to compile 34 test and bundled plugins even without the `wasm32-wasip2` target, when none of them could succeed. It now skips them and says so once. With the target installed, they share the dependencies they have in common instead of each compiling its own copy. Plugins that do not compile still fail the build.
+
 ## 0.10.8 — 2026-11-30
 
 ### Added

@@ -1,17 +1,19 @@
-//! Builds the fixture guests to `wasm32-wasip2` components so the tests/benches
-//! can load them (real guest↔host canonical-ABI calls):
-//!   - `trampoline-guest` (PH7.3d) → `TRAMPOLINE_GUEST_WASM`, used by
-//!     `benches/trampoline.rs` (the typed-call bench).
-//!   - `picker-guest` (PH7.4c.1b) → `PICKER_GUEST_WASM`, used by
-//!     `tests/picker_actor.rs` (drives the per-plugin actor bridge).
+//! Builds the guests (the fixtures under `tests/fixtures/` and the bundled
+//! plugins) to `wasm32-wasip2` components, so the tests and benches can make
+//! real guest↔host canonical-ABI calls. Each component's path is passed on in
+//! an env var, such as `PICKER_GUEST_WASM`.
 //!
-//! Each guest is a *standalone workspace* under `tests/fixtures/<name>` with its
-//! own `target/`, so building it here never contends with the host's build lock.
-//! On success we hand the consumer the component path via the named env var. If
-//! the `wasm32-wasip2` target is missing or a guest build fails, we set that
-//! var *empty* and warn — the host build still succeeds and the dependent
-//! test/bench skips (with a clear message) rather than breaking every
-//! `cargo build` on a box without the wasm target.
+//! Each guest is a standalone workspace. Its finished component goes to its
+//! own `target/`, where tests and tools read it. All guests share one
+//! directory for intermediate files, so a dependency they lock at the same
+//! version compiles once. Neither is the directory the host is building in,
+//! so a guest build never waits on the host's build lock.
+//!
+//! Without the `wasm32-wasip2` target, no guest build starts: each env var is
+//! set *empty*, there is one warning, and the dependent tests and benches
+//! skip. With it installed, a guest that does not compile fails the build.
+//!
+//! See `docs/dev/architecture/ci-pipeline.md` §4.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,6 +25,14 @@ fn main() -> Result<(), String> {
     let wit_dir = manifest_dir.join("..").join("lattice-wit").join("wit");
     // A change to the shared WIT (the worlds the guests target) rebuilds both.
     println!("cargo:rerun-if-changed={}", wit_dir.display());
+
+    if wasm_target() == WasmTarget::Missing {
+        println!(
+            "cargo:warning=guests not built: the `wasm32-wasip2` target is not installed, so \
+             the tests and benches that load them will skip. \
+             `rustup target add wasm32-wasip2` to run them."
+        );
+    }
 
     // Test fixtures live under `tests/fixtures/`; bundled plugins live at the
     // repo-root `plugins/`. All build the same way. Crate name uses a dash,
@@ -287,9 +297,12 @@ fn main() -> Result<(), String> {
 }
 
 /// Build one standalone `wasm32-wasip2` guest crate at `guest_dir` to a
-/// component and export its path via `env_var` (empty + a `warning` on any
-/// failure, so the dependent test/bench skips gracefully). `name` is the crate
-/// name; the artifact is `<name-with-underscores>.wasm`.
+/// component and export its path via `env_var`. `name` is the crate name; the
+/// artifact is `<name-with-underscores>.wasm`.
+///
+/// `env_var` is empty, so the dependent test or bench skips, when the guest
+/// could not be built for a reason other than its own code. A guest that does
+/// not compile is an error.
 fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String> {
     // A guest crate that isn't in the tree must be skipped BEFORE any
     // `rerun-if-changed` is emitted. Kept as a guard even though no caller
@@ -320,7 +333,7 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
         "cargo:rerun-if-changed={}",
         guest_dir.join("Cargo.toml").display()
     );
-    // CR.3: a guest that bakes data files in with `include_str!` (the help
+    // A guest that bakes data files in with `include_str!` (the help
     // fixture's markdown) must rebuild when those files change. Cargo tracks
     // `include_str!` *inside* the guest's own build, but this script is what
     // starts that build, and it never re-runs unless the path is declared
@@ -330,7 +343,7 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
     if doc_dir.is_dir() {
         println!("cargo:rerun-if-changed={}", doc_dir.display());
     }
-    // LH.1: the same hole, for data baked in from the guest's top level —
+    // The same hole, for data baked in from the guest's top level —
     // lighthouse `include_str!`s `registry.toml`, and a registry edit is
     // exactly the change that should re-run its tests. Only when present: a
     // declared path that does not exist re-runs this script on every build
@@ -342,7 +355,14 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
         }
     }
 
-    // The guest builds into its own workspace `target/`, pinned explicitly so a
+    // Without the target every guest build fails, but only after compiling
+    // its whole host-side dependency tree. `main` has already warned.
+    if wasm_target() == WasmTarget::Missing {
+        println!("cargo:rustc-env={env_var}=");
+        return Ok(());
+    }
+
+    // The component goes to the guest's own `target/`, pinned explicitly so a
     // leaked `CARGO_TARGET_DIR` can't redirect the output out from under the
     // path we check below.
     let target_dir = guest_dir.join("target");
@@ -358,6 +378,7 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
         .args(["build", "--release", "--target", "wasm32-wasip2"])
         .arg("--target-dir")
         .arg(&target_dir)
+        .env("CARGO_BUILD_BUILD_DIR", shared_build_dir())
         // The build script's env carries the HOST compilation's flags/target
         // (workspace lints via `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_TARGET`,
         // a `RUSTC` wrapper, …). Inherited into this nested cargo they are
@@ -380,21 +401,19 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
             let tail: String = err.lines().rev().take(8).collect::<Vec<_>>().join(" | ");
-            // A fixture that cannot COMPILE is a broken test suite, and this
-            // used to be a warning plus an empty env var — which the dependent
-            // test reads as "not built" and SKIPS.
+            // A fixture that cannot COMPILE is a broken test suite. A warning
+            // plus an empty env var would hide it, because the dependent test
+            // reads that as "not built" and SKIPS.
             //
-            // The two cases it conflated are not alike. A contributor without
+            // A missing toolchain is different. A contributor without
             // `wasm32-wasip2` installed cannot build any guest, and skipping is
             // the right answer for them. A guest that fails to compile is a
-            // regression in this repo — and adding a WIT export (OA.22) does
-            // exactly that to every fixture implementing the changed world.
-            // Thirteen tests stopped running in the file covering that seam,
-            // and the suite still reported green.
+            // regression in this repo — and adding a WIT export does exactly
+            // that to every fixture implementing the changed world.
             //
-            // So: ask whether the target is installed, and only forgive the
-            // failure when it is not.
-            if wasm_target_installed() {
+            // So only forgive the failure when the target is not known to be
+            // installed. (`Missing` returned above, so that means `Unknown`.)
+            if wasm_target() == WasmTarget::Installed {
                 return Err(format!(
                     "the `{name}` test fixture failed to build.\n\n\
                      This is a compile error in `{}`, not a missing toolchain — \
@@ -405,9 +424,9 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
                 ));
             }
             println!(
-                "cargo:warning={name} fixture guest not built: the `wasm32-wasip2` target is \
-                 not installed, so the dependent test/bench will skip. \
-                 `rustup target add wasm32-wasip2` to run them. Last stderr: {tail}"
+                "cargo:warning={name} guest not built, and rustc could not say whether the \
+                 `wasm32-wasip2` target is installed, so the dependent test/bench will skip. \
+                 Last stderr: {tail}"
             );
             println!("cargo:rustc-env={env_var}=");
         }
@@ -423,29 +442,52 @@ fn build_guest(guest_dir: &Path, name: &str, env_var: &str) -> Result<(), String
     Ok(())
 }
 
+/// Where every guest's intermediate files go. Cargo reuses a dependency found
+/// here only when its version and features match, which is why
+/// `lattice-plugin-api`'s `guest_lockfiles_agree` keeps the guests' lockfiles
+/// in step.
+///
+/// Always under the workspace's own `target/`, which is gitignored and cleared
+/// by a default `cargo clean`. `xtask` and two `lattice-plugin-loader` tests
+/// (for `language-guest`'s build-script output) name this path too.
+fn shared_build_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/guests")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WasmTarget {
+    Installed,
+    Missing,
+    /// rustc could not be asked. Guest builds are still tried, because
+    /// skipping them on a failed question would silently skip their tests.
+    Unknown,
+}
+
 /// Is `wasm32-wasip2`'s standard library present?
 ///
-/// What separates "this contributor cannot build guests" from "this guest is
-/// broken" — see the error in [`build_guest`]. `--print target-libdir` succeeds
-/// only when the target's std is actually installed, which is the thing a guest
-/// build needs; `rustup target list` would also match a target that is merely
-/// *known*.
+/// `--print target-libdir` names a directory that exists only when the
+/// target's std is actually installed, which is what a guest build needs;
+/// `rustup target list` would also match a target that is merely *known*.
 ///
-/// Answered once and cached: this runs per fixture and there are a dozen.
-/// Unknown (rustc itself unrunnable) is reported as NOT installed, so a broken
-/// environment degrades to skipping rather than to an error blaming the fixture.
-fn wasm_target_installed() -> bool {
+/// Asked once and cached, because every guest needs the answer.
+fn wasm_target() -> WasmTarget {
     use std::sync::OnceLock;
-    static INSTALLED: OnceLock<bool> = OnceLock::new();
-    *INSTALLED.get_or_init(|| {
+    static TARGET: OnceLock<WasmTarget> = OnceLock::new();
+    *TARGET.get_or_init(|| {
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-        Command::new(rustc)
+        let answer = Command::new(rustc)
             .args(["--print", "target-libdir", "--target", "wasm32-wasip2"])
-            .output()
-            .map(|o| {
-                o.status.success()
-                    && PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()).is_dir()
-            })
-            .unwrap_or(false)
+            .output();
+        match answer {
+            Ok(o) if o.status.success() => {
+                let libdir = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+                if libdir.is_dir() {
+                    WasmTarget::Installed
+                } else {
+                    WasmTarget::Missing
+                }
+            }
+            _ => WasmTarget::Unknown,
+        }
     })
 }

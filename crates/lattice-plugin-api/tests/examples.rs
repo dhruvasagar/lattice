@@ -6,7 +6,7 @@
 //! that exists in the API, and it lives in a guest that CI compiles against
 //! the current `wit/`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use lattice_plugin_api::catalog;
@@ -137,5 +137,102 @@ fn every_core_plugin_is_compiled_in_ci() {
         unbuilt.is_empty(),
         "plugins/ crates lattice-plugin-host/build.rs does not build, so CI never \
          compiles them: {unbuilt:?}"
+    );
+}
+
+/// The part of a version that semver-compatible versions share: the first
+/// non-zero number and everything before it.
+fn compatible_line(version: &str) -> String {
+    let numbers: Vec<&str> = version
+        .split(['+', '-'])
+        .next()
+        .unwrap_or(version)
+        .split('.')
+        .collect();
+    let first_non_zero = numbers
+        .iter()
+        .position(|n| *n != "0")
+        .unwrap_or(numbers.len() - 1);
+    numbers[..=first_non_zero].join(".")
+}
+
+/// The registry packages in a lockfile, as (name, version). A local package
+/// has no `source` line. Pre-releases are left out: they are not compatible
+/// with each other.
+fn locked_packages(lockfile: &str) -> Vec<(&str, &str)> {
+    let field = |package: &'_ str, key: &str| -> Option<(usize, usize)> {
+        let start = package.find(&format!("\n{key} = \""))? + key.len() + 5;
+        Some((start, start + package[start..].find('"')?))
+    };
+    lockfile
+        .split("[[package]]")
+        .skip(1)
+        .filter(|package| field(package, "source").is_some())
+        .filter_map(|package| {
+            let (a, b) = field(package, "name")?;
+            let (c, d) = field(package, "version")?;
+            Some((&package[a..b], &package[c..d]))
+        })
+        .filter(|(_, version)| !version.split('+').next().unwrap_or("").contains('-'))
+        .collect()
+}
+
+#[test]
+fn compatible_versions_share_a_line() {
+    assert_eq!(compatible_line("2.0.119"), compatible_line("2.1.0"));
+    assert_ne!(compatible_line("2.0.119"), compatible_line("3.0.7"));
+    assert_eq!(compatible_line("0.58.0"), compatible_line("0.58.3"));
+    assert_ne!(compatible_line("0.58.0"), compatible_line("0.59.0"));
+    assert_ne!(compatible_line("0.0.1"), compatible_line("0.0.2"));
+    assert_eq!(
+        compatible_line("0.3.1+wasi-0.2.4"),
+        compatible_line("0.3.2")
+    );
+}
+
+/// The guests share one build directory, where cargo reuses a dependency only
+/// when its version matches. Lockfiles that differ still build, but every
+/// guest recompiles what it could have reused, so nothing else would notice.
+#[test]
+fn guest_lockfiles_agree() {
+    let root = repo_root();
+    let lockfiles: Vec<PathBuf> = ["crates/lattice-plugin-host/tests/fixtures", "plugins"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(root.join(dir)).expect("read a guest directory"))
+        .flatten()
+        .map(|entry| entry.path().join("Cargo.lock"))
+        .filter(|lock| lock.is_file())
+        .collect();
+    assert!(
+        lockfiles.len() > 20,
+        "found suspiciously few guest lockfiles: {lockfiles:?}"
+    );
+
+    let mut locked: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    for path in &lockfiles {
+        let text = std::fs::read_to_string(path).expect("read a guest lockfile");
+        let packages = locked_packages(&text);
+        assert!(
+            packages.iter().any(|(name, _)| *name == "wit-bindgen"),
+            "{} should lock wit-bindgen, as every guest does: {packages:?}",
+            path.display()
+        );
+        for (name, version) in packages {
+            locked
+                .entry((name.to_string(), compatible_line(version)))
+                .or_default()
+                .insert(version.to_string());
+        }
+    }
+    let differing: Vec<String> = locked
+        .iter()
+        .filter(|(_, versions)| versions.len() > 1)
+        .map(|((name, _), versions)| format!("{name}: {versions:?}"))
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "guest lockfiles lock different versions of the same crate; run \
+         `scripts/align-guest-locks.py`:\n  {}",
+        differing.join("\n  ")
     );
 }

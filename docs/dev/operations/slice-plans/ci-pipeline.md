@@ -9,7 +9,7 @@ Status: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred · ❌ drop
 | --- | --- | --- |
 | CIS.1 | `bench-baseline` moves to a nightly workflow | ✅ |
 | CIS.2 | Cache rules: one step per job, saved only from `main` | ✅ |
-| CIS.3 | Guests: check for the target first, share a build dir, matching lockfiles | 📝 |
+| CIS.3 | Guests: check for the target first, share a build dir, matching lockfiles | ✅ |
 | CIS.4 | `bench-compile` becomes `clippy --all-targets` in `test` | 📝 |
 | CIS.5 | Guests move to a test-only crate | 📝 |
 | CIS.6 | Release: separate terminal and GUI jobs, Intel macOS cross-compiled | 📝 |
@@ -48,4 +48,16 @@ the fourth guest, whose dependencies were all already built: 1.5 s, against
 
 ## Measurements
 
-Added as the slices land.
+**CIS.3, locally** (two cargo jobs, empty `target/guests`, host crates
+compiling alongside): all 34 guests in 151 s. 22 took under 3 s each. The
+slowest were the first (25 s) and four others at 13–23 s. Each of those four
+probably needs dependencies or features that no earlier guest had built, but
+that was not checked. Before, a guest took 12–15 s on its own with warm disk
+caches, or about 7 min for all 34. That total is an estimate, not a timed run.
+
+With stand-ins for `rustc` and `cargo`, the real build script started no guest
+builds when the target was missing (it used to start 34), tried all 34 when
+rustc could not answer, and failed the build when the target was installed and
+a guest did not compile.
+
+CI measurements are added after CIS.1–4 are pushed.

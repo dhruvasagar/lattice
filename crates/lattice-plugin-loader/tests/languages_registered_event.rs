@@ -46,7 +46,7 @@ fn language_guest_wasm() -> Option<Vec<u8>> {
 fn fixture_grammar_was_built() -> bool {
     let build = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../lattice-plugin-host/tests/fixtures/language-guest/target/wasm32-wasip2/release/build"
+        "/../../target/guests/wasm32-wasip2/release/build"
     );
     let Ok(entries) = std::fs::read_dir(build) else {
         return false;

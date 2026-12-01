@@ -54,7 +54,10 @@ Once the total is over that, saving one cache evicts another.
 
 - **One cache step per job.** `setup-rust-toolchain` runs `rust-cache` itself
   by default. Every use sets `cache: false`, and the explicit `rust-cache`
-  step is the only one.
+  step is the only one. `plugin-release.yml` is the exception: it runs in a
+  plugin's repository and uses that repository's cache.
+- **Identical builds share an entry.** CI's `doc` job and `deploy-docs` run
+  the same `cargo doc`, so they use the same key.
 - **Only `main` saves.** GitHub lets a run read caches from its own ref and
   the default branch. A cache saved by a tag cannot be read by the next tag,
   and one saved by a pull request cannot be read by `main`. Both can still

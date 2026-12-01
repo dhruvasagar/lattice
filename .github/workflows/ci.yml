@@ -21,6 +21,11 @@
 #    intentionally-relaxed gate by injecting `RUSTFLAGS=-D warnings`
 #    workspace-wide. Every `setup-rust-toolchain` step below sets
 #    `rustflags: ""` to disable that injection.
+#    NOTE: `setup-rust-toolchain` also runs `rust-cache` itself by default.
+#    Every use sets `cache: false`, and each job that caches has one explicit
+#    `rust-cache` step that saves only on `main`. The 10 GB limit is shared
+#    by the whole repository, and only `main`'s caches can be read by every
+#    run. See `docs/dev/architecture/ci-pipeline.md`.
 # 3. **Format.** `cargo fmt --check`. Strict gate -- the workspace
 #    conforms to default rustfmt (no `rustfmt.toml` overrides), and
 #    any drift fails CI.
@@ -133,6 +138,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
           components: clippy
           # PH7.5: the plugin host builds its wasm32-wasip2 fixture guests and
           # the bundled plugins (via build.rs) for the guest<->host tests and
@@ -150,6 +156,8 @@ jobs:
           # injection -- see the top-of-file note.
           rustflags: ""
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The workspace `.cargo/config.toml` routes the Linux link step
       # through mold (`-fuse-ld=mold`) for local build speed. mold isn't
       # preinstalled on the GitHub Linux runners, so install it here or
@@ -193,6 +201,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
           components: rustfmt
           rustflags: ""
       - name: cargo fmt --check
@@ -207,8 +216,13 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
           rustflags: ""
       - uses: Swatinem/rust-cache@v2
+        with:
+          # deploy-docs.yml runs the same build and shares this cache.
+          shared-key: rustdoc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # See the mold note in the `test` job -- the Linux link override in
       # `.cargo/config.toml` needs mold present to compile proc-macro deps.
       - name: Install mold linker (Linux)
@@ -244,8 +258,11 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
           rustflags: ""
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # See the mold note in the `test` job.
       - name: Install mold linker (Linux)
         if: runner.os == 'Linux'
@@ -302,8 +319,11 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
           rustflags: ""
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install mold linker (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
@@ -346,8 +366,11 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: stable
+          cache: false
           rustflags: ""
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Linux: install X11 / Wayland / xkbcommon / fontconfig system
       # libs gpui's default features require at link time. macOS +
       # Windows have everything pre-installed on GitHub-hosted runners

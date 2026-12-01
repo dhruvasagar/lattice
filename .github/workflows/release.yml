@@ -68,11 +68,9 @@ jobs:
         with:
           toolchain: stable
           target: wasm32-wasip2
+          # No build cache: see the caching rules in ci-pipeline.md.
+          cache: false
           rustflags: ""
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: core-plugins
 
       - name: Install mold
         run: |
@@ -143,11 +141,9 @@ jobs:
         with:
           toolchain: stable
           target: ${{ matrix.target }}
+          # No build cache: see the caching rules in ci-pipeline.md.
+          cache: false
           rustflags: ""
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.build }}
 
       - name: Download the core plugin components
         uses: actions/download-artifact@v4

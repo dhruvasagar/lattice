@@ -56,6 +56,12 @@ on:
 permissions:
   contents: read
 
+# The same values as ci.yml. `rust-cache` puts these variables in its key, so
+# a difference would stop this build sharing a cache with ci.yml's `doc` job.
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
 # Per-ref so concurrent pull requests do not cancel each other's builds; the
 # deploy job narrows this to the single `pages` group below.
 concurrency:
@@ -96,9 +102,14 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           toolchain: stable
+          cache: false
           rustflags: ""
       - uses: Swatinem/rust-cache@v2
         if: github.event_name != 'pull_request'
+        with:
+          # ci.yml's `doc` job runs the same build and shares this cache.
+          shared-key: rustdoc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install mold linker
         if: github.event_name != 'pull_request'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold

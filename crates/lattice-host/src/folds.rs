@@ -387,6 +387,133 @@ pub fn compute_code_block_lines(syntax: &SyntaxSnapshot) -> Option<Vec<u32>> {
     Some(lines.into_iter().collect())
 }
 
+// ── Open/closed state across a rebuild ────────────────────────
+
+/// Give each rebuilt fold the open/closed state of the fold it replaces.
+/// Returns, for each of `next`, whether it replaced one; the rest are new.
+///
+/// A fold replaces the closest match, and every fold is tried at one step
+/// before any is tried at the next:
+///
+/// 1. the same identity on the same lines;
+/// 2. the same identity with the same first line, when only its end moved;
+/// 3. the same identity anywhere, in order down the buffer;
+/// 4. the same lines, whatever the identity: its first line was edited.
+///
+/// Identity is a block's kind and first line, so every `fn new() -> Self {`
+/// in a file shares one. Matched by identity alone they would all take the
+/// first one's state, undoing the user's `zc` on any other. So a previous
+/// fold is replaced by one fold at most in steps 1 to 3.
+///
+/// Step 4 has no such limit. Two sources can emit the same range, and those
+/// folds open and close together.
+///
+/// `prev` need not be sorted. Each step is a search or a lookup rather than
+/// a scan of `prev`: a large file has thousands of folds, and this runs
+/// whenever they are rebuilt.
+pub fn carry_closed_state(next: &mut [Fold], prev: &[Fold]) -> Vec<bool> {
+    let mut carried = vec![false; next.len()];
+    let mut unclaimed = UnclaimedFolds::new(prev);
+    let steps: [ClaimFold; 3] = [
+        UnclaimedFolds::claim_same_lines,
+        UnclaimedFolds::claim_same_start,
+        UnclaimedFolds::claim_next,
+    ];
+    for claim in steps {
+        for (fold, carried) in next.iter_mut().zip(&mut carried) {
+            if !*carried
+                && let Some(identity) = fold.identity
+                && let Some(closed) = claim(&mut unclaimed, identity, fold)
+            {
+                fold.closed = closed;
+                *carried = true;
+            }
+        }
+    }
+    if carried.contains(&false) {
+        let mut by_lines = std::collections::HashMap::with_capacity(prev.len());
+        for fold in prev {
+            by_lines
+                .entry((fold.start_line, fold.end_line))
+                .or_insert(fold.closed);
+        }
+        for (fold, carried) in next.iter_mut().zip(&mut carried) {
+            if !*carried && let Some(closed) = by_lines.get(&(fold.start_line, fold.end_line)) {
+                fold.closed = *closed;
+                *carried = true;
+            }
+        }
+    }
+    carried
+}
+
+/// Claims the previous fold that one with this identity replaces, and
+/// returns its closed state.
+type ClaimFold = fn(&mut UnclaimedFolds, u64, &Fold) -> Option<bool>;
+
+/// The previous folds that have an identity, and which of them have been
+/// replaced. Sorted by identity, then start, then end.
+struct UnclaimedFolds {
+    folds: Vec<(u64, u32, u32, bool)>,
+    claimed: Vec<bool>,
+    /// Where [`Self::claim_next`] got to in each identity's run, at the
+    /// index the run starts at. Claims are never undone, so what it passed
+    /// stays claimed and a run is walked once, however many folds share it.
+    next_in_run: Vec<usize>,
+}
+
+impl UnclaimedFolds {
+    fn new(prev: &[Fold]) -> Self {
+        let mut folds: Vec<_> = prev
+            .iter()
+            .filter_map(|f| Some((f.identity?, f.start_line, f.end_line, f.closed)))
+            .collect();
+        folds.sort_unstable();
+        Self {
+            claimed: vec![false; folds.len()],
+            next_in_run: (0..folds.len()).collect(),
+            folds,
+        }
+    }
+
+    fn claim_same_lines(&mut self, identity: u64, fold: &Fold) -> Option<bool> {
+        let key = (identity, fold.start_line, fold.end_line);
+        let from = self.folds.partition_point(|f| (f.0, f.1, f.2) < key);
+        self.claim_first(from, |f| (f.0, f.1, f.2) == key)
+    }
+
+    fn claim_same_start(&mut self, identity: u64, fold: &Fold) -> Option<bool> {
+        let key = (identity, fold.start_line);
+        let from = self.folds.partition_point(|f| (f.0, f.1) < key);
+        self.claim_first(from, |f| (f.0, f.1) == key)
+    }
+
+    fn claim_next(&mut self, identity: u64, _fold: &Fold) -> Option<bool> {
+        let run = self.folds.partition_point(|f| f.0 < identity);
+        let from = *self.next_in_run.get(run)?;
+        let mut at = from;
+        while self.claimed.get(at) == Some(&true) && self.folds[at].0 == identity {
+            at += 1;
+        }
+        self.next_in_run[run] = at;
+        self.claim_first(at, |f| f.0 == identity)
+    }
+
+    /// Claim the first unclaimed fold from `from` on, among those that
+    /// `matches` holds for, which sort together.
+    fn claim_first(
+        &mut self,
+        from: usize,
+        matches: impl Fn(&(u64, u32, u32, bool)) -> bool,
+    ) -> Option<bool> {
+        let at = (from..self.folds.len())
+            .take_while(|&at| matches(&self.folds[at]))
+            .find(|&at| !self.claimed[at])?;
+        self.claimed[at] = true;
+        Some(self.folds[at].3)
+    }
+}
+
 // ── FL.1: fold levels ─────────────────────────────────────────
 
 /// Nesting level of each fold, 1-based, in `folds` order.
@@ -1177,6 +1304,100 @@ mod tests {
                 .unwrap();
         }
         b
+    }
+
+    /// A computed fold, and whether it is closed.
+    fn fold(identity: u64, start_line: u32, end_line: u32, closed: bool) -> Fold {
+        Fold {
+            start_line,
+            end_line,
+            closed,
+            identity: Some(identity),
+        }
+    }
+
+    /// The folds in `next` as rebuilt (open), each with the state it took
+    /// from `prev`: `None` for a new fold.
+    fn carried(next: &[Fold], prev: &[Fold]) -> Vec<Option<bool>> {
+        let mut next = next.to_vec();
+        let carried = carry_closed_state(&mut next, prev);
+        assert_eq!(carried.len(), next.len());
+        next.iter()
+            .zip(carried)
+            .map(|(f, carried)| carried.then_some(f.closed))
+            .collect()
+    }
+
+    #[test]
+    fn folds_with_the_same_first_line_keep_their_own_state() {
+        let prev = [
+            fold(7, 0, 4, false),
+            fold(7, 6, 10, true),
+            fold(7, 12, 16, false),
+        ];
+        let next = prev.map(|f| Fold { closed: false, ..f });
+        assert_eq!(
+            carried(&next, &prev),
+            [Some(false), Some(true), Some(false)]
+        );
+        // The second grew.
+        let next = [
+            fold(7, 0, 4, false),
+            fold(7, 6, 11, false),
+            fold(7, 13, 17, false),
+        ];
+        assert_eq!(
+            carried(&next, &prev),
+            [Some(false), Some(true), Some(false)]
+        );
+    }
+
+    #[test]
+    fn a_new_fold_does_not_copy_one_with_the_same_first_line() {
+        let prev = [fold(7, 6, 10, true)];
+        let next = [fold(7, 0, 4, false), fold(7, 6, 10, false)];
+        assert_eq!(carried(&next, &prev), [None, Some(true)]);
+    }
+
+    #[test]
+    fn folds_that_all_moved_are_matched_in_order() {
+        let prev = [fold(7, 12, 16, true), fold(7, 2, 5, false)];
+        let next = [fold(7, 20, 24, false), fold(7, 30, 34, false)];
+        assert_eq!(carried(&next, &prev), [Some(false), Some(true)]);
+    }
+
+    #[test]
+    fn a_fold_whose_first_line_changed_is_matched_by_its_lines() {
+        let prev = [fold(7, 0, 4, true)];
+        assert_eq!(carried(&[fold(8, 0, 4, false)], &prev), [Some(true)]);
+        assert_eq!(carried(&[fold(8, 0, 5, false)], &prev), [None]);
+    }
+
+    #[test]
+    fn two_sources_folding_the_same_lines_share_a_hand_made_folds_state() {
+        let prev = [Fold {
+            start_line: 2,
+            end_line: 6,
+            closed: true,
+            identity: None,
+        }];
+        let next = [fold(7, 2, 6, false), fold(8, 2, 6, false)];
+        assert_eq!(carried(&next, &prev), [Some(true), Some(true)]);
+    }
+
+    /// Every fold sharing one identity is the worst case for a search that
+    /// walks past the ones already replaced.
+    #[test]
+    fn many_folds_with_one_identity_are_matched_in_order() {
+        const N: u32 = 20_000;
+        let prev: Vec<_> = (0..N)
+            .map(|i| fold(7, i * 3, i * 3 + 1, i % 2 == 0))
+            .collect();
+        let next: Vec<_> = (0..N)
+            .map(|i| fold(7, N * 3 + i * 3, N * 3 + i * 3 + 1, false))
+            .collect();
+        let got = carried(&next, &prev);
+        assert!((0..N).zip(got).all(|(i, c)| c == Some(i % 2 == 0)));
     }
 
     #[test]

@@ -23180,29 +23180,9 @@ impl Editor {
             self.code_block_lines = std::sync::Arc::new(map);
         }
 
-        // Carry over closed-state. Identity hash (heading text +
-        // depth, node-kind for syntax, etc.) is the primary key so
-        // adding a line to one section doesn't reopen the closed
-        // section above. Falls back to (start_line, end_line) when
-        // identity is missing.
-        // FL.1: `carried[i]` records whether `next[i]` inherited its
-        // closed flag, so folds the user has never seen can be seeded
-        // from `foldlevel` below without disturbing the ones they have.
-        let mut carried = Vec::with_capacity(next.len());
-        for nf in next.iter_mut() {
-            let prev = nf
-                .identity
-                .and_then(|id| self.folds.iter().find(|f| f.identity == Some(id)))
-                .or_else(|| {
-                    self.folds
-                        .iter()
-                        .find(|f| f.start_line == nf.start_line && f.end_line == nf.end_line)
-                });
-            if let Some(prev) = prev {
-                nf.closed = prev.closed;
-            }
-            carried.push(prev.is_some());
-        }
+        // Which of `next` the user has not seen yet, so `foldlevel` can seed
+        // them without disturbing the ones they have.
+        let carried = crate::folds::carry_closed_state(&mut next, &self.folds);
         // FL.1: new structure obeys `foldlevel`; carried-over folds keep
         // the state the user put them in. Doing this before the manual
         // (`zf`) folds are appended keeps hand-made folds out of it
@@ -23348,18 +23328,7 @@ impl Editor {
             .and_then(|l| l.get::<crate::modes::DocumentFolds>())
             .map(|f| f.0.clone())
             .unwrap_or_default();
-        for nf in next.iter_mut() {
-            let matched = nf
-                .identity
-                .and_then(|id| prev.iter().find(|f| f.identity == Some(id)))
-                .or_else(|| {
-                    prev.iter()
-                        .find(|f| f.start_line == nf.start_line && f.end_line == nf.end_line)
-                });
-            if let Some(p) = matched {
-                nf.closed = p.closed;
-            }
-        }
+        crate::folds::carry_closed_state(&mut next, &prev);
         for p in &prev {
             if p.identity.is_none() {
                 next.push(*p);

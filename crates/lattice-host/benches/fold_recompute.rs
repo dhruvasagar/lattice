@@ -1,6 +1,6 @@
 //! D.3.f.2 (2026-05-29) / DX.3-C7 (2026-06-24): fold-recompute hot-path bench.
 //!
-//! Three workloads back the §6.5 / `fold-architecture.md`
+//! Four workloads back the §6.5 / `fold-architecture.md`
 //! claims that the registry indirection + hunk-overlay
 //! emission stays well inside the one-frame keystroke→glyph ceiling (8.3 ms at 120 Hz) at
 //! the v1 expected scales (N hunks ≤ 100 typical, ≤ 1000
@@ -29,6 +29,11 @@
 //!   cheap enough to amortise per-hunk in the source's
 //!   per-emit loop.
 //!
+//! - **`carry_closed_state`** — matching rebuilt folds to the ones
+//!   they replace, at the fold counts of a small, a large and a very
+//!   large file. `same_lines` is typing within a line. `moved` is a
+//!   rebuild that finds every fold a line away from where it was.
+//!
 //! Run:
 //!
 //!   cargo bench -p lattice-host --bench fold_recompute
@@ -42,7 +47,7 @@
 
 use std::sync::Arc;
 
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 use smallvec::smallvec;
 
 use lattice_core::{BufferId, Fold, FoldSource};
@@ -50,6 +55,7 @@ use lattice_diff::{DiffAlgorithm, Hunk, HunkIndex, HunkKind, LineRange};
 use lattice_host::diff::fold::{HUNK_FOLD_NAMESPACE, HunkFoldSource, hunk_fold_identity};
 use lattice_host::diff::subsystem::DiffSession;
 use lattice_host::editor::Editor;
+use lattice_host::folds::carry_closed_state;
 
 /// Build a synthetic `HunkIndex` with `n` Add hunks of 4
 /// current-side lines each, spaced 16 lines apart. Matches
@@ -133,6 +139,37 @@ fn bench_fold_identity_hash(c: &mut Criterion) {
     });
 }
 
+/// `n` folds of which each ten share an identity, as blocks with the same
+/// first line do, all `shift` lines down.
+fn folds_with_shared_identities(n: u32, shift: u32) -> Vec<Fold> {
+    (0..n)
+        .map(|i| Fold {
+            start_line: i * 6 + shift,
+            end_line: i * 6 + 4 + shift,
+            closed: i % 3 == 0,
+            identity: Some(u64::from(i / 10)),
+        })
+        .collect()
+}
+
+fn bench_carry_closed_state(c: &mut Criterion) {
+    let mut group = c.benchmark_group("carry_closed_state");
+    for &n in &[100u32, 1_000, 10_000] {
+        let prev = folds_with_shared_identities(n, 0);
+        for (name, shift) in [("same_lines", 0), ("moved", 1)] {
+            let next = folds_with_shared_identities(n, shift);
+            group.bench_with_input(BenchmarkId::new(name, n), &(), |b, _| {
+                b.iter_batched_ref(
+                    || next.clone(),
+                    |next| carry_closed_state(black_box(next), black_box(&prev)),
+                    BatchSize::LargeInput,
+                );
+            });
+        }
+    }
+    group.finish();
+}
+
 // Sanity: the per-buffer hunk-fold id namespace is the constant we
 // expect (would fail to compile if the API drifted).
 #[allow(dead_code)]
@@ -142,6 +179,7 @@ criterion_group!(
     benches,
     bench_overlay_only_at_n_hunks,
     bench_hunk_source_compute_pure,
-    bench_fold_identity_hash
+    bench_fold_identity_hash,
+    bench_carry_closed_state
 );
 criterion_main!(benches);

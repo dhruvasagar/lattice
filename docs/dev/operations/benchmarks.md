@@ -3296,6 +3296,11 @@ per-hunk emission shape surfaces immediately.
 | `hunk_provider_compute_pure`       | 1.9 ns   | 138 ns   | 1.3 µs   | 12.4 µs  | provider floor; integration adds ~15× through carry-over |
 | `fold_identity_hash`               | —        | —        | —        | —        | 11.5 ns / hash (DefaultHasher, salted "diff:hunk")        |
 
+`carry_closed_state` times matching rebuilt folds to the ones they
+replace, at 100, 1,000 and 10,000 folds: `same_lines` for typing within
+a line, and `moved` for a rebuild that finds every fold a line away. Its
+baseline comes from the nightly run; none is recorded here yet.
+
 `overlay_only_at_n_hunks` measures the end-to-end
 `Editor::recompute_folds` cost with foldmethod=Manual + a published
 `HunkIndex`. The Manual primary returns empty, so the registry
@@ -3310,9 +3315,9 @@ The gap between `hunk_provider_compute_pure` and
 `overlay_only_at_n_hunks` at the same n (e.g. 1.3 µs vs 3.1 µs at
 n=100) is the integration overhead: the carry-over loop walking the
 previous fold list to preserve closed-state, plus the post-merge
-sort. That overhead grows roughly linearly with N, consistent with
-the O(P + O + F) recompute described in
-[`fold-architecture.md`](../architecture/fold-architecture.md) §4.
+sort. These numbers predate the matching in
+[`fold-architecture.md`](../architecture/fold-architecture.md) §4.2,
+which replaced that loop.
 
 CI gate enforcement deferred until the bench falls into a runner
 with stable wall-clock guarantees or a visual regression motivates

@@ -162,11 +162,8 @@ diff publish, after LSP fold cache update, on
    Run it. (`Manual` returns `vec![]`.)
 3. Iterate `overlays` in registration order. Run each.
 4. Concatenate the results into one `Vec<Fold>`.
-5. Carry over closed-state: for each new fold whose
-   `identity` matches a fold in the previous `self.folds`,
-   adopt the previous `closed` flag. Falls back to
-   `(start_line, end_line)` match when `identity` is
-   `None`.
+5. Carry over closed-state (§4.2): each new fold takes the
+   `closed` flag of the previous fold it replaces, if any.
 6. Carry over user `zf` folds (identity = `None`) from the
    previous `self.folds` verbatim — primary and overlay
    providers don't emit them.
@@ -175,11 +172,12 @@ diff publish, after LSP fold cache update, on
    before their children when start lines match).
 8. Store as `self.folds`.
 
-The merge is one pass — O(P + O + F) where P is the primary
-result size, O is the union of overlay result sizes, F is
-the previous `self.folds` size. At expected scales
-(P ≤ 200, O ≤ 100, F ≤ 300) the recompute fits inside the
-one-frame keystroke ceiling (8.3 ms at 120 Hz); bench gate enforces this.
+With P primary folds, O overlay folds and F previous folds, the
+merge is a sort and a set of lookups: O((P + O + F) log(P + O + F)).
+Fold counts are not small. A 63,500-line Rust file has about 10,300
+syntax folds and 13,000 server folds, so nothing here may compare
+every fold with every other. The primary's own work comes on top,
+and for a large file it is the bigger part.
 
 ### 4.1 Server folds
 
@@ -206,6 +204,27 @@ per keystroke, so it must not treat "no answer yet" as "ask again".
 A request in flight for the current text is left alone; only newer
 text cancels it. Cancelling to ask the same question again starves a
 server slower than the ticks: it never gets to answer.
+
+### 4.2 Which fold replaces which
+
+`folds::carry_closed_state` does the matching, for the active
+buffer and for inactive ones. Every fold is tried at one step
+before any is tried at the next:
+
+1. the same identity on the same lines;
+2. the same identity with the same first line, when only its end
+   moved;
+3. the same identity anywhere, in order down the buffer;
+4. the same lines, whatever the identity: its first line was edited.
+
+**Identity is not unique.** It is a block's kind and first line, so
+every `fn new() -> Self {` in a file shares one. A previous fold is
+replaced by at most one new fold in steps 1 to 3. Without that
+limit, every block with the same first line takes the state of the
+first one, and the next rebuild undoes a `zc` on any of the others.
+
+Step 4 has no such limit. Two sources can emit the same range, and
+those folds open and close together.
 
 ## 5. Composition rules
 

@@ -35,7 +35,8 @@ it does not depend on which thread ran the search.
 |---|---|---|
 | **FI.1** | One `foldingRange` request per text. A request given up, or never sent, is not an answer | ✅ |
 | **FI.2** | Folds move with the text on the edit itself. They are worked out again when the parse or the server's answer for that text lands, without a keypress | 📝 |
-| **FI.3** | Open/closed state is matched through a lookup, by one helper for the active and inactive paths | 📝 |
+| **FI.3** | Open/closed state is matched through a lookup, by one helper for the active and inactive paths. Lands before FI.2, which gives server folds identities that repeat | ✅ |
+| **FI.3b** | `foldlevel` no longer compares every pair of folds | 📝 |
 | **FI.4** | The syntax fold search skips nodes that fit on one line. Kept only if the gain in Lattice is worth it | 📝 |
 | **FI.5** | Release builds before and after: typical and p99 times, held keys, Enter, peak memory. Reported before any release | 📝 |
 
@@ -53,6 +54,17 @@ when "no server yet" is.
 server also caused one more rebuild a tick after each edit, which could
 land after the parse and correct folds worked out from the old tree.
 Nothing replaces that until FI.2 rebuilds on the parse itself.
+
+## FI.3 matching
+
+`folds::carry_closed_state` replaces two copies of a scan of every
+previous fold for each new one. It also fixes blocks with the same first
+line taking each other's state. Unit tests cover each step, and 20,000
+folds that share one identity.
+
+In a separate program, matching `dispatch.rs`'s 10,309 folds took 11 to
+13 ms after a letter and 26 to 27 ms after Enter. A lookup took 0.2 to
+0.4 ms. The `carry_closed_state` benchmark covers the shipped code.
 
 ## Not in this series
 

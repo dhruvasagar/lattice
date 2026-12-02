@@ -61298,6 +61298,28 @@ mod tests {
         )
     }
 
+    /// Tick each time the editor is woken, as the editor actor does, until
+    /// it has folds or five seconds pass. The syntax worker searches a tree
+    /// for folds after publishing it and wakes the editor when they land, so
+    /// one tick after a language attaches can be too early.
+    fn tick_until_folded(editor: &mut Editor) {
+        let woken = std::sync::Arc::clone(&editor.async_landed);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime to wait in");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while editor.folds.is_empty() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            // `timeout` needs the runtime's timer from the moment it is made.
+            let wait = async { tokio::time::timeout(left, woken.notified()).await };
+            if runtime.block_on(wait).is_err() {
+                break;
+            }
+            editor.run_tick_pending();
+        }
+    }
+
     /// A buffer opened from argv must get syntax once the plugin that provides
     /// its language finishes loading.
     ///
@@ -61399,6 +61421,8 @@ mod tests {
         // `maybe_refold` sees a match and never refolds.
         // The buffer then highlights correctly and has no fold structure —
         // which is exactly what was reported after the highlighting fix landed.
+        // The syntax worker finds them after the parse, and wakes the editor.
+        tick_until_folded(&mut editor);
         assert!(
             !editor.folds.is_empty(),
             "the re-attach must leave folds recomputed against the new tree, \
@@ -61563,6 +61587,8 @@ mod tests {
             editor.document_syntax_for(id).is_some(),
             "and its grammar, which activation of a language major implies"
         );
+        // The syntax worker finds them after the parse, and wakes the editor.
+        tick_until_folded(&mut editor);
         assert!(
             !editor.folds.is_empty(),
             "folds must be recomputed against the new tree, not left stamped \

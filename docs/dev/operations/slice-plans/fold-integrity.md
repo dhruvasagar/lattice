@@ -148,6 +148,32 @@ request recorded as empty, `<C-l>` keeping the delta in flight, an
 unclamped hint viewport, a missing diagnostics or code-lens refresh mark,
 and a hint request kept after scrolling past it.
 
+**Measured** (release builds, `rust-analyzer`, 45 edits to `dispatch.rs`):
+`semanticTokens` requests 289 → 46 and replies 687 MB → 107 MB; inlay
+hints 288 → 46, pull diagnostics 275 → 46, code lens 198 → 46; LSP thread
+CPU 28.3 s → 5.3 s; time until the server is quiet 39.7 s → 11.6 s. On a
+20,000-line file with a server, Enter over 8 ms fell from 24 of 30 to 1.
+
+**Memory.** On the 20,000-line file with a server, FI.7 shows 100–170 MB
+more peak than FI.4 with glibc's default allocator. It is not data FI.7
+keeps: with `MALLOC_ARENA_MAX=2` both builds peak at about 190 MB and end
+at about 100 MB, against 320–470 MB peak by default. FI.7 lets more
+replies finish and be decoded on the LSP runtime's threads, and glibc
+keeps freed memory in a pool per thread.
+
+| 20,000 lines, server, N=30 | peak MB | end MB | `during` over 8 ms | Enter over 8 ms |
+|---|---|---|---|---|
+| glibc default | 467–475 | 366–371 | 4–5 / 90 | 1 / 30 |
+| glibc, two pools | 185–190 | 95–100 | about the same | about the same |
+| mimalloc | 464–472 | 302–317 | 11–13 / 90 | 5–10 / 30 |
+
+Without a server, mimalloc peaked higher (199 MB against 134 MB at
+20,000 lines; 288 against 276 at 63,000), so it was not taken. Two runs
+with two pools in the last comparison failed with the intermittent
+"never went quiet", which also happens with FI.4. Limiting glibc's pools
+(one `mallopt` call, an `unsafe` exception) was declined on 2026-12-02:
+the allocator stays as it is.
+
 ## FI.3 matching
 
 `folds::carry_closed_state` replaces two copies of a scan of every

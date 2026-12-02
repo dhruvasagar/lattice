@@ -104,8 +104,8 @@ id across recomputes.
 ### 3.4 `FoldProvider` trait
 
 Lives in `lattice-host` (not `lattice-core`) because
-providers typically need host-side state (`SyntaxSnapshot`,
-LSP fold cache, `HunkIndex`). `lattice-core` stays free of
+providers typically need host-side state (the folds the syntax
+worker found, the LSP fold cache, `HunkIndex`). `lattice-core` stays free of
 host dependencies; the trait sits a layer up.
 
 ```rust
@@ -113,7 +113,7 @@ pub struct FoldContext<'a> {
     pub buffer: &'a Buffer,
     pub buffer_id: BufferId,
     pub path: Option<&'a Path>,
-    pub syntax: Option<&'a SyntaxSnapshot>,
+    pub tree_folds: Option<&'a [Fold]>,
     pub lsp_folds: Option<&'a [Fold]>,
     pub diff_hunks: Option<&'a HunkIndex>,
 }
@@ -260,13 +260,13 @@ buffer, the text version, and the *input* the main folds came from:
 | Input | Means |
 |---|---|
 | `Text` | the text alone (`indent`, `markdown`, or a language with no fold query) |
-| `Tree` | a finished parse of this text (`SyntaxSnapshot::tree_reflects`, because the snapshot published before the parse carries the new `text_version` too) |
+| `Tree` | the folds the syntax worker found in a finished parse of this text (`SyntaxHandle::tree_folds`, §4.4) |
 | `Server` | the server's non-empty answer for this text |
 | `Pending` | a parse or an answer for this text that has yet to arrive |
 
 Every tick compares that with what the input would be now
-(`maybe_refold`) and rebuilds when they differ. A finished parse and
-a server's answer each wake a tick, so neither needs a key, and
+(`maybe_refold`) and rebuilds when they differ. The worker's folds
+and a server's answer each wake a tick, so neither needs a key, and
 neither rebuilds twice. With `foldmethod=lsp`, an answer for older
 text means `Pending`, because the server has folds for this file. An
 empty answer, or none, means the tree.
@@ -278,14 +278,14 @@ Overlays still run. With no overlay folds there is nothing to do at
 all, and that is the path a key takes. With nothing held, such as
 when a file has just opened, folds come from whatever there is.
 
-Code-block tint reads the same tree, so it refreshes once per parse
-too, whatever `foldmethod` is.
+Code-block tint comes from the same search, so it refreshes once per
+parse too, whatever `foldmethod` is.
 
 **Cost.** For `syntax` and `lsp`, the key pays for moving folds only.
-A rebuild costs the primary's own work plus the merge, on the actor
-thread, once per result. A key that arrives during one waits for the
-rest of it. `indent` and `markdown` have nothing to wait for, so
-they still rebuild on the key.
+A rebuild costs the merge, on the actor thread, once per result: the
+search itself is on the syntax worker (§4.4). A key that arrives
+during a merge waits for the rest of it. `indent` and `markdown` have
+nothing to wait for, so they still rebuild on the key.
 
 ### 4.4 Finding syntax folds
 
@@ -313,6 +313,39 @@ nested nodes cover the same lines, because the first one found names
 the fold. A test runs both on code in each bundled language, including
 that code cut off, or with a character removed, at every point, and
 checks that they give the same folds and identities.
+
+**Where it runs.** On the syntax worker (`lattice_syntax::folds`),
+after each parse is published, so highlighting never waits for it and
+the editor thread never runs it. Even by kind, the search is the
+largest cost in a rebuild: 18 ms per parse on a 63,000-line file, and
+on the editor thread a key arriving during it waited for it.
+
+- The worker publishes the parse and wakes the editor, then searches,
+  then publishes `TreeFolds { text_version, folds, code_block_lines }`
+  and wakes it again. Until the second wake, the input for this text
+  is `Pending`, and the folds the edit moved stand.
+- `SyntaxHandle::want_folds` says whether the buffer's `foldmethod`
+  reads the tree (`syntax`, or `lsp` before the server answers).
+  `maybe_refold` sets it each tick. Without it the worker finds only
+  code-block lines, and only for a language whose fold query
+  captures `@codeblock`. Turning it on searches the current parse
+  straight away.
+- A reparse request raises the newest text version asked for before
+  it is sent. The search checks it every 4,096 nodes by kind, from
+  the query's progress callback otherwise, and once at the end. A
+  search of older text gives up and publishes nothing; the parse of
+  the newer text searches instead. Typing faster than the search
+  costs only searches that are abandoned.
+- A search that panics is logged. The folds already published stay,
+  the editor keeps moving its own with the text, and the next parse
+  searches again.
+- A buffer that is not the active one reads the latest folds the
+  worker found, as it has always read the tree as it stood. The first
+  time its folds are wanted there are none yet, and its tree is
+  searched on the editor thread, once.
+
+Matching folds to old ones, levels and sorting stay on the editor
+thread: they need its folds, and they are a small part of the cost.
 
 ## 5. Composition rules
 

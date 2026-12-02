@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::completion::{MockLspLog, attach_mock_lsp_serving, open, settle, temp_dir};
+use super::completion::{
+    MockLspLog, attach_mock_lsp_serving, open, settle, settle_woken, temp_dir,
+};
 use super::{PeerUnderTest, boot, press};
 use crate::folds::FoldInput;
 use crate::per_buffer_cache::PerBufferCacheExt;
@@ -314,7 +316,7 @@ pub fn closed_syntax_folds_follow_their_text<P: PeerUnderTest>() {
             peer.editor().document.snapshot().buffer.as_string()
         );
         assert!(
-            settle(&mut peer, |p| folds_are_from(p, FoldInput::Tree)),
+            settle_woken(&mut peer, |p| folds_are_from(p, FoldInput::Tree)),
             "{keys:?} on line {line}: the parse reached the folds with no key"
         );
         assert_eq!(
@@ -355,7 +357,7 @@ pub fn closed_server_folds_follow_their_text<P: PeerUnderTest>() {
         );
         let moved_away = std::cell::Cell::new(false);
         assert!(
-            settle(&mut peer, |p| {
+            settle_woken(&mut peer, |p| {
                 moved_away.set(moved_away.get() || folds(p) != all_closed(expected));
                 folds_are_from(p, FoldInput::Server)
             }),
@@ -387,7 +389,7 @@ pub fn a_typed_block_folds_open_once_parsed<P: PeerUnderTest>() {
     peer.editor_mut().cursor = Position::new(17, 0);
     press(&mut peer, "ofn delta() {<CR>}");
     assert!(
-        settle(&mut peer, |p| folds_are_from(p, FoldInput::Tree)),
+        settle_woken(&mut peer, |p| folds_are_from(p, FoldInput::Tree)),
         "the parse reached the folds with no key"
     );
     let mut expected = all_closed(&THREE_FOLDS);

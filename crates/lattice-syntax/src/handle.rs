@@ -64,13 +64,15 @@
 //! present) or is skipped (if not -- read-only handle).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use tokio::sync::mpsc;
 
 use lattice_core::Buffer;
 use lattice_protocol::edit::EditDelta;
 
+use crate::folds::{Superseded, TreeFolds, search_code_block_lines, search_folds};
 use crate::lang::Lang;
 use crate::registry::LangRegistry;
 use crate::syntax::{Syntax, SyntaxError, SyntaxSnapshot};
@@ -91,7 +93,28 @@ pub(crate) const MAX_INCREMENTAL_EDITS_PER_REQUEST: usize = 256;
 #[derive(Clone)]
 pub struct SyntaxHandle {
     snapshot: Arc<ArcSwap<SyntaxSnapshot>>,
-    cmd_tx: mpsc::UnboundedSender<ReparseRequest>,
+    /// The folds and code-block lines of a published parse, worked out
+    /// after it ([`crate::folds`]).
+    folds: Arc<ArcSwapOption<TreeFolds>>,
+    search: Arc<FoldSearch>,
+    cmd_tx: mpsc::UnboundedSender<Command>,
+}
+
+/// What the worker's fold search is told from outside it.
+#[derive(Debug, Default)]
+struct FoldSearch {
+    /// Whether the buffer's folds come from the tree. Without it the worker
+    /// works out only code-block lines.
+    wanted: AtomicBool,
+    /// The newest text version a reparse has been asked for. A search of
+    /// older text gives up as soon as it sees one newer.
+    newest: AtomicU64,
+}
+
+enum Command {
+    Reparse(ReparseRequest),
+    /// Work out the folds of the parse published now, if they are not.
+    Search,
 }
 
 struct ReparseRequest {
@@ -149,19 +172,60 @@ impl SyntaxHandle {
     /// constructor remains for tests that already run inside a
     /// tokio context.
     pub fn seeded(syntax: Syntax) -> Self {
-        let snapshot = Arc::new(ArcSwap::from_pointee(syntax.snapshot_owned()));
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<ReparseRequest>();
-        let snapshot_for_task = snapshot.clone();
+        let (handle, cmd_rx) = Self::unstarted(&syntax);
         match tokio::runtime::Handle::try_current() {
-            Ok(handle) => {
-                handle.spawn(worker_main(syntax, cmd_rx, snapshot_for_task, None));
+            Ok(runtime) => {
+                runtime.spawn(handle.worker(syntax, cmd_rx, None));
             }
             Err(_) => {
+                // No worker will ever search this parse, and nothing can
+                // change it, so it is searched once here.
                 drop(cmd_rx);
-                drop(syntax);
+                let parse = syntax.snapshot();
+                if parse.tree().is_some() {
+                    handle.folds.store(Some(Arc::new(TreeFolds {
+                        text_version: parse.text_version(),
+                        folds: crate::folds::compute_syntax_folds(parse).map(Arc::new),
+                        code_block_lines: Arc::new(
+                            crate::folds::compute_code_block_lines(parse).unwrap_or_default(),
+                        ),
+                    })));
+                }
             }
         }
-        Self { snapshot, cmd_tx }
+        handle
+    }
+
+    /// A handle for `syntax`, and the receiving end of its channel, with no
+    /// worker yet.
+    fn unstarted(syntax: &Syntax) -> (Self, mpsc::UnboundedReceiver<Command>) {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<Command>();
+        let handle = Self {
+            snapshot: Arc::new(ArcSwap::from_pointee(syntax.snapshot_owned())),
+            folds: Arc::new(ArcSwapOption::empty()),
+            search: Arc::new(FoldSearch::default()),
+            cmd_tx,
+        };
+        (handle, cmd_rx)
+    }
+
+    /// The worker for this handle, owning `syntax`.
+    fn worker(
+        &self,
+        syntax: Syntax,
+        cmd_rx: mpsc::UnboundedReceiver<Command>,
+        on_publish: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        worker_main(
+            syntax,
+            cmd_rx,
+            Published {
+                snapshot: self.snapshot.clone(),
+                folds: self.folds.clone(),
+                search: self.search.clone(),
+                on_publish,
+            },
+        )
     }
 
     /// Wrap a pre-built `Syntax` and spawn the worker on the
@@ -192,11 +256,9 @@ impl SyntaxHandle {
         runtime: &tokio::runtime::Handle,
         on_publish: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
     ) -> Self {
-        let snapshot = Arc::new(ArcSwap::from_pointee(syntax.snapshot_owned()));
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<ReparseRequest>();
-        let snapshot_for_task = snapshot.clone();
-        runtime.spawn(worker_main(syntax, cmd_rx, snapshot_for_task, on_publish));
-        Self { snapshot, cmd_tx }
+        let (handle, cmd_rx) = Self::unstarted(&syntax);
+        runtime.spawn(handle.worker(syntax, cmd_rx, on_publish));
+        handle
     }
 
     /// Wait-free read of the latest parse snapshot. Hot path;
@@ -217,6 +279,24 @@ impl SyntaxHandle {
     /// Convenience: latest `Lang`. Wait-free.
     pub fn lang(&self) -> Lang {
         self.snapshot.load().lang()
+    }
+
+    /// The folds and code-block lines of the latest parse they have been
+    /// worked out for, which can be older than [`Self::snapshot`]'s: they
+    /// follow each parse, and a newer edit stops the search. Wait-free.
+    pub fn tree_folds(&self) -> Option<Arc<TreeFolds>> {
+        self.folds.load_full()
+    }
+
+    /// Say whether this buffer's folds come from its tree. While they do,
+    /// the worker works them out after every parse, and turning it on asks
+    /// for the current parse's straight away. While they do not, it works
+    /// out only code-block lines. Cheap enough to call on every tick.
+    pub fn want_folds(&self, wanted: bool) {
+        let was = self.search.wanted.swap(wanted, Ordering::AcqRel);
+        if wanted && !was {
+            let _ = self.cmd_tx.send(Command::Search);
+        }
     }
 
     /// Request that the worker reparse `buffer` and stamp the
@@ -252,12 +332,15 @@ impl SyntaxHandle {
         buffer: Buffer,
         edits: Vec<EditDelta>,
     ) {
-        let _ = self.cmd_tx.send(ReparseRequest {
+        // Before the send, so a search of older text has stopped looking by
+        // the time the worker could take this request.
+        self.search.newest.fetch_max(text_version, Ordering::AcqRel);
+        let _ = self.cmd_tx.send(Command::Reparse(ReparseRequest {
             from_version,
             text_version,
             buffer,
             edits,
-        });
+        }));
     }
 }
 
@@ -298,6 +381,139 @@ impl lattice_cells::ExcerptHighlighter for SyntaxHandle {
 pub(crate) static PANIC_NEXT_PARSE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Test-only: make the next fold search panic.
+#[cfg(test)]
+pub(crate) static PANIC_NEXT_SEARCH: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: hold the next fold search before it starts, saying so on the
+/// first channel, until the test sends on the second, so that the test can
+/// ask for a newer edit while it runs.
+#[cfg(test)]
+pub(crate) static HOLD_NEXT_SEARCH: std::sync::Mutex<Option<SearchHold>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) type SearchHold = (
+    tokio::sync::oneshot::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+
+/// Test-only: told each time a fold search ends, however it ends.
+#[cfg(test)]
+pub(crate) static SEARCH_ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Where the worker publishes, and what it is told.
+struct Published {
+    snapshot: Arc<ArcSwap<SyntaxSnapshot>>,
+    folds: Arc<ArcSwapOption<TreeFolds>>,
+    search: Arc<FoldSearch>,
+    on_publish: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+}
+
+impl Published {
+    fn wake(&self) {
+        if let Some(cb) = self.on_publish.as_ref() {
+            cb();
+        }
+    }
+
+    /// Work out the folds and code-block lines of the published parse, and
+    /// publish them, unless they are worked out already, nothing wants
+    /// them, or a newer edit has been asked for, whose parse will search
+    /// instead. Runs after the parse is published, so highlighting never
+    /// waits for it.
+    async fn search_tree(&self) {
+        let parse = self.snapshot.load_full();
+        let version = parse.text_version();
+        if parse.tree().is_none() || !parse.tree_reflects(version) {
+            return;
+        }
+        let search = self.search.clone();
+        let wanted = search.wanted.load(Ordering::Acquire);
+        if let Some(done) = self.folds.load().as_ref()
+            && done.text_version == version
+            && (done.folds.is_some() || !wanted)
+        {
+            return;
+        }
+        if search.newest.load(Ordering::Acquire) > version {
+            return;
+        }
+        let Some(query) = parse.registry().folds_query(parse.lang().name()) else {
+            return;
+        };
+        if !wanted && query.capture_index_for_name("codeblock").is_none() {
+            return;
+        }
+        let found = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            hold_until_released();
+            #[cfg(test)]
+            #[allow(clippy::panic, reason = "the panic is what is being tested")]
+            if PANIC_NEXT_SEARCH.swap(false, Ordering::SeqCst) {
+                panic!("injected fold search panic");
+            }
+            let superseded = || search.newest.load(Ordering::Acquire) > version;
+            let kinds = parse.registry().fold_kinds(parse.lang().name());
+            let folds = if wanted {
+                search_folds(&parse, kinds, &superseded)?.map(Arc::new)
+            } else {
+                None
+            };
+            let code_block_lines = search_code_block_lines(&parse, &superseded)?;
+            // A search can end between two checks after a newer edit came in.
+            if superseded() {
+                return Err(Superseded);
+            }
+            Ok::<_, Superseded>(TreeFolds {
+                text_version: version,
+                folds,
+                code_block_lines: Arc::new(code_block_lines.unwrap_or_default()),
+            })
+        })
+        .await;
+        #[cfg(test)]
+        SEARCH_ENDED.notify_one();
+        match found {
+            Ok(Ok(found)) => {
+                self.folds.store(Some(Arc::new(found)));
+                tracing::debug!(
+                    target: "lattice_host::syntax",
+                    text_version = version,
+                    "syntax_fold_search_published"
+                );
+                self.wake();
+            }
+            Ok(Err(Superseded)) => {
+                tracing::debug!(
+                    target: "lattice_host::syntax",
+                    text_version = version,
+                    "syntax_fold_search_superseded"
+                );
+            }
+            // The folds already published stay, moved with the text by the
+            // editor, and the next parse searches again.
+            Err(join_err) => {
+                tracing::error!(
+                    target: "lattice_host::syntax",
+                    error = %join_err,
+                    text_version = version,
+                    "syntax_fold_search_failed"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn hold_until_released() {
+    let held = HOLD_NEXT_SEARCH.lock().ok().and_then(|mut h| h.take());
+    if let Some((holding, release)) = held {
+        let _ = holding.send(());
+        let _ = release.recv_timeout(std::time::Duration::from_secs(5));
+    }
+}
+
 /// Worker loop. Owns the `Syntax` exclusively; processes
 /// reparse requests in FIFO order, coalescing newer requests on
 /// top of older ones before running each parse on a blocking
@@ -320,17 +536,28 @@ pub(crate) static PANIC_NEXT_PARSE: std::sync::atomic::AtomicBool =
 /// just at full-reparse cost).
 async fn worker_main(
     mut syntax: Syntax,
-    mut cmd_rx: mpsc::UnboundedReceiver<ReparseRequest>,
-    snapshot: Arc<ArcSwap<SyntaxSnapshot>>,
-    on_publish: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
+    mut cmd_rx: mpsc::UnboundedReceiver<Command>,
+    published: Published,
 ) {
-    while let Some(mut req) = cmd_rx.recv().await {
+    let snapshot = published.snapshot.clone();
+    while let Some(cmd) = cmd_rx.recv().await {
+        let mut req = match cmd {
+            Command::Reparse(req) => req,
+            Command::Search => {
+                published.search_tree().await;
+                continue;
+            }
+        };
         // Coalesce queued requests: accumulate edits in order,
         // take latest buffer/text_version, keep earliest
         // from_version. The mailbox is FIFO so this preserves
-        // edit ordering across the burst.
+        // edit ordering across the burst. A search asked for meanwhile
+        // runs after this parse anyway.
         let mut acc_edits = std::mem::take(&mut req.edits);
-        while let Ok(mut next) = cmd_rx.try_recv() {
+        while let Ok(next) = cmd_rx.try_recv() {
+            let Command::Reparse(mut next) = next else {
+                continue;
+            };
             if next.text_version >= req.text_version {
                 acc_edits.append(&mut next.edits);
                 req.buffer = next.buffer;
@@ -494,9 +721,8 @@ async fn worker_main(
         // the incremental and full-reparse paths (single fire point).
         // The intermediate publish above already advanced the snapshot
         // version, so one wake here suffices.
-        if let Some(cb) = on_publish.as_ref() {
-            cb();
-        }
+        published.wake();
+        published.search_tree().await;
     }
 }
 
@@ -507,6 +733,146 @@ mod tests {
     use crate::syntax::Syntax;
     use std::time::Duration;
     use tokio::sync::Notify;
+
+    /// Three functions, so three folds, `n` times over.
+    fn functions(n: usize) -> String {
+        "fn a() {\n    b();\n}\n".repeat(n)
+    }
+
+    /// A handle on a parse of `text` at version 1, and the fold versions
+    /// published as each wake fires, in order.
+    fn watched(lang: Lang, text: &str) -> (SyntaxHandle, Arc<std::sync::Mutex<Vec<Option<u64>>>>) {
+        let mut s = Syntax::for_language(lang)
+            .expect("a grammar")
+            .expect("a grammar");
+        s.parse_at(text, 1);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handle_slot: Arc<std::sync::OnceLock<SyntaxHandle>> = Arc::default();
+        let (slot, record) = (handle_slot.clone(), seen.clone());
+        let handle = SyntaxHandle::seeded_with_runtime(
+            s,
+            &tokio::runtime::Handle::current(),
+            Some(Arc::new(move || {
+                if let Some(h) = slot.get() {
+                    record
+                        .lock()
+                        .expect("the record")
+                        .push(h.tree_folds().map(|t| t.text_version));
+                }
+            })),
+        );
+        handle_slot.set(handle.clone()).ok();
+        (handle, seen)
+    }
+
+    /// The fold search ends, however it ends.
+    async fn search_ended() {
+        tokio::time::timeout(Duration::from_secs(5), SEARCH_ENDED.notified())
+            .await
+            .expect("a fold search ran");
+    }
+
+    fn reparse(handle: &SyntaxHandle, from: u64, to: u64, text: &str) {
+        handle.request_reparse(from, to, Buffer::from_text(text), Vec::<EditDelta>::new());
+    }
+
+    /// Once folds are wanted, the current parse is searched with no new
+    /// edit, and so is each parse after it. Each result wakes the editor,
+    /// after the parse's own wake, so highlighting never waits for folds.
+    #[tokio::test]
+    async fn folds_follow_each_parse_and_wake_the_editor() {
+        let _serialised = WORKER_TESTS.lock().await;
+        let (handle, seen) = watched(Lang::Rust, &functions(3));
+        assert!(handle.tree_folds().is_none(), "not wanted yet");
+
+        handle.want_folds(true);
+        search_ended().await;
+        let found = handle.tree_folds().expect("searched");
+        assert_eq!(found.text_version, 1);
+        assert_eq!(found.folds.as_ref().map(|f| f.len()), Some(3));
+
+        reparse(&handle, 1, 2, &functions(5));
+        search_ended().await;
+        let found = handle.tree_folds().expect("searched");
+        assert_eq!(found.text_version, 2);
+        assert_eq!(found.folds.as_ref().map(|f| f.len()), Some(5));
+        // The parse's wake saw the old folds; the search's, the new.
+        assert_eq!(
+            *seen.lock().expect("the record"),
+            [Some(1), Some(1), Some(2)]
+        );
+    }
+
+    /// A search that a newer edit overtakes stops, publishes nothing, and
+    /// leaves the newer parse to search.
+    #[tokio::test]
+    async fn a_search_overtaken_by_an_edit_gives_way_to_the_next() {
+        let _serialised = WORKER_TESTS.lock().await;
+        let (handle, seen) = watched(Lang::Rust, &functions(3));
+        handle.want_folds(true);
+        search_ended().await;
+
+        let (holding, held) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *HOLD_NEXT_SEARCH.lock().expect("the hold") = Some((holding, released));
+        reparse(&handle, 1, 2, &functions(50));
+        // The search of version 2 is held; version 3 is asked for under it.
+        tokio::time::timeout(Duration::from_secs(5), held)
+            .await
+            .expect("the search of version 2 started")
+            .expect("the hold said so");
+        reparse(&handle, 2, 3, &functions(4));
+        release.send(()).expect("the search is held");
+        search_ended().await;
+        search_ended().await;
+        let found = handle.tree_folds().expect("searched");
+        assert_eq!(found.text_version, 3);
+        assert_eq!(found.folds.as_ref().map(|f| f.len()), Some(4));
+        assert!(
+            !seen.lock().expect("the record").contains(&Some(2)),
+            "the overtaken search published nothing: {:?}",
+            seen.lock().expect("the record")
+        );
+    }
+
+    /// A search that fails keeps the folds already published, and the
+    /// worker searches the next parse as usual.
+    #[tokio::test]
+    async fn a_failed_search_keeps_the_folds_it_had() {
+        let _serialised = WORKER_TESTS.lock().await;
+        let (handle, _) = watched(Lang::Rust, &functions(3));
+        handle.want_folds(true);
+        search_ended().await;
+
+        PANIC_NEXT_SEARCH.store(true, Ordering::SeqCst);
+        reparse(&handle, 1, 2, &functions(5));
+        search_ended().await;
+        assert!(
+            !PANIC_NEXT_SEARCH.load(Ordering::SeqCst),
+            "the search failed"
+        );
+        let kept = handle.tree_folds().expect("kept");
+        assert_eq!(kept.text_version, 1);
+        assert_eq!(kept.folds.as_ref().map(|f| f.len()), Some(3));
+
+        reparse(&handle, 2, 3, &functions(4));
+        search_ended().await;
+        assert_eq!(handle.tree_folds().map(|t| t.text_version), Some(3));
+    }
+
+    /// Code-block lines follow each parse whether folds are wanted or not,
+    /// and folds are not searched for while they are not.
+    #[tokio::test]
+    async fn code_block_lines_follow_each_parse_without_folds() {
+        let _serialised = WORKER_TESTS.lock().await;
+        let (handle, _) = watched(Lang::Markdown, "# a\n");
+        reparse(&handle, 1, 2, "# a\n\n```\ncode\n```\n");
+        search_ended().await;
+        let found = handle.tree_folds().expect("searched");
+        assert_eq!(found.text_version, 2);
+        assert!(found.folds.is_none(), "folds are not wanted");
+        assert_eq!(*found.code_block_lines, [2, 3, 4]);
+    }
 
     /// Serialise the worker tests: [`PANIC_NEXT_PARSE`] is PROCESS-GLOBAL.
     ///

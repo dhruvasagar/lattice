@@ -20,7 +20,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lattice_core::{Buffer, BufferId, Fold, FoldMethod, IndentUnit, ProviderId, ProviderKind};
-use lattice_syntax::SyntaxSnapshot;
 
 /// D.3.f.0: per-recompute inputs passed to every provider.
 ///
@@ -51,7 +50,9 @@ pub struct FoldContext<'a> {
     pub indent: IndentUnit,
     pub buffer_id: BufferId,
     pub path: Option<&'a Path>,
-    pub syntax: Option<&'a SyntaxSnapshot>,
+    /// The folds the syntax worker found in the buffer's parse tree, or
+    /// `None` when its language has no fold query.
+    pub tree_folds: Option<&'a [Fold]>,
     pub lsp_folds: Option<&'a [Fold]>,
 }
 

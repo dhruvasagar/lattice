@@ -40,7 +40,7 @@ it does not depend on which thread ran the search.
 | **FI.4** | The syntax fold search skips nodes that fit on one line. Kept, because the gain in Lattice is large | ✅ |
 | **FI.5** | Release builds before and after: typical and p99 times, held keys, Enter, peak memory. Reported before any release | ✅ |
 | **FI.7** | Semantic tokens, inlay hints, pull diagnostics and code lenses send one request per text, and a server's refresh during one asks once more after it. FI.1 to FI.4 made the editor ask far more often, so they do not ship without it | ✅ |
-| **FI.6** | The syntax fold search runs on the syntax worker, after the parse is published, and a newer edit stops it. FI.5 is repeated after it | 📝 |
+| **FI.6** | The syntax fold search runs on the syntax worker, after the parse is published, and a newer edit stops it. FI.5 is repeated after it | 🚧 |
 
 ## FI.1 server requests
 
@@ -173,6 +173,26 @@ with two pools in the last comparison failed with the intermittent
 "never went quiet", which also happens with FI.4. Limiting glibc's pools
 (one `mallopt` call, an `unsafe` exception) was declined on 2026-12-02:
 the allocator stays as it is.
+
+## FI.6 search on the syntax worker
+
+Design: `fold-architecture.md` §4.4, *Where it runs*. The search moved to
+`lattice_syntax::folds`; the worker runs it after publishing each parse
+and publishes `TreeFolds`, which the editor reads as the `Tree` input
+through `FoldContext::tree_folds`. A newer reparse request stops it.
+
+Tests: `lattice-syntax` `handle.rs` (folds follow each parse and wake the
+editor, a search overtaken by an edit publishes nothing, a failed search
+keeps the folds, code-block lines without folds) and `folds.rs` (both
+searches give up for a newer edit). The shared fold scenarios now wait
+for a real wake (`settle_woken`) where they say "with no key". Each was
+checked by putting one bug back at a time: no check for a newer edit, no
+final check, no search after a parse, no wake after a search, turning
+folds on asking for nothing, a failure clearing the folds, the walk
+never checking, folds from older text taken as current, and folds never
+asked for. A missing wake after a search is caught by the worker's test
+only: in the scenarios' small files the search ends before the parse's
+own tick runs.
 
 ## FI.3 matching
 

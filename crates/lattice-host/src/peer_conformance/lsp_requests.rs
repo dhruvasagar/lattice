@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::completion::{
-    MockLspError, MockLspLog, attach_mock_lsp_serving, open, settle, temp_dir,
+    MockLspError, MockLspLog, attach_mock_lsp_serving, open, settle, settle_woken, temp_dir,
 };
 use super::{PeerUnderTest, boot, press};
 use crate::editor::Editor;
@@ -262,32 +262,6 @@ fn all_answered(editor: &Editor) -> bool {
 fn wake<P: PeerUnderTest>(peer: &mut P) {
     for _ in 0..5 {
         let _ = peer.editor_mut().run_tick_pending();
-        peer.idle_wake();
-    }
-}
-
-/// [`settle`] for a result that must arrive with no key pressed: it ticks
-/// only once the editor has been woken, as the editor actor does. `settle`
-/// ticks on a timer, so it passes whether or not anything woke the editor.
-fn settle_woken<P: PeerUnderTest>(peer: &mut P, done: impl Fn(&P) -> bool) -> bool {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .expect("a runtime to wait in");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if done(peer) {
-            return true;
-        }
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let woken = Arc::clone(&peer.editor().async_landed);
-        // `timeout` needs the runtime's timer from the moment it is made.
-        let wait = async { tokio::time::timeout(left, woken.notified()).await };
-        if runtime.block_on(wait).is_err() {
-            return done(peer);
-        }
-        let _ = peer.editor_mut().run_tick_pending();
-        peer.republish();
         peer.idle_wake();
     }
 }

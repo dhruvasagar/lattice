@@ -50,6 +50,7 @@
 //! is the v1 stand-in for the themable name-to-color tables
 //! described in §5.6 style mappings.
 
+pub mod folds;
 pub mod handle;
 // IN.1: the indent engine. Beside `motions` / `text_objects` --
 // same shape (computation over the tree, driven by this crate's

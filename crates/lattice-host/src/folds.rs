@@ -36,9 +36,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use lattice_core::Buffer;
 use lattice_core::IndentUnit;
 use lattice_protocol::edit::EditDelta;
-use lattice_syntax::SyntaxSnapshot;
-use streaming_iterator::StreamingIterator;
-use tree_sitter::QueryCursor;
 
 use lattice_core::Fold;
 
@@ -52,18 +49,6 @@ pub(crate) fn fold_identity(start_line_text: &str, indent_depth: usize) -> u64 {
     let mut h = DefaultHasher::new();
     start_line_text.trim().hash(&mut h);
     indent_depth.hash(&mut h);
-    h.finish()
-}
-
-/// Compute the stable identity hash for a tree-sitter-driven fold.
-/// Uses `(node_kind, trimmed start-line text)` -- node kind separates
-/// e.g. an `impl` block from a `fn` block that happen to start with
-/// the same text, which is more stable than indent depth across
-/// reformat / refactor operations.
-fn syntax_fold_identity(node_kind: &str, start_line_text: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    node_kind.hash(&mut h);
-    start_line_text.trim().hash(&mut h);
     h.finish()
 }
 
@@ -287,222 +272,7 @@ fn atx_heading_depth(line: &str) -> Option<u32> {
     }
 }
 
-/// Tree-sitter-driven fold provider. Runs the language's compiled
-/// `folds.scm` query against [`lattice_syntax::Syntax`]'s parse tree
-/// and emits one [`Fold`] per `@fold` capture spanning more than a
-/// single line.
-///
-/// Returns `None` when:
-/// - The buffer's language doesn't ship a `folds.scm` (e.g. plain
-///   text or the inline-markdown parser). The caller cascades to the
-///   markdown / indent providers.
-/// - The syntax tree isn't available yet (first parse hasn't run).
-///
-/// Returns `Some(Vec::new())` when the language has a query but the
-/// document genuinely has no foldable structures (an empty file, a
-/// single-line file). The empty Vec lets the caller know "syntax
-/// authoritative, just nothing to fold" so it doesn't fall through
-/// to indent.
-pub fn compute_syntax_folds(syntax: &SyntaxSnapshot) -> Option<Vec<Fold>> {
-    let kinds = syntax.registry().fold_kinds(syntax.lang().name());
-    syntax_folds(syntax, kinds)
-}
-
-/// [`compute_syntax_folds`], finding the nodes by `kinds`
-/// ([`lattice_syntax::registry::LangRegistry::fold_kinds`]), or by the
-/// query if there are none. Both give the same folds. They differ only in
-/// time: most of a file's nodes are inside a single line, where the query
-/// still looks and a search by kind does not.
-fn syntax_folds(syntax: &SyntaxSnapshot, kinds: Option<&[bool]>) -> Option<Vec<Fold>> {
-    let tree = syntax.tree()?;
-    let source = syntax.source();
-    let registry = syntax.registry();
-    let query = registry.folds_query(syntax.lang().name())?;
-    // Only `@fold` captures fold. The folds query may ALSO carry `@codeblock`
-    // captures — read by `compute_code_block_lines` for the code-block tint —
-    // and those must not become folds. Every in-repo grammar uses `@fold`, so
-    // this is a no-op for them; it exists so the two concerns can share one
-    // query without a `@codeblock`-only region silently folding. A query with
-    // no `@fold` capture folds nothing, which is the correct answer for it.
-    let fold_cap = query.capture_index_for_name("fold");
-
-    // Precompute line-start byte offsets in ONE pass so the per-fold
-    // start-line-text lookup below is O(1). The old code called
-    // `line_at(source, start_line)`, which rescans from byte 0 every call;
-    // with one call per fold that is O(folds × file_size) = O(n²) — ~34 s on
-    // a 36k-line file (dispatch.rs), the freeze this fixes. `line_starts[i]`
-    // is the byte offset where line `i` begins.
-    let line_starts: Vec<usize> = std::iter::once(0)
-        .chain(
-            source
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &b)| (b == b'\n').then_some(i + 1)),
-        )
-        .collect();
-    let line_text = |line: u32| -> &str {
-        let li = line as usize;
-        let Some(&start) = line_starts.get(li) else {
-            return "";
-        };
-        // Content ends just before the next line's start (the `\n`), or at
-        // EOF for the last line.
-        let end = line_starts
-            .get(li + 1)
-            .map(|&next| next.saturating_sub(1))
-            .unwrap_or(source.len());
-        std::str::from_utf8(source.get(start..end).unwrap_or(&[])).unwrap_or("")
-    };
-
-    let mut folds: Vec<Fold> = Vec::new();
-    let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
-
-    let mut add = |node: tree_sitter::Node<'_>| {
-        let start_line = node.start_position().row as u32;
-        let end_line = node.end_position().row as u32;
-        // Tree-sitter's `end_position` lands on the line *after*
-        // the node's last content character when the node ends
-        // with a newline (e.g. block_comment, fenced_code_block).
-        // Pull back one line so the user-facing fold range
-        // corresponds to lines that actually contain the node's
-        // content.
-        let end_line = if end_line > start_line && node.end_byte() > 0 {
-            let last_byte = node.end_byte().saturating_sub(1);
-            if source.get(last_byte) == Some(&b'\n') {
-                end_line.saturating_sub(1)
-            } else {
-                end_line
-            }
-        } else {
-            end_line
-        };
-        // Skip single-line captures: nothing to hide.
-        if end_line <= start_line {
-            return;
-        }
-        // De-dup: tree-sitter can emit the same node range under
-        // multiple patterns, and nested nodes can cover the same lines.
-        // The first one found gives the fold its identity.
-        if !seen.insert((start_line, end_line)) {
-            return;
-        }
-        let identity = syntax_fold_identity(node.kind(), line_text(start_line));
-        folds.push(Fold {
-            start_line,
-            end_line,
-            closed: false,
-            identity: Some(identity),
-        });
-    };
-
-    if let Some(kinds) = kinds {
-        for_each_multiline_node(tree, |node| {
-            // `get`: an error node's id is past the end.
-            if kinds.get(node.kind_id() as usize) == Some(&true) {
-                add(node);
-            }
-        });
-    } else {
-        let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(query, tree.root_node(), source);
-        while let Some(m) = matches.next() {
-            for cap in m.captures {
-                // Ignore non-`@fold` captures (e.g. `@codeblock`) sharing this query.
-                if Some(cap.index) == fold_cap {
-                    add(cap.node);
-                }
-            }
-        }
-    }
-    folds.sort_by(|a, b| {
-        a.start_line
-            .cmp(&b.start_line)
-            .then_with(|| b.end_line.cmp(&a.end_line))
-    });
-    Some(folds)
-}
-
-/// Call `visit` with each node of `tree` that covers more than one line,
-/// parents before their children, as a query finds them. A node on one line
-/// is skipped with everything inside it, because a child is never larger
-/// than its parent.
-fn for_each_multiline_node<'t>(
-    tree: &'t tree_sitter::Tree,
-    mut visit: impl FnMut(tree_sitter::Node<'t>),
-) {
-    let mut cursor = tree.walk();
-    loop {
-        let node = cursor.node();
-        let multiline = node.end_position().row > node.start_position().row;
-        if multiline {
-            visit(node);
-        }
-        if multiline && cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return;
-            }
-        }
-    }
-}
-
-/// MC.2: the source lines that lie inside a fenced (or indented) code block,
-/// for the full-width `syntax.code_block` background tint (markdown and any
-/// grammar exposing those node kinds).
-///
-/// Mirrors [`compute_syntax_folds`]: it runs the language's fold query — the one
-/// registered query that already captures `fenced_code_block` /
-/// `indented_code_block` — and keeps only the code-block captures, expanding
-/// each to the individual source lines it covers. A grammar whose fold query
-/// captures no code block (every language but markdown today) yields an empty
-/// set, so no tint. Runs on the actor thread off the paint path, exactly like
-/// the fold recompute it rides beside.
-///
-/// Returned lines are sorted and de-duplicated (a `BTreeSet` collapses the
-/// overlap tree-sitter can report for the same range under multiple patterns).
-pub fn compute_code_block_lines(syntax: &SyntaxSnapshot) -> Option<Vec<u32>> {
-    let tree = syntax.tree()?;
-    let source = syntax.source();
-    let registry = syntax.registry();
-    let query = registry.folds_query(syntax.lang().name())?;
-    // A grammar declares its code-block-background regions with a `@codeblock`
-    // capture in its folds query; the host tints whatever is captured, so it
-    // knows no language-specific node kinds. Markdown captures its fenced /
-    // indented blocks; a plugin grammar (e.g. org) captures its own src blocks
-    // the same way, reusing the `syntax.code_block` theme element. No
-    // `@codeblock` capture ⇒ this language has no code-block tint.
-    let codeblock_cap = query.capture_index_for_name("codeblock")?;
-
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), source);
-
-    let mut lines: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
-    while let Some(m) = matches.next() {
-        for cap in m.captures {
-            if cap.index != codeblock_cap {
-                continue;
-            }
-            let node = cap.node;
-            let start_line = node.start_position().row as u32;
-            let mut end_line = node.end_position().row as u32;
-            // Same trailing-newline pullback as `compute_syntax_folds`: a node
-            // ending in '\n' reports `end_position` on the following line, which
-            // would tint one blank row past the block.
-            if end_line > start_line && node.end_byte() > 0 {
-                let last_byte = node.end_byte().saturating_sub(1);
-                if source.get(last_byte) == Some(&b'\n') {
-                    end_line = end_line.saturating_sub(1);
-                }
-            }
-            for line in start_line..=end_line {
-                lines.insert(line);
-            }
-        }
-    }
-    Some(lines.into_iter().collect())
-}
+pub use lattice_syntax::folds::{compute_code_block_lines, compute_syntax_folds};
 
 // ── Moving folds with the text ────────────────────────────────
 
@@ -1519,10 +1289,8 @@ impl FoldProvider for SyntaxPrimary {
         ProviderKind::Primary
     }
     fn compute(&self, ctx: &FoldContext<'_>) -> Vec<Fold> {
-        if let Some(syntax) = ctx.syntax
-            && let Some(folds) = compute_syntax_folds(syntax)
-        {
-            return folds;
+        if let Some(folds) = ctx.tree_folds {
+            return folds.to_vec();
         }
         // Cascade: markdown for `.md`, else indent — matches
         // pre-refactor `Editor::recompute_syntax_folds`.
@@ -1567,6 +1335,7 @@ mod tests {
     use super::*;
     use lattice_protocol::edit::Edit;
     use lattice_protocol::position::Position;
+    use lattice_syntax::folds::syntax_folds;
 
     fn buf(text: &str) -> Buffer {
         let mut b = Buffer::empty();

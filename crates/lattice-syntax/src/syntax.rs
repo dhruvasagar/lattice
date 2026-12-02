@@ -574,6 +574,12 @@ impl SyntaxSnapshot {
         self.lang
     }
 
+    /// The byte offset where each line of [`Self::source`] starts, then the
+    /// source's length.
+    pub(crate) fn line_starts(&self) -> &[usize] {
+        &self.line_starts
+    }
+
     /// Latest parse result. `None` until the first parse has run.
     pub fn tree(&self) -> Option<&Tree> {
         self.tree.as_ref()

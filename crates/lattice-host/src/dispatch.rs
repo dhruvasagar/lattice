@@ -23087,9 +23087,13 @@ impl Editor {
         // registered provider might read so `compute()` stays pure.
         let snapshot = self.document.snapshot();
         let path_buf = self.document.path().map(|p| p.to_path_buf());
-        let syntax_snapshot = self
-            .document_syntax_for(self.document_buffer_id)
-            .map(|h| h.snapshot());
+        // Only the tree's folds for this text, as for the server's below.
+        let tree_folds = matches!(from.input, crate::folds::FoldInput::Tree)
+            .then(|| {
+                self.document_syntax_for(self.document_buffer_id)
+                    .and_then(|h| h.tree_folds())
+            })
+            .flatten();
         // Only an answer for this text. One for older text has its regions
         // on the wrong lines.
         let server_answer = matches!(from.input, crate::folds::FoldInput::Server)
@@ -23107,7 +23111,10 @@ impl Editor {
             // so it needs this buffer's tabstop / shiftwidth.
             indent: self.indent_unit(self.document_buffer_id),
             path: path_buf.as_deref(),
-            syntax: syntax_snapshot.as_deref(),
+            tree_folds: tree_folds
+                .as_ref()
+                .and_then(|t| t.folds.as_deref())
+                .map(Vec::as_slice),
             lsp_folds: server_answer.as_deref().map(|c| c.folds.as_slice()),
         };
 
@@ -23191,11 +23198,18 @@ impl Editor {
     fn folds_from_now(&self) -> crate::folds::FoldsFrom {
         use crate::folds::FoldInput;
         let text_version = self.document.text_version();
+        let method = self.foldmethod();
+        let handle = self.document_syntax_for(self.document_buffer_id);
+        // The worker searches each parse for folds only while they are
+        // wanted. With `lsp`, the tree stands in until the server answers.
+        if let Some(handle) = handle {
+            handle.want_folds(matches!(method, FoldMethod::Syntax | FoldMethod::Lsp));
+        }
         let from_tree = || {
-            let Some(syntax) = self.document_syntax_for(self.document_buffer_id) else {
+            let Some(handle) = handle else {
                 return FoldInput::Text;
             };
-            let syntax = syntax.snapshot();
+            let syntax = handle.snapshot();
             if syntax
                 .registry()
                 .folds_query(syntax.lang().name())
@@ -23203,13 +23217,16 @@ impl Editor {
             {
                 // `foldmethod=syntax` reads the text for this language.
                 FoldInput::Text
-            } else if syntax.tree().is_some() && syntax.tree_reflects(text_version) {
+            } else if handle
+                .tree_folds()
+                .is_some_and(|t| t.text_version == text_version && t.folds.is_some())
+            {
                 FoldInput::Tree
             } else {
                 FoldInput::Pending
             }
         };
-        let input = match self.foldmethod() {
+        let input = match method {
             FoldMethod::Lsp => match self.server_folds() {
                 Some(answer) if answer.folds.is_empty() => from_tree(),
                 Some(answer) if answer.document_version == text_version => FoldInput::Server,
@@ -23262,24 +23279,22 @@ impl Editor {
     /// markdown, or loses its blocks, loses its tint.
     fn refresh_code_block_lines(&mut self) {
         let buffer_id = self.document_buffer_id;
-        let syntax = self.document_syntax_for(buffer_id).map(|h| h.snapshot());
-        let parse = syntax
-            .as_deref()
-            .filter(|s| s.tree().is_some())
-            .map(|s| s.parsed_text_version());
+        let found = self
+            .document_syntax_for(buffer_id)
+            .and_then(|h| h.tree_folds());
+        let parse = found.as_ref().map(|t| t.text_version);
         if self.code_blocks_from == Some((buffer_id, parse)) {
             return;
         }
         self.code_blocks_from = Some((buffer_id, parse));
-        let lines = syntax
-            .as_deref()
-            .and_then(crate::folds::compute_code_block_lines)
-            .unwrap_or_default();
         let mut map = (*self.code_block_lines).clone();
-        if lines.is_empty() {
-            map.remove(&buffer_id);
-        } else {
-            map.insert(buffer_id, std::sync::Arc::new(lines));
+        match found {
+            Some(found) if !found.code_block_lines.is_empty() => {
+                map.insert(buffer_id, std::sync::Arc::clone(&found.code_block_lines));
+            }
+            _ => {
+                map.remove(&buffer_id);
+            }
         }
         self.code_block_lines = std::sync::Arc::new(map);
     }
@@ -23309,6 +23324,32 @@ impl Editor {
                 cause
             });
         self.recompute_folds_because(cause);
+    }
+
+    /// The folds found in the tree of a buffer that is not the active one.
+    ///
+    /// The latest the worker has found, whatever text they are for: nothing
+    /// moves an inactive buffer's folds with its text, so this pass has always
+    /// read the tree as it stands. Only the first time a buffer's folds are
+    /// wanted is there none, and then its tree is searched here, once, rather
+    /// than leave it with none until its text next changes.
+    fn inactive_tree_folds(
+        &self,
+        buffer_id: lattice_core::BufferId,
+        method: FoldMethod,
+    ) -> Option<std::sync::Arc<Vec<Fold>>> {
+        let handle = self.document_syntax_for(buffer_id)?;
+        let wanted = matches!(method, FoldMethod::Syntax | FoldMethod::Lsp);
+        handle.want_folds(wanted);
+        if !wanted {
+            return None;
+        }
+        if let Some(found) = handle.tree_folds()
+            && let Some(folds) = found.folds.as_ref()
+        {
+            return Some(std::sync::Arc::clone(folds));
+        }
+        crate::folds::compute_syntax_folds(&handle.snapshot()).map(std::sync::Arc::new)
     }
 
     /// D-fix.5: recompute fold overlays for a buffer that may NOT be the
@@ -23348,7 +23389,6 @@ impl Editor {
         };
         let snapshot = handle.snapshot();
         let path_buf = handle.path();
-        let syntax_snapshot = self.document_syntax_for(buffer_id).map(|h| h.snapshot());
         // 2026-08-16: THIS buffer's resolved `foldmethod`, not the active
         // buffer's. It used to read `self.foldmethod()` (the active
         // buffer's option cache) as a proxy, justified in this function's
@@ -23386,13 +23426,14 @@ impl Editor {
             }
             return;
         }
+        let tree_folds = self.inactive_tree_folds(buffer_id, fm);
         let ctx = crate::fold_provider::FoldContext {
             buffer: &snapshot.buffer,
             buffer_id,
             // IG.5: see the sibling site above.
             indent: self.indent_unit(buffer_id),
             path: path_buf.as_deref(),
-            syntax: syntax_snapshot.as_deref(),
+            tree_folds: tree_folds.as_deref().map(Vec::as_slice),
             lsp_folds: None,
         };
         let mut next: Vec<Fold> = Vec::new();

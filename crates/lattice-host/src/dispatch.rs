@@ -1234,6 +1234,7 @@ impl Editor {
         // content pointer; it's then moved into the literal below.
         let modeline_snapshot = self.modeline.snapshot();
         let diff_sign_maps = self.diff_sign_maps_by_buffer();
+        let diff_line_tints = self.diff_line_tints(&diff_sign_maps);
         let paint_revision = self.compute_paint_revision(
             IdentitySubStates {
                 panes: &panes_arc,
@@ -1244,6 +1245,7 @@ impl Editor {
             },
             &modeline_snapshot,
             &diff_sign_maps,
+            &diff_line_tints,
             static_overlay_version_val,
         );
         RenderState {
@@ -1930,8 +1932,9 @@ impl Editor {
             // `rs.diff.sign_map.sign_at(line)`.
             diff: std::sync::Arc::new(crate::render_state::DiffRenderState {
                 sign_map: self.diff_signs_for_active().unwrap_or_default(),
-                // D-fix.3b: per-buffer sign maps so BOTH diff panes tint.
+                // Per buffer, so every pane of a diff is marked.
                 sign_maps: diff_sign_maps,
+                line_tints: diff_line_tints,
                 // D.3.g (2026-05-29): expose hunk count so the
                 // modeline diff segment can render
                 // `[diff: N hunks]` without holding an Editor
@@ -2002,6 +2005,7 @@ impl Editor {
         sub_states: IdentitySubStates<'_>,
         modeline: &lattice_mode::ModelineSnapshot,
         diff_sign_maps: &DiffSignMapsByBuffer,
+        diff_line_tints: &DiffSignMapsByBuffer,
         static_overlay_version: u64,
     ) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -2040,6 +2044,18 @@ impl Editor {
                 buffer.hash(&mut each);
                 (std::sync::Arc::as_ptr(signs) as usize).hash(&mut each);
                 signs.revision().hash(&mut each);
+                each.finish()
+            })
+            .fold(0u64, u64::wrapping_add)
+            .hash(&mut h);
+        // Which of those are coloured can change while the signs stand
+        // still, when an option does. The signs themselves are hashed
+        // above, which leaves the set of buffers.
+        diff_line_tints
+            .keys()
+            .map(|buffer| {
+                let mut each = std::collections::hash_map::DefaultHasher::new();
+                buffer.hash(&mut each);
                 each.finish()
             })
             .fold(0u64, u64::wrapping_add)
@@ -5559,12 +5575,49 @@ impl Editor {
         std::sync::Arc::new(map)
     }
 
-    /// Intra-line refinement for `buffer_id` when it is a pane of a live
-    /// diff session: slot 1 marks the bytes that were added, slot 0 the
-    /// bytes that were removed, indexed by absolute line as the cells build
-    /// reads it. `None` for a buffer in no session, and for a third file: a
-    /// three-way diff has no refinement. The second value is the hunk
-    /// revision, for the cells version.
+    /// Whether `buffer_id`'s text is coloured by its hunks, and not only
+    /// marked in the gutter. Where the option is not registered (a minimal
+    /// test config) the answer is its default, off.
+    fn highlights_diff(&self, buffer_id: BufferId) -> bool {
+        self.resolved_option_opt::<lattice_diff::options::UiDiffHighlight>(buffer_id)
+            .is_some_and(|on| *on)
+    }
+
+    /// The buffers of `signs` whose rows are coloured as well.
+    ///
+    /// A file compared with another file, or with HEAD, is coloured while
+    /// `ui.diff.highlight` and `ui.diff.line-backgrounds` are both on for
+    /// it. A buffer whose text is itself a diff always is: the colours are
+    /// how it reads, and it only has signs while
+    /// `ui.diff.line-backgrounds` is on.
+    fn diff_line_tints(&self, signs: &DiffSignMapsByBuffer) -> DiffSignMapsByBuffer {
+        let coloured = |buffer: BufferId, signs: &std::sync::Arc<_>| {
+            let text_is_a_diff = self
+                .provider_diff_signs
+                .get(&buffer)
+                .is_some_and(|published| std::sync::Arc::ptr_eq(published, signs));
+            text_is_a_diff
+                || (self.highlights_diff(buffer)
+                    && self
+                        .resolved_option_opt::<lattice_diff::options::UiDiffLineBackgrounds>(buffer)
+                        .is_none_or(|on| *on))
+        };
+        std::sync::Arc::new(
+            signs
+                .iter()
+                .filter(|(buffer, signs)| coloured(**buffer, signs))
+                .map(|(buffer, signs)| (*buffer, signs.clone()))
+                .collect(),
+        )
+    }
+
+    /// Intra-line refinement for `buffer_id` when it is a file of a live
+    /// diff session and `ui.diff.highlight` is on for it: slot 1 marks the
+    /// bytes that were added, slot 0 the bytes that were removed, indexed
+    /// by absolute line as the cells build reads it. `None` otherwise, and
+    /// for a third file: a three-way diff has no refinement. The second
+    /// value is the hunk revision, for the cells version. `None` counts as
+    /// 0 there, so turning the highlight on or off rebuilds the cells.
     ///
     /// Built once per published `HunkIndex` and cached (keyed on that
     /// `Arc`, held, so a later session cannot alias it), because a pane's
@@ -5580,8 +5633,9 @@ impl Editor {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let found = self
-            .diff_subsystem
-            .session_side(buffer_id)
+            .highlights_diff(buffer_id)
+            .then(|| self.diff_subsystem.session_side(buffer_id))
+            .flatten()
             .and_then(|(session, slot)| {
                 let kind = match slot {
                     0 => RefineKind::Removed,
@@ -52646,13 +52700,17 @@ mod tests {
     #[tokio::test]
     async fn a_review_diff_marks_the_changed_words_on_each_side() {
         use lattice_cells::RefineKind;
-        let mut editor = Editor::default();
+        // Booted, for its modes: a review is highlighted because it is a
+        // diff, with nothing turned on by hand. The publish is what applies
+        // the modes the diff queued.
+        let mut editor = Editor::boot(lattice_core::Document::from_text(""));
         let (baseline, proposed) = open_review(
             &mut editor,
             "lattice-review-refine.txt",
             "keep\nalpha beta delta\nkeep\n",
             "keep\nalpha gamma delta\nkeep\n",
         );
+        editor.publish_render_state();
         let (added, _) = editor
             .diff_refinement_for(proposed)
             .expect("proposed refines");
@@ -52717,6 +52775,8 @@ mod tests {
                 }),
             )
             .expect("a new result");
+        // Applies the modes the diff queued, the highlight among them.
+        editor.publish_render_state();
 
         let marked = |buffer| {
             let (by_line, _) = editor.diff_refinement_for(buffer).expect("refined");
@@ -63457,6 +63517,11 @@ mod tests {
             .expect("a diff-styled synthetic buffer is in the published sign map");
         assert_eq!(map.sign_at(1), Some(DiffSignKind::Add));
         assert_eq!(map.sign_at(0), None, "the @@ header line is untinted");
+        // Coloured with no `diff-highlight-mode`: here the text is the
+        // diff, not a file being compared.
+        assert!(!ed.highlights_diff(buf));
+        let tints = ed.diff_line_tints(&published);
+        assert!(std::sync::Arc::ptr_eq(&tints[&buf], map));
     }
 
     #[test]

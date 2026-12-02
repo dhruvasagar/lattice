@@ -498,6 +498,7 @@ macro_rules! peer_conformance_tests {
             a_declined_chord_falls_through_to_the_layer_below,
             conflict_keys_walk_conflicts_only,
             a_tracked_file_keeps_its_own_folds,
+            a_tracked_files_text_is_plain_until_asked,
             dq_ends_a_conflict_and_keeps_the_working_file,
             a_server_that_attaches_late_still_gives_its_folds,
             a_text_change_asks_the_server_for_folds_once,

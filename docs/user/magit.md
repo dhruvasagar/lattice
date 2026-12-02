@@ -519,6 +519,8 @@ for options that should exist, not ones that do.
 mechanism is shared by every diff-showing buffer in the editor, not
 just magit's, and naming it for one consumer would understate what it
 turns off. It sits beside `ui.diff.context` and `ui.diff.fold-unchanged`.
+In a file coloured by [`diff-highlight-mode`](help:diff-highlight-mode),
+`false` keeps the changed words and drops the rows.
 
 Note `magit.hunk.context-lines` and `ui.diff.context` are different
 things: the first decides how much context git puts *into* a patch, the

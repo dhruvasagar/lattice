@@ -471,10 +471,8 @@ impl VirtualRowsRenderState {
     }
 }
 
-/// D.3.d.1 (2026-05-29): renderer-side projection of the
-/// active document's diff overlay state. Carries the
-/// `DiffSignMap` for the gutter-sign column; future D.3.e
-/// (line tints) reads through the same map.
+/// Renderer-side projection of the diff state: the signs for the gutter
+/// column, and the rows to colour behind the text.
 ///
 /// `sign_map` defaults to an empty `Arc<DiffSignMap>` so
 /// renderers never have to handle the `Option` path; an
@@ -483,9 +481,18 @@ impl VirtualRowsRenderState {
 pub struct DiffRenderState {
     pub sign_map: Arc<crate::diff::overlay::DiffSignMap>,
     /// Every buffer's signs, on its own lines, so that each pane of a diff
-    /// is marked and tinted. Renderers look up `sign_maps.get(buffer_id)`
-    /// per pane; `sign_map` above is the active document's.
+    /// is marked. For the gutter only: a buffer with signs may still have
+    /// plain text, and `line_tints` says which have not. Renderers look up
+    /// `sign_maps.get(buffer_id)` per pane; `sign_map` above is the active
+    /// document's.
     pub sign_maps: Arc<
+        std::collections::HashMap<lattice_core::BufferId, Arc<crate::diff::overlay::DiffSignMap>>,
+    >,
+    /// The buffers of `sign_maps` whose rows are coloured as well, sharing
+    /// its maps. The host decides which (`Editor::diff_line_tints`), so a
+    /// renderer paints what it finds here and asks nothing about modes or
+    /// options.
+    pub line_tints: Arc<
         std::collections::HashMap<lattice_core::BufferId, Arc<crate::diff::overlay::DiffSignMap>>,
     >,
     /// D.3.g (2026-05-29): hunk count for the active

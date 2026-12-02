@@ -6451,6 +6451,7 @@ dependencies = [
  "linkme",
  "notify",
  "ratatui",
+ "ropey",
  "serde_json",
  "streaming-iterator",
  "tempfile",

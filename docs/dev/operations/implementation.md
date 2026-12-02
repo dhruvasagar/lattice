@@ -2283,6 +2283,11 @@ shared with multibuffer-views and post-v1 inlay hints.
     / `DiffChange` / `DiffRemove` entries is a follow-on
     once the theme expansion slice lands. **1461 workspace
     tests green.**
+    **Revised 2026-12-01:** the row tint and the changed words are
+    `diff-highlight-mode`'s, and no longer follow from having a
+    sign map. `diff-mode` implies the mode; a tracked file does
+    not have it. Renderers read `DiffRenderState::line_tints`
+    (`diff-system.md` §3.4.7).
   - ✅ **D.3.f.0** (2026-05-29) — `FoldProvider` trait +
     registry refactor. Substrate-only slice: `ProviderKind`
     and `ProviderId` join `Fold` / `FoldMethod` in

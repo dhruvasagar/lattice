@@ -103,6 +103,8 @@ fn diff_mode_registered_at_boot() {
     assert_mode(&editor, "diff-mode");
     // The gutter's half: a tracked file's signs and `]c` / `[c`.
     assert_mode(&editor, "diff-gutter-mode");
+    // The colours behind the text, which a tracked file has only when asked.
+    assert_mode(&editor, "diff-highlight-mode");
 }
 
 #[test]

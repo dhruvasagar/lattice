@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **A tracked file's changes no longer colour its text.** A file in a git repository had a background behind every line you had changed, and a stronger one behind the changed words, for as long as it was open. That made the code harder to read, and `:diff-gutter-mode` turned off only the signs. Now the file shows its signs in the gutter and its text stays plain. The colours have a mode of their own, [`diff-highlight-mode`](help:diff-highlight-mode): `:diff-highlight-mode` turns them on or off for the buffer you are in. A diff you open still has them in every pane, and you can turn them off in any pane without ending the diff. Magit's diffs look the same as before.
 - **Building Lattice from source takes less time.** The build tried to compile 34 test and bundled plugins even without the `wasm32-wasip2` target, when none of them could succeed. It now skips them and says so once. With the target installed, they share the dependencies they have in common instead of each compiling its own copy. Plugins that do not compile still fail the build.
 
 ### Fixed
@@ -14,6 +15,7 @@
 - **Folds from a language server stay while you type.** Lattice asked the server for folds again and again for the same edit, giving up on the previous request each time, and treated a request it gave up on as "this file has no folds". While the server caught up, folds could switch to the syntax ones and back, and in a large file working out the syntax ones slowed typing. It now asks once per edit and keeps the folds it has until the server answers. A file opened before its server is ready gets the server's folds without an edit first, and an empty answer no longer waits for a keypress to take effect.
 - **Blocks that start with the same line fold separately.** Every block with the same first line, such as `fn new() -> Self {`, took the first one's open or closed state on your next edit, so closing one of the others did not last. Matching folds to the ones they replace is also much faster in files with thousands of them.
 - **Files with many folds no longer slow down each time folds arrive.** With more than 99 folds in a file, opening it, switching to it and every answer from a language server compared each fold with every other to apply `foldlevel`. With about 13,000 folds, that took around 60 ms each time; it now takes about half a millisecond, or nothing when no fold is new.
+- **`ui.diff.line-backgrounds=false` works in diffs, not only in magit.** It is meant to remove the background behind whole lines wherever a diff is shown, but it had no effect on a file in a diff or on a tracked file. Now it does, and the background behind changed words stays.
 
 ## 0.10.8 — 2026-11-30
 

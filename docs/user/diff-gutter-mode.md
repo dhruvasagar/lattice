@@ -23,6 +23,10 @@ to show, which is in two places:
 The `+N ~M` count in the modeline, lines added and changed, shows
 wherever this mode does.
 
+The text itself stays plain. To colour the changed lines as well, use
+[`:diff-highlight-mode`](help:diff-highlight-mode). Neither mode turns
+the other on or off.
+
 ## Why it's separate from diff-mode
 
 A tracked file is not being diffed. It should look and behave like any
@@ -44,5 +48,7 @@ change.
 ## See also
 
 - [`diff-mode`](help:diff-mode) — diffing two or three buffers.
+- [`diff-highlight-mode`](help:diff-highlight-mode) — colouring the
+  changed lines.
 - [`diff-conflict-mode`](help:diff-conflict-mode) — resolving conflicts.
 - [Folding](help:folding) — the fold methods a file can use.

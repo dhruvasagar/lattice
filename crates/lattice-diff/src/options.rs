@@ -70,12 +70,28 @@ lattice_config::options! {
     /// where a full-row wash fights the syntax colours underneath, and
     /// for terminals whose background handling makes the tint muddy.
     ///
-    /// **Lives here rather than under `magit.*`, which is where
-    /// MG.22's design fragment first put it.** The mechanism turned out
-    /// to be generic: `Editor::diff_signs_from_spans` derives the tint
-    /// from whatever spans a mode publishes, so every diff-showing
-    /// buffer shares it, magit's among them. An option named for one
-    /// consumer would have understated what it turns off.
+    /// Lives here rather than under `magit.*` because every diff-showing
+    /// buffer shares it: a buffer whose text is a diff (magit's views,
+    /// through `Editor::diff_signs_from_spans`) and a file highlighted by
+    /// `diff-highlight-mode`, where `false` keeps the changed words and
+    /// drops the row behind them. An option named for one consumer would
+    /// understate what it turns off.
     #[name("ui.diff.line-backgrounds")]
     pub UiDiffLineBackgrounds: bool = true;
+
+    /// Whether a file's text is coloured by its hunks: the changed rows
+    /// and, within them, the changed words. The signs in the gutter do
+    /// not depend on it.
+    ///
+    /// Set by `diff-highlight-mode` and by nothing else, so it is
+    /// `customizable = false`, as `read-only` is. Turning a mode off only
+    /// removes its contribution, so with the global value on,
+    /// `:diff-highlight-mode` would say "disabled" and change nothing.
+    ///
+    /// Does not apply to a buffer whose text is itself a diff. There the
+    /// colours are how the text reads, and `ui.diff.line-backgrounds`
+    /// governs them.
+    #[customizable(false)]
+    #[name("ui.diff.highlight")]
+    pub UiDiffHighlight: bool = false;
 }

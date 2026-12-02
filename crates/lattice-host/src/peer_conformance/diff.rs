@@ -150,6 +150,45 @@ pub fn a_tracked_file_keeps_its_own_folds<P: PeerUnderTest>() {
     let _ = std::fs::remove_dir_all(&repo);
 }
 
+/// A tracked file's changes show in the gutter and leave its text alone.
+/// `:diff-highlight-mode` colours the changed rows in what this peer paints
+/// from, and typing it again takes the colours away.
+pub fn a_tracked_files_text_is_plain_until_asked<P: PeerUnderTest>() {
+    let _rt = runtime();
+    let mut peer = boot::<P>("x\n");
+    let repo = tracked_markdown("tracked-plain");
+    press(
+        &mut peer,
+        &format!(":e {}<CR>", repo.join("notes.md").display()),
+    );
+    let buffer = peer.editor().document_buffer_id;
+    let lines = |p: &P, coloured: bool| -> Vec<u32> {
+        let state = p.editor().render_state.load();
+        let maps = if coloured {
+            &state.diff.line_tints
+        } else {
+            &state.diff.sign_maps
+        };
+        maps.get(&buffer)
+            .map(|m| m.entries().iter().map(|(line, _)| *line).collect())
+            .unwrap_or_default()
+    };
+    assert!(
+        settle(&mut peer, |p| lines(p, false) == [6]),
+        "precondition: the edited line has its sign; signs {:?}",
+        lines(&peer, false)
+    );
+    assert_eq!(lines(&peer, true), Vec::<u32>::new(), "its text is plain");
+
+    for want in [vec![6], vec![]] {
+        press(&mut peer, ":diff-highlight-mode<CR>");
+        assert_eq!(lines(&peer, true), want);
+        assert_eq!(lines(&peer, false), [6], "the sign stays");
+    }
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
 /// `]n` / `[n` walk a conflict session's conflicts and pass over the region
 /// git merged cleanly; `]c` still stops there.
 ///

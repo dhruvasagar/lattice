@@ -2779,23 +2779,20 @@ impl EditorView {
             })
             .collect();
 
-        // D.3.e (2026-05-29): per-visible-row diff tint. Same
-        // sign-map source as `diff_sign` above — Add → faint
-        // dark green, Change → faint dark yellow, Remove → no
-        // current-side row to tint (deletion block is the
-        // visual surface). Order parallels `gutter_meta` so
-        // `rel_row` indexes both arrays.
-        // D-fix.3b: per-pane — tint from THIS pane's buffer's sign map so a
-        // side-by-side diff colours both sides. `None` ⇒ no diff session for
-        // this buffer ⇒ no tints.
-        let pane_sign_map = rs_guard.diff.sign_maps.get(&pane.buffer_id).cloned();
+        // Per-visible-row diff tint, in the order of `gutter_meta`, so
+        // `rel_row` indexes both arrays. Reads `line_tints` and not the
+        // `sign_maps` the gutter reads: a buffer can have signs and plain
+        // text, and the host has already decided which
+        // (`Editor::diff_line_tints`). Each pane reads its own buffer, so a
+        // side-by-side diff colours both sides. `None` ⇒ no tints.
+        let pane_tints = rs_guard.diff.line_tints.get(&pane.buffer_id).cloned();
         let diff_tint_per_row: Vec<Option<u32>> = visible_lines
             .iter()
             .map(|l| *l as usize)
             .map(|line_idx| {
-                pane_sign_map
+                pane_tints
                     .as_ref()
-                    .and_then(|sm| sm.sign_at(line_idx as u32))
+                    .and_then(|tints| tints.sign_at(line_idx as u32))
                     .and_then(|kind| {
                         use lattice_host::diff::overlay::DiffSignKind;
                         // T.4.b: read line tint colours from the resolved

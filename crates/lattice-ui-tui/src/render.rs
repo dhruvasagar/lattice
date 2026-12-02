@@ -5756,13 +5756,12 @@ pub(crate) fn compose_pane_lines(
             .iter()
             .map(|col| render_sign_cell(col.get(&line_idx).copied(), view))
             .collect();
-        // D.3.e: line-background tint. Applied AFTER all other
+        // Line-background tint. Applied AFTER all other
         // body overlays (whitespace decoration, hlsearch,
         // visual selection, etc.) — the tint sits BEHIND the
         // already-styled content, so we layer bg last and
         // preserve every fg / modifier the upstream overlays
-        // set. Conditional on the active-document sign map;
-        // no-session / no-hunk-on-line → no allocation.
+        // set. A row with no tint allocates nothing.
         let body = match diff_tint_bg(view, ctx.buffer_id, line_idx) {
             Some(bg) => apply_diff_tint(body, bg),
             None => body,
@@ -6654,20 +6653,11 @@ fn render_virtual_row(
     Line::from(out)
 }
 
-/// D.3.e (2026-05-29): line background tint colour for
-/// `line_idx`, if any. Reuses the same `DiffSignMap` data
-/// path as `render_diff_sign_cell` — one classification
-/// source for both decorations. Returns `None` when no
-/// session, no hunk on this row, or the hunk is `Remove`
-/// (which has no current-side row to tint; the deletion
-/// block from D.3.b is the visible surface for removes).
-///
-/// Tint colours are intentionally dim — the tint sits BEHIND
-/// source text, and a saturated background would crush
-/// foreground colours. Hardcoded for v1; future theme
-/// integration routes through `DiffAdd` / `DiffChange` /
-/// `DiffRemove` theme entries (deferred to the theme
-/// expansion slice).
+/// The background to paint behind `line_idx`, if its buffer's rows are
+/// coloured and it is in a hunk. Reads `line_tints` and not `sign_maps`: a
+/// buffer can have signs in its gutter and plain text, and the host has
+/// already decided which (`Editor::diff_line_tints`). The colours are the
+/// theme's `diff.*.line` elements.
 fn diff_tint_bg(
     view: &FrameView<'_>,
     buffer_id: crate::buffers::BufferId,
@@ -6675,12 +6665,10 @@ fn diff_tint_bg(
 ) -> Option<Color> {
     use lattice_host::diff::overlay::DiffSignKind;
     let rs = view.app.render_state.load();
-    // D-fix.3b: tint each pane from ITS buffer's sign map (per-pane), so a
-    // side-by-side diff colours BOTH sides — baseline (left) shows
-    // removed/changed, proposed (right) shows added/changed. Colours resolve
-    // from the active theme.
-    let sign_map = rs.diff.sign_maps.get(&buffer_id)?;
-    match sign_map.sign_at(line_idx)? {
+    // Each pane from its own buffer, so a side-by-side diff colours both
+    // sides, each on its own lines.
+    let tints = rs.diff.line_tints.get(&buffer_id)?;
+    match tints.sign_at(line_idx)? {
         // D.3.b.3: read tint colours from the theme.
         DiffSignKind::Add => Some(view.app.theme.diff_add_line_bg),
         DiffSignKind::Change => Some(view.app.theme.diff_change_line_bg),
@@ -8343,6 +8331,97 @@ mod tests {
         for x in [col, col + 3, col + 7] {
             assert_ne!(buf[(x, 0)].bg, tint, "only `idx` is tinted: {row:?}");
         }
+    }
+
+    /// Signs in the gutter do not colour the row beside them. The row's
+    /// background, and the changed word's, are painted only under
+    /// `diff-highlight-mode`.
+    ///
+    /// The row's colour is in the published state, but the changed word's
+    /// is in the cells worker's `DisplayMatrix`, built off-thread after the
+    /// publish. So each check paints again whenever the worker fires
+    /// `paint_request`, until it sees what it expects. `Notify` keeps one
+    /// permit, so a build that landed before the wait is not lost. A loaded
+    /// runner painted before the worker had rebuilt and saw the word still
+    /// marked after the mode was turned off.
+    #[tokio::test]
+    async fn a_changed_row_is_painted_only_under_diff_highlight_mode() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let (tw, th): (u16, u16) = (40, 6);
+        let mut a = app_with("top\nalpha gamma delta\n", th as u32);
+        a.mutate_editor(|e: &mut lattice_host::editor::Editor| {
+            let session = e
+                .diff_subsystem
+                .register(e.document_buffer_id, Default::default());
+            session
+                .recompute_blocking(&[
+                    ropey::Rope::from_str("top\nalpha beta delta\n"),
+                    ropey::Rope::from_str("top\nalpha gamma delta\n"),
+                ])
+                .expect("one changed line");
+            e.publish_render_state();
+        });
+
+        // The backgrounds behind `alpha` and `gamma`.
+        let painted = |a: &App| {
+            let snap = a.ad().snapshot.clone();
+            let mut terminal = Terminal::new(TestBackend::new(tw, th)).unwrap();
+            terminal
+                .draw(|f| {
+                    let _ = draw_frame(f, a, &snap);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer().clone();
+            let col = (0..tw)
+                .find(|x| buf[(*x, 1)].symbol() == "a")
+                .expect("the changed line paints");
+            assert_eq!(buf[(col + 6, 1)].symbol(), "g", "where `gamma` starts");
+            (buf[(col, 1)].bg, buf[(col + 6, 1)].bg)
+        };
+
+        // Paint until `done` holds, or ten seconds pass, and give the last.
+        async fn painted_when(
+            a: &App,
+            painted: impl Fn(&App) -> (Color, Color),
+            done: impl Fn((Color, Color)) -> bool,
+        ) -> (Color, Color) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let now = painted(a);
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if done(now)
+                    || tokio::time::timeout(left, a.editor.paint_request.notified())
+                        .await
+                        .is_err()
+                {
+                    return now;
+                }
+            }
+        }
+
+        let row_tint = a.theme.diff_change_line_bg;
+        let (row, word) = painted(&a);
+        assert_ne!(row, row_tint, "plain text");
+        assert_eq!(word, row, "with no word marked");
+
+        a.toggle_mode_by_name("diff-highlight-mode");
+        let marked = |(tinted, changed): (Color, Color)| {
+            tinted == row_tint && changed != tinted && changed != word
+        };
+        let (tinted, changed) = painted_when(&a, &painted, marked).await;
+        assert_eq!(tinted, row_tint);
+        assert_ne!(changed, tinted, "`gamma` is marked more strongly");
+        assert_ne!(changed, word, "`gamma` is marked at all");
+
+        a.toggle_mode_by_name("diff-highlight-mode");
+        let plain = |now: (Color, Color)| now == (row, word);
+        assert_eq!(
+            painted_when(&a, &painted, plain).await,
+            (row, word),
+            "back to plain"
+        );
     }
 
     /// Regression (2026-09-29): describe/help opened in a horizontal split

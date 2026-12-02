@@ -109,15 +109,15 @@ fn attach_fold_server<P: PeerUnderTest>(peer: &mut P, path: &std::path::Path) ->
         serde_json::json!({ "foldingRangeProvider": true }),
         Arc::new(move |method, _params| match method {
             "textDocument/foldingRange" => (
-                answer
+                Ok(answer
                     .lock()
                     .expect("regions")
                     .iter()
                     .map(|(start, end)| serde_json::json!({ "startLine": start, "endLine": end }))
-                    .collect(),
+                    .collect()),
                 Duration::from_millis(delay.load(Ordering::SeqCst)),
             ),
-            _ => (serde_json::Value::Null, Duration::ZERO),
+            _ => (Ok(serde_json::Value::Null), Duration::ZERO),
         }),
     );
     assert!(

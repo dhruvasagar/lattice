@@ -246,6 +246,9 @@ pub mod error_codes {
     /// The document changed while the request was in flight, so the result
     /// would be stale; the client should re-request if still relevant.
     pub const CONTENT_MODIFIED: i64 = -32801;
+    /// The server gave up on a request that may be cancelled this way, such
+    /// as pull diagnostics; the client should ask again (LSP 3.17).
+    pub const SERVER_CANCELLED: i64 = -32802;
 }
 
 /// One incoming or outgoing JSON-RPC message. The codec yields

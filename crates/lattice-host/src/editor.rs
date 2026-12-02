@@ -59,6 +59,8 @@ use lattice_mode::{
 };
 use lattice_picker::{Picker, PickerMruIndex};
 use lattice_protocol::CancellationToken;
+
+use crate::lsp_request::PendingLspRequest;
 use lattice_protocol::Event;
 use lattice_protocol::edit::EditDelta;
 use lattice_runtime::{EventBus, MessagePushed, MessagesRing, SnapshotCache};
@@ -294,22 +296,12 @@ pub struct CellMetrics {
     pub col_px: f32,
 }
 
-/// A `foldingRange` request in flight, and the text it asks about.
+/// An `inlayHint` request in flight, and the lines it asks about.
 #[derive(Debug)]
-pub struct PendingFoldingRange {
-    pub buffer_id: BufferId,
-    pub text_version: u64,
-    /// Cancelled when a request for newer text replaces this one.
-    pub token: CancellationToken,
-    pub task: tokio::task::JoinHandle<()>,
-}
-
-impl PendingFoldingRange {
-    /// Whether this request will still answer for `text_version` of
-    /// `buffer_id`.
-    pub fn is_waiting_for(&self, buffer_id: BufferId, text_version: u64) -> bool {
-        (self.buffer_id, self.text_version) == (buffer_id, text_version) && !self.task.is_finished()
-    }
+pub struct PendingInlayHints {
+    pub request: PendingLspRequest,
+    pub first_line: u32,
+    pub last_line: u32,
 }
 
 /// RF.3b: a code-action request's `otherwise`, waiting on the server's
@@ -2299,15 +2291,14 @@ pub struct Editor {
     // response arrives. No channel, no drain.
     /// The `foldingRange` request in flight. Its task writes the answer
     /// into [`Self::lsp_folds_cache`].
-    pub pending_folding_range: Option<PendingFoldingRange>,
+    pub pending_folding_range: Option<PendingLspRequest>,
     pub pending_document_links_token: Option<CancellationToken>,
     // Phase 5.8.AF.5 / Slice 3b.4: `pending_document_links_rx`
     // retired -- spawned task writes directly into
     // `lsp_document_links_cache` via `PerBufferCacheExt::insert_for`.
-    pub pending_code_lens_token: Option<CancellationToken>,
-    // Phase 5.8.AF.5 / Slice 3b.3: `pending_code_lens_rx` retired
-    // -- spawned task writes directly into `lsp_code_lens_cache`
-    // via `PerBufferCacheExt::insert_for`.
+    /// The `codeLens` request in flight. Its task writes the answer into
+    /// [`Self::lsp_code_lens_cache`].
+    pub pending_code_lens: Option<PendingLspRequest>,
     pub pending_code_lens_refresh_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lattice_lsp::LspCodeLensRefresh>>,
     pub pending_code_lens_items: Option<Vec<lattice_lsp::lsp_types::CodeLens>>,
@@ -2318,19 +2309,17 @@ pub struct Editor {
     // `lsp_document_color_cache` via `PerBufferCacheExt::insert_for`.
     pub pending_color_presentations: Option<Vec<lattice_lsp::lsp_types::ColorPresentation>>,
     pub pending_color_range: Option<lattice_lsp::lsp_types::Range>,
-    pub pending_inlay_hint_token: Option<CancellationToken>,
-    // Phase 5.8.AF.5 / Slice 3b.1: `pending_inlay_hint_rx`
-    // retired -- the spawned task writes directly into
-    // `lsp_inlay_hints_cache` via `PerBufferCacheExt::insert_for`.
-    pub pending_semantic_tokens_token: Option<CancellationToken>,
-    // Phase 5.8.AF.5 / Slice 3b.2: `pending_semantic_tokens_rx`
-    // retired -- the spawned task writes directly into
-    // `lsp_semantic_tokens_cache` via `PerBufferCacheExt::insert_for`
-    // (or `remove_for` on result_id mismatch in the Delta path).
-    pub pending_pull_diagnostics_token: Option<CancellationToken>,
-    // Phase 5.8.AF.5 / Slice 3b.5: `pending_pull_diagnostics_rx`
-    // retired -- spawned task writes directly into
-    // `lsp_pull_diagnostics_cache` + `lsp_diagnostics` layer.
+    /// The `inlayHint` request in flight. Its task writes the answer into
+    /// [`Self::lsp_inlay_hints_cache`].
+    pub pending_inlay_hints: Option<PendingInlayHints>,
+    /// The `semanticTokens` request in flight. Its task writes the answer
+    /// into [`Self::lsp_semantic_tokens_cache`], or removes the entry if a
+    /// delta does not fit it.
+    pub pending_semantic_tokens: Option<PendingLspRequest>,
+    /// The `textDocument/diagnostic` request in flight. Its task writes the
+    /// answer into [`Self::lsp_pull_diagnostics_cache`] and the
+    /// diagnostics layer.
+    pub pending_pull_diagnostics: Option<PendingLspRequest>,
     pub pending_diagnostic_refresh_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lattice_lsp::LspDiagnosticRefresh>>,
     pub pending_inlay_hint_refresh_rx:
@@ -2353,10 +2342,12 @@ pub struct Editor {
     /// `drain_semantic_tokens_refresh` marks here instead; the prior
     /// tokens keep rendering and `maybe_request_semantic_tokens` forces
     /// a refetch (delta from the retained `result_id`) that swaps them
-    /// in place. (Pull diagnostics render from the persistent
-    /// `DiagnosticsLayer` and code lenses are picker-only, so neither
-    /// needs this — audited 2026-06-03.)
+    /// in place.
     pub semantic_tokens_refresh_pending: std::collections::HashSet<lattice_core::BufferId>,
+    /// [`Self::inlay_refresh_pending`] for `workspace/diagnostic/refresh`.
+    pub diagnostics_refresh_pending: std::collections::HashSet<lattice_core::BufferId>,
+    /// [`Self::inlay_refresh_pending`] for `workspace/codeLens/refresh`.
+    pub code_lens_refresh_pending: std::collections::HashSet<lattice_core::BufferId>,
     /// GD.6b: the `MatrixVersion::semantic_tokens` stamp per buffer —
     /// which token set each buffer's rows were last built from.
     pub(crate) semantic_token_stamps: crate::semantic_spans::TokenStamps,

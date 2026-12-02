@@ -64,14 +64,15 @@ use lattice_grammar::VisualKind;
 use lattice_grammar::YankKind;
 use lattice_grammar::effect::Effect;
 use lattice_grammar::register::Register;
-use lattice_protocol::Event;
 use lattice_protocol::selection::{Selection, SelectionSet, VisualMode};
+use lattice_protocol::{CancellationToken, Event};
 use lattice_runtime::{MessagePushed, block_on};
 use lattice_terminal::TerminalBuffer;
 
 use crate::action::{Action, EchoLevel, FindKind};
 use crate::buffers::BufferId;
-use crate::editor::Editor;
+use crate::editor::{Editor, PendingInlayHints};
+use crate::lsp_request::{self, PendingLspRequest};
 use crate::state::{
     CompletionState, LastFind, MacroRecording, PositionEntry, PositionSource, PrevPaneState,
     SearchLine, TagStackEntry, UnnamedRegister,
@@ -18230,28 +18231,32 @@ impl Editor {
         outcome
     }
 
-    /// 4.4.j: per-tick `textDocument/diagnostic` (pull-based)
-    /// pump. Phase 5.8.AA.i: hoisted from TUI App.
+    /// Per-tick `textDocument/diagnostic` (pull-based) pump.
     pub fn maybe_request_pull_diagnostics(&mut self) {
         use crate::per_buffer_cache::PerBufferCacheExt;
         if !self.lsp_diagnostics_mode_enabled_for(self.document_buffer_id) {
             return;
         }
         let snapshot = self.document.snapshot();
-        // Gate on `text_version`, NOT the general `version`. `set_selections`
-        // bumps `version` on every caret / selection change (never `text_version`
-        // — see `lattice-core/src/document.rs`), and these LSP features depend
-        // ONLY on the text. Gating on `version` re-fired the WHOLE request battery
-        // on every cursor move off-keystroke — the idle `semanticTokens/full/delta`
-        // flood, each response re-waking `run_tick_pending` via `async_landed`.
-        // Cursor-dependent requests (`documentHighlight`) gate on `self.cursor`
-        // separately and are unaffected. See lsp-architecture.md §12 (AW.6).
+        // `text_version`, not `version`, which a caret move bumps too
+        // (`lsp-architecture.md`, "The staleness gap").
         let version = snapshot.text_version;
         let prior = self
             .lsp_pull_diagnostics_cache
             .get_for(self.document_buffer_id);
-        if let Some(cache) = prior.as_ref()
-            && cache.document_version == version
+        let buffer_id = self.document_buffer_id;
+        let refresh = self.diagnostics_refresh_pending.contains(&buffer_id);
+        if !refresh
+            && prior
+                .as_ref()
+                .is_some_and(|c| c.document_version == version)
+        {
+            return;
+        }
+        if self
+            .pending_pull_diagnostics
+            .as_ref()
+            .is_some_and(|p| p.is_waiting_for(buffer_id, version, refresh))
         {
             return;
         }
@@ -18259,22 +18264,15 @@ impl Editor {
         let Some(uri) = self.buffer_uris.get(&self.document_buffer_id).cloned() else {
             return;
         };
-        if let Some(token) = self.pending_pull_diagnostics_token.take() {
-            token.cancel();
-        }
-        let buffer_id = self.document_buffer_id;
-        let token = lattice_protocol::CancellationToken::new();
-        self.pending_pull_diagnostics_token = Some(token.clone());
+        // Cancels a request for older text.
+        self.pending_pull_diagnostics = None;
+        self.diagnostics_refresh_pending.remove(&buffer_id);
         let lsp = self.lsp.clone();
-        // Slice 3b.5: spawned task writes both the per-buffer
-        // cache slot AND fans the diagnostics into the shared
-        // `DiagnosticsLayer` (already Arc-backed; thread-safe).
+        // The task writes the per-buffer cache and the shared
+        // `DiagnosticsLayer`.
         let cache_slot = self.lsp_pull_diagnostics_cache.clone();
         let diagnostics_layer = self.lsp_diagnostics.clone();
-        // L1-tail: wake on an authoritative diagnostics report (Full —
-        // new or cleared); see the gated notify after `apply` below.
-        let async_landed = self.async_landed.clone();
-        lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
+        let ask_server = move |token: CancellationToken| async move {
             let handles: Vec<lattice_lsp::ServerHandle> = lsp.servers_for(&uri);
             let Some(handle) = handles
                 .into_iter()
@@ -18287,7 +18285,7 @@ impl Editor {
                         result_id: None,
                     },
                 );
-                return;
+                return false;
             };
             let identifier = handle.capabilities().diagnostic_identifier();
             let server_id_arc: std::sync::Arc<str> = std::sync::Arc::from(handle.server_id());
@@ -18298,7 +18296,14 @@ impl Editor {
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            let outcome = match handle.document_diagnostic(params, token.clone()).await {
+            let reply = lsp_request::ask(&token, "textDocument/diagnostic", || {
+                handle.document_diagnostic(params.clone(), token.clone())
+            })
+            .await;
+            let Some(reply) = reply else {
+                return false;
+            };
+            let outcome = match reply {
                 Ok(lattice_lsp::lsp_types::DocumentDiagnosticReportResult::Report(report)) => {
                     match report {
                         lattice_lsp::lsp_types::DocumentDiagnosticReport::Full(full) => {
@@ -18326,19 +18331,23 @@ impl Editor {
                     document_version: version,
                 },
             };
-            // L1-tail: wake only when authoritative diagnostics landed
+            // Wake only when authoritative diagnostics landed
             // (Full — new items or an authoritative clear). `Unchanged`
             // is a no-op repaint, and the `Err`-collapsed `Empty` must
-            // not flicker the gutter on a superseded request.
+            // not flicker the gutter.
             let landed = matches!(
                 outcome,
                 lattice_lsp::cache::PullDiagnosticsOutcome::Full { .. }
             );
             Editor::apply_pull_diagnostics_outcome(&cache_slot, &diagnostics_layer, outcome);
-            if landed {
-                async_landed.notify_one();
-            }
-        });
+            landed
+        };
+        self.pending_pull_diagnostics = Some(PendingLspRequest::spawn(
+            buffer_id,
+            version,
+            self.async_landed.clone(),
+            ask_server,
+        ));
     }
 
     /// Per-tick `textDocument/foldingRange` pump.
@@ -18363,14 +18372,8 @@ impl Editor {
         }
         let buffer_id = self.document_buffer_id;
         let snapshot = self.document.snapshot();
-        // Gate on `text_version`, NOT the general `version`. `set_selections`
-        // bumps `version` on every caret / selection change (never `text_version`
-        // — see `lattice-core/src/document.rs`), and these LSP features depend
-        // ONLY on the text. Gating on `version` re-fired the WHOLE request battery
-        // on every cursor move off-keystroke — the idle `semanticTokens/full/delta`
-        // flood, each response re-waking `run_tick_pending` via `async_landed`.
-        // Cursor-dependent requests (`documentHighlight`) gate on `self.cursor`
-        // separately and are unaffected. See lsp-architecture.md §12 (AW.6).
+        // `text_version`, not `version`, which a caret move bumps too
+        // (`lsp-architecture.md`, "The staleness gap").
         let text_version = snapshot.text_version;
         let cached = self.lsp_folds_cache.get_for(buffer_id);
         if cached
@@ -18379,22 +18382,18 @@ impl Editor {
         {
             return;
         }
-        // Already asked about this text: wait. A tick runs several times per
-        // keystroke, and cancelling to ask the same question again leaves a
-        // slow server answering none of them.
         if self
             .pending_folding_range
             .as_ref()
-            .is_some_and(|p| p.is_waiting_for(buffer_id, text_version))
+            .is_some_and(|p| p.is_waiting_for(buffer_id, text_version, false))
         {
             return;
         }
         let Some(uri) = self.buffer_uris.get(&buffer_id).cloned() else {
             return;
         };
-        if let Some(superseded) = self.pending_folding_range.take() {
-            superseded.token.cancel();
-        }
+        // Cancels a request for older text.
+        self.pending_folding_range = None;
         // Wait-free: reads the supervisor's published snapshot.
         let Some(handle) = self
             .lsp
@@ -18410,14 +18409,11 @@ impl Editor {
             }
             return;
         };
-        let token = lattice_protocol::CancellationToken::new();
         let cache_slot = self.lsp_folds_cache.clone();
-        let async_landed = self.async_landed.clone();
-        let task_token = token.clone();
         let buffer = snapshot.buffer.clone();
-        let task = lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
-            let Some(ranges) = ask_for_folding_ranges(&handle, uri, &task_token).await else {
-                return;
+        let ask_server = move |token: CancellationToken| async move {
+            let Some(ranges) = ask_for_folding_ranges(&handle, uri, &token).await else {
+                return false;
             };
             cache_slot.insert_for(
                 buffer_id,
@@ -18430,14 +18426,14 @@ impl Editor {
                 },
             );
             // An empty answer too: it changes where the folds come from.
-            async_landed.notify_one();
-        });
-        self.pending_folding_range = Some(crate::editor::PendingFoldingRange {
+            true
+        };
+        self.pending_folding_range = Some(PendingLspRequest::spawn(
             buffer_id,
             text_version,
-            token,
-            task,
-        });
+            self.async_landed.clone(),
+            ask_server,
+        ));
     }
 
     /// 4.5.c: per-tick `documentLink` pump. Phase 5.8.AA.i:
@@ -18519,40 +18515,39 @@ impl Editor {
         });
     }
 
-    /// 4.5.d: per-tick `codeLens` pump. Phase 5.8.AA.i: hoisted
-    /// from TUI App.
+    /// Per-tick `codeLens` pump.
     pub fn maybe_request_code_lens(&mut self) {
         use crate::per_buffer_cache::PerBufferCacheExt;
         let Some(uri) = self.buffer_uris.get(&self.document_buffer_id).cloned() else {
             return;
         };
         let snapshot = self.document.snapshot();
-        // Gate on `text_version`, NOT the general `version`. `set_selections`
-        // bumps `version` on every caret / selection change (never `text_version`
-        // — see `lattice-core/src/document.rs`), and these LSP features depend
-        // ONLY on the text. Gating on `version` re-fired the WHOLE request battery
-        // on every cursor move off-keystroke — the idle `semanticTokens/full/delta`
-        // flood, each response re-waking `run_tick_pending` via `async_landed`.
-        // Cursor-dependent requests (`documentHighlight`) gate on `self.cursor`
-        // separately and are unaffected. See lsp-architecture.md §12 (AW.6).
+        // `text_version`, not `version`, which a caret move bumps too
+        // (`lsp-architecture.md`, "The staleness gap").
         let version = snapshot.text_version;
-        if let Some(cache) = self.lsp_code_lens_cache.get_for(self.document_buffer_id)
-            && cache.document_version == version
+        let buffer_id = self.document_buffer_id;
+        let refresh = self.code_lens_refresh_pending.contains(&buffer_id);
+        if !refresh
+            && self
+                .lsp_code_lens_cache
+                .get_for(buffer_id)
+                .is_some_and(|c| c.document_version == version)
         {
             return;
         }
-        if let Some(token) = self.pending_code_lens_token.take() {
-            token.cancel();
+        if self
+            .pending_code_lens
+            .as_ref()
+            .is_some_and(|p| p.is_waiting_for(buffer_id, version, refresh))
+        {
+            return;
         }
-        let buffer_id = self.document_buffer_id;
-        let token = lattice_protocol::CancellationToken::new();
-        self.pending_code_lens_token = Some(token.clone());
+        // Cancels a request for older text.
+        self.pending_code_lens = None;
+        self.code_lens_refresh_pending.remove(&buffer_id);
         let lsp = self.lsp.clone();
-        // Slice 3b.3: clone the cache slot Arc into the task.
         let cache_slot = self.lsp_code_lens_cache.clone();
-        // L1-tail: wake on the data-landed arm only (see folding_range).
-        let async_landed = self.async_landed.clone();
-        lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
+        let ask_server = move |token: CancellationToken| async move {
             let handles: Vec<lattice_lsp::ServerHandle> = lsp.servers_for(&uri);
             let Some(handle) = handles
                 .into_iter()
@@ -18566,7 +18561,7 @@ impl Editor {
                         server_id: std::sync::Arc::from("<none>"),
                     },
                 );
-                return;
+                return false;
             };
             let server_id_arc: std::sync::Arc<str> = std::sync::Arc::from(handle.server_id());
             let params = lattice_lsp::lsp_types::CodeLensParams {
@@ -18574,7 +18569,14 @@ impl Editor {
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            match handle.code_lens(params, token.clone()).await {
+            let reply = lsp_request::ask(&token, "textDocument/codeLens", || {
+                handle.code_lens(params.clone(), token.clone())
+            })
+            .await;
+            let Some(reply) = reply else {
+                return false;
+            };
+            match reply {
                 Ok(Some(lenses)) if !lenses.is_empty() => {
                     cache_slot.insert_for(
                         buffer_id,
@@ -18584,7 +18586,7 @@ impl Editor {
                             server_id: server_id_arc,
                         },
                     );
-                    async_landed.notify_one();
+                    true
                 }
                 _ => {
                     cache_slot.insert_for(
@@ -18592,12 +18594,19 @@ impl Editor {
                         lattice_lsp::cache::LspCodeLensCache {
                             document_version: version,
                             lenses: Vec::new(),
-                            server_id: std::sync::Arc::from("<none>"),
+                            server_id: server_id_arc,
                         },
                     );
+                    false
                 }
             }
-        });
+        };
+        self.pending_code_lens = Some(PendingLspRequest::spawn(
+            buffer_id,
+            version,
+            self.async_landed.clone(),
+            ask_server,
+        ));
     }
 
     /// 4.5.e: per-tick `documentColor` pump. Phase 5.8.AA.i:
@@ -18683,37 +18692,36 @@ impl Editor {
         });
     }
 
-    /// 4.4.h: per-tick `semanticTokens/full` pump. Picks delta
+    /// Per-tick `semanticTokens/full` pump. Picks delta
     /// when prior result_id + server supports delta; full
-    /// otherwise. Phase 5.8.AA.i: hoisted from TUI App.
+    /// otherwise.
     pub fn maybe_request_semantic_tokens(&mut self) {
         use crate::per_buffer_cache::PerBufferCacheExt;
         if !self.lsp_semantic_tokens_mode_enabled_for(self.document_buffer_id) {
             return;
         }
         let snapshot = self.document.snapshot();
-        // Gate on `text_version`, NOT the general `version`. `set_selections`
-        // bumps `version` on every caret / selection change (never `text_version`
-        // — see `lattice-core/src/document.rs`), and these LSP features depend
-        // ONLY on the text. Gating on `version` re-fired the WHOLE request battery
-        // on every cursor move off-keystroke — the idle `semanticTokens/full/delta`
-        // flood, each response re-waking `run_tick_pending` via `async_landed`.
-        // Cursor-dependent requests (`documentHighlight`) gate on `self.cursor`
-        // separately and are unaffected. See lsp-architecture.md §12 (AW.6).
+        // `text_version`, not `version`, which a caret move bumps too
+        // (`lsp-architecture.md`, "The staleness gap").
         let version = snapshot.text_version;
         let prior = self
             .lsp_semantic_tokens_cache
             .get_for(self.document_buffer_id);
-        // 2026-06-03: a server `workspace/semanticTokens/refresh`
-        // (drained into `semantic_tokens_refresh_pending`) forces a
-        // refetch even when the document version is unchanged — the old
-        // tokens keep rendering meanwhile (see
-        // `drain_semantic_tokens_refresh`).
-        if let Some(cache) = prior.as_ref()
-            && cache.document_version == version
-            && !self
-                .semantic_tokens_refresh_pending
-                .contains(&self.document_buffer_id)
+        // A refresh asks again about unchanged text. The old tokens keep
+        // rendering meanwhile (`drain_semantic_tokens_refresh`).
+        let buffer_id = self.document_buffer_id;
+        let refresh = self.semantic_tokens_refresh_pending.contains(&buffer_id);
+        if !refresh
+            && prior
+                .as_ref()
+                .is_some_and(|c| c.document_version == version)
+        {
+            return;
+        }
+        if self
+            .pending_semantic_tokens
+            .as_ref()
+            .is_some_and(|p| p.is_waiting_for(buffer_id, version, refresh))
         {
             return;
         }
@@ -18721,18 +18729,13 @@ impl Editor {
         let Some(uri) = self.buffer_uris.get(&self.document_buffer_id).cloned() else {
             return;
         };
-        if let Some(token) = self.pending_semantic_tokens_token.take() {
-            token.cancel();
-        }
-        let buffer_id = self.document_buffer_id;
+        // Cancels a request for older text.
+        self.pending_semantic_tokens = None;
         // Committing to a refetch — clear the refresh-pending mark so we
         // don't re-request every tick. The response's `insert_for`
         // reseats the cache and swaps the displayed tokens in place.
         self.semantic_tokens_refresh_pending.remove(&buffer_id);
-        let token = lattice_protocol::CancellationToken::new();
-        self.pending_semantic_tokens_token = Some(token.clone());
         let lsp = self.lsp.clone();
-        // Slice 3b.2: clone the cache slot Arc into the task.
         // The task handles all three outcomes (Items / Delta /
         // Empty) by writing directly via `insert_for` / `remove_for`
         // -- no channel hop. Delta application reads the current
@@ -18740,16 +18743,10 @@ impl Editor {
         // task has the same Arc identity as the editor, so the
         // read sees any concurrent writes consistently.
         let cache_slot = self.lsp_semantic_tokens_cache.clone();
-        // L1a: wake the render pipeline when tokens land off-keystroke.
-        // Firing `async_landed` makes the actor run `run_tick_pending`
-        // + `publish_render_state` (which wakes the cells/overlay
-        // worker), so freshly-indexed semantic colour appears without
-        // waiting for the next keypress. Only on actual writes -- the
-        // `Err` (superseded/cancelled) arms keep the prior overlay and
-        // must NOT publish, else every keystroke's stale request would
-        // double the publish rate. See lsp-architecture.md §12.
-        let async_landed = self.async_landed.clone();
-        lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
+        // Returning `true` wakes the editor, so the colour appears without
+        // waiting for a key. Only a write does: with no answer the old
+        // tokens stay, and there is nothing to publish.
+        let ask_server = move |token: CancellationToken| async move {
             let handles: Vec<lattice_lsp::ServerHandle> = lsp.servers_for(&uri);
             let Some(handle) = handles
                 .into_iter()
@@ -18764,7 +18761,7 @@ impl Editor {
                         tokens: Vec::new(),
                     },
                 );
-                return;
+                return false;
             };
             let caps = handle.capabilities();
             let token_types = caps.semantic_token_types();
@@ -18779,11 +18776,16 @@ impl Editor {
                     work_done_progress_params: Default::default(),
                     partial_result_params: Default::default(),
                 };
-                match handle
-                    .semantic_tokens_full_delta(params, token.clone())
-                    .await
-                {
-                    Ok(Some(lattice_lsp::lsp_types::SemanticTokensFullDeltaResult::Tokens(t))) => {
+                let reply =
+                    lsp_request::ask(&token, "textDocument/semanticTokens/full/delta", || {
+                        handle.semantic_tokens_full_delta(params.clone(), token.clone())
+                    })
+                    .await;
+                let Some(Ok(answer)) = reply else {
+                    return false;
+                };
+                match answer {
+                    Some(lattice_lsp::lsp_types::SemanticTokensFullDeltaResult::Tokens(t)) => {
                         let decoded = lattice_lsp::cache::decode_semantic_tokens(
                             &t.data,
                             &token_types,
@@ -18798,11 +18800,8 @@ impl Editor {
                                 tokens: decoded,
                             },
                         );
-                        async_landed.notify_one();
                     }
-                    Ok(Some(
-                        lattice_lsp::lsp_types::SemanticTokensFullDeltaResult::TokensDelta(d),
-                    )) => {
+                    Some(lattice_lsp::lsp_types::SemanticTokensFullDeltaResult::TokensDelta(d)) => {
                         // Delta application factored into a pure
                         // helper so synchronous tests can exercise
                         // the same code path without spinning up
@@ -18819,10 +18818,9 @@ impl Editor {
                                 token_modifiers: &token_modifiers,
                             },
                         );
-                        async_landed.notify_one();
                     }
-                    Ok(_) => {
-                        // Authoritative empty (`Ok(None)`): clear.
+                    _ => {
+                        // Authoritative empty: clear.
                         cache_slot.insert_for(
                             buffer_id,
                             lattice_lsp::cache::LspSemanticTokensCache {
@@ -18832,24 +18830,24 @@ impl Editor {
                                 tokens: Vec::new(),
                             },
                         );
-                        async_landed.notify_one();
-                    }
-                    Err(_) => {
-                        // 2026-06-03: cancelled (superseded by a newer
-                        // request) or transient error — keep the prior
-                        // tokens rather than blanking the colour overlay.
-                        // See `feedback_decorations_update_in_place`.
                     }
                 }
-                return;
+                return true;
             }
             let params = lattice_lsp::lsp_types::SemanticTokensParams {
                 text_document: lattice_lsp::lsp_types::TextDocumentIdentifier { uri: uri.clone() },
                 work_done_progress_params: Default::default(),
                 partial_result_params: Default::default(),
             };
-            match handle.semantic_tokens_full(params, token.clone()).await {
-                Ok(Some(lattice_lsp::lsp_types::SemanticTokensResult::Tokens(t))) => {
+            let reply = lsp_request::ask(&token, "textDocument/semanticTokens/full", || {
+                handle.semantic_tokens_full(params.clone(), token.clone())
+            })
+            .await;
+            let Some(Ok(answer)) = reply else {
+                return false;
+            };
+            match answer {
+                Some(lattice_lsp::lsp_types::SemanticTokensResult::Tokens(t)) => {
                     let decoded = lattice_lsp::cache::decode_semantic_tokens(
                         &t.data,
                         &token_types,
@@ -18864,10 +18862,9 @@ impl Editor {
                             tokens: decoded,
                         },
                     );
-                    async_landed.notify_one();
                 }
-                Ok(_) => {
-                    // Authoritative empty (`Ok(None)` / partial result):
+                _ => {
+                    // Authoritative empty (none, or a partial result):
                     // clear the overlay.
                     cache_slot.insert_for(
                         buffer_id,
@@ -18878,16 +18875,16 @@ impl Editor {
                             tokens: Vec::new(),
                         },
                     );
-                    async_landed.notify_one();
-                }
-                Err(_) => {
-                    // 2026-06-03: cancelled (superseded by a newer
-                    // request) or transient error — keep the prior
-                    // tokens rather than blanking the colour overlay.
-                    // See `feedback_decorations_update_in_place`.
                 }
             }
-        });
+            true
+        };
+        self.pending_semantic_tokens = Some(PendingLspRequest::spawn(
+            buffer_id,
+            version,
+            self.async_landed.clone(),
+            ask_server,
+        ));
     }
 
     /// Perf plan A.2 slice A.2b.1. Flatten the active document's
@@ -19777,12 +19774,12 @@ impl Editor {
         finish(rows)
     }
 
-    /// 4.4.g: per-tick `inlayHint` pump. Fires when the mode is
+    /// Per-tick `inlayHint` pump. Fires when the mode is
     /// active and the cache is stale for the visible viewport ±
-    /// overscan. Single-flight; each request cancels its
-    /// predecessor.
+    /// overscan. A request in flight for the same text stands as long
+    /// as its lines still cover the viewport.
     ///
-    /// Phase 5.8.AF.5 / Slice 3b.1: spawned task writes directly
+    /// The spawned task writes directly
     /// into `lsp_inlay_hints_cache` (`PerBufferCache<...>`) via
     /// `insert_for`. No channel, no UI-thread drain. Renderers
     /// read wait-free via
@@ -19793,46 +19790,47 @@ impl Editor {
             return;
         }
         let snapshot = self.document.snapshot();
-        // Gate on `text_version`, NOT the general `version`. `set_selections`
-        // bumps `version` on every caret / selection change (never `text_version`
-        // — see `lattice-core/src/document.rs`), and these LSP features depend
-        // ONLY on the text. Gating on `version` re-fired the WHOLE request battery
-        // on every cursor move off-keystroke — the idle `semanticTokens/full/delta`
-        // flood, each response re-waking `run_tick_pending` via `async_landed`.
-        // Cursor-dependent requests (`documentHighlight`) gate on `self.cursor`
-        // separately and are unaffected. See lsp-architecture.md §12 (AW.6).
+        // `text_version`, not `version`, which a caret move bumps too
+        // (`lsp-architecture.md`, "The staleness gap").
         let version = snapshot.text_version;
         const OVERSCAN_LINES: u32 = 100;
         let last_buffer_line = last_addressable_line(&snapshot.buffer);
         let viewport_first = self.scroll;
+        // Clamped like the request, or a file shorter than the viewport
+        // would never be covered by its answer and would be asked about
+        // on every tick.
         let viewport_last = self
             .scroll
-            .saturating_add(self.viewport_height.saturating_sub(1));
+            .saturating_add(self.viewport_height.saturating_sub(1))
+            .min(last_buffer_line);
         let requested_first = viewport_first.saturating_sub(OVERSCAN_LINES);
         let requested_last = viewport_last
             .saturating_add(OVERSCAN_LINES)
             .min(last_buffer_line);
-        // 2026-06-03: a server `workspace/inlayHint/refresh` (drained
-        // into `inlay_refresh_pending`) forces a refetch even when the
-        // document version and viewport are unchanged — the old hints
-        // stay rendered meanwhile (see `drain_inlay_hint_refresh`).
-        if let Some(cache) = self.lsp_inlay_hints_cache.get_for(self.document_buffer_id)
+        let buffer_id = self.document_buffer_id;
+        let covers_viewport =
+            |first: u32, last: u32| viewport_first >= first && viewport_last <= last;
+        // A refresh asks again about unchanged text and lines. The old
+        // hints stay rendered meanwhile (`drain_inlay_hint_refresh`).
+        let refresh = self.inlay_refresh_pending.contains(&buffer_id);
+        if let Some(cache) = self.lsp_inlay_hints_cache.get_for(buffer_id)
+            && !refresh
             && cache.document_version == version
-            && !self
-                .inlay_refresh_pending
-                .contains(&self.document_buffer_id)
-            && viewport_first >= cache.requested_first_line
-            && viewport_last <= cache.requested_last_line
+            && covers_viewport(cache.requested_first_line, cache.requested_last_line)
+        {
+            return;
+        }
+        if let Some(pending) = &self.pending_inlay_hints
+            && covers_viewport(pending.first_line, pending.last_line)
+            && pending.request.is_waiting_for(buffer_id, version, refresh)
         {
             return;
         }
         let Some(uri) = self.buffer_uris.get(&self.document_buffer_id).cloned() else {
             return;
         };
-        if let Some(token) = self.pending_inlay_hint_token.take() {
-            token.cancel();
-        }
-        let buffer_id = self.document_buffer_id;
+        // Cancels a request for older text, or for other lines.
+        self.pending_inlay_hints = None;
         // We are committing to a refetch for this buffer; clear the
         // refresh-pending mark so we don't re-request every tick. The
         // response's `insert_for` reseats the cache at the current
@@ -19848,19 +19846,11 @@ impl Editor {
                 character: 0,
             },
         };
-        let token = lattice_protocol::CancellationToken::new();
-        self.pending_inlay_hint_token = Some(token.clone());
         let lsp = self.lsp.clone();
-        // Slice 3b.1: clone the cache slot Arc into the task.
-        // When the LSP response lands, write directly via
-        // `insert_for` -- no channel.
         let cache_slot = self.lsp_inlay_hints_cache.clone();
-        // L1b: wake the render pipeline when hints land off-keystroke
-        // (same contract as semantic tokens, L1a). Only on actual
-        // writes; the `Err` (superseded/cancelled) arm keeps prior
-        // hints and must not publish. See lsp-architecture.md §12.
-        let async_landed = self.async_landed.clone();
-        lattice_runtime::runtime::spawn_on_lsp_runtime(async move {
+        // Returning `true` wakes the editor. Only a write does, as for
+        // semantic tokens.
+        let ask_server = move |token: CancellationToken| async move {
             let handles: Vec<lattice_lsp::ServerHandle> = lsp.servers_for(&uri);
             let Some(handle) = handles
                 .into_iter()
@@ -19875,51 +19865,43 @@ impl Editor {
                         requested_last_line: requested_last,
                     },
                 );
-                return;
+                return false;
             };
             let params = lattice_lsp::lsp_types::InlayHintParams {
                 text_document: lattice_lsp::lsp_types::TextDocumentIdentifier { uri: uri.clone() },
                 range,
                 work_done_progress_params: Default::default(),
             };
-            match handle.inlay_hint(params, token.clone()).await {
-                Ok(Some(hints)) if !hints.is_empty() => {
-                    cache_slot.insert_for(
-                        buffer_id,
-                        lattice_lsp::cache::LspInlayHintCache {
-                            document_version: version,
-                            hints,
-                            requested_first_line: requested_first,
-                            requested_last_line: requested_last,
-                        },
-                    );
-                    async_landed.notify_one();
-                }
-                Ok(_) => {
-                    // Authoritative empty (`Ok(None)` / `Ok(Some([]))`):
-                    // the server says there are no hints in this range,
-                    // so clearing is correct.
-                    cache_slot.insert_for(
-                        buffer_id,
-                        lattice_lsp::cache::LspInlayHintCache {
-                            document_version: version,
-                            hints: Vec::new(),
-                            requested_first_line: requested_first,
-                            requested_last_line: requested_last,
-                        },
-                    );
-                    async_landed.notify_one();
-                }
-                Err(_) => {
-                    // 2026-06-03: a cancelled request (superseded by a
-                    // newer one when typing fast) or a transient server
-                    // error must NOT clobber the displayed hints with
-                    // empty — that caused a one-frame whole-viewport
-                    // blank that read as occasional flicker. Keep the
-                    // prior hints; the superseding request reseats the
-                    // cache. See `feedback_decorations_update_in_place`.
-                }
-            }
+            let reply = lsp_request::ask(&token, "textDocument/inlayHint", || {
+                handle.inlay_hint(params.clone(), token.clone())
+            })
+            .await;
+            // With no answer the old hints stay. Replacing them with
+            // nothing would blank the viewport for a frame.
+            let Some(Ok(hints)) = reply else {
+                return false;
+            };
+            // An empty answer is one too: there are no hints in this range.
+            cache_slot.insert_for(
+                buffer_id,
+                lattice_lsp::cache::LspInlayHintCache {
+                    document_version: version,
+                    hints: hints.unwrap_or_default(),
+                    requested_first_line: requested_first,
+                    requested_last_line: requested_last,
+                },
+            );
+            true
+        };
+        self.pending_inlay_hints = Some(PendingInlayHints {
+            request: PendingLspRequest::spawn(
+                buffer_id,
+                version,
+                self.async_landed.clone(),
+                ask_server,
+            ),
+            first_line: requested_first,
+            last_line: requested_last,
         });
     }
 
@@ -20452,9 +20434,24 @@ impl Editor {
     // (registered via `boot.inbound`), which reads the shared `lsp_config_tree`
     // and resolves each request's oneshot — no host `Editor` method needed.
 
-    /// 4.4.j: drain `workspace/diagnostic/refresh` events; evict
-    /// per-buffer result_id caches so the next pump re-pulls.
-    /// Phase 5.8.AA.c: hoisted from TUI App.
+    /// The open buffers with a server `is_server` accepts, by server id.
+    fn buffers_served_by(&self, is_server: impl Fn(&str) -> bool) -> Vec<lattice_core::BufferId> {
+        self.buffer_uris
+            .iter()
+            .filter(|(_, uri)| {
+                self.lsp
+                    .servers_for(uri)
+                    .iter()
+                    .any(|h| is_server(h.server_id()))
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Drain `workspace/diagnostic/refresh` events: drop each buffer's
+    /// `result_id`, so it is pulled in full, and mark it to be asked about
+    /// again. The mark outlives a request already in flight, whose answer
+    /// may predate the refresh.
     pub fn drain_diagnostic_refresh(&mut self) {
         let Some(mut rx) = self.pending_diagnostic_refresh_rx.take() else {
             return;
@@ -20467,22 +20464,12 @@ impl Editor {
         if refreshes.is_empty() {
             return;
         }
-        let buffer_ids: Vec<lattice_core::BufferId> = self
-            .buffer_uris
-            .iter()
-            .filter_map(|(id, uri)| {
-                let handles = self.lsp.servers_for(uri);
-                let attached = handles.iter().any(|h| {
-                    refreshes
-                        .iter()
-                        .any(|r| r.server_id.as_ref() == h.server_id())
-                });
-                if attached { Some(*id) } else { None }
-            })
-            .collect();
+        let buffer_ids =
+            self.buffers_served_by(|id| refreshes.iter().any(|r| r.server_id.as_ref() == id));
         use crate::per_buffer_cache::PerBufferCacheExt;
         for buffer_id in buffer_ids {
             self.lsp_pull_diagnostics_cache.remove_for(buffer_id);
+            self.diagnostics_refresh_pending.insert(buffer_id);
         }
     }
 
@@ -20501,19 +20488,8 @@ impl Editor {
         if refreshes.is_empty() {
             return;
         }
-        let buffer_ids: Vec<lattice_core::BufferId> = self
-            .buffer_uris
-            .iter()
-            .filter_map(|(id, uri)| {
-                let handles = self.lsp.servers_for(uri);
-                let attached = handles.iter().any(|h| {
-                    refreshes
-                        .iter()
-                        .any(|r| r.server_id.as_ref() == h.server_id())
-                });
-                if attached { Some(*id) } else { None }
-            })
-            .collect();
+        let buffer_ids =
+            self.buffers_served_by(|id| refreshes.iter().any(|r| r.server_id.as_ref() == id));
         for buffer_id in buffer_ids {
             // 2026-06-03: do NOT wipe the cache here. Removing the
             // entry blanks every inlay hint in the viewport until the
@@ -20542,19 +20518,8 @@ impl Editor {
         if refreshes.is_empty() {
             return;
         }
-        let buffer_ids: Vec<lattice_core::BufferId> = self
-            .buffer_uris
-            .iter()
-            .filter_map(|(id, uri)| {
-                let handles = self.lsp.servers_for(uri);
-                let attached = handles.iter().any(|h| {
-                    refreshes
-                        .iter()
-                        .any(|r| r.server_id.as_ref() == h.server_id())
-                });
-                if attached { Some(*id) } else { None }
-            })
-            .collect();
+        let buffer_ids =
+            self.buffers_served_by(|id| refreshes.iter().any(|r| r.server_id.as_ref() == id));
         for buffer_id in buffer_ids {
             // 2026-06-03: do NOT wipe the cache here — the semantic-token
             // colour overlay renders straight from this cache every
@@ -20569,9 +20534,8 @@ impl Editor {
         }
     }
 
-    /// 4.5.d: drain `workspace/codeLens/refresh` events; evict
-    /// cached lenses for the named servers. Phase 5.8.AA.c:
-    /// hoisted from TUI App.
+    /// Drain `workspace/codeLens/refresh` events: mark each buffer to be
+    /// asked about again. Its lenses stay until the answer replaces them.
     pub fn drain_code_lens_refresh(&mut self) {
         let Some(mut rx) = self.pending_code_lens_refresh_rx.take() else {
             return;
@@ -20584,14 +20548,8 @@ impl Editor {
         if servers.is_empty() {
             return;
         }
-        // Slice 3b.3: `PerBufferCacheExt::retain` -- copy-on-write
-        // eviction when at least one entry needs to drop.
-        use crate::per_buffer_cache::PerBufferCacheExt;
-        self.lsp_code_lens_cache.retain(|_buf, cache| {
-            !servers
-                .iter()
-                .any(|s| s.as_ref() == cache.server_id.as_ref())
-        });
+        let buffer_ids = self.buffers_served_by(|id| servers.iter().any(|s| s.as_ref() == id));
+        self.code_lens_refresh_pending.extend(buffer_ids);
     }
 
     /// 4.2.g: drain LSP completion responses; opens picker.
@@ -20871,9 +20829,9 @@ impl Editor {
         // spawned lazily inside; the old `drain_lsp_fs_events`
         // host-side drain is gone.
         self.refresh_lsp_file_watcher();
-        // Pre-drain "fire request" pumps. Each is single-flight
-        // (cancels prior in-flight) + cache-key-gated, so calling
-        // here is cheap when nothing changed.
+        // Request pumps. Each is gated on what its cache answers for, so
+        // calling them here is cheap when nothing changed, and most on the
+        // request already in flight (`lsp_request`).
         self.maybe_request_inlay_hint();
         self.maybe_request_document_highlight();
         self.maybe_request_pull_diagnostics();
@@ -27050,6 +27008,9 @@ impl Editor {
         // flash.
         {
             use crate::per_buffer_cache::PerBufferCacheExt;
+            // A delta on its way would find its base gone, and clear the
+            // tokens instead.
+            self.pending_semantic_tokens = None;
             for &buffer_id in &visible_doc_buffers {
                 if let Some(cache) = self.lsp_semantic_tokens_cache.get_for(buffer_id)
                     && cache.result_id.is_some()
@@ -48303,50 +48264,24 @@ fn expand_tilde(path: &std::path::Path) -> std::path::PathBuf {
 
 /// Asks `handle` for the folds of the text it holds now.
 ///
-/// `None` is no answer: `token` was cancelled because the text moved on, and
-/// the request that replaced this one owns the result. An empty list is an
-/// answer, the file has no folds.
-///
-/// `ContentModified` is the server giving up because its copy of something
-/// changed, which can be another file, so this text may never be asked about
-/// again by an edit. It is retried a few times. Any other error is logged
-/// and answered as "no folds", so the buffer falls back to its syntax folds
-/// instead of waiting on a server that cannot answer.
+/// `None` is no answer ([`lsp_request::ask`]). An empty list is one: the file has no
+/// folds. A server that fails is taken to have none, so the buffer falls
+/// back to its syntax folds instead of waiting on it.
 async fn ask_for_folding_ranges(
     handle: &lattice_lsp::ServerHandle,
     uri: lattice_lsp::lsp_types::Uri,
-    token: &lattice_protocol::CancellationToken,
+    token: &CancellationToken,
 ) -> Option<Vec<lattice_lsp::lsp_types::FoldingRange>> {
-    const ATTEMPTS: u32 = 3;
     let params = lattice_lsp::lsp_types::FoldingRangeParams {
         text_document: lattice_lsp::lsp_types::TextDocumentIdentifier { uri },
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     };
-    let mut attempt = 1;
-    loop {
-        let reply = handle.folding_range(params.clone(), token.clone()).await;
-        if token.is_cancelled() {
-            return None;
-        }
-        match reply {
-            Ok(ranges) => return Some(ranges.unwrap_or_default()),
-            Err(lattice_lsp::LspError::Server(e))
-                if e.code == lattice_protocol::jsonrpc::error_codes::CONTENT_MODIFIED
-                    && attempt < ATTEMPTS =>
-            {
-                attempt += 1;
-            }
-            Err(error) => {
-                tracing::debug!(
-                    target: "lattice_host::lsp",
-                    %error,
-                    "foldingRange failed; using the syntax folds"
-                );
-                return Some(Vec::new());
-            }
-        }
-    }
+    let reply = lsp_request::ask(token, "textDocument/foldingRange", || {
+        handle.folding_range(params.clone(), token.clone())
+    })
+    .await?;
+    Some(reply.ok().flatten().unwrap_or_default())
 }
 
 /// 5.5.G.23: host-side recursive effect flush. Walks any

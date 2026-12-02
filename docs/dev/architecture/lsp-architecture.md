@@ -327,7 +327,10 @@ Two scopes:
   produces a new completion request before the prior returned),
   the editor calls `cancel` on the stale id. This is the
   per-feature dispatch's responsibility -- 4.2 navigation
-  features add the supersession boilerplate.
+  features add the supersession boilerplate. The requests the
+  tick makes about a buffer's text are superseded only by newer
+  text, never by asking the same question again: see *One
+  request per text* in §12.
 
 Cancellation is **cooperative**, not enforced: a misbehaving
 server can ignore `$/cancelRequest` and run to completion.
@@ -928,7 +931,7 @@ historically did not (see "the historical gap" below).
 
 | Shape | Examples | Wake wiring |
 |---|---|---|
-| **Direct-write request task** | `semanticTokens`, `inlayHint`, `foldingRange`, `codeLens`, `documentColor`, `documentLink`, `documentHighlight`, `textDocument/diagnostic` (pull) | The task is spawned on the LSP runtime, writes its result into a `PerBufferCache` via `insert_for`, then **must** `async_landed.notify_one()`. |
+| **Direct-write request task** | `semanticTokens`, `inlayHint`, `foldingRange`, `codeLens`, `documentColor`, `documentLink`, `documentHighlight`, `textDocument/diagnostic` (pull) | The task is spawned on the LSP runtime, writes its result into a `PerBufferCache` via `insert_for`, then **must** wake the editor. The five behind `lsp_request::PendingLspRequest` (`semanticTokens`, `inlayHint`, `foldingRange`, `codeLens`, pull diagnostics) return whether they wrote, and the request wakes the editor once it is marked as ended. The others call `async_landed.notify_one()` themselves. |
 | **Channel-delivered action result** | `references` (`gr`), `definition`/`declaration`/`typeDefinition`/`implementation` (`gd`/`gD`/`gy`/`gI`), `hover` (`K`), `signatureHelp`, `completion`, `document`/`workspace` `symbol`, `codeAction` + resolve/apply, `format`, `rename`, `callHierarchy`, `typeHierarchy`, `moniker`, on-type formatting, `selectionRange`, `executeCommand` | The task is spawned on the LSP runtime and delivers its result over an `mpsc` channel drained by a `drain_pending_*` inside `run_tick_pending`. After **each** terminal `tx.send(...)` it **must** `async_landed.notify_one()` (every arm — `NoServers`, `Found`, empty, error). This is the single renderer-agnostic wake: the actor arm turns it into drain + publish + `paint_request` for BOTH peers. Slice AW.1. |
 | **Event-bus arrival** | `$/progress`, `publishDiagnostics`, `*/refresh`, log records | A forwarder task subscribes the typed event and fires `async_landed.notify_one()` on each delivery so `run_tick_pending`'s drain runs off-keystroke. Template: the `MultibufferExcerptsReady` forwarder in `editor_boot.rs`. |
 
@@ -1071,6 +1074,61 @@ closed in the actor; see *Nothing overtakes a queued edit* in §11.)
 > caret-dependent requests (documentHighlight, hover, signatureHelp, nav) key on
 > the cursor / `version`. Gating a text feature on `version` turns every arrow-key
 > press into a full LSP re-request storm.
+
+### One request per text, and a refresh asks once more (slice FI.7)
+
+The tick runs every pump on every wake: a keystroke's tail, each finished
+parse, each answer that lands. A pump gated only on its cache therefore asks
+again on every wake until its answer arrives, and each request used to cancel
+the one before it. Against a slow server that is the worst of both: the
+cancelled requests go unanswered, so the feature waits longer, and a server
+that finishes cancelled work anyway sends every answer regardless. With
+`rust-analyzer` on a 63,526-line file, 45 edits sent 289 `semanticTokens`
+requests and received 687 MB of replies, with 288 inlay-hint, 275
+pull-diagnostic and 198 code-lens requests besides.
+
+`lsp_request::PendingLspRequest` is the request in flight and the
+`(buffer, text_version)` it asks about. A pump asks nothing while its request
+will still answer for the text the buffer holds. Newer text, or another
+buffer, replaces it, and dropping it cancels it. `semanticTokens`, inlay
+hints, pull diagnostics, code lenses and folding ranges share it.
+
+**A refresh asks once more.** A `workspace/*/refresh` marks the buffer. An
+answer already on its way may predate the refresh, so it is let through and
+marked; when it ends, the editor is woken even if it saved nothing, and the
+pump asks once more. However many refreshes arrive meanwhile, that is one more
+request. `rust-analyzer` sends one refresh per edit, so this is the common
+case, not the rare one.
+
+**Ended before woken.** The request is marked as ended before it wakes the
+editor, by a guard dropped when its task stops, a panic included. Waking
+first would let the tick it starts see the request still waiting, ask
+nothing, and leave nothing to wake the editor again.
+
+**No answer is not an empty answer.** A cancelled request writes nothing:
+whatever replaced it owns the result. `ContentModified` and `ServerCancelled`
+are the server giving up because its copy of something changed, which can be
+another file, so no edit need follow; they are retried up to three times.
+After a final error, semantic tokens and inlay hints keep what is shown;
+diagnostics and code lenses record an empty answer, so the pump does not ask
+again until the text changes.
+
+**Inlay hints** ask about the viewport and 100 lines either side. A request
+in flight stands while its lines still cover the viewport; scrolling past
+them replaces it. The viewport's last line is clamped to the file's, as the
+request's is, or a file shorter than the window would never be covered by its
+answer and would be asked about on every tick.
+
+**`<C-l>`** drops the `semanticTokens` request in flight. It asks for the
+tokens in full, and a delta landing after it would find its base gone and
+clear every colour until the full answer came.
+
+Not covered: `documentLink` and `documentColor` still replace their request
+on every tick, and a server that attaches after a buffer was asked about is
+not asked for code lenses or pull diagnostics until the text changes.
+
+> **Rule:** a pump asks once per text. A request in flight for the text the
+> buffer holds stands; a refresh during it asks once more after it ends.
 
 ### The second gap: a publish must REQUEST a frame (slice L6)
 

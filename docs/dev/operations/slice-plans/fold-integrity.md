@@ -27,8 +27,8 @@ key is held, must still reach the screen within one 120 Hz frame
 (8.3 ms), in every file size measured. If folds are why it does not, the
 exception fails. The proposal is then to run the syntax fold search on
 the existing syntax worker, so that it lands with the parse and a newer
-edit supersedes it. That is a new design choice, to be confirmed before
-it is built. FI.2 rebuilds when a result lands rather than on the key, so
+edit supersedes it. It did not stand, and that is FI.6, agreed to follow
+FI.7 and a new measurement. FI.2 rebuilds when a result lands rather than on the key, so
 it does not depend on which thread ran the search.
 
 | Slice | What | Status |
@@ -38,7 +38,9 @@ it does not depend on which thread ran the search.
 | **FI.3** | Open/closed state is matched through a lookup, by one helper for the active and inactive paths. Lands before FI.2, which gives server folds identities that repeat | ✅ |
 | **FI.3b** | `foldlevel` no longer compares every pair of folds | ✅ |
 | **FI.4** | The syntax fold search skips nodes that fit on one line. Kept, because the gain in Lattice is large | ✅ |
-| **FI.5** | Release builds before and after: typical and p99 times, held keys, Enter, peak memory. Reported before any release | 📝 |
+| **FI.5** | Release builds before and after: typical and p99 times, held keys, Enter, peak memory. Reported before any release | ✅ |
+| **FI.7** | Semantic tokens, inlay hints, pull diagnostics and code lenses send one request per text, and a server's refresh during one asks once more after it. FI.1 to FI.4 made the editor ask far more often, so they do not ship without it | ✅ |
+| **FI.6** | The syntax fold search runs on the syntax worker, after the parse is published, and a newer edit stops it. FI.5 is repeated after it | 📝 |
 
 ## FI.1 server requests
 
@@ -97,6 +99,55 @@ server. Times are from the key to the screen:
 It does not bring the two largest files under a frame. That is FI.5's
 question.
 
+## FI.5 measurements
+
+Release builds of `ea2c52d0` (before) and `856da6ee` (FI.1 to FI.4), same
+compiler and settings, one run each, driven through a terminal. Times are
+from the key to the screen. Typical single key:
+
+| Lines | No server | With `rust-analyzer` |
+|---|---|---|
+| 1,204 | 5.0 → 2.7 ms | not measured |
+| 4,578 | 12.4 → 2.2 ms | crashed → 2.4 ms |
+| 8,412 | 23.6 → 2.6 ms | 19.2 → 3.6 ms |
+| 20,000 | 50.9 → 3.7 ms | 32.2 → 4.7 ms |
+| 63,526 | 239.5 → 4.6 ms | 124.4 → 6.7 ms |
+
+The crash was the multi-byte overlay cut, fixed separately. Slowest key
+after FI.4, with how many of the run were over 8.3 ms:
+
+| File | Server | Held | During a rebuild | Enter |
+|---|---|---|---|---|
+| up to 8,412 lines | none | pass | pass | pass |
+| 20,000 lines | none | 12.1 ms (1 of 135) | 10.8 ms (5 of 90) | pass |
+| 63,526 lines | none | pass | 56.4 ms (30 of 90) | 38.0 ms (9 of 30) |
+| 8,412 lines | `rust-analyzer` | pass | pass | 12.3 ms (4 of 30) |
+| 20,000 lines | `rust-analyzer` | 10.6 ms (3 of 135) | 13.1 ms (13 of 90) | 14.6 ms (24 of 30) |
+| 63,526 lines | `rust-analyzer` | not measured | 24.3 ms (63 of 90) | 23.3 ms (30 of 30) |
+
+**The exception fails** without a server above 8,412 lines: the search
+takes 18 ms a parse on the largest file. That is FI.6. With a server the
+search does not run, and the slow keys came instead with three times as
+many requests as before (FI.7): 45 edits on the largest file sent 289
+`semanticTokens` requests, against 100 before.
+
+## FI.7 one request per text
+
+Design: `lsp-architecture.md` §12, *One request per text*. The fold
+request's single flight from FI.1 became `lsp_request::PendingLspRequest`,
+shared by the four features that still cancelled and resent on every tick.
+Two older bugs were found by its tests: inlay hints were asked for on every
+tick in any file shorter than the window, and a code-lens request given up
+recorded "no lenses".
+
+Tests (`peer_conformance/lsp_requests.rs`, both renderers; unit tests in
+`lsp_request.rs`). Each was checked by putting one bug back at a time:
+resending on every tick, cancelling on a refresh, no retry, waking before
+the request is marked ended, no wake on a refresh, a cancelled code-lens
+request recorded as empty, `<C-l>` keeping the delta in flight, an
+unclamped hint viewport, a missing diagnostics or code-lens refresh mark,
+and a hint request kept after scrolling past it.
+
 ## FI.3 matching
 
 `folds::carry_closed_state` replaces two copies of a scan of every
@@ -122,6 +173,12 @@ about 60 ms and take 0.5 ms; 4,000 took 5.6 ms and take 0.09 ms.
 and repeated folds against the definition.
 
 ## Not in this series
+
+- **`documentLink` and `documentColor`** still replace their request on
+  every tick.
+- **A server that attaches late** is not asked for code lenses or pull
+  diagnostics until the text changes; only semantic tokens and inlay
+  hints are marked to ask again.
 
 - **Media refresh copying the buffer.** It costs time only above about
   10,000 lines with a media plugin. The fix tried for it cost more

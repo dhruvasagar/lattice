@@ -1436,8 +1436,8 @@ mod tests {
             .to_path_buf();
         let serve: lattice_host::peer_conformance::MockLspServe =
             Arc::new(move |method, _params| match method {
-                "textDocument/codeAction" => (actions.clone(), std::time::Duration::ZERO),
-                _ => (serde_json::Value::Null, std::time::Duration::ZERO),
+                "textDocument/codeAction" => (Ok(actions.clone()), std::time::Duration::ZERO),
+                _ => (Ok(serde_json::Value::Null), std::time::Duration::ZERO),
             });
         let (rt, log) = tokio::task::block_in_place(|| {
             lattice_host::peer_conformance::attach_mock_lsp_serving(

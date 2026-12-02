@@ -42,6 +42,8 @@ mod diff;
 pub use diff::*;
 mod folds;
 pub use folds::*;
+mod lsp_requests;
+pub use lsp_requests::*;
 mod snippet;
 pub use snippet::*;
 mod llm;
@@ -503,6 +505,12 @@ macro_rules! peer_conformance_tests {
             closed_syntax_folds_follow_their_text,
             closed_server_folds_follow_their_text,
             a_typed_block_folds_open_once_parsed,
+            a_text_change_asks_for_each_lsp_feature_once,
+            refreshes_while_waiting_ask_once_more,
+            a_request_the_server_gave_up_on_is_asked_again,
+            typing_ahead_of_the_server_keeps_its_code_lenses,
+            scrolling_past_the_requested_hints_asks_for_more,
+            a_redraw_keeps_the_semantic_tokens_until_the_new_ones_land,
             ctrl_space_completes_from_buffer_words,
             ctrl_space_completes_from_tree_sitter_symbols,
             ctrl_space_completes_paths_inside_a_string,

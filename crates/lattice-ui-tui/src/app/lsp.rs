@@ -2774,7 +2774,7 @@ mod tests {
         }
         app.maybe_request_pull_diagnostics();
         assert!(
-            app.editor.pending_pull_diagnostics_token.is_none(),
+            app.editor.pending_pull_diagnostics.is_none(),
             "pump should short-circuit on unchanged version",
         );
     }
@@ -2822,7 +2822,7 @@ mod tests {
         app.editor.scroll = 0;
         app.maybe_request_inlay_hint();
         assert!(
-            app.editor.pending_inlay_hint_token.is_none(),
+            app.editor.pending_inlay_hints.is_none(),
             "pump should short-circuit when viewport is inside cached range",
         );
     }
@@ -2865,7 +2865,7 @@ mod tests {
         app.editor.scroll = 1500;
         app.maybe_request_inlay_hint();
         assert!(
-            app.editor.pending_inlay_hint_token.is_some(),
+            app.editor.pending_inlay_hints.is_some(),
             "pump should issue a new request when viewport leaves cached range",
         );
     }
@@ -2909,7 +2909,7 @@ mod tests {
         app.editor.scroll = 250;
         app.maybe_request_inlay_hint();
         assert!(
-            app.editor.pending_inlay_hint_token.is_none(),
+            app.editor.pending_inlay_hints.is_none(),
             "small scroll inside cached window should not refetch",
         );
     }

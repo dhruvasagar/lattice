@@ -325,8 +325,8 @@ pub(super) fn attach_mock_lsp_with<P: PeerUnderTest>(
         path,
         extra_capabilities,
         Arc::new(move |method, _params| match method {
-            "textDocument/completion" => (items.clone(), delay),
-            _ => (serde_json::Value::Null, Duration::ZERO),
+            "textDocument/completion" => (Ok(items.clone()), delay),
+            _ => (Ok(serde_json::Value::Null), Duration::ZERO),
         }),
     );
     let editor = peer.editor_mut();
@@ -339,10 +339,15 @@ pub(super) fn attach_mock_lsp_with<P: PeerUnderTest>(
     attached
 }
 
-/// How a mock server answers a request: `(method, params)` to the result
-/// and how long to take over it. `initialize` is the mock's own.
-pub type MockLspServe =
-    Arc<dyn Fn(&str, &serde_json::Value) -> (serde_json::Value, Duration) + Send + Sync>;
+/// A mock server's refusal: the error code it answers with.
+pub struct MockLspError(pub i64);
+
+/// What a mock server answers a request with, and how long it takes.
+pub type MockLspAnswer = (Result<serde_json::Value, MockLspError>, Duration);
+
+/// How a mock server answers a request, from its `(method, params)`.
+/// `initialize` is the mock's own.
+pub type MockLspServe = Arc<dyn Fn(&str, &serde_json::Value) -> MockLspAnswer + Send + Sync>;
 
 /// An in-process language server over a pipe, attached to the buffer at
 /// `path`, answering each request with `serve`. `extra_capabilities` merge
@@ -405,10 +410,10 @@ pub fn attach_mock_lsp_serving<P: PeerUnderTest>(
                         .expect("log")
                         .push((req.method.clone(), req.params.clone().unwrap_or_default()));
                     let result = match req.method.as_str() {
-                        "initialize" => serde_json::json!({
+                        "initialize" => Ok(serde_json::json!({
                             "capabilities": capabilities,
                             "serverInfo": { "name": "conformance-mock" }
-                        }),
+                        })),
                         method => {
                             let (result, delay) =
                                 serve(method, &req.params.clone().unwrap_or_default());
@@ -416,7 +421,17 @@ pub fn attach_mock_lsp_serving<P: PeerUnderTest>(
                             result
                         }
                     };
-                    let reply = Message::Response(Response::ok(req.id.clone(), result));
+                    let reply = Message::Response(match result {
+                        Ok(result) => Response::ok(req.id.clone(), result),
+                        Err(MockLspError(code)) => Response::err(
+                            req.id.clone(),
+                            lattice_protocol::jsonrpc::ResponseError {
+                                code,
+                                message: "refused by the mock server".to_string(),
+                                data: None,
+                            },
+                        ),
+                    });
                     if writer.write_message(&reply).await.is_err() {
                         return;
                     }

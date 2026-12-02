@@ -176,6 +176,7 @@ pub mod keymap_visual;
 // the K.2.4 translation pass picks up the `Mode::keymap()`
 // contributions and inserts them into the matcher trie.
 pub mod lsp_helpers;
+pub mod lsp_request;
 pub mod lsp_watcher;
 pub mod mode_action_handlers;
 pub mod modeline;

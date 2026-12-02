@@ -8336,8 +8336,16 @@ mod tests {
     /// Signs in the gutter do not colour the row beside them. The row's
     /// background, and the changed word's, are painted only under
     /// `diff-highlight-mode`.
-    #[test]
-    fn a_changed_row_is_painted_only_under_diff_highlight_mode() {
+    ///
+    /// The row's colour is in the published state, but the changed word's
+    /// is in the cells worker's `DisplayMatrix`, built off-thread after the
+    /// publish. So each check paints again whenever the worker fires
+    /// `paint_request`, until it sees what it expects. `Notify` keeps one
+    /// permit, so a build that landed before the wait is not lost. A loaded
+    /// runner painted before the worker had rebuilt and saw the word still
+    /// marked after the mode was turned off.
+    #[tokio::test]
+    async fn a_changed_row_is_painted_only_under_diff_highlight_mode() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
@@ -8373,18 +8381,47 @@ mod tests {
             (buf[(col, 1)].bg, buf[(col + 6, 1)].bg)
         };
 
+        // Paint until `done` holds, or ten seconds pass, and give the last.
+        async fn painted_when(
+            a: &App,
+            painted: impl Fn(&App) -> (Color, Color),
+            done: impl Fn((Color, Color)) -> bool,
+        ) -> (Color, Color) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let now = painted(a);
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if done(now)
+                    || tokio::time::timeout(left, a.editor.paint_request.notified())
+                        .await
+                        .is_err()
+                {
+                    return now;
+                }
+            }
+        }
+
         let row_tint = a.theme.diff_change_line_bg;
         let (row, word) = painted(&a);
         assert_ne!(row, row_tint, "plain text");
         assert_eq!(word, row, "with no word marked");
 
         a.toggle_mode_by_name("diff-highlight-mode");
-        let (tinted, changed) = painted(&a);
+        let marked = |(tinted, changed): (Color, Color)| {
+            tinted == row_tint && changed != tinted && changed != word
+        };
+        let (tinted, changed) = painted_when(&a, &painted, marked).await;
         assert_eq!(tinted, row_tint);
         assert_ne!(changed, tinted, "`gamma` is marked more strongly");
+        assert_ne!(changed, word, "`gamma` is marked at all");
 
         a.toggle_mode_by_name("diff-highlight-mode");
-        assert_eq!(painted(&a), (row, word), "back to plain");
+        let plain = |now: (Color, Color)| now == (row, word);
+        assert_eq!(
+            painted_when(&a, &painted, plain).await,
+            (row, word),
+            "back to plain"
+        );
     }
 
     /// Regression (2026-09-29): describe/help opened in a horizontal split

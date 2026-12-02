@@ -61339,6 +61339,25 @@ mod tests {
         // `maybe_refold` sees a match and never refolds.
         // The buffer then highlights correctly and has no fold structure —
         // which is exactly what was reported after the highlighting fix landed.
+        //
+        // The syntax worker searches the new tree for folds and wakes the
+        // editor when they land, so this waits for that wake and ticks, as the
+        // editor actor does, rather than for a key.
+        let woken = std::sync::Arc::clone(&editor.async_landed);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime to wait in");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while editor.folds.is_empty() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            // `timeout` needs the runtime's timer from the moment it is made.
+            let wait = async { tokio::time::timeout(left, woken.notified()).await };
+            if runtime.block_on(wait).is_err() {
+                break;
+            }
+            editor.run_tick_pending();
+        }
         assert!(
             !editor.folds.is_empty(),
             "the re-attach must leave folds recomputed against the new tree, \

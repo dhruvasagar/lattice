@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.9 — 2026-12-02
 
 ### Changed
 - **A tracked file's changes no longer colour its text.** A file in a git repository had a background behind every line you had changed, and a stronger one behind the changed words, for as long as it was open. That made the code harder to read, and `:diff-gutter-mode` turned off only the signs. Now the file shows its signs in the gutter and its text stays plain. The colours have a mode of their own, [`diff-highlight-mode`](help:diff-highlight-mode): `:diff-highlight-mode` turns them on or off for the buffer you are in. A diff you open still has them in every pane, and you can turn them off in any pane without ending the diff. Magit's diffs look the same as before.

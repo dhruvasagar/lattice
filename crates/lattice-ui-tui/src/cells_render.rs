@@ -819,6 +819,81 @@ mod tests {
         assert!(!out[2].style.add_modifier.contains(Modifier::UNDERLINED));
     }
 
+    /// `é` is 2 bytes, `ც` 3 and `🦀` 4, so most offsets are inside one. They
+    /// are split across two spans, as syntax colour splits a line.
+    const MULTIBYTE: [(&str, u32); 2] = [("aé ც", 0xcdd6f4), ("🦀b", 0xf38ba8)];
+
+    type Overlay = fn(Vec<Span<'static>>, usize, usize) -> Vec<Span<'static>>;
+
+    /// Every range over a line of multi-byte text: the line is unchanged, and
+    /// the overlay covers exactly the characters the range touches.
+    #[test]
+    fn an_overlay_covers_the_whole_of_each_character_it_touches() {
+        let line: String = MULTIBYTE.iter().map(|(s, _)| *s).collect();
+        let restyled: [(&str, Overlay); 3] = [
+            ("underline", |b, s, e| {
+                apply_underline_overlay(b, s, e, Color::Red)
+            }),
+            ("match", |b, s, e| {
+                apply_match_overlay(
+                    b,
+                    s,
+                    e,
+                    TuiStyle::default().add_modifier(Modifier::UNDERLINED),
+                )
+            }),
+            ("tint", |b, s, e| {
+                crate::render::apply_tint_overlay(
+                    b,
+                    s,
+                    e,
+                    TuiStyle::default().add_modifier(Modifier::UNDERLINED),
+                )
+            }),
+        ];
+        for (name, apply) in restyled {
+            for start in 0..=line.len() + 1 {
+                for end in 0..=line.len() + 1 {
+                    let out = apply(body(&MULTIBYTE), start, end);
+                    assert_eq!(collect_text(&out), line, "{name} {start}..{end}");
+                    let covered: String = out
+                        .iter()
+                        .filter(|s| s.style.add_modifier.contains(Modifier::UNDERLINED))
+                        .map(|s| s.content.as_ref())
+                        .collect();
+                    let touched: String = line
+                        .char_indices()
+                        .filter(|(at, c)| start < end && *at < end && at + c.len_utf8() > start)
+                        .map(|(_, c)| c)
+                        .collect();
+                    assert_eq!(covered, touched, "{name} {start}..{end}");
+                }
+            }
+        }
+    }
+
+    /// A hint inside a character goes after it, which is where the cells
+    /// builder puts it and what the cursor's inlay shift counts.
+    #[test]
+    fn a_hint_inside_a_character_goes_after_it() {
+        let line: String = MULTIBYTE.iter().map(|(s, _)| *s).collect();
+        for at in 0..=line.len() + 1 {
+            let out = splice_virtual_text_into_spans(
+                body(&MULTIBYTE),
+                at,
+                ": T".to_string(),
+                dim_gray_style(),
+            );
+            let mut want = line.clone();
+            let mut to = at.min(line.len());
+            while !line.is_char_boundary(to) {
+                to += 1;
+            }
+            want.insert_str(to, ": T");
+            assert_eq!(collect_text(&out), want, "hint at byte {at}");
+        }
+    }
+
     /// Multiple bg-layer overlays compose by sequential
     /// application: doc-highlight (yellow bg) followed by visual
     /// selection (cyan bg) leaves the cyan bg on the overlap —

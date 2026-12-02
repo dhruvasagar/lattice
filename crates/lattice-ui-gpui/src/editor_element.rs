@@ -3731,8 +3731,11 @@ pub(crate) fn x_to_column(
 /// PAST the range is drawn. Stamping the hidden char instead would show
 /// the `)` of a concealed link under the cursor; the terminal peer shows
 /// the cell's own glyph, so this keeps the two block cursors alike.
+///
+/// A `byte` inside a multi-byte character means that character, as in
+/// [`byte_to_combined_col`], which places the cursor.
 fn block_cursor_char(line: &str, byte: usize, coords: &RowCoords) -> char {
-    let ci = line[..byte].chars().count() as u32;
+    let ci = line[..line.floor_char_boundary(byte)].chars().count() as u32;
     let shown = coords
         .conceals
         .iter()
@@ -5623,6 +5626,20 @@ mod tests {
         assert_eq!(shaped_char_range(129, 0, 0, 88, true), (0, 129));
         // Wrap on: the segment, and `leftcol` plays no part.
         assert_eq!(shaped_char_range(129, 1, 80, 0, false), (80, 129));
+    }
+
+    #[test]
+    fn a_block_cursor_inside_a_character_stamps_that_character() {
+        let line = "aé🦀b";
+        for (at, c) in line.char_indices() {
+            for byte in at..at + c.len_utf8() {
+                assert_eq!(
+                    block_cursor_char(line, byte, &RowCoords::default()),
+                    c,
+                    "byte {byte}"
+                );
+            }
+        }
     }
 
     #[test]

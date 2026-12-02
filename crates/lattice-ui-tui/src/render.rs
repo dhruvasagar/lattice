@@ -1245,7 +1245,15 @@ fn insert_candidate_line<'a>(
     let mut sorted: Vec<_> = c.match_ranges.clone();
     sorted.sort_by_key(|r| r.start);
     for range in sorted {
-        if range.start >= label.len() || range.end > label.len() || range.start >= range.end {
+        // The ranges come from the candidate's `text`, which need not be the
+        // label: a server can show `•name` and insert `name`. One that does
+        // not fit the label is left out.
+        if range.start < cursor
+            || range.start >= range.end
+            || range.end > label.len()
+            || !label.is_char_boundary(range.start)
+            || !label.is_char_boundary(range.end)
+        {
             continue;
         }
         if range.start > cursor {
@@ -4285,7 +4293,11 @@ fn draw_command_or_echo(frame: &mut Frame, area: Rect, app: &App) {
                     for sp in &d.spans {
                         let s = sp.range.start.min(first_line.len());
                         let e = sp.range.end.min(first_line.len());
-                        if s < pos || e < s {
+                        if s < pos
+                            || e < s
+                            || !first_line.is_char_boundary(s)
+                            || !first_line.is_char_boundary(e)
+                        {
                             continue;
                         }
                         if s > pos {
@@ -6068,6 +6080,10 @@ pub(crate) fn apply_tint_overlay(
 
 /// Split `spans` at `[overlay_start, overlay_end)` (body bytes) and restyle
 /// the covered part with `restyle(its own style)`.
+///
+/// An end inside a multi-byte character covers the whole character. A server's
+/// range describes the text it last saw, so while you type it can point
+/// anywhere in the line drawn now.
 fn apply_overlay_with(
     spans: Vec<Span<'static>>,
     overlay_start: usize,
@@ -6085,15 +6101,14 @@ fn apply_overlay_with(
         if overlap_start >= overlap_end {
             out.push(Span::styled(s, span.style));
         } else {
-            if overlap_start > span_start {
-                let pre = s[..overlap_start - span_start].to_string();
-                out.push(Span::styled(pre, span.style));
+            let from = s.floor_char_boundary(overlap_start - span_start);
+            let to = s.ceil_char_boundary(overlap_end - span_start);
+            if from > 0 {
+                out.push(Span::styled(s[..from].to_string(), span.style));
             }
-            let mid = s[overlap_start - span_start..overlap_end - span_start].to_string();
-            out.push(Span::styled(mid, restyle(span.style)));
-            if overlap_end < span_end {
-                let post = s[overlap_end - span_start..].to_string();
-                out.push(Span::styled(post, span.style));
+            out.push(Span::styled(s[from..to].to_string(), restyle(span.style)));
+            if to < s.len() {
+                out.push(Span::styled(s[to..].to_string(), span.style));
             }
         }
         cursor = span_end;
@@ -6116,20 +6131,21 @@ fn match_style(
     TuiStyle::default().bg(bg)
 }
 
-/// 4.4.g: splice `virtual_text` into `spans` at `byte_offset`
+/// Splice `virtual_text` into `spans` at `byte_offset`
 /// (utf-8 byte index within the *concatenated* span text, i.e.
 /// the original line). When `byte_offset` lands strictly inside
-/// a span, the span is split on the byte boundary; when it
-/// lands at a span boundary (or past the end), the virtual
-/// text inserts cleanly between spans without splitting.
+/// a span, the span is split there; when it lands at a span
+/// boundary (or past the end), the virtual text inserts cleanly
+/// between spans without splitting.
+///
+/// An offset inside a multi-byte character goes after that character,
+/// where the cells builder puts it and where the cursor's inlay shift
+/// expects it. A hint's position describes the text the server last
+/// saw, so while you type it can point anywhere in the line drawn now.
 ///
 /// `byte_offset` past the end of all spans appends -- the
 /// caller's responsibility to convert LSP utf-16 columns to
 /// utf-8 bytes before passing in.
-/// S3.c.4 (2026-05-26): visibility bumped to `pub(crate)` so
-/// `cells_render::tests` can validate the splice walks cell-
-/// derived spans correctly. Matches the precedent set by the
-/// other overlay-engine fns.
 pub(crate) fn splice_virtual_text_into_spans(
     spans: Vec<Span<'static>>,
     byte_offset: usize,
@@ -6147,19 +6163,20 @@ pub(crate) fn splice_virtual_text_into_spans(
         let span_start = cursor;
         let span_end = cursor + s.len();
         if !spliced && byte_offset >= span_start && byte_offset <= span_end {
-            if byte_offset == span_start {
+            let at = s.ceil_char_boundary(byte_offset - span_start);
+            if at == 0 {
                 // Inject before this span.
                 out.push(Span::styled(virtual_text.clone(), virtual_style));
                 out.push(Span::styled(s, span.style));
-            } else if byte_offset == span_end {
+            } else if at == s.len() {
                 // Inject after this span -- push the span first,
                 // then the virtual text, then continue.
                 out.push(Span::styled(s, span.style));
                 out.push(Span::styled(virtual_text.clone(), virtual_style));
             } else {
-                // Split inside this span on the byte boundary.
-                let prefix = s[..byte_offset - span_start].to_string();
-                let suffix = s[byte_offset - span_start..].to_string();
+                // Split inside this span.
+                let prefix = s[..at].to_string();
+                let suffix = s[at..].to_string();
                 out.push(Span::styled(prefix, span.style));
                 out.push(Span::styled(virtual_text.clone(), virtual_style));
                 out.push(Span::styled(suffix, span.style));
@@ -7256,41 +7273,15 @@ fn combine_prefixed(
 /// flagged line scrolled past the viewport. The severity-cell
 /// gutter still carries the per-severity colour, so the user
 /// sees which kind of diagnostic is on the line.
-/// S3.c.3 (2026-05-26): visibility bumped to `pub(crate)` so
-/// `cells_render::tests` can validate the overlay walks cell-
-/// derived spans correctly.
 pub(crate) fn apply_underline_overlay(
     spans: Vec<Span<'static>>,
     overlay_start: usize,
     overlay_end: usize,
     _severity_color: Color,
 ) -> Vec<Span<'static>> {
-    let mut out: Vec<Span<'static>> = Vec::with_capacity(spans.len() + 2);
-    let mut cursor = 0usize;
-    for span in spans {
-        let s = span.content.as_ref().to_string();
-        let span_start = cursor;
-        let span_end = cursor + s.len();
-        let overlap_start = span_start.max(overlay_start);
-        let overlap_end = span_end.min(overlay_end);
-        if overlap_start >= overlap_end {
-            out.push(Span::styled(s, span.style));
-        } else {
-            if overlap_start > span_start {
-                let pre = s[..overlap_start - span_start].to_string();
-                out.push(Span::styled(pre, span.style));
-            }
-            let mid = s[overlap_start - span_start..overlap_end - span_start].to_string();
-            let mid_style = span.style.add_modifier(Modifier::UNDERLINED);
-            out.push(Span::styled(mid, mid_style));
-            if overlap_end < span_end {
-                let post = s[overlap_end - span_start..].to_string();
-                out.push(Span::styled(post, span.style));
-            }
-        }
-        cursor = span_end;
-    }
-    out
+    apply_overlay_with(spans, overlay_start, overlay_end, |style| {
+        style.add_modifier(Modifier::UNDERLINED)
+    })
 }
 
 /// Number of buffer lines collapsed onto the visible head row of
@@ -11111,6 +11102,27 @@ mod tests {
         let r = ProtoRange::new(pos(0, 12), pos(0, 15));
         // Line is shorter than the match's start byte -- nothing to overlay.
         assert_eq!(match_overlay_range(r, 0, 10), None);
+    }
+
+    #[test]
+    fn a_completion_match_that_does_not_fit_the_label_is_not_tinted() {
+        use lattice_completion::{CandidateKind, MatchScore, RawCandidate, RenderedCandidate};
+        let mut raw = RawCandidate::plain("include", CandidateKind::Plain);
+        raw.display = "•include".to_string();
+        for start in 0..=raw.display.len() + 1 {
+            for end in 0..=raw.display.len() + 1 {
+                let candidate = RenderedCandidate {
+                    raw: raw.clone(),
+                    score: MatchScore(0),
+                    // The second range overlaps the first.
+                    match_ranges: vec![start..end, 3..5],
+                    annotations: Vec::new(),
+                };
+                let line = insert_candidate_line(&candidate, false, 8);
+                let drawn: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                assert!(drawn.contains("•include"), "{start}..{end} drew {drawn:?}");
+            }
+        }
     }
 
     #[test]

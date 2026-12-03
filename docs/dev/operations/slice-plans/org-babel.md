@@ -1182,10 +1182,32 @@ Tests:
 - Every tangle test now settles on the tangle's echo, which is posted
   after its writes. The open-target test is the undoable-edit one.
 
-Found on the way, fixed next: `C-c C-c` sends the cursor's line, and text
-typed above the block before the plan reads the buffer moves it, so the
-plan says the block moved. `editing_above_the_block_while_it_runs_still_lands_on_it`
-fails about one suite run in three from it.
+Found on the way, and fixed in its own commit: `C-c C-c` sent the cursor's
+line, and text landing above the block before the plan read the buffer
+moved it, so the plan ran whichever block was now on that line or said it
+had moved. `editing_above_the_block_while_it_runs_still_lands_on_it` failed
+about one suite run in three from it. The key now sends `BlockAt` (the
+begin line, language and body hash), and the plan runs the block of that
+language and body nearest where it was (`Index::near`); one whose body
+changed is not run. Subtree sends its line's text and finds it within
+10,000 lines (`line_near`); remove-result sends `BlockAt`. The four
+"while it runs" tests now wait for the running sign, so they test what
+they name; `a_block_moved_before_the_plan_reads_is_the_one_run` and
+`a_block_changed_before_the_plan_reads_is_not_run` test the earlier window
+(both fail on the line lookup).
+
+The review of it found the key read lines with the `\r` a CRLF file keeps,
+which `str::lines` on the events seam drops, so the body hashes would never
+have matched; and that `C-c C-c` had never worked in a CRLF file, because
+`#+end_src\r` is no end marker. Every key-side line read now drops it
+(`a_block_in_a_crlf_file_runs`).
+
+Known limits, accepted: the events seam has no buffer version, so identity
+is by content. Two identical blocks closer together than twice the lines
+landing above them in the milliseconds before the read can swap; a subtree
+key on a blank line can find another blank; an earlier unterminated
+`#+begin_src` makes a later block read as changed. Whether a result written
+into a CRLF file keeps CRLF is not checked.
 
 ### OB.19 — export plans its blocks by the bench 📝 *(plugin)*
 

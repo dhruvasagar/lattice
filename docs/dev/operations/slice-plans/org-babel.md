@@ -42,7 +42,7 @@ of them inside `org-babel-mode` (design §0).
 | OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
 | OB.20                     | A plan too big for one call is stepped **(plugin)**                        | ✅     |
 | OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
-| OB.22                     | A result is written, and a sign placed, without reading every block **(plugin)** | 📝 |
+| OB.22                     | A result is written, and a sign placed, without reading every block **(plugin)** | ✅ |
 
 ## Where this stands (2026-11-23)
 
@@ -1304,7 +1304,7 @@ block-dense file of about 5,000 blocks traps the events seam on its first
 result (seen in the probes at 5,000 and 10,000); the signs reach the
 decorations budget at a few tens of thousands.
 
-### OB.22 — a result is written, and a sign placed, without reading every block 📝 *(plugin)*
+### OB.22 — a result is written, and a sign placed, without reading every block ✅ *(plugin)*
 
 `place` and `running_signs` find one block by key, and do it by reading
 every block in full: header merges, bodies, names. A key needs much less:
@@ -1318,6 +1318,70 @@ call can read is refused with an echo, not trapped.
 Tests: a result written into a 100,000-line block-dense file; signs on the
 same; the fuel of `place` on the 20,000-line file measured before and
 after.
+
+**As built.** `block::find_by_keys(lines, keys)` answers what
+`Parsed::new(lines).find(key)` does for each key. Fuel per call, in the
+plugin's wasm, split included:
+
+| File | full read | find |
+|---|---|---|
+| 20,000 lines, 1,000 blocks | 35M | 12M |
+| 60,000 lines, 20,000 identical blocks | 220M | 58M |
+| 99,000 lines, 33,000 blocks | 430M | 102M |
+
+Getting there took more than skipping header arguments: a first cut that
+only did that cost 280M on the last file. Every byte- or char-wise helper
+costs tens of fuel a byte at the plugin's `opt-level = "s"` (`opt-level =
+3` saves only 15%), so:
+- `starts_with_ci`, a byte loop, replaces `eq_ignore_ascii_case` in the
+  marker and keyword tests (about a quarter of the fuel; the planner's read
+  gains too);
+- `keyword_initial` tells a line which `#+` test it could pass from the
+  byte after `#+`, so each line meets at most one;
+- `lang_of` takes an ASCII fast path, `split_whitespace` only on non-ASCII;
+- only a key's languages are hashed, only a key's hashes grouped (by a
+  `Prehashed` map: an FNV hash is its own hash), and names are read only
+  for those, or when a key is a name.
+
+A word-at-a-time newline search was tried and was slower: its bounds checks
+cost more than it saved. memchr saves 20% of the split; not taken.
+
+The 100,000-line block-dense target is not met in one call: the split and
+the find cost about 360 fuel a line and 1,200 more a `#+` line. `place`
+reads at most `FIND_LINES` = 100,000 lines, `FIND_BYTES` = 3 MB and
+`FIND_MARKERS` = 20,000 `#+` lines, counted by `markers_within` before the
+find (`lines_within` stops splitting at its bounds, so a larger file costs
+no more than one at them). The worst file within all three, measured, is
+about 60M plus the count. A first cut bounded lines alone, at 50,000, which
+the review caught refusing a long prose file the full read could handle;
+bounding the markers separately lets prose through. Past a bound the result
+is refused with an echo and the output kept in `*org-babel*`. The running signs read ten times as much on
+the decorations seam's ten times larger budget. The export's `splice` uses
+the same find, unbounded: it edits its own copy, and its size is OB.19's.
+
+What would lift the bound is a host call reading a line range (`place`
+needs only the block and its result), an ABI change this series does not
+make.
+
+Tests:
+- `finding_by_key_is_the_full_reads_find`: every key of a fixture (shared
+  names, twins, escapes, a named result elsewhere, Unicode indentation and
+  whitespace, an unclosed block), each also with a stale twin count, found
+  by both reads; fails with the last name winning, and with a body hashed
+  unescaped;
+- `the_byte_compare_is_eq_ignore_ascii_case` (every ASCII byte against
+  every pattern byte), `the_language_is_the_first_word_unless_an_argument`;
+- integration: `a_result_is_written_into_a_file_of_nine_thousand_blocks`
+  and `a_running_sign_is_placed_in_a_file_of_eighty_thousand_blocks`, each
+  failing on the full read; `a_result_is_written_at_the_end_of_a_long_file_of_prose`
+  (60,000 lines, failing with the lines bound at 50,000);
+  `a_result_too_large_to_place_is_kept_in_the_output`.
+
+Not taken from the review: `buffer_text` copies the whole buffer before the
+bound can refuse it (no host call reads less); the signs of a buffer past
+their bound are silently absent; `results_extent` and `find_results` scan
+to the end of the file for an unclosed result, which the bounds already
+cap.
 
 ### OB.21 — `PluginBudget::grammar`'s stale comment 📝 *(lattice)*
 

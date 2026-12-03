@@ -460,8 +460,26 @@ file again.
 
 The read in steps and the read in one go are the same code, the second being
 one step with no limit, and a test reads a fixture at every step size and
-compares. Anything else (the running signs, a result being written) still
-reads in one call, through the same code.
+compares.
+
+**Finding one block by key reads no block in full.** Writing a result and
+drawing the running signs each need a few blocks, not the index: a key is a
+name, or a language and a body hash (§5.3), and neither needs header
+arguments, which are most of a full read's cost. One pass pairs every
+`#+begin_src` with its `#+end_src` exactly as the full read does, a byte
+test telling each line which marker it could be; only the blocks a key
+could name are hashed or have their names read, and only those found are
+read whole. A test asks both reads for every key of a fixture, stale twin
+counts included, and compares. Measured in the plugin's wasm, the find costs
+a third of the full read on a 20,000-line file and a fifth on one that is
+nothing but blocks, where the split and the marker tests are what is left:
+about 360 fuel a line, and 1,200 more a `#+` line. A result is still
+written in one call, for the reason the next paragraph gives, so `place`
+reads a file of at most 100,000 lines, 3 MB and 20,000 `#+` lines (about
+65M at worst; the markers are counted first, for a few fuel a line). Prose
+costs it little, so a long journal with a few blocks is read whole; past a
+bound it says so and leaves the output in `*org-babel*`. The signs, on the decorations seam's ten times larger
+budget, read ten times as much.
 
 **What may be stepped is what names no line.** A plan posts a confirm,
 an echo, claims and a run: blocks named by key, found again where they are

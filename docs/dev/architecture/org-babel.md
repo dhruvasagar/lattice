@@ -400,7 +400,8 @@ events seam:
 | `C-c C-v b` / `s` | nothing but the request | the same |
 | the confirm's `y` | nothing but the request | the blocks found again by key, then the run |
 | `C-c C-v t` | nothing but the request | the tangle plan, the grant checks and the writes (§7) |
-| `C-c C-v k` | the edit, from the block and its result read line by line, not a copy of the file | — |
+| `C-c C-v k` | the edit, from the block and what follows it, read a window at a time with `get-text-range` until the result ends | a result the key cannot see (a named block's `#+RESULTS: <name>` elsewhere, or one longer than the 8,192 lines the key reads): found and removed in one call, for a file small enough to read in one |
+| `:org-babel-cancel` | nothing but the request | the plans dropped, the jobs and sessions stopped, the claims let go of, and the echo saying what stopped |
 
 The request is one plugin event naming the buffer, the cursor line and the
 command. The events seam reads the text with `buffer-text`. It posts what a
@@ -420,15 +421,61 @@ keypress's, not unbounded. A trap there would end running jobs and
 sessions, which is worse than losing the keys. A quadratic plan would only
 move the cliff further out.
 
-**A plan too big for one call is stepped**, the way export already is
-([`org-export.md`](org-export.md) §7): the plan does a bounded share of the
-file per call and emits an event to itself for the next. Fuel is per call,
-so stepping is what makes the file size unbounded; each step must also end
-inside the call's wall-clock deadline. Whether babel needs it is measured,
-not assumed: the bench in §11 gives the fuel per line of a linear plan, and
-the plan steps once a whole-file plan would come near half the budget.
-Export plans its babel blocks with the same code, so the single parse
-speeds its babel phase too.
+**A plan is stepped, always**, the way export is
+([`org-export.md`](org-export.md) §7). Fuel is per call, so a plan done in
+one call has a file size past which it traps, and a trap on the events seam
+ends the running jobs and sessions. Measured through wasmtime at the
+plugin's own `opt-level`, one call's 100M fuel held about 17,000 lines of a
+block-dense file: splitting the text costs about 11 fuel a byte, reading a
+line of prose about 130, and reading a block about 20,000 (its header merge
+most of that). So a plan does a bounded share per call and emits an event
+to itself for the next: split the text, about 1 MB a step; read it, about
+20,000 lines a step; order, check and plan the blocks, 200 a step. Each step
+is a few percent of the budget, so the size of the file sets how many steps
+there are, not what any one costs. A 12 MB file of 4,000 blocks is tested;
+its split alone is more than one call's fuel.
+
+**A run's size is bounded per call the same way.** Every block a run holds
+costs thousands of fuel wherever it is touched, so a run of thousands of
+blocks is never handled in one call either. Its blocks are claimed a few
+hundred a step (a claim is a store write: 20,000 in one call held the
+events instance for 1.9 s, and at 50,000 would pass its 5 s deadline).
+They are handed to the jobs side as they are, not serialized: the planner
+and the jobs side are one instance, and serializing a run cost more than
+10,000 fuel a block. A cancel, a run that does not start and a load's sweep
+let go of claims a few hundred a step through one queue; while it is not
+empty no plan reads the running blocks or claims, so a queued delete never
+takes a claim made after it, and the last step wakes the editor to clear
+the signs. Plans of one buffer claim one at a time, so a plan's check for
+running blocks, made when it starts to claim, holds until it is done.
+`:org-babel-cancel` counts what it stops on the events seam, from what that
+side holds, not on the key: listing a large run's claims was more than a
+key's fuel, and the cancel then silently did nothing.
+
+The text and its lines stay in guest memory between steps. The lines borrow
+from the text, which safe Rust can only hold together through a
+self-referential cell (`self_cell`); rebuilding the lines each step instead
+costs about 67 fuel a line of the whole file, a step cost that grows with the
+file again.
+
+The read in steps and the read in one go are the same code, the second being
+one step with no limit, and a test reads a fixture at every step size and
+compares. Anything else (the running signs, a result being written) still
+reads in one call, through the same code.
+
+**What may be stepped is what names no line.** A plan posts a confirm,
+an echo, claims and a run: blocks named by key, found again where they are
+when used (§5.3). So the copy a plan read going stale over its steps is as
+harmless as a key typed just before the plan. An edit is the opposite: it
+names lines, and the events seam cannot check them against the buffer as it
+is when the edit lands. So an edit is worked out and posted in the call
+that read the text, as a run's result is, and `C-c C-v k`, whose edit the
+key can work out from the lines it can see, does it on the key. Only a
+result the key cannot see (a named block's, away from it, or one longer
+than the most the key reads) needs the whole file, and that goes to the
+events seam in one call, for a file up to 25,000 lines and 2 MB, whose
+split and scan together stay under half the budget; past that the key
+says the file is too large to search, rather than trap.
 
 ## 6. Cross-block features
 

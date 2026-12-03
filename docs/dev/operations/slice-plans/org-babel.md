@@ -40,8 +40,9 @@ of them inside `org-babel-mode` (design §0).
 | OB.17                     | Runs are planned on the events seam **(plugin)**                           | ✅     |
 | OB.18                     | Tangles are planned on the events seam **(plugin)**                        | 📝     |
 | OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
-| OB.20                     | A plan too big for one call is stepped **(plugin)**                        | 📝     |
+| OB.20                     | A plan too big for one call is stepped **(plugin)**                        | ✅     |
 | OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
+| OB.22                     | A result is written, and a sign placed, without reading every block **(plugin)** | 📝 |
 
 ## Where this stands (2026-11-23)
 
@@ -1096,7 +1097,8 @@ Tests:
 buffer, the file's directory (only the key can read the document's path)
 and a `Planned` — `Block`, `Buffer`, `Subtree`, `Confirmed` or
 `RemoveResult`. `run::on_plan` reads `buffer-text`, plans and posts.
-`C-c C-v k` moved to the events seam too rather than reading line by line:
+`C-c C-v k` moved to the events seam too rather than reading line by line
+(reversed in OB.20):
 a named block's result may be anywhere in the file, so a line-by-line read
 is not bounded either, and a posted edit is placed exactly as a run's
 result is.
@@ -1162,7 +1164,7 @@ instead, and a large file stops taking one step per block.
 Tests: the existing `a_file_too_large_for_one_call_is_exported_in_steps`,
 plus the same file with 200 `:exports results` blocks.
 
-### OB.20 — a plan too big for one call is stepped 📝 *(plugin)*
+### OB.20 — a plan too big for one call is stepped ✅ *(plugin)*
 
 Required: OB.17's measurement puts the one-call limit at about 17,000
 lines. The plan is a walk over self-emitted steps, as export's is: the
@@ -1175,6 +1177,147 @@ must leave the budget wide margin.
 Tests: the parked `a_twenty_thousand_line_file_plans_in_the_background`
 (1,000 blocks, 20,401 lines; fails on `079a197`), the same for a tangle,
 and a 100,000-line file.
+
+**As built** (org, 2026-12-03). Fuel was measured, not inferred: a small
+wasmtime 36 host with `consume_fuel` runs org's own `block.rs` built for
+wasm at the plugin's `opt-level = "s"` (the events seam's trace records
+`fuel_delta: 0`, so the host gives no reading). For 1,000 blocks in 20,401
+lines the old read was 80M fuel of the call's 100M. Of that, 41M was the
+inherited-header merge, 23M of it re-parsing babel's default header
+string per block.
+
+| Read of a file | Before | After |
+|---|---|---|
+| 20,000 lines of prose | 26.5M | 15.2M |
+| 1,000 blocks in 20,401 lines | 80.5M | 34.4M |
+| a line of prose, beyond the split | ~700 | ~130 |
+| a block | ~55,000 | ~20,000 |
+
+Splitting text into lines is ~11 fuel a byte however it is written (a
+word-at-a-time scan saved 10%): wasmtime charges every wasm operator,
+`local.get` included.
+
+What changed:
+- `block.rs`: `Index` (what a read finds, owned), `IndexBuild` (the read,
+  resumable at any line: keywords pass, then blocks pass with the
+  headline stack), `Parsed` = lines + `Cow<Index>`. `Parsed::new` is one
+  step with no limit. The header merge parses each distinct
+  `(header-args, header-args:<lang>)` inheritance once and shares it with
+  every block that adds nothing; babel's defaults are parsed once;
+  `keyword_value` no longer allocates; a first-byte test skips prose.
+- `planner.rs`: the plan as stages kept in guest memory (split 1 MB, read
+  20,000 lines, order / check / plan 200 blocks a step), text and lines
+  held together by `self_cell` (new dependency: rebuilding the lines each
+  step costs ~67 fuel a line of the file). Claims are checked again in the
+  call that makes them, since two plans of a buffer now interleave.
+  `:org-babel-cancel` drops the buffer's plans.
+- `run.rs`: `expand` is `Expansion`, linear (it was quadratic in
+  `order.iter().any`) and resumable a root at a time.
+- `C-c C-v k` is back on the key, reversing OB.17's move. On the events
+  seam it computed an edit from a copy that could be stale when the edit
+  landed, and stepping would have widened that window. The key reads the
+  block and what follows it with `get-text-range`, doubling the window
+  until the result's end is inside it (capped at 8,192 lines). A result
+  the key cannot see (a named block's, elsewhere; or one past the cap)
+  goes to the events seam in one call, only for a file of at most 25,000
+  lines and 2 MB; past that the key echoes that the file is too large to
+  search.
+
+The review then found per-call work still proportional to the file or
+the run, and the slice bounds it:
+- the subtree's bounds (`SubtreeSearch`), the confirm's keys packed and
+  unpacked, the block under `C-c C-c` (`Index::block_containing`, not a
+  line scan), a long `:var` chain (`Expansion` is an explicit stack,
+  walked a budget at a time), the search for a block's `#+end_src` and the
+  headline walk (a line at a time in the read), and a very long line (the
+  split looks at a window and cuts after its last newline);
+- the start: serializing the run for `EV_RUN` cost more than 10,000 fuel
+  a block (10,000 blocks trapped before a claim was made). `EV_RUN` and
+  `on_run` are gone; the planner calls `start_next`, the same instance.
+  Claims are made 200 a step, one plan of a buffer at a time (20,000 in
+  one call fit the fuel but held the events instance 1.9 s, against a 5 s
+  deadline);
+- the cancel: the key listed the buffer's claims to count them, which at
+  20,000 was more than the key's fuel, so it emitted nothing and the run
+  went on. The key now only sends; the events seam counts from what it
+  holds and echoes. Releases (cancel, `not_started`, the load's sweep) go
+  through a queue deleting 200 a step; runs are moved into it and their
+  keys made as deleted. While it is not empty a plan neither reads the
+  running blocks nor claims, so a queued delete never takes a newer
+  claim. The last step posts nothing, which is what wakes the editor to
+  clear the signs (a decoration refresh alone does not).
+
+A second review found three more, fixed:
+- which blocks are running was read from every claim of the buffer in
+  one call, so a plan started beside a 20,000-block run would trap. It is
+  read 1,000 claims a step; a plan reads again before claiming only if
+  another plan has finished claiming since (`CLAIMS_MADE`);
+- `Parsed::key` searched a block's twin group for its place, quadratic
+  over thousands of identical anonymous blocks; the read records each
+  block's rank;
+- the split looked at a long line twice, once while searching for its
+  newline and again splitting it; what earlier steps looked at is known to
+  hold no newline.
+
+Known limits, not taken (each needs input far from real files):
+- one block of hundreds of thousands of lines is read whole in a step;
+  the key reads a block longer than its 8,192-line cap whole;
+- a `:var` chain checks `scheduled` linearly, so a chain of ~20,000
+  blocks overruns a step;
+- plans of every buffer wait while any buffer's claims are being let go
+  of (about a second for 20,000);
+- a nested `#+begin_src` (malformed) is one block from its outer begin,
+  where `src_bounds_at` saw the inner one.
+
+Tests:
+- block unit: `the_read_in_steps_is_the_read_in_one` (every step size
+  over `NESTED` plus twins and an unterminated block; caught a headline
+  stack cleared between steps).
+- planner unit: `the_split_in_steps_is_the_split_in_one` (`\r\n`,
+  multibyte, no final newline, at step sizes 1, 2, 3, 7).
+- `a_long_var_chain_is_ordered_in_steps` (5,000 blocks, step size 3),
+  `the_subtree_search_in_steps_is_the_search_in_one`.
+- integration:
+  - `a_twenty_thousand_line_file_plans_in_steps`;
+  - `a_twenty_thousand_block_run_starts` (20,000 identical blocks:
+    claims, signs, cancel; fails with the releases in one call, and with
+    no wake after the last);
+  - `a_second_run_of_the_same_blocks_is_refused` (fails without the
+    recheck before claiming);
+  - `a_subtree_of_a_large_file_plans_in_steps`,
+    `a_block_at_the_end_of_a_large_file_plans_in_steps`;
+  - `remove_result_takes_a_result_longer_than_the_key_reads` (failed
+    with the window cap answering "no result");
+  - `a_file_too_large_to_read_in_one_call_plans_in_steps` (12 MB, 4,000
+    blocks: fails with the read and split each in one step);
+  - `the_yes_to_a_large_file_starts_its_run` (claims, signs, cancel);
+  - `remove_result_takes_a_long_result_whole` (fails with the window's
+    growth off);
+  - `remove_result_finds_a_named_result_away_from_its_block`;
+  - `a_named_result_in_a_very_large_file_is_left_with_a_reason`.
+- The tangle's large-file test moves to OB.18, which moves the tangle.
+
+**Found on the way, for OB.22.** Writing a result reads every block of the
+file (`jobs::place`, one call on the events seam), and so do the running
+signs (`jobs::running_signs`, on the decorations seam's 1G budget). A
+block-dense file of about 5,000 blocks traps the events seam on its first
+result (seen in the probes at 5,000 and 10,000); the signs reach the
+decorations budget at a few tens of thousands.
+
+### OB.22 — a result is written, and a sign placed, without reading every block 📝 *(plugin)*
+
+`place` and `running_signs` find one block by key, and do it by reading
+every block in full: header merges, bodies, names. A key needs much less:
+a named key, the first block under that `#+NAME:`; an anonymous one, the
+language and body hash of the blocks that could be its twins. Find the
+block from the keyword pass and a light scan of `#+begin_src` lines, then
+read that one block whole. The read stays one call, since the edit must be
+worked out from the text it lands on (design §5.5), so a file past what one
+call can read is refused with an echo, not trapped.
+
+Tests: a result written into a 100,000-line block-dense file; signs on the
+same; the fuel of `place` on the 20,000-line file measured before and
+after.
 
 ### OB.21 — `PluginBudget::grammar`'s stale comment 📝 *(lattice)*
 

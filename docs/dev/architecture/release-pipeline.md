@@ -67,16 +67,12 @@ Native runner per arch — free for this public repo, avoids cross-compilation:
 | x86_64-linux   | ubuntu-22.04      | x86_64-unknown-linux-gnu     |
 | aarch64-linux  | ubuntu-22.04-arm  | aarch64-unknown-linux-gnu    |
 | x86_64-macos   | macos-15-intel    | x86_64-apple-darwin          |
-| aarch64-macos  | macos-15          | aarch64-apple-darwin         |
+| aarch64-macos  | macos-latest      | aarch64-apple-darwin         |
 | x86_64-windows | windows-latest    | x86_64-pc-windows-msvc       |
 | aarch64-windows| windows-11-arm    | aarch64-pc-windows-msvc      |
 
 `ubuntu-22.04` is pinned (not `-latest`) for an older glibc → binaries that run
 on a wider range of distros, matching Helix's portability note.
-
-`macos-15` is pinned too, in CI as well as here: on 2026-12-02 GitHub could
-not find a `macos-latest` runner and cancelled the v0.10.9 test job, while
-`macos-15` had capacity.
 
 The `rust-toolchain.toml` is removed at the start of each build leg (it pins
 `1.94.0` with `profile=minimal` and would otherwise override the action's
@@ -88,7 +84,7 @@ toolchain + target installation), mirroring Helix.
   low risk).
 - **GUI** binary (`--features gui`) needs GPUI to link. Current CI
   (`gpui-window-build`) only proves linkage on **x86_64-linux**,
-  **aarch64-macos** (macos-15 is Apple Silicon), and **x86_64-windows**.
+  **aarch64-macos** (macos-latest is Apple Silicon), and **x86_64-windows**.
   **aarch64-linux** and **aarch64-windows** GUI linkage is *unproven*.
 
   **Decision (a): build GUI on all 6 legs, but mark `aarch64-linux` and

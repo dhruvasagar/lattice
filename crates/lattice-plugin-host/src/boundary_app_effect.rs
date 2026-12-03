@@ -489,6 +489,17 @@ impl WitBoundary for NativeAppEffect {
             // CM.2: error navigation walks core/host state; like
             // CompileRun, its plugin (WIT) surface is deferred with
             // the plugin host. Typed error, never lossy.
+            // `gf` / `gx` read the text under the user's cursor; a plugin
+            // that wants a file opened names it with `open-buffer`, and a
+            // URL with `open-external-uri`. Typed error, never lossy.
+            NativeAppEffect::GotoFile(_) | NativeAppEffect::OpenExternally => {
+                return Err(
+                    "AppEffect::GotoFile / OpenExternally act on the text under the user's \
+                     cursor; a plugin opens a file it names with `open-buffer`, or a URL \
+                     with `open-external-uri` (goto-file.md)"
+                        .to_string(),
+                );
+            }
             NativeAppEffect::ErrorNav { .. } => {
                 return Err(
                     "AppEffect::ErrorNav walks core error state; its plugin (WIT) surface \

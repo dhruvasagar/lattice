@@ -78,6 +78,7 @@ pub mod excommand;
 pub mod external_opener;
 pub mod file_tree;
 pub mod folds;
+pub mod goto_file;
 mod semantic_spans;
 pub mod shell_filter;
 // D.3.f.0 (2026-05-29): FoldProvider trait + registry. See

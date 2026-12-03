@@ -50,6 +50,7 @@ same surface).
 | Search and substitute      | _covered in command-line + ex-commands_  | 🟡      |
 | Ex-commands                | [`ex-commands`](help:ex-commands)        | ✅      |
 | Buffers and panes          | [`buffers`](help:buffers)                | ✅      |
+| Opening the file under the cursor (`gf`, `gx`) | [`goto-file`](help:goto-file) | ✅      |
 | File tree                  | [`file-tree-mode`](help:file-tree-mode)  | ✅      |
 | Oil (editable directory)   | [`oil-mode`](help:oil-mode)              | ✅      |
 |   — `-` from any buffer    | [`oil-global-mode`](help:oil-global-mode) | ✅      |

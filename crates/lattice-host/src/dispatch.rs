@@ -12594,6 +12594,13 @@ impl Editor {
             // over core state; empty-list fallback to diagnostic
             // hopping lives inside `do_error_nav`.
             AppEffect::ErrorNav { target } => self.do_error_nav(target),
+            // `gf` / `gF` / `<C-w>f` and `gx`: the file or URL named under
+            // the cursor (`goto_file.rs`).
+            AppEffect::GotoFile(how) => {
+                let signals = self.do_goto_file(how);
+                self.enqueue_renderer_signals(signals);
+            }
+            AppEffect::OpenExternally => self.do_open_externally(),
             // CM.3a (2026-07-22): parsed error entries from the
             // compilation stderr reader (off-thread → host-state seam
             // via the compilation inbound bus). Replace the core list;

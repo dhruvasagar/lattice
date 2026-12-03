@@ -63,6 +63,12 @@ pub struct ActionIds {
     pub error_next_file: CommandId,
     /// CM.7 (2026-07-22): Builtin `[qf` — first entry of the previous file.
     pub error_prev_file: CommandId,
+    /// `gf` / `gF` / `<C-w>f` -- open the file named under the cursor.
+    pub goto_file: CommandId,
+    pub goto_file_at_line: CommandId,
+    pub goto_file_in_split: CommandId,
+    /// `gx` -- hand the URL or file under the cursor to the system.
+    pub open_externally: CommandId,
     pub jump_history_back: CommandId,
     /// PBH.3: `<C-6>` / `<C-7>` -- walk the active pane's buffer trail.
     pub pane_history_back: CommandId,
@@ -461,6 +467,30 @@ pub fn populate(registry: &mut CommandRegistry, builtins: &Builtins) -> ActionId
             AppEffect::ErrorNav {
                 target: lattice_grammar::ErrorTarget::PrevFile,
             },
+        ),
+        goto_file: register_simple(
+            registry,
+            "action:goto-file",
+            "`gf`: open the file named under the cursor (or by the Visual selection).",
+            AppEffect::GotoFile(lattice_grammar::GotoFile::Here),
+        ),
+        goto_file_at_line: register_simple(
+            registry,
+            "action:goto-file-at-line",
+            "`gF`: open the file named under the cursor at the line written after it.",
+            AppEffect::GotoFile(lattice_grammar::GotoFile::AtLine),
+        ),
+        goto_file_in_split: register_simple(
+            registry,
+            "action:goto-file-in-split",
+            "`<C-w>f`: open the file named under the cursor in a new split.",
+            AppEffect::GotoFile(lattice_grammar::GotoFile::InSplit),
+        ),
+        open_externally: register_simple(
+            registry,
+            "action:open-externally",
+            "`gx`: open the URL or file named under the cursor with the system's handler.",
+            AppEffect::OpenExternally,
         ),
         pane_history_back: register_simple(
             registry,
@@ -1989,6 +2019,10 @@ mod tests {
             (ids.prompt_line_submit, "action:prompt-line-submit"),
             (ids.prompt_line_cancel, "action:prompt-line-cancel"),
             (ids.reselect_last_visual, "action:reselect-last-visual"),
+            (ids.goto_file, "action:goto-file"),
+            (ids.goto_file_at_line, "action:goto-file-at-line"),
+            (ids.goto_file_in_split, "action:goto-file-in-split"),
+            (ids.open_externally, "action:open-externally"),
             (ids.paste_after, "action:paste-after"),
             (ids.paste_before, "action:paste-before"),
             (ids.put_after_cursor_end, "action:put-after-cursor-end"),

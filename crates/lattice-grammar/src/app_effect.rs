@@ -101,6 +101,19 @@ pub enum HScroll {
     },
 }
 
+/// Where [`AppEffect::GotoFile`] opens the file named under the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GotoFile {
+    /// Vim's `gf`: in this pane. A `:12` written after the name is not
+    /// followed.
+    Here,
+    /// Vim's `gF`: in this pane, at the line (and column) written after the
+    /// name, as in `src/main.rs:12:5`.
+    AtLine,
+    /// Vim's `<C-w>f`: in a new split.
+    InSplit,
+}
+
 /// CM.2 (2026-07-22): which error entry a [`AppEffect::ErrorNav`]
 /// should resolve to. Carried in the AppEffect so the whole
 /// `:cnext` / `:cprev` / `:cc` / `:cfirst` / `:clast` / `]q` / `[q`
@@ -999,6 +1012,17 @@ pub enum AppEffect {
         /// Which entry to jump to.
         target: ErrorTarget,
     },
+    /// Vim's `gf`, `gF` and `<C-w>f`: open the file named under the cursor,
+    /// or by the Visual selection. A relative name is looked for beside the
+    /// current file, then in the project, then in the working directory. A
+    /// URL, or a file lattice cannot show, goes to the system's handler as
+    /// [`Self::OpenExternally`] would send it. The host arm is
+    /// `Editor::do_goto_file`; see `docs/dev/architecture/goto-file.md`.
+    GotoFile(GotoFile),
+    /// Vim's `gx`: hand the URL or file named under the cursor, or by the
+    /// Visual selection, to the system's handler (`open`, `explorer`,
+    /// `xdg-open`).
+    OpenExternally,
     /// CM.3a (2026-07-22): parsed error entries from the compilation
     /// stderr reader — the off-thread → host-state seam. The reader
     /// accumulates entries and sends the FULL list through the

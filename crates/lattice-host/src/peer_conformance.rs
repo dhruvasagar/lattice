@@ -48,6 +48,8 @@ mod snippet;
 pub use snippet::*;
 mod llm;
 pub use llm::*;
+mod goto_file;
+pub use goto_file::*;
 
 /// A renderer peer, as the scenarios see it.
 ///
@@ -100,6 +102,9 @@ fn boot<P: PeerUnderTest>(text: &str) -> P {
     // the directories it names.
     peer.editor_mut().snippet_dirs.clear();
     peer.editor_mut().snippet_pack_dirs.clear();
+    // Nor may a scenario open anything on it: a link or a file handed to
+    // the system's handler is refused unless the scenario records it.
+    peer.editor_mut().external_opener = crate::external_opener::ExternalOpener::new(|_| false);
     // Nor may their language servers. The builtin configs name whatever is
     // on `PATH`, so a scenario opening a `.rs` file started rust-analyzer on
     // a machine that has it: an async completion round the scenario did not
@@ -588,6 +593,15 @@ macro_rules! peer_conformance_tests {
             closing_the_gs_picker_changes_nothing,
             a_malformed_wrap_range_opens_no_picker,
             a_wrap_that_cannot_land_changes_nothing,
+            gf_opens_the_file_named_under_the_cursor,
+            gf_with_a_line_lands_on_it,
+            gf_with_a_line_in_the_same_file_only_moves,
+            ctrl_w_f_opens_the_file_in_a_split,
+            gf_on_a_missing_name_opens_nothing,
+            gf_hands_a_file_lattice_cannot_show_to_the_system,
+            gx_opens_the_url_or_file_under_the_cursor_with_the_system,
+            visual_gf_opens_the_selected_name,
+            a_modes_own_gx_wins,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

@@ -1168,6 +1168,27 @@ pub fn register_normal_bindings(
         }
     }
 
+    // `gf` / `gF` / `gx`: the file or URL named under the cursor, or by the
+    // Visual selection (vim's `v_gf`, `v_gx`). Built in because they are vim
+    // grammar every buffer has; a mode that means something else by them
+    // (an LSP document link, a chat's sources, a viewer's file) binds them on
+    // its own layer, which wins.
+    for (key, action) in [
+        ('f', actions.goto_file),
+        ('F', actions.goto_file_at_line),
+        ('x', actions.open_externally),
+    ] {
+        for m in [mode, BindingMode::Visual] {
+            handle.bind(
+                layer,
+                m,
+                &[lit_char('g'), lit_char(key)],
+                CommandInvocation::of(action),
+                source(),
+            );
+        }
+    }
+
     // Viewport / scroll / undo-tree / jump history / tag stack /
     // redraw / blockwise visual.
     // VM.3h: vim scrolls with these in Visual and Select too. They're
@@ -1344,6 +1365,8 @@ fn register_ctrl_w_sub_tree(handle: &KeymapHandle, actions: &ActionIds) {
         // `:only`, and a non-destructive command wearing it looks
         // identical on the first press and diverges on the second.
         (&[lit_char('z')], actions.toggle_zoom_pane),
+        // `<C-w>f`: `gf` into a new split.
+        (&[lit_char('f')], actions.goto_file_in_split),
     ];
     for (chords, action_id) in bare_table {
         for chord in chords.iter() {
@@ -1372,6 +1395,7 @@ fn register_ctrl_w_sub_tree(handle: &KeymapHandle, actions: &ActionIds) {
         ('l', actions.navigate_pane_right),
         ('s', actions.split_pane_horizontal),
         ('v', actions.split_pane_vertical),
+        ('f', actions.goto_file_in_split),
         ('c', actions.close_pane),
         ('q', actions.close_pane),
         // ZP.2: `<C-w><C-z>`, for parity with the ctrl-modified

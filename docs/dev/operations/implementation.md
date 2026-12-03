@@ -110,6 +110,13 @@ See [`slice-plans/lighthouse.md`](slice-plans/lighthouse.md).
 open/closed state through edits, and cost less to work out. See
 [`slice-plans/fold-integrity.md`](slice-plans/fold-integrity.md).
 
+🚧 **Opening the file under the cursor (GF series).** `gf`, `gF`,
+`<C-w>f` and `gx` in every buffer, with Visual forms; a file lattice
+cannot show, or a URL, goes to the system's handler. GF.1–GF.2 ✅;
+GF.3 (language-aware lookup) 📝. Design:
+[`../architecture/goto-file.md`](../architecture/goto-file.md). See
+[`slice-plans/goto-file.md`](slice-plans/goto-file.md).
+
 **LLM layer (designed 2026-11-01, ✅ built LL.1–LL.29, shipped in 0.10.0):** direct
 model access from any buffer, native in `lattice-ai`. Design: [`../architecture/llm-layer.md`](../architecture/llm-layer.md).
 See [`slice-plans/llm-layer.md`](slice-plans/llm-layer.md).

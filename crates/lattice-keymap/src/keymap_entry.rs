@@ -402,6 +402,7 @@ fn build_default_keymap() -> Vec<KeymapEntry> {
         // ---- After-<C-w> sub-commands ----
         keymap_entry! { mode: AfterCtrlW, chord: "<C-w>s", doc: "Split active pane horizontally (new pane below)" },
         keymap_entry! { mode: AfterCtrlW, chord: "<C-w>v", doc: "Split active pane vertically (new pane right)" },
+        keymap_entry! { mode: AfterCtrlW, chord: "<C-w>f", doc: "Open the file named under the cursor in a new split", cmd: "action:goto-file-in-split" },
         keymap_entry! { mode: AfterCtrlW, chord: "<C-w>c", doc: "Close active pane" },
         keymap_entry! { mode: AfterCtrlW, chord: "<C-w>q", doc: "Close active pane (alias of <C-w>c)" },
         keymap_entry! { mode: AfterCtrlW, chord: "<C-w>h", doc: "Navigate to pane on the left" },
@@ -433,7 +434,12 @@ fn build_default_keymap() -> Vec<KeymapEntry> {
         keymap_entry! { mode: AfterG, chord: "gJ", doc: "Join lines without inserting a space" },
         keymap_entry! { mode: AfterG, chord: "g;", doc: "Walk named-mark history backward" },
         keymap_entry! { mode: AfterG, chord: "g,", doc: "Walk named-mark history forward" },
-        // gd / gD / gy / gI / gr / gx / K moved to LspMode::keymap() (MO.1).
+        // `gx` here is the generic one; in an LSP buffer `LspMode::keymap()`
+        // binds it to the document link under the cursor, as it does `gd` /
+        // `gD` / `gy` / `gI` / `gr` / `K`, and that layer wins.
+        keymap_entry! { mode: AfterG, chord: "gf", doc: "Open the file named under the cursor (looked for beside this file, then in the project, then in the working directory)", cmd: "action:goto-file" },
+        keymap_entry! { mode: AfterG, chord: "gF", doc: "Open the file named under the cursor at the line written after it (`name:12:5`)", cmd: "action:goto-file-at-line" },
+        keymap_entry! { mode: AfterG, chord: "gx", doc: "Open the URL or file named under the cursor with the system's handler", cmd: "action:open-externally" },
         keymap_entry! { mode: Normal, chord: "<C-t>", doc: "Tag stack: pop -- walk back through the LIFO chain of LSP go-to-definition drill-downs (independent of <C-o> jump list)" },
         // ---- After-z sub-commands (scroll + folds) ----
         keymap_entry! { mode: AfterZ, chord: "zz", doc: "Center cursor in viewport" },
@@ -462,6 +468,9 @@ fn build_default_keymap() -> Vec<KeymapEntry> {
         keymap_entry! { mode: Visual, chord: "<Esc>", doc: "Exit to Normal" },
         keymap_entry! { mode: Visual, chord: "v", doc: "Charwise: exit if charwise, else switch to charwise" },
         keymap_entry! { mode: Visual, chord: "V", doc: "Linewise: exit if linewise, else switch to linewise" },
+        keymap_entry! { mode: Visual, chord: "gf", doc: "Open the file the selection names", cmd: "action:goto-file" },
+        keymap_entry! { mode: Visual, chord: "gF", doc: "Open the file the selection names, at a `:line` it ends with", cmd: "action:goto-file-at-line" },
+        keymap_entry! { mode: Visual, chord: "gx", doc: "Open the URL or file the selection names with the system's handler", cmd: "action:open-externally" },
         keymap_entry! { mode: Visual, chord: "<C-v>", doc: "Blockwise: exit if blockwise, else switch to blockwise" },
         keymap_entry! { mode: Visual, chord: "<C-q>", doc: "Blockwise (alternate when terminal hijacks Ctrl-V)" },
         keymap_entry! { mode: Visual, chord: "h", doc: "Extend selection left", cmd: "motion:char-left" },

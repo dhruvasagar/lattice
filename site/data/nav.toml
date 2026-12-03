@@ -90,6 +90,7 @@ description = "Buffers and panes, the file views, finding anything with the pick
 title = "Buffers & files"
 docs = [
   "buffers",
+  "goto-file",
   "file-tree-mode",
   "oil-mode",
   "oil-global-mode",

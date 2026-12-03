@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`gf` opens the file named under the cursor, in every buffer.** Put the cursor on a path in a log, a build error, an import or a note and press `gf`. A relative path is looked for beside the current file, then in the project, then in the working directory; `~/` and absolute paths work too. Text files open in lattice, images and PDFs in their viewer, and directories in oil. A file lattice can't show, such as a `.zip` or a `.docx`, opens with the system's handler instead, and so does a URL. `gF` also goes to the line and column written after the name (`src/main.rs:42:7`, `Main.cs(42,7)`, Python's `line 42`), and `<C-w>f` opens the file in a new split. A name that isn't found is an error, and nothing opens. `<C-o>` comes back. See [`goto-file`](help:goto-file).
+- **`gx` opens the URL or file under the cursor with the system's handler, in every buffer.** It was only in LSP buffers, where it follows the document link under the cursor, and in image and PDF viewers, where it opens the file shown; both still do.
+- **In Visual mode, `gf`, `gF` and `gx` open what the selection names,** so a name with spaces in it, like `My Notes/plan.md`, can be opened.
+
 ## 0.10.9 — 2026-12-02
 
 ### Changed

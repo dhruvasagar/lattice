@@ -87,6 +87,7 @@ docs = [
   "architecture/tree-sitter-text-objects",
   "architecture/fold-architecture",
   "architecture/narrow-mode",
+  "architecture/goto-file",
 ]
 
 [[section.group]]

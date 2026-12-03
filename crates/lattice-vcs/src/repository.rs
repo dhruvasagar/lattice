@@ -87,6 +87,18 @@ impl Repository {
         Some(folder.strip_prefix(root).ok()?.join(path.file_name()?))
     }
 
+    /// Whether git tracks `rel_path` (relative to the working tree root):
+    /// whether the index holds it, at any stage. A file staged but never
+    /// committed is tracked; an untracked or ignored one is not, and neither
+    /// is anything when the index cannot be read.
+    pub fn tracks(&self, rel_path: &Path) -> bool {
+        let Ok(index) = self.inner.index_or_empty() else {
+            return false;
+        };
+        let path = crate::blob::tree_path(rel_path);
+        index.entry_index_by_path(path.as_str().into()).is_ok()
+    }
+
     /// The absolute path of the repository's `.git` directory.
     pub fn gitdir(&self) -> &Path {
         self.inner.git_dir()

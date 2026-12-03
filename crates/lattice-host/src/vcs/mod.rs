@@ -301,6 +301,20 @@ impl VcsSubsystem {
                             continue;
                         };
 
+                        // Only a file git tracks has a HEAD to compare
+                        // with. For any other, `HEAD:path` does not exist,
+                        // the baseline would be empty, and every line
+                        // would be marked added: an ignored build output,
+                        // a new file not yet `git add`ed.
+                        if !repo.tracks(&rel_path) {
+                            tracing::debug!(
+                                target: "lattice_host::vcs",
+                                path = %path.display(),
+                                "no gutter: git does not track the file",
+                            );
+                            continue;
+                        }
+
                         // A file opened BY an explicit diff (`:diffsplit`
                         // opening its other side, a conflict opening the
                         // working file) is already in that session by the
@@ -403,6 +417,13 @@ mod tests {
             .unwrap()
             .to_path_buf();
         std::fs::write(workdir.join("f.txt"), "text\n").unwrap();
+        // Tracked, so the drainer would register it.
+        let add = std::process::Command::new("git")
+            .args(["add", "-f", "f.txt"])
+            .current_dir(&workdir)
+            .status()
+            .unwrap();
+        assert!(add.success());
 
         let bus = Arc::new(EventBus::new());
         let diff = Arc::new(DiffSubsystem::default());

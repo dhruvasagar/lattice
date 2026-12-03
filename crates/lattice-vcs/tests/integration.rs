@@ -1809,3 +1809,33 @@ fn the_index_lists_what_is_staged_not_what_is_committed() {
     );
     assert!(Tree::list_index(&repo, Path::new("nowhere")).is_err());
 }
+
+/// Tracked is what the index holds: committed or only staged, at any depth.
+/// Untracked and ignored files are not, and neither is a directory.
+#[test]
+fn tracks_is_what_the_index_holds() {
+    let (dir, repo) = init_temp_repo();
+    write_file(dir.path(), "committed.rs", "a\n");
+    write_file(dir.path(), "src/deep/nested.rs", "a\n");
+    write_file(dir.path(), ".gitignore", "*.log\n");
+    git_add(&repo, ".");
+    git_commit(&repo, "base");
+    write_file(dir.path(), "staged.rs", "a\n");
+    git_add(&repo, "staged.rs");
+    write_file(dir.path(), "untracked.rs", "a\n");
+    write_file(dir.path(), "build.log", "a\n");
+
+    // Discovered afresh, as the gutter does for each file it opens.
+    let repo = Repository::discover(dir.path()).expect("discover repo");
+    for (path, tracked) in [
+        ("committed.rs", true),
+        ("src/deep/nested.rs", true),
+        ("staged.rs", true),
+        ("untracked.rs", false),
+        ("build.log", false),
+        ("src", false),
+        ("src/deep", false),
+    ] {
+        assert_eq!(repo.tracks(Path::new(path)), tracked, "{path}");
+    }
+}

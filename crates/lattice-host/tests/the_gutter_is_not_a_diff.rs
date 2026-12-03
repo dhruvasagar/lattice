@@ -410,3 +410,45 @@ async fn a_marked_file_out_of_sight_stays_in_the_group() {
     assert_eq!(f.editor.diffthis_group, Some(b), "{}", message(&f.editor));
     until_gutter(&mut f.editor, f.a).await;
 }
+
+/// Only a file git tracks is compared with HEAD. An ignored file, and a new
+/// one not yet added, have no HEAD side: compared with nothing, every line
+/// was marked added.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_git_does_not_track_has_no_gutter() {
+    let mut f = fixture().await;
+    std::fs::write(f.repo.join(".gitignore"), "*.log\n").unwrap();
+    let mut untracked = Vec::new();
+    for name in ["build.log", "new.txt"] {
+        std::fs::write(f.repo.join(name), "one\ntwo\n").unwrap();
+        f.editor.do_edit(Some(f.repo.join(name)), false);
+        untracked.push((name, f.editor.document_buffer_id));
+    }
+
+    // The gutter takes open files one at a time, in the order they opened,
+    // so by the time this one has its gutter it has passed the two above.
+    f.edit("b.txt").await;
+
+    for (name, buffer) in untracked {
+        let head = f
+            .editor
+            .vcs_subscription_guard
+            .as_ref()
+            .is_some_and(|g| g.subsystem().holds_head_diff(buffer));
+        assert!(!head, "{name} is compared with HEAD");
+        assert!(
+            f.editor.diff_subsystem.lookup(buffer).is_none(),
+            "{name} has a diff session\n{}",
+            state(&f.editor)
+        );
+        assert!(
+            !f.editor
+                .render_state
+                .load()
+                .diff
+                .sign_maps
+                .contains_key(&buffer),
+            "{name} has signs"
+        );
+    }
+}

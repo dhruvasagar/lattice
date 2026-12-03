@@ -7,6 +7,9 @@
 - **`gx` opens the URL or file under the cursor with the system's handler, in every buffer.** It was only in LSP buffers, where it follows the document link under the cursor, and in image and PDF viewers, where it opens the file shown; both still do.
 - **In Visual mode, `gf`, `gF` and `gx` open what the selection names,** so a name with spaces in it, like `My Notes/plan.md`, can be opened.
 
+### Fixed
+- **Files git ignores no longer show every line as added.** A file inside a git repository got the change gutter whether git tracked it or not. A build output, a log or a `.env` file has no version in `HEAD` to compare with, so every line was marked `+`. Now only a file git tracks, committed or staged with `git add`, gets the gutter. A new file you have not added yet has none either, as in gitsigns, VS Code and Helix.
+
 ## 0.10.9 — 2026-12-02
 
 ### Changed

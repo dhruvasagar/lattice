@@ -458,6 +458,13 @@ is: a gutter session's file is not being diffed, so it gets only
 diff. With a single mode for both, every tracked file opened in a
 repository resolved `foldmethod=diff` and lost its own folds.
 
+**Only a file git tracks has a gutter session.** The drainer registers
+one when the index holds the path, at any stage
+(`lattice_vcs::Repository::tracks`), so a file staged but never
+committed has one. An untracked or ignored file has no `HEAD:path`: its
+baseline would read as empty and every line would be marked added. That
+leaves it with no gutter, as in gitsigns' default, VS Code and Helix.
+
 **Colouring the text is a third mode, outside the invariant.**
 `diff-highlight-mode` colours the changed rows and the changed words.
 Signs sit beside the text and cost the reader nothing, so they can

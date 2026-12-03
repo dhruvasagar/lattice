@@ -9,9 +9,11 @@ The minor mode for **a buffer's hunks**: the change signs in the sign
 column and `]c` / `[c` between them. It is on wherever there are hunks
 to show, which is in two places:
 
-- **A tracked file.** A file inside a git repository is compared against
-  `HEAD` as soon as you open it, so its edits show in the gutter. Set
-  `git.auto-head-diff = false` to turn that off.
+- **A tracked file.** A file git tracks, committed or staged with
+  `git add`, is compared against `HEAD` as soon as you open it, so its
+  edits show in the gutter. A file git ignores, or a new one you have
+  not added yet, has no `HEAD` side and no gutter. Set
+  `git.auto-head-diff = false` to turn the comparison off.
 - **A diff.** Every buffer in a [diff](help:diff-mode) has this mode as
   well as `diff-mode`.
 

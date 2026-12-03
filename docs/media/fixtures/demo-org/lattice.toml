@@ -1,6 +1,6 @@
 # ~/.config/lattice/lattice.toml
 #
-# Shown on camera in both demos (demo-script.md §6, org-demo-script.md), which
+# Shown on camera in both demos (demo-script.org §6, org-demo-script.org), which
 # run with HOME pointed at a throwaway directory: `~/notes` is the fixture.
 
 # Two lines install org from its GitHub release: no Rust toolchain, no init.rs.
@@ -23,16 +23,76 @@ body        = """
 %U
 """
 
-# The languages a source block may run, and the permission to run them.
+# The languages a source block may run, and the permission to run them: one
+# entry per runner, for the languages lattice highlights. `value` names the
+# wrapper that gives a block `:results value`, `:var` and `:session`; a
+# language without one prints its output and nothing more. C, C++ and Rust
+# are left out: they need a compile step, not a runner.
 [[org.babel.languages]]
-name    = "sh"
-command = "sh"
+name         = "sh"
+command      = "sh"
+value        = "sh"
+session-args = []
 
 [[org.babel.languages]]
-name    = "python"
-command = "python3"
-ext     = "py"
-value   = "python"
+name         = "bash"
+command      = "bash"
+value        = "sh"
+session-args = []
+
+[[org.babel.languages]]
+name         = "zsh"
+command      = "zsh"
+value        = "sh"
+session-args = []
+
+[[org.babel.languages]]
+name         = "python"
+command      = "python3"
+ext          = "py"
+value        = "python"
+session-args = ["-u", "-c", "{driver}"]
+
+[[org.babel.languages]]
+name         = "ruby"
+command      = "ruby"
+ext          = "rb"
+value        = "ruby"
+session-args = ["-e", "{driver}"]
+
+[[org.babel.languages]]
+name         = "js"
+command      = "node"
+ext          = "js"
+value        = "node"
+session-args = ["-e", "{driver}"]
+
+# node 22.18 and later run TypeScript as it is. The node wrapper runs plain
+# JavaScript, so TypeScript has no `value`.
+[[org.babel.languages]]
+name    = "typescript"
+command = "node"
+ext     = "ts"
+
+[[org.babel.languages]]
+name    = "lua"
+command = "lua"
+
+[[org.babel.languages]]
+name    = "go"
+command = "go"
+args    = ["run", "{file}"]
+
+# A single source file runs without a compile step from Java 11.
+[[org.babel.languages]]
+name    = "java"
+command = "java"
+
+[[org.babel.languages]]
+name    = "sqlite"
+command = "sqlite3"
+args    = [":memory:", ".read {file}"]
+ext     = "sql"
 
 # `l p` / `l o` compile the exported .tex with exactly this step.
 [[org.export.latex-pdf-process]]

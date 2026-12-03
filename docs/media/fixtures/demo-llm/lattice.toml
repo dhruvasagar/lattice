@@ -1,4 +1,4 @@
-# The demo's LLM section (demo-script.md §4) runs under a throwaway
+# The demo's LLM section (demo-script.org §5) runs under a throwaway
 # XDG_CONFIG_HOME holding only this file, so nothing from your own config is
 # on camera. The key is read from the environment, never written here.
 [llm]

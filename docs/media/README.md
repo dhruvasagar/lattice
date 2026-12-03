@@ -5,10 +5,15 @@ Screenshots and motion clips for the README and the website.
 ## Motion comes from the demo video, not from VHS
 
 **Decided 2026-09-21.** Clips for the site and README are cut from the
-demo videos (`demo-script.md`, the editor's introduction, and
-`org-demo-script.md`, org's own tour) rather than rendered from
+demo videos (`demo-script.org`, the editor's introduction, and
+`org-demo-script.org`, org's own tour) rather than rendered from
 `.tape` files. One capture session produces both the video and its clips,
 and nothing has to be installed to regenerate them.
+
+The scripts are org files so their setup and reset steps run in place:
+each is a `sh` block, and `C-c C-c` in it runs it from the repository root
+through org babel, writing nothing back into the script. The keys you
+press on camera stay in example blocks, which nothing runs.
 
 That is a change of plan, and the reason is worth recording so nobody
 re-litigates it: **VHS does not work on this machine.** It exits 0,
@@ -38,7 +43,7 @@ they are declarative and keystroke-verified.
 keystroke sequence in them was verified end to end through `tmux` against
 a real `lattice` binary, so they are the most reliable record of *how to
 demonstrate each feature* — which is exactly what a video script needs.
-`demo-script.md` draws on them. Read them as choreography, not as a build
+`demo-script.org` draws on them. Read them as choreography, not as a build
 step.
 
 `config.tape` is the one worth reading before filming the config section:

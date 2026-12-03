@@ -1,6 +1,6 @@
 //! The demo script's pre-flight check names every bundled plugin.
 //!
-//! `docs/media/demo-script.md` opens with a checklist the recording is verified
+//! `docs/media/demo-script.org` opens with a checklist the recording is verified
 //! against, and one line of it asserts which plugins `:plugins` should list as
 //! `bundled`. That line went stale the moment `comment` shipped as the fourth
 //! core plugin: the script still said three, so following it either fails the
@@ -46,16 +46,17 @@ fn core_plugins() -> Vec<String> {
     names
 }
 
-/// The `## Before you record` section — the pre-flight checklist itself, not
+/// The `* Before you record` section — the pre-flight checklist itself, not
 /// the whole script, so a plugin merely mentioned in a later beat does not
-/// satisfy the check.
+/// satisfy the check. The script is an org file, so a top-level heading
+/// starts a line with `* `.
 fn preflight() -> String {
     let script =
-        std::fs::read_to_string(workspace_root().join("docs/media/demo-script.md")).unwrap();
+        std::fs::read_to_string(workspace_root().join("docs/media/demo-script.org")).unwrap();
     let (_, rest) = script
-        .split_once("## Before you record")
-        .expect("demo-script.md has a `## Before you record` section");
-    rest.split_once("\n## ")
+        .split_once("\n* Before you record")
+        .expect("demo-script.org has a `* Before you record` heading");
+    rest.split_once("\n* ")
         .map(|(section, _)| section.to_owned())
         .unwrap_or(rest.to_owned())
 }
@@ -69,7 +70,7 @@ fn the_preflight_checklist_names_every_bundled_plugin() {
         .collect();
     assert!(
         missing.is_empty(),
-        "docs/media/demo-script.md's pre-flight checklist does not name every \
+        "docs/media/demo-script.org's pre-flight checklist does not name every \
          plugin in xtask's CORE_PLUGINS. Recording against a stale checklist is \
          how `comment` went unnoticed:\n  {}",
         missing.join("\n  ")

@@ -12,7 +12,7 @@ silently when the UI changes — so when a status line, gutter or theme
 changes shape, recapture is part of that work, not a later cleanup.
 
 **Motion is not here.** Clips come from the demo video
-([`demo-script.md`](./demo-script.md)), not from VHS and not from this list
+([`demo-script.org`](./demo-script.org)), not from VHS and not from this list
 — see [`README.md`](./README.md) for why (headless Chrome's screencast is
 broken on this machine, so VHS writes no file). The `.tape` files survive as
 verified choreography, and the setup steps below are drawn from them.
@@ -34,7 +34,7 @@ convention, so stills and video clips share framing:
 
 |             |                                                                                                                                         |
 |-------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| **Window**  | 1400×800 logical. Same as `tapes/*.tape` and `demo-script.md`, so a still and a clip of the same feature line up.                       |
+| **Window**  | 1400×800 logical. Same as `tapes/*.tape` and `demo-script.org`, so a still and a clip of the same feature line up.                       |
 | **Capture** | Native retina — macOS gives ~2800×1600. Do not capture at 1x.                                                                           |
 | **Publish** | Downscale to **1920 px wide**, PNG, **under 400 KB**. The hero was made this way (3680×2382 → 1920×1242 / 196 KB) and is the reference. |
 | **Font**    | A patched Nerd Font at 16pt, `ui.nerd_fonts=on`.                                                                                        |
@@ -206,7 +206,7 @@ gg
 command's output on screen — one without the other makes half the point.
 Clean up with `rm -rf $DEMO_HOME`.
 
-**Goes to:** README gallery, landing gallery. Per `demo-script.md` this is
+**Goes to:** README gallery, landing gallery. Per `demo-script.org` this is
 also the strongest video clip, so frame the still to match clip C.
 
 ### 4. Org-mode and agents, as buffers
@@ -376,8 +376,8 @@ under the hood of shots above); `notifications-mode`; `cancellation`;
 
 Screencasts are planned in two scripts, each with reset points and a
 *Clips to cut* table mapping its moments to the surfaces that embed them:
-[`demo-script.md`](./demo-script.md), the editor's introduction, and
-[`org-demo-script.md`](./org-demo-script.md), org's own tour. Those files
+[`demo-script.org`](./demo-script.org), the editor's introduction, and
+[`org-demo-script.org`](./org-demo-script.org), org's own tour. Those files
 are the authority for motion; this one does not duplicate them.
 
 ---

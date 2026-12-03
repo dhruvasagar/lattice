@@ -36,7 +36,7 @@ of them inside `org-babel-mode` (design §0).
 | OB.14                     | `spawn-interactive` + job stdin **(lattice)**                              | ✅     |
 | OB.15                     | `:session` **(plugin)**                                                    | ✅     |
 | **Phase 5 — off the keystroke** |                                                                      |        |
-| OB.16                     | One parse per plan **(plugin)**                                            | 📝     |
+| OB.16                     | One parse per plan **(plugin)**                                            | ✅     |
 | OB.17                     | Runs are planned on the events seam **(plugin)**                           | 📝     |
 | OB.18                     | Tangles are planned on the events seam **(plugin)**                        | 📝     |
 | OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
@@ -1018,7 +1018,7 @@ already has this shape (`export/pipeline.rs`), so babel follows it.
 its bench decides OB.20. OB.17 and OB.18 move the work. OB.19 lets export
 use what OB.16 bought. OB.21 is independent.
 
-### OB.16 — one parse per plan 📝 *(plugin)*
+### OB.16 — one parse per plan ✅ *(plugin)*
 
 A `Parsed` view of the document, built once per plan: the lines, every src
 block with its bounds, name and body hash, and an index of the
@@ -1035,9 +1035,35 @@ Tests:
 - Unit: a block's key, effective arguments, noweb expansion and `:var`
   resolution read from `Parsed` equal what the line-slice versions gave,
   over the fixture files the suite already uses.
-- Bench (plugin `cargo bench`): plan a run and a tangle over 50, 200 and
-  1 000 blocks. Time must grow linearly; the bench prints fuel per line
-  from a wasm run, which OB.20 reads.
+- Timing (the plugin is a cdylib, so a `#[ignore]`d timing test, not
+  `cargo bench`): plan a run over 50, 200 and 1 000 blocks. Time must grow
+  linearly.
+
+**As built** (org `e5629cd`, 2026-12-03). `Parsed` in `babel/block.rs`
+holds the blocks, each block's merged header arguments (one pass down a
+headline stack, each drawer read once), body hashes, and indexes of names,
+twins and named results. The running check lists the store once per plan
+instead of once per block, and the gutter's running signs parse once per
+call. A block `Parsed` did not read (a stray `SrcBlock`) is merged by the
+old walk, so a caller cannot get a wrong answer by passing one in.
+
+| Blocks | Lines | Before, per block | After, per block |
+|---|---|---|---|
+| 50 | 521 | 88 µs | 3.5 µs |
+| 200 | 2 081 | 330 µs | 3.4 µs |
+| 1 000 | 10 401 | 1.8 ms | 3.5 µs |
+
+(`plan_timing`, release, native; "before" is the same scenario on `b93d686`.)
+
+Tests: `the_one_pass_merge_is_the_walk_up_from_each_block` and
+`the_results_index_finds_what_the_scan_finds` (each proven by breaking the
+code they cover), `a_block_from_elsewhere_is_merged_by_the_walk`, and the
+integration test `fifty_blocks_plan_and_run_without_running_out_of_fuel`,
+which fails with no confirm on `b93d686`. Gates: unit tests (1 050), the
+`org_babel` (79) and `org_export` (27) integration suites, wasm clippy (no
+new warnings), rustfmt. OB.20's measurement is a large-file integration
+test through the real component, not a native number: native time does not
+convert to fuel.
 
 ### OB.17 — runs are planned on the events seam 📝 *(plugin)*
 

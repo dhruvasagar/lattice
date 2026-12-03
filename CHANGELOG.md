@@ -9,6 +9,7 @@
 
 ### Fixed
 - **Files git ignores no longer show every line as added.** A file inside a git repository got the change gutter whether git tracked it or not. A build output, a log or a `.env` file has no version in `HEAD` to compare with, so every line was marked `+`. Now only a file git tracks, committed or staged with `git add`, gets the gutter. A new file you have not added yet has none either, as in gitsigns, VS Code and Helix.
+- **The change gutter shows where lines were deleted.** It marked added and changed lines but nothing for deleted ones, so removing a block left no trace beside the code. Now `_` marks the line the deleted lines came after, and `‾` marks the first line when the top of the file was deleted, as in vim-gitgutter and gitsigns. The marked line is not coloured, since it did not change. A diff in panes is unchanged: it already shows deleted lines as rows of their own.
 
 ## 0.10.9 — 2026-12-02
 

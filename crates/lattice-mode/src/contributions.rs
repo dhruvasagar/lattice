@@ -508,6 +508,12 @@ pub struct BuiltinSignIds {
     pub diff_remove: SignId,
     /// `diff.conflict`, glyph `?` (diff column).
     pub diff_conflict: SignId,
+    /// `diff.remove-below`, glyph `_` (diff column): lines were deleted
+    /// after this one.
+    pub diff_remove_below: SignId,
+    /// `diff.remove-above`, glyph `‾` (diff column): lines were deleted
+    /// before the first line.
+    pub diff_remove_above: SignId,
 }
 
 impl Default for BuiltinSignIds {
@@ -528,6 +534,8 @@ impl Default for BuiltinSignIds {
             diff_change: none,
             diff_remove: none,
             diff_conflict: none,
+            diff_remove_below: none,
+            diff_remove_above: none,
         }
     }
 }
@@ -565,8 +573,9 @@ impl BuiltinSignIds {
 /// painting the new glyph. That property was built before anything needed it;
 /// this is the thing that needed it.
 ///
-/// Diff glyphs stay `+ ~ - ?` — cross-editor convention, and no option has
-/// ever exposed them.
+/// Diff glyphs stay `+ ~ - ?`, with `_` and `‾` marking where lines were
+/// deleted (vim-gitgutter's and gitsigns' glyphs) — cross-editor
+/// convention, and no option has ever exposed them.
 ///
 /// # Examples
 ///
@@ -646,6 +655,8 @@ pub fn register_builtin_signs(
     let diff_change = diff("diff.change", '~', "diff.change.sign");
     let diff_remove = diff("diff.remove", '-', "diff.remove.sign");
     let diff_conflict = diff("diff.conflict", '?', "diff.conflict.sign");
+    let diff_remove_below = diff("diff.remove-below", '_', "diff.remove.sign");
+    let diff_remove_above = diff("diff.remove-above", '‾', "diff.remove.sign");
     BuiltinSignIds {
         diagnostic_error,
         diagnostic_warning,
@@ -655,6 +666,8 @@ pub fn register_builtin_signs(
         diff_change,
         diff_remove,
         diff_conflict,
+        diff_remove_below,
+        diff_remove_above,
     }
 }
 

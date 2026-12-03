@@ -17,6 +17,15 @@ to show, which is in two places:
 - **A diff.** Every buffer in a [diff](help:diff-mode) has this mode as
   well as `diff-mode`.
 
+The signs:
+
+| Sign | Meaning                                              |
+|------|------------------------------------------------------|
+| `+`  | The line was added                                   |
+| `~`  | The line was changed                                 |
+| `_`  | Lines were deleted after this one                    |
+| `‾`  | Lines were deleted before the first line             |
+
 | Key  | Meaning                                              |
 |------|------------------------------------------------------|
 | `]c` | Jump to the next hunk (wraps at the end)             |

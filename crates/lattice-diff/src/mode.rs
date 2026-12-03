@@ -122,6 +122,8 @@ pub fn diff_content(sign_map: &crate::overlay::DiffSignMap) -> ElementContent {
             DiffSignKind::Change | DiffSignKind::Conflict | DiffSignKind::Remove => {
                 changed += 1;
             }
+            // A mark beside deleted lines, on a line that did not change.
+            DiffSignKind::RemovedBelow | DiffSignKind::RemovedAbove => {}
         }
     }
     if added == 0 && changed == 0 {
@@ -211,16 +213,15 @@ impl Mode for DiffGutterMode {
             .entries()
             .iter()
             .map(|(line, kind)| {
-                let gdk = match kind {
-                    DiffSignKind::Add => GutterDiffKind::Add,
-                    DiffSignKind::Remove => GutterDiffKind::Remove,
-                    DiffSignKind::Change => GutterDiffKind::Change,
-                    DiffSignKind::Conflict => GutterDiffKind::Conflict,
+                let sign = match kind {
+                    DiffSignKind::Add => ids.for_diff(GutterDiffKind::Add),
+                    DiffSignKind::Remove => ids.for_diff(GutterDiffKind::Remove),
+                    DiffSignKind::Change => ids.for_diff(GutterDiffKind::Change),
+                    DiffSignKind::Conflict => ids.for_diff(GutterDiffKind::Conflict),
+                    DiffSignKind::RemovedBelow => ids.diff_remove_below,
+                    DiffSignKind::RemovedAbove => ids.diff_remove_above,
                 };
-                GutterDecoration::Sign {
-                    line: *line,
-                    sign: ids.for_diff(gdk),
-                }
+                GutterDecoration::Sign { line: *line, sign }
             })
             .collect()
     }
@@ -1482,6 +1483,8 @@ mod tests {
             (2, DiffSignKind::Change),
             (5, DiffSignKind::Remove),
             (7, DiffSignKind::Conflict),
+            (8, DiffSignKind::RemovedBelow),
+            (9, DiffSignKind::RemovedAbove),
         ]));
         let mut services = ServiceRegistry::new();
         services.register(DiffDecorationData { sign_map });
@@ -1500,25 +1503,36 @@ mod tests {
         let decos = DiffGutterMode.gutter_decorations(&ctx);
 
         let expected = [
-            (0u32, GutterDiffKind::Add),
-            (2, GutterDiffKind::Change),
-            (5, GutterDiffKind::Remove),
-            (7, GutterDiffKind::Conflict),
+            (0u32, ids.for_diff(GutterDiffKind::Add), '+'),
+            (2, ids.for_diff(GutterDiffKind::Change), '~'),
+            (5, ids.for_diff(GutterDiffKind::Remove), '-'),
+            (7, ids.for_diff(GutterDiffKind::Conflict), '?'),
+            (8, ids.diff_remove_below, '_'),
+            (9, ids.diff_remove_above, '‾'),
         ];
         assert_eq!(
             decos.len(),
             expected.len(),
             "one decoration per signed line"
         );
-        for (deco, (eline, ekind)) in decos.iter().zip(expected) {
+        for (deco, (eline, esign, glyph)) in decos.iter().zip(expected) {
             match deco {
                 GutterDecoration::Sign { line, sign } => {
                     assert_eq!(*line, eline);
                     assert_eq!(
-                        *sign,
-                        ids.for_diff(ekind),
+                        *sign, esign,
                         "the hunk kind selects the built-in sign for it"
                     );
+                    for nerd_fonts in [true, false] {
+                        assert_eq!(
+                            registry
+                                .get(*sign)
+                                .expect("a built-in sign")
+                                .glyph_char(nerd_fonts),
+                            glyph,
+                            "line {eline}, nerd fonts {nerd_fonts}"
+                        );
+                    }
                     // And that sign lands in the diff column, so a diagnostic
                     // on the same line cannot hide it.
                     assert_eq!(

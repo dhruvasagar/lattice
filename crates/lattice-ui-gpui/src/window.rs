@@ -2816,6 +2816,9 @@ impl EditorView {
                                 .get(theme_ids.diff_conflict_line)
                                 .bg
                                 .map(|c| c.to_rgb_u32(0)),
+                            // A mark beside deleted lines: the line itself
+                            // did not change.
+                            DiffSignKind::RemovedBelow | DiffSignKind::RemovedAbove => None,
                         }
                     })
             })

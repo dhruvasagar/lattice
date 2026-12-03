@@ -465,6 +465,20 @@ committed has one. An untracked or ignored file has no `HEAD:path`: its
 baseline would read as empty and every line would be marked added. That
 leaves it with no gutter, as in gitsigns' default, VS Code and Helix.
 
+**A gutter marks where lines were deleted.** A deletion leaves no line
+in the file to carry a sign. A diff in panes shows the lines as fillers
+across from them, and an inline diff as rows of their own, but a gutter
+has nothing else. So a gutter session's signs come from
+`compute_gutter_sign_map`, which adds `RemovedBelow` (`_`) on the line
+before the gap, or `RemovedAbove` (`‾`) on the first line when the gap
+is at the top. These are vim-gitgutter's and gitsigns' glyphs. A line
+with a sign of its own keeps it. The session records its role at each
+registration (`DiffSession::role`), and the role picks the function.
+The marks are signs only: the line beside a deletion did not change, so
+neither renderer tints it, and the modeline's `+N ~M` does not count it.
+Rejected: reusing `-` on the line above. In a diff in panes `-` means
+"this line was removed", and here the marked line is still there.
+
 **Colouring the text is a third mode, outside the invariant.**
 `diff-highlight-mode` colours the changed rows and the changed words.
 Signs sit beside the text and cost the reader nothing, so they can

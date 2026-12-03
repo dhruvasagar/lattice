@@ -98,6 +98,13 @@ pub enum DiffSignKind {
     Remove,
     Change,
     Conflict,
+    /// Lines were deleted right after this one, which is itself unchanged.
+    /// A gutter mark only ([`compute_gutter_sign_map`]): the line gets no
+    /// tint.
+    RemovedBelow,
+    /// Lines were deleted before the first line, which is itself
+    /// unchanged. The [`Self::RemovedBelow`] of a deletion at the top.
+    RemovedAbove,
 }
 
 /// Sparse per-line classification of the current-side rope.
@@ -211,6 +218,44 @@ pub fn compute_diff_sign_map(
         entries,
         revision: hunks.revision,
     }
+}
+
+/// [`compute_diff_sign_map`], plus a mark where lines were deleted from the
+/// file in `slot`: on the line before the gap (`RemovedBelow`), or on the
+/// first line when the gap is at the top (`RemovedAbove`).
+///
+/// For a gutter with nothing else to show a deletion. A diff in panes has
+/// filler rows across from the deleted lines, and an inline diff shows them
+/// as rows of their own, so neither marks them.
+///
+/// A deletion is an `Add` or `Remove` hunk with no lines in `slot`. A line
+/// that already has a sign keeps it.
+pub fn compute_gutter_sign_map(
+    hunks: &HunkIndex,
+    slot: usize,
+    layout: ConflictLayout,
+) -> DiffSignMap {
+    let mut map = compute_diff_sign_map(hunks, slot, layout);
+    let gaps = hunks.hunks.iter().filter_map(|hunk| {
+        let range = hunk.ranges.get(slot)?;
+        let deleted =
+            matches!(hunk.kind, HunkKind::Add | HunkKind::Remove) && range.start == range.end;
+        deleted.then(|| match range.start.checked_sub(1) {
+            Some(above) => (above, DiffSignKind::RemovedBelow),
+            None => (0, DiffSignKind::RemovedAbove),
+        })
+    });
+    map.entries.extend(gaps);
+    let is_mark = |kind: DiffSignKind| {
+        matches!(
+            kind,
+            DiffSignKind::RemovedBelow | DiffSignKind::RemovedAbove
+        )
+    };
+    map.entries
+        .sort_by_key(|&(line, kind)| (line, is_mark(kind)));
+    map.entries.dedup_by_key(|(line, _)| *line);
+    map
 }
 
 /// D.3.a.1 (2026-05-29): the [`ProviderId`] this slice uses
@@ -901,6 +946,81 @@ mod tests {
     }
 
     // ── D.3.d.0: DiffSignMap derivation ─────────────────────
+
+    type Signs = Vec<(u32, DiffSignKind)>;
+
+    /// The signs a gutter shows for `now` against `head`, and those a diff
+    /// in panes shows for the same two texts.
+    fn signs_of(head: &str, now: &str) -> (Signs, Signs) {
+        let idx = crate::compute_diff(
+            &[ropey::Rope::from_str(head), ropey::Rope::from_str(now)],
+            DiffAlgorithm::Histogram,
+        )
+        .expect("a diff");
+        (
+            compute_gutter_sign_map(&idx, 1, ConflictLayout::Merge)
+                .entries()
+                .to_vec(),
+            compute_diff_sign_map(&idx, 1, ConflictLayout::Merge)
+                .entries()
+                .to_vec(),
+        )
+    }
+
+    /// A gutter marks where lines were deleted: on the line before the gap,
+    /// or on the first line when the gap is at the top. A diff in panes
+    /// does not; its filler rows show the deleted lines.
+    #[test]
+    fn a_gutter_marks_where_lines_were_deleted() {
+        use DiffSignKind::{Add, Change, RemovedAbove, RemovedBelow};
+        for (what, head, now, gutter) in [
+            (
+                "in the middle",
+                "a\nb\nc\nd\n",
+                "a\nd\n",
+                vec![(0, RemovedBelow)],
+            ),
+            ("at the top", "a\nb\nc\n", "c\n", vec![(0, RemovedAbove)]),
+            ("at the end", "a\nb\nc\n", "a\n", vec![(0, RemovedBelow)]),
+            ("everything", "a\nb\n", "", vec![(0, RemovedAbove)]),
+            (
+                "beside a change and an addition",
+                "a\nb\nc\nd\ne\n",
+                "a\nX\nc\ne\nf\n",
+                vec![(1, Change), (2, RemovedBelow), (4, Add)],
+            ),
+        ] {
+            let (signs, in_panes) = signs_of(head, now);
+            assert_eq!(signs, gutter, "{what}");
+            assert!(
+                !in_panes
+                    .iter()
+                    .any(|(_, k)| matches!(k, RemovedBelow | RemovedAbove)),
+                "{what}: a diff in panes marks a deletion: {in_panes:?}"
+            );
+        }
+    }
+
+    /// A line that has a sign of its own keeps it when lines were deleted
+    /// right after it.
+    #[test]
+    fn a_deletion_mark_does_not_replace_a_sign() {
+        let hunk = |kind, base: (u32, u32), now: (u32, u32)| Hunk {
+            kind,
+            ranges: smallvec![LineRange::new(base.0, base.1), LineRange::new(now.0, now.1)],
+            refine: Default::default(),
+        };
+        let idx = HunkIndex {
+            hunks: vec![
+                hunk(HunkKind::Change, (1, 2), (1, 2)),
+                hunk(HunkKind::Remove, (2, 4), (2, 2)),
+            ],
+            algorithm: DiffAlgorithm::Histogram,
+            revision: 1,
+        };
+        let map = compute_gutter_sign_map(&idx, 1, ConflictLayout::Merge);
+        assert_eq!(map.entries(), [(1, DiffSignKind::Change)]);
+    }
 
     #[test]
     fn sign_map_empty_for_no_hunks() {

@@ -6679,6 +6679,8 @@ fn diff_tint_bg(
         // own tint so a 30-row file with one conflict block
         // is readable at a glance.
         DiffSignKind::Conflict => Some(view.app.theme.diff_conflict_line_bg),
+        // A mark beside deleted lines: the line itself did not change.
+        DiffSignKind::RemovedBelow | DiffSignKind::RemovedAbove => None,
     }
 }
 

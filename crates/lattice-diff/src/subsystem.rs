@@ -1004,6 +1004,10 @@ pub struct DiffSession {
     /// by the caller that knows (a git conflict opens as `Resolve`);
     /// `Merge` otherwise.
     conflict_layout: Mutex<ConflictLayout>,
+    /// What the session is for, set at each registration. A gutter has
+    /// nothing else to show a deletion, so its signs mark where lines went
+    /// ([`crate::overlay::compute_gutter_sign_map`]).
+    role: Mutex<SessionRole>,
     /// The file the diff was started for, which `:diff-close` keeps. Not
     /// always the session key: `:diffsplit other` is keyed by the file it
     /// opens, and started from the one it was run in. Set by the opener;
@@ -1028,6 +1032,7 @@ impl DiffSession {
             pane_group_id: Mutex::new(None),
             completion: Mutex::new(None),
             conflict_layout: Mutex::new(ConflictLayout::Merge),
+            role: Mutex::new(SessionRole::Diff),
             main_buffer: Mutex::new(buffer_id),
         }
     }
@@ -1063,6 +1068,17 @@ impl DiffSession {
             .conflict_layout
             .lock()
             .expect("DiffSession conflict_layout mutex poisoned")
+    }
+
+    /// Record what the session is for. The registry does this at each
+    /// registration; the next result is signed for that role.
+    pub fn set_role(&self, role: SessionRole) {
+        *self.role.lock().expect("DiffSession role mutex poisoned") = role;
+    }
+
+    /// What the session is for: a diff the user opened, or a gutter.
+    pub fn role(&self) -> SessionRole {
+        *self.role.lock().expect("DiffSession role mutex poisoned")
     }
 
     /// D.4.d.3.a (2026-05-30): bind a `PaneGroup` to this
@@ -1149,9 +1165,13 @@ impl DiffSession {
     pub fn publish_sign_maps(&self, hunks: &HunkIndex) {
         let slots = hunks.hunks.first().map_or(0, |h| h.ranges.len());
         let layout = self.conflict_layout();
+        let signs = match self.role() {
+            SessionRole::Diff => crate::overlay::compute_diff_sign_map,
+            SessionRole::Gutter => crate::overlay::compute_gutter_sign_map,
+        };
         self.sign_maps.store(Arc::new(
             (0..slots)
-                .map(|slot| Arc::new(crate::overlay::compute_diff_sign_map(hunks, slot, layout)))
+                .map(|slot| Arc::new(signs(hunks, slot, layout)))
                 .collect(),
         ));
     }
@@ -1532,6 +1552,7 @@ impl DiffSubsystem {
                 .or_insert_with(|| Arc::new(DiffSession::new(buffer_id, algorithm)))
                 .clone()
         };
+        session.set_role(role);
         // Replace descriptor; capture old to scrub stale
         // watcher entries.
         let old_descriptor = {
@@ -3514,6 +3535,39 @@ mod tests {
             None,
             "non-participant = None"
         );
+    }
+
+    /// A gutter's signs mark where lines were deleted; a diff the user
+    /// opened has fillers for that, so its signs do not. The role is the
+    /// latest registration's, for a session registered again.
+    #[test]
+    fn a_gutter_marks_deletions_and_a_diff_does_not() {
+        let provider: Arc<dyn BufferTextProvider> = Arc::new(MockProvider::default());
+        let sub = DiffSubsystem::new();
+        let signs = |session: &DiffSession| {
+            session.recompute_blocking(&[Rope::from("a\nb\nc\n"), Rope::from("a\nc\n")]);
+            session.sign_map(1).entries().to_vec()
+        };
+
+        let gutter = sub.register_gutter_with_sources(
+            bid(1),
+            DiffAlgorithm::Histogram,
+            descriptor(&provider, bid(2), bid(1)),
+        );
+        assert_eq!(gutter.role(), SessionRole::Gutter);
+        assert_eq!(
+            signs(&gutter),
+            [(0, crate::overlay::DiffSignKind::RemovedBelow)]
+        );
+
+        let diff = sub.register_with_sources(
+            bid(1),
+            DiffAlgorithm::Histogram,
+            descriptor(&provider, bid(2), bid(1)),
+        );
+        assert!(Arc::ptr_eq(&gutter, &diff), "precondition: one session");
+        assert_eq!(diff.role(), SessionRole::Diff);
+        assert_eq!(signs(&diff), []);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use lattice_core::BufferId;
 use lattice_core::Document as CoreDocument;
+use lattice_host::diff::overlay::DiffSignKind;
 use lattice_host::editor::Editor;
 
 fn git(repo: &Path, args: &[&str]) {
@@ -23,15 +24,48 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?}");
 }
 
-/// The lines `buffer`'s published signs mark.
-fn painted_signs(editor: &Editor, buffer: BufferId) -> Vec<u32> {
+/// `buffer`'s published signs.
+fn painted_kinds(editor: &Editor, buffer: BufferId) -> Vec<(u32, DiffSignKind)> {
     let state = editor.render_state.load();
     state
         .diff
         .sign_maps
         .get(&buffer)
-        .map(|m| m.entries().iter().map(|(line, _)| *line).collect())
+        .map(|m| m.entries().to_vec())
         .unwrap_or_default()
+}
+
+/// The lines `buffer`'s published signs mark.
+fn painted_signs(editor: &Editor, buffer: BufferId) -> Vec<u32> {
+    painted_kinds(editor, buffer)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// Wait, pressing nothing, for a paint whose signs are `want`.
+async fn paints_kinds(editor: &mut Editor, buffer: BufferId, want: &[(u32, DiffSignKind)]) {
+    let landed = editor.async_landed.clone();
+    let painted = async {
+        loop {
+            landed.notified().await;
+            editor.run_tick_pending();
+            let repaint = editor.publish_render_state();
+            if painted_kinds(editor, buffer) == want {
+                assert!(repaint, "the signs were published but never painted");
+                return;
+            }
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(10), painted)
+        .await
+        .is_err()
+    {
+        panic!(
+            "signs {want:?} never came; the screen shows {:?}",
+            painted_kinds(editor, buffer)
+        );
+    }
 }
 
 /// Wait, pressing nothing, for a paint that shows signs on `want`.
@@ -145,4 +179,23 @@ async fn signs_that_did_not_change_do_not_paint_again() {
         assert!(!editor.publish_render_state());
     }
     assert_eq!(painted_signs(&editor, buffer), vec![2]);
+}
+
+/// Deleting lines from a tracked file marks where they were: on the line
+/// before them, or on the first line once the top is gone. The lines
+/// themselves are not there to carry a sign.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleted_lines_are_marked_beside_the_gap() {
+    let (_dir, _repo, mut editor, buffer) = editing_a_tracked_file().await;
+    let mut out = lattice_host::dispatch::DispatchOutcome::default();
+    editor.execute_ex_line("3s/EDITED/three/", &mut out);
+    editor.execute_ex_line("2d", &mut out);
+    assert_eq!(editor.document.text(), "one\nthree\n", "precondition");
+    editor.publish_render_state();
+    paints_kinds(&mut editor, buffer, &[(0, DiffSignKind::RemovedBelow)]).await;
+
+    editor.execute_ex_line("1d", &mut out);
+    assert_eq!(editor.document.text(), "three\n", "precondition");
+    editor.publish_render_state();
+    paints_kinds(&mut editor, buffer, &[(0, DiffSignKind::RemovedAbove)]).await;
 }

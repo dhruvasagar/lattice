@@ -584,6 +584,62 @@ heard of templates pays nothing" is the same argument one level up.
 `#+title:`, `#+Filetags:` and `#+filetags:`, all written by org itself at
 different times. A case-sensitive parser would index half the corpus.
 
+**A template that opens with its `:PROPERTIES:` block gets the `:ID:` inside
+it.** org-roam writes a new file's `:ID:` before it inserts the body, so in
+emacs only a `file+head` head that opens with a drawer keeps the template's
+own properties in the file-level drawer; a body whose drawer sits below
+`#+title:` produces two drawers, and the second is not the node's. The index
+reads aliases and properties from the file-level drawer only
+(`outline.file_drawer`), so in lattice a drawer below the keywords leaves a
+note that cannot be found by its aliases. `ensure_id` adds the id to a body
+that opens with a drawer and writes its own drawer above any other body. One
+template file then serves both editors: lattice reads it whole, emacs splits
+it at the first blank line into a `file+head` head and a body.
+
+### 6.4 Capturing into the node at point
+
+A `target = { kind = "node" }` roam template files into **the node the cursor
+is in**, rather than creating one. It is org-roam's `(node "<id>")` target with
+the id supplied by the cursor, and it exists for one workflow that has no other
+expression: while reading a book, fragments go into the book's own index node,
+never into the inbox. A fragment template (`- %? %U`) and a maturation skeleton
+(`* Evidence …`) are both this kind.
+
+- **The node is resolved when the capture starts, and found again when it
+  files.** The command resolves the innermost entry carrying an `:ID:` (or the
+  file's own drawer) — the same resolution `:org-roam-backlinks` uses — and
+  carries the id. At `C-c C-c` the write searches the file for that id again,
+  because the user may have edited the node while the draft was open. A line
+  number carried across the draft would land the capture inside whatever text
+  now occupies it.
+- **Where it lands.** A file node: the end of the file. A headline node: after
+  its subtree, as a child — the placement and relevelling `file+headline`
+  gives an entry, so a `* Evidence` skeleton becomes a child heading of a
+  headline node and a top-level heading of a file node.
+- **The id gone at file time** (the node was deleted or moved to another file
+  while the draft was open) appends to the end of the file the capture was
+  started in, and warns. Losing the text is the one outcome a capture must
+  never produce; a capture filed somewhere unexpected is recoverable.
+- **No title, no new id, no head.** The node exists. `${title}` and `${id}`
+  expand to the node's own.
+- **Roam only.** `org.capture-templates` refuses `kind = "node"` by name, for
+  the reason it refuses the `+head` kinds: org-capture has no such target, and
+  a load-time error beats filing a capture somewhere the user did not mean.
+
+### 6.5 `:org-roam-capture`, template first
+
+`:org-roam-capture` opens the roam template menu **before** asking anything. A
+new-note row then asks for the title and continues as §5.2's create; a `node`
+row files into the node at point. `:org-roam-capture <key>` skips the menu,
+which is what a binding or an `init.rs` command uses.
+
+Template first rather than org-roam's node first: the find picker
+(`:org-roam-find-node`) is already the node-first path, create row included, so
+a second node picker would duplicate it. What the find picker cannot reach is
+the `node` kind, because choosing an existing node there opens it. Opening the
+menu first also matches the order a typed-note system wants — decide the kind
+of note, then name it.
+
 ## 7. Configuration
 
 | Option | Default | What |
@@ -659,8 +715,9 @@ re-introduced by reaching for `tick_callback` directly.
 
 ## 10. Scope
 
-**In:** find-node, insert-node, `id:` following, id-create-at-point, the
-backlinks view, dailies, roam capture templates, aliases, tags, refs.
+**In:** find-node, insert-node, `id:` following, id-create-at-point, capture
+into the node at point (§6.4), the backlinks view, dailies, roam capture
+templates, aliases, tags, refs.
 
 **Out, as cuts rather than omissions:**
 

@@ -7624,6 +7624,18 @@ tabline, popups) scales with it; and that the TUI has no equivalent (the
 terminal owns its font), so the keys are GPUI-peer-only. Needs its own design
 fragment and slice plan when it starts.
 
+## Org: capture into a node, and vocabularies (PK, 2026-12-04 — 📝 PK.1–PK.6 planned)
+
+What porting a typed-note system from emacs org-roam showed missing, built as
+general org features in the plugin: a roam `node` target that captures into
+the node at point, a template-first `:org-roam-capture`, `:org-set-property` /
+`:org-set-tags` above the first heading, org's allowed values (`_ALL`,
+`org.global-properties`) with a value picker and stepping, value notes, and a
+tag vocabulary (`org.tag-alist`). No crate, no WIT change.
+Design: [`../architecture/org-roam.md`](../architecture/org-roam.md) §6.4–6.5,
+[`../architecture/org-properties.md`](../architecture/org-properties.md).
+Slice plan: [`slice-plans/org-pkos.md`](slice-plans/org-pkos.md).
+
 ---
 
 ## Conventions for updating this doc

@@ -346,6 +346,7 @@ docs = [
   "architecture/org-babel",
   "architecture/org-export",
   "architecture/org-roam",
+  "architecture/org-properties",
   "architecture/org-clients",
 ]
 

@@ -1,0 +1,30 @@
+# Slice plan — org: capture into a node, and vocabularies
+
+Design: [`org-roam.md`](../../architecture/org-roam.md) §6.4–6.5 and
+[`org-properties.md`](../../architecture/org-properties.md).
+
+Status icons: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred (not yet) · ❌ dropped (not at all).
+
+These came out of porting a typed-note system (concept / framework / source
+notes, graded evidence, a status ladder, domain tags) from emacs org-roam.
+The slices are general org features; the note system itself stays the user's
+config.
+
+| Slice | Description | Status |
+|---|---|---|
+| PK.1 | Roam `kind = "node"` target: capture into the node at point, found again by `:ID:` when filed **(plugin)** | 📝 |
+| PK.2 | `:org-roam-capture [key]`, template first; `C-c n c` and `C-c n b` **(plugin)** | 📝 |
+| PK.3 | `:org-set-property` / `:org-set-tags` above the first heading: the file drawer and `#+filetags:` **(plugin)** | 📝 |
+| PK.4 | Allowed values: `_ALL` from entry, ancestors, file and `org.global-properties`; the value picker; `:org-property-next-allowed-value` / `-previous-` **(plugin)** | 📝 |
+| PK.4b | `org.property-value-notes`, shown beside values in the picker **(plugin)** | 📝 |
+| PK.5 | `org.tag-alist` / `#+TAGS:`: completion in the tags prompt **(plugin)** | 📝 |
+| PK.5b | Single-key tag selection with exclusive `{ }` groups | ⛔ needs a toggling transient; revisit after PK.5 |
+| PK.6 | The user's `init.rs` commands over these (`C-c n C/M/s/e/g`) **(config, not committed here)** | 📝 |
+
+**Order.** PK.1 and PK.2 are one surface and land first. PK.3 is what makes
+PK.4 and PK.5 reach a roam note's metadata at all, so it precedes them. PK.6
+waits for an org release carrying PK.1–PK.5.
+
+**Not here, from the same gap list:** a spaced-repetition review (org-fc) —
+declined; the `:UPDATED:` stamp on save, forward links, full-text search over
+the roam directory, and a timestamped journal capture — not scheduled.

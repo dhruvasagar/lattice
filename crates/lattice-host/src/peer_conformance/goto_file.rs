@@ -221,7 +221,9 @@ pub fn gx_opens_the_url_or_file_under_the_cursor_with_the_system<P: PeerUnderTes
         opened(&opened_externally),
         [
             "https://example.com/page?q=1".to_string(),
-            shown(&root.join("src/beside.rs")),
+            // Joined a part at a time: compared as text, `join("src/beside.rs")`
+            // keeps its `/` on Windows, where the found path has `\`.
+            shown(&root.join("src").join("beside.rs")),
             "https://example.com/page?q=1".to_string(),
         ]
     );

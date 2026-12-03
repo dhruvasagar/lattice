@@ -1328,6 +1328,10 @@ pub struct Editor {
     /// User-set working directory (`:cd`). `None` falls back to
     /// `std::env::current_dir()` for path resolution.
     pub current_dir: Option<PathBuf>,
+    /// How a URL or a file reaches the system's own handler (`gx`, a
+    /// link to a web page, a file lattice cannot show). The system's
+    /// command by default; tests put a recorder here.
+    pub external_opener: crate::external_opener::ExternalOpener,
     pub config: Arc<ConfigRegistry>,
     /// Hot-path read cache for the option values.
     /// Repopulated by `rebuild_option_cache` after every

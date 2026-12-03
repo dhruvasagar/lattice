@@ -67,7 +67,9 @@ impl Editor {
                 s
             }
             DoEditOutcome::Directory(d) => self.do_open_oil(Some(d)),
-            DoEditOutcome::NoFileName | DoEditOutcome::Failed => return Vec::new(),
+            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {
+                return Vec::new();
+            }
         };
         // T.4: seed TutorSession, TutorHeaderlineProvider, and tutor-mode
         // on the buffer that was just opened (now self.document_buffer_id).

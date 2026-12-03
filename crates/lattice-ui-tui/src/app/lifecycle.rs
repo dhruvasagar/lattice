@@ -170,7 +170,7 @@ impl App {
     ) {
         use lattice_host::dispatch::DoEditOutcome;
         match outcome {
-            DoEditOutcome::NoFileName | DoEditOutcome::Failed => {}
+            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
             DoEditOutcome::Directory(dir) => self.do_open_oil(Some(dir)),
             DoEditOutcome::Reloaded(signals)
             | DoEditOutcome::Activated(signals)

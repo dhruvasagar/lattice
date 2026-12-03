@@ -1987,7 +1987,7 @@ impl GpuiApp {
     fn handle_do_edit_outcome(&mut self, outcome: lattice_host::dispatch::DoEditOutcome) {
         use lattice_host::dispatch::DoEditOutcome;
         match outcome {
-            DoEditOutcome::NoFileName | DoEditOutcome::Failed => {}
+            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
             DoEditOutcome::Directory(dir) => {
                 // Phase 5.8.AD.1: oil is now host-side; route the
                 // directory `:e` through the same path the TUI peer

@@ -7189,7 +7189,10 @@ impl Editor {
                         buffer: leaf.buffer_id,
                     })
                 }
-                DoEditOutcome::Failed | DoEditOutcome::Directory(_) | DoEditOutcome::NoFileName => {
+                DoEditOutcome::Failed
+                | DoEditOutcome::NotText(_)
+                | DoEditOutcome::Directory(_)
+                | DoEditOutcome::NoFileName => {
                     this.pane_tree.close_active();
                     Err(())
                 }
@@ -7324,7 +7327,10 @@ impl Editor {
         match self.do_edit(Some(working), false) {
             DoEditOutcome::Opened(_) | DoEditOutcome::Activated(_) | DoEditOutcome::Reloaded(_) => {
             }
-            DoEditOutcome::Failed | DoEditOutcome::Directory(_) | DoEditOutcome::NoFileName => {
+            DoEditOutcome::Failed
+            | DoEditOutcome::NotText(_)
+            | DoEditOutcome::Directory(_)
+            | DoEditOutcome::NoFileName => {
                 // `do_edit` has already said why.
                 self.pane_tree.close_active();
                 return;
@@ -17665,19 +17671,7 @@ impl Editor {
     /// instance-ring logging here: the show-document handler records its own
     /// external trail before emitting the effect.
     pub fn open_external_uri(&self, uri: &str) -> bool {
-        #[cfg(target_os = "macos")]
-        let cmd = "open";
-        #[cfg(target_os = "windows")]
-        let cmd = "explorer";
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let cmd = "xdg-open";
-        match std::process::Command::new(cmd).arg(uri).spawn() {
-            Ok(_) => true,
-            Err(e) => {
-                tracing::warn!(uri, error = %e, "open_external_uri: failed to spawn OS handler");
-                false
-            }
-        }
+        self.external_opener.open(uri)
     }
 
     /// Jump to an LSP `Location`. Same-buffer: move cursor only.
@@ -17769,7 +17763,10 @@ impl Editor {
             DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) | DoEditOutcome::Reloaded(s) => {
                 s
             }
-            DoEditOutcome::Directory(_) | DoEditOutcome::Failed | DoEditOutcome::NoFileName => {
+            DoEditOutcome::Directory(_)
+            | DoEditOutcome::Failed
+            | DoEditOutcome::NotText(_)
+            | DoEditOutcome::NoFileName => {
                 return outcome;
             }
         };
@@ -18122,6 +18119,14 @@ impl Editor {
             Ok(opened) => opened,
             Err(e) => {
                 self.set_message(EchoLevel::Error, format!("open error: {e}"));
+                // A read that is not valid UTF-8 is a file lattice cannot
+                // show; anything else (permissions, a vanished file) is a
+                // failure to read it at all.
+                if let lattice_core::CoreError::Io(io) = &e
+                    && io.kind() == std::io::ErrorKind::InvalidData
+                {
+                    return DoEditOutcome::NotText(target);
+                }
                 return DoEditOutcome::Failed;
             }
         };
@@ -35283,7 +35288,7 @@ impl Editor {
                 | DoEditOutcome::Activated(s)
                 | DoEditOutcome::Reloaded(s) => signals.extend(s),
                 DoEditOutcome::Directory(d) => signals.extend(self.do_open_oil(Some(d))),
-                DoEditOutcome::NoFileName | DoEditOutcome::Failed => {}
+                DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
             }
         }
         let snap = self.document.snapshot();
@@ -35319,7 +35324,9 @@ impl Editor {
                     DoEditOutcome::Directory(d) => {
                         out.renderer_signals.extend(self.do_open_oil(Some(d)))
                     }
-                    DoEditOutcome::NoFileName | DoEditOutcome::Failed => {}
+                    DoEditOutcome::NoFileName
+                    | DoEditOutcome::Failed
+                    | DoEditOutcome::NotText(_) => {}
                 }
             }
             SwitchBuffer { buffer_id } => {
@@ -35812,6 +35819,7 @@ impl Editor {
                         out.renderer_signals.extend(s);
                     }
                     DoEditOutcome::Failed
+                    | DoEditOutcome::NotText(_)
                     | DoEditOutcome::Directory(_)
                     | DoEditOutcome::NoFileName => {
                         return;
@@ -37363,7 +37371,9 @@ impl Editor {
                     | DoEditOutcome::Activated(s)
                     | DoEditOutcome::Reloaded(s) => s,
                     DoEditOutcome::Directory(d) => self.do_open_oil(Some(d)),
-                    DoEditOutcome::NoFileName | DoEditOutcome::Failed => Vec::new(),
+                    DoEditOutcome::NoFileName
+                    | DoEditOutcome::Failed
+                    | DoEditOutcome::NotText(_) => Vec::new(),
                 };
             }
             self.set_message(
@@ -38046,9 +38056,10 @@ impl Editor {
             DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) | DoEditOutcome::Reloaded(s) => {
                 (true, s)
             }
-            DoEditOutcome::Directory(_) | DoEditOutcome::Failed | DoEditOutcome::NoFileName => {
-                (false, Vec::new())
-            }
+            DoEditOutcome::Directory(_)
+            | DoEditOutcome::Failed
+            | DoEditOutcome::NotText(_)
+            | DoEditOutcome::NoFileName => (false, Vec::new()),
         };
         match target {
             DisplayTarget::Split | DisplayTarget::VSplit => {
@@ -40107,7 +40118,9 @@ impl Editor {
                     DoEditOutcome::Directory(d) => {
                         out.renderer_signals.extend(self.do_open_oil(Some(d)))
                     }
-                    DoEditOutcome::NoFileName | DoEditOutcome::Failed => {}
+                    DoEditOutcome::NoFileName
+                    | DoEditOutcome::Failed
+                    | DoEditOutcome::NotText(_) => {}
                 }
             }
             lattice_picker::RoutingPayload::JumpInBuffer {
@@ -48048,6 +48061,11 @@ pub fn dedup_rendered_by_text(rendered: &mut Vec<lattice_completion::RenderedCan
 pub enum DoEditOutcome {
     NoFileName,
     Failed,
+    /// The file is there but is not text, and no major presents its type:
+    /// lattice has no way to show it. Already reported as an error, as
+    /// [`Self::Failed`] is; a caller that can hand the file elsewhere (`gf`
+    /// gives it to the system's handler) tells the two apart.
+    NotText(std::path::PathBuf),
     Directory(std::path::PathBuf),
     Reloaded(Vec<RendererSignal>),
     Activated(Vec<RendererSignal>),
@@ -50218,6 +50236,38 @@ mod tests {
             lattice_grammar::Effect::Many(vec![xf0_doomed(), xf0_doomed()]),
         );
         assert_eq!(xf0_text(&editor), before);
+    }
+
+    /// A file that is not text, of a type no major presents, is reported as
+    /// such, apart from a plain failure, and leaves the buffer where it was.
+    /// A text file next to it still opens. `gf` relies on the difference to
+    /// hand such a file to the system's handler instead.
+    #[test]
+    fn opening_a_file_that_is_not_text_says_so() {
+        let mut editor = Editor::boot(lattice_core::DocumentBuilder::default().build());
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let archive = dir.path().join("bundle.zip");
+        std::fs::write(&archive, [0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe, 0x00]).expect("written");
+        let before = editor.active_pane_buffer_id();
+
+        let outcome = editor.do_edit(Some(archive.clone()), false);
+        assert!(
+            matches!(&outcome, DoEditOutcome::NotText(path) if *path == archive),
+            "expected NotText for the archive, got {outcome:?}"
+        );
+        assert_eq!(editor.active_pane_buffer_id(), before, "nothing opened");
+        assert_eq!(
+            editor.last_message.as_ref().map(|m| m.level),
+            Some(EchoLevel::Error),
+            "`:e` still reports it"
+        );
+
+        let text = dir.path().join("notes.txt");
+        std::fs::write(&text, "notes\n").expect("written");
+        assert!(matches!(
+            editor.do_edit(Some(text), false),
+            DoEditOutcome::Opened(_)
+        ));
     }
 
     // ── CD.3c: a write that does not land stops its batch ──

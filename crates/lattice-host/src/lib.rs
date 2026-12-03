@@ -75,6 +75,7 @@ mod visual_marks;
 mod editor_boot;
 mod ex_range;
 pub mod excommand;
+pub mod external_opener;
 pub mod file_tree;
 pub mod folds;
 mod semantic_spans;

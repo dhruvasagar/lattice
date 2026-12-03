@@ -38,7 +38,7 @@ of them inside `org-babel-mode` (design §0).
 | **Phase 5 — off the keystroke** |                                                                      |        |
 | OB.16                     | One parse per plan **(plugin)**                                            | ✅     |
 | OB.17                     | Runs are planned on the events seam **(plugin)**                           | ✅     |
-| OB.18                     | Tangles are planned on the events seam **(plugin)**                        | 📝     |
+| OB.18                     | Tangles are planned on the events seam **(plugin)**                        | ✅     |
 | OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
 | OB.20                     | A plan too big for one call is stepped **(plugin)**                        | ✅     |
 | OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
@@ -1135,7 +1135,7 @@ instructions), not time. The harness's `plugin_status()` still read
 editor, so it was confirmed by the dead instance instead. That settles
 OB.20: it is required.
 
-### OB.18 — tangles are planned on the events seam 📝 *(plugin)*
+### OB.18 — tangles are planned on the events seam ✅ *(plugin)*
 
 `C-c C-v t` and `:org-babel-tangle` emit a request. The events seam plans
 every target, checks every grant with `can-write-file` (all before any
@@ -1153,6 +1153,39 @@ Tests:
 Known limit, accepted: the editor applies each `write-to-file` with a
 blocking open and save, as it does a `:w`. Making saves async is a host
 change for every save, not babel's.
+
+**As built.** The tangle is a planner request, `Planned::Tangle { file }`
+(the key sends `doc.path()`, which only it can read), so the read is
+OB.20's stepped one. `Stage::Tangle` feeds `tangle::Planning` a block at a
+time, up to `PLAN_BLOCKS` blocks or `TANGLE_BYTES` (1 MB) of code a step:
+noweb can make a block's tangled code far larger than the block.
+`Stage::TangleCheck` asks `can-write-file` for `PLAN_BLOCKS` targets a step,
+after `tangle::precheck` (nothing to tangle; a target that is the file
+itself); `tangle::write` then builds every effect, moving each target's
+text, and the planner posts them in one batch. `run::whole_text`, the last
+read of the whole buffer on a key, is gone.
+
+The review found the last step's grant checks one host call per target, a
+tangle of thousands of targets in one call, and a batch of noweb-heavy
+blocks unbounded in bytes; both are stepped as above. It also found
+`:org-babel-cancel` dropping a pending tangle and saying it cancelled "a
+run before it started": cancel now skips tangle plans.
+
+Tests:
+- `the_plan_in_steps_is_the_plan_in_one` (unit): every batch size, over
+  interleaved targets, a late shebang, padlines and noweb.
+- `a_twenty_thousand_line_file_tangles_in_steps` (fails on the key's
+  read), `fifty_blocks_tangle_into_ten_files_in_the_background`,
+  `a_refusal_after_hundreds_of_targets_writes_nothing` (450 targets, the
+  last refused), `a_cancel_leaves_a_tangle_to_finish` (fails with cancel
+  dropping it).
+- Every tangle test now settles on the tangle's echo, which is posted
+  after its writes. The open-target test is the undoable-edit one.
+
+Found on the way, fixed next: `C-c C-c` sends the cursor's line, and text
+typed above the block before the plan reads the buffer moves it, so the
+plan says the block moved. `editing_above_the_block_while_it_runs_still_lands_on_it`
+fails about one suite run in three from it.
 
 ### OB.19 — export plans its blocks by the bench 📝 *(plugin)*
 

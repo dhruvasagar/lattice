@@ -584,9 +584,14 @@ nothing and names the target and the option to extend
 (`org.babel.tangle-directories`).
 
 **The tangle is planned and written from the events seam** (§5.5). The key
-sends a request; the events seam reads the buffer, plans every target,
-checks every grant, and posts the `write-to-file` effects. A refusal is
-posted as the echo it was. The writes stay effects rather than
+sends a request; the events seam reads the buffer and plans the targets in
+steps, as it does a run: a batch of blocks a step, and fewer when noweb
+makes their code large, since building a target costs fuel by the byte.
+Then it asks every target's grant, a batch a step, and only when all are
+granted posts every `write-to-file` in one batch: all or nothing still,
+with the checks spread over calls and the writes in none of them. A
+refusal is posted as the echo it was. `:org-babel-cancel` stops runs and
+leaves a tangle to finish: it is a write the user asked for, not a run. The writes stay effects rather than
 `write-file` calls because a target the user has open must change in place,
 as an undoable edit; `write-file` would refuse a target with unsaved changes
 and reload a clean one.

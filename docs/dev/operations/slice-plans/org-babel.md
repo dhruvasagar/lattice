@@ -37,10 +37,10 @@ of them inside `org-babel-mode` (design §0).
 | OB.15                     | `:session` **(plugin)**                                                    | ✅     |
 | **Phase 5 — off the keystroke** |                                                                      |        |
 | OB.16                     | One parse per plan **(plugin)**                                            | ✅     |
-| OB.17                     | Runs are planned on the events seam **(plugin)**                           | 📝     |
+| OB.17                     | Runs are planned on the events seam **(plugin)**                           | ✅     |
 | OB.18                     | Tangles are planned on the events seam **(plugin)**                        | 📝     |
 | OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
-| OB.20                     | A plan too big for one call is stepped — if OB.16's bench says so **(plugin)** | 📝 |
+| OB.20                     | A plan too big for one call is stepped **(plugin)**                        | 📝     |
 | OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
 
 ## Where this stands (2026-11-23)
@@ -1065,7 +1065,7 @@ new warnings), rustfmt. OB.20's measurement is a large-file integration
 test through the real component, not a native number: native time does not
 convert to fuel.
 
-### OB.17 — runs are planned on the events seam 📝 *(plugin)*
+### OB.17 — runs are planned on the events seam ✅ *(plugin)*
 
 `C-c C-c` keeps only the in-block check (`src_bounds_at`, a line-at-a-time
 scan bounded by the nearest headline) so it can still decline outside a
@@ -1091,6 +1091,47 @@ Tests:
   `C-c C-v b` is the same on a 10-block and a 500-block file
   (`PluginHost` exposes consumed fuel to the integration harness;
   if it does not, assert on a 5 000-block file that nothing traps).
+
+**As built** (org `079a197`, 2026-12-03). `run::PlanRequest` carries the
+buffer, the file's directory (only the key can read the document's path)
+and a `Planned` — `Block`, `Buffer`, `Subtree`, `Confirmed` or
+`RemoveResult`. `run::on_plan` reads `buffer-text`, plans and posts.
+`C-c C-v k` moved to the events seam too rather than reading line by line:
+a named block's result may be anywhere in the file, so a line-by-line read
+is not bounded either, and a posted edit is placed exactly as a run's
+result is.
+
+Deviations from the tests listed above, and why:
+- *A key typed between the request and the plan is in the plan* is not
+  tested. The plan runs as soon as the events actor takes the event, so a
+  test cannot place an edit before it without a hook in the guest. The
+  property is the same one the confirm already relies on (blocks named by
+  key), and `confirm_carries_the_key_across_an_edit_made_while_the_prompt_is_open`
+  covers that.
+- *Fixed keypress work* is structural rather than measured: the harness
+  has no fuel reading, and no babel key except tangle calls
+  `run::whole_text` any more.
+- The running sign is waited for through `async_landed`
+  (`settle_signs`), which is the "without a keypress" proof. Posting a
+  `none` to wake the editor was tried and removed: the test passes without
+  it, because the run's own event wakes the editor.
+
+**Measured: the whole-file plan does not fit one events call past about
+17,000 lines.** Through the real component, `org-babel-execute-buffer` on
+files of `n` blocks, 20 lines each:
+
+| Blocks | Lines | Result |
+|---|---|---|
+| 100 | 2 041 | confirm in 2 ms |
+| 400 | 8 161 | confirm in 7 ms |
+| 800 | 16 321 | confirm in 10 ms |
+| 900 | 18 361 | no confirm; the events instance is dead (a later request runs nothing) |
+
+Natively the 900-block plan takes 3 ms, so the limit is fuel (wasm
+instructions), not time. The harness's `plugin_status()` still read
+`Healthy` after it; the loader's health is not updated on this hand-built
+editor, so it was confirmed by the dead instance instead. That settles
+OB.20: it is required.
 
 ### OB.18 — tangles are planned on the events seam 📝 *(plugin)*
 
@@ -1123,10 +1164,17 @@ plus the same file with 200 `:exports results` blocks.
 
 ### OB.20 — a plan too big for one call is stepped 📝 *(plugin)*
 
-Only if OB.16's bench shows a whole-file plan of a realistic large file
-(20 000 lines, 1 000 blocks) above half the events budget. Then the plan
-is a walk over self-emitted steps, as export's is. If the bench shows it
-fits with room, this slice is ❌ with the numbers that decided it.
+Required: OB.17's measurement puts the one-call limit at about 17,000
+lines. The plan is a walk over self-emitted steps, as export's is: the
+read of the file a chunk of lines at a time (cut at headlines, where no
+block can continue), then the blocks a batch at a time, with the run's
+state in guest memory between steps. A failure there kills the events
+instance, which holds every running job and session, so the bound per step
+must leave the budget wide margin.
+
+Tests: the parked `a_twenty_thousand_line_file_plans_in_the_background`
+(1,000 blocks, 20,401 lines; fails on `079a197`), the same for a tangle,
+and a 100,000-line file.
 
 ### OB.21 — `PluginBudget::grammar`'s stale comment 📝 *(lattice)*
 

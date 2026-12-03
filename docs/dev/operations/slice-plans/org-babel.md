@@ -35,6 +35,13 @@ of them inside `org-babel-mode` (design §0).
 | **Phase 4 — sessions**    |                                                                            |        |
 | OB.14                     | `spawn-interactive` + job stdin **(lattice)**                              | ✅     |
 | OB.15                     | `:session` **(plugin)**                                                    | ✅     |
+| **Phase 5 — off the keystroke** |                                                                      |        |
+| OB.16                     | One parse per plan **(plugin)**                                            | 📝     |
+| OB.17                     | Runs are planned on the events seam **(plugin)**                           | 📝     |
+| OB.18                     | Tangles are planned on the events seam **(plugin)**                        | 📝     |
+| OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
+| OB.20                     | A plan too big for one call is stepped — if OB.16's bench says so **(plugin)** | 📝 |
+| OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
 
 ## Where this stands (2026-11-23)
 
@@ -989,3 +996,113 @@ A field after `value` in the languages record broke the `ConfigShape`
 derive (its locals shadowed `from_value`'s `value` parameter), fixed in
 lattice at `83d6c2fc`. Org puts `session-args` first, so it builds either
 way.
+
+## Phase 5 — off the keystroke
+
+Design: [`org-babel.md`](../../architecture/org-babel.md) §5.5, §7, §11.
+
+**Why.** Planning ran on the grammar seam, while the editor waited, and it
+was quadratic: every block's key, running check, noweb expansion and `:var`
+resolution re-parsed every block, and header arguments were merged by a scan
+of the file per block. The demo script, 674 lines and ten blocks, ran
+org's grammar instance out of its 10M fuel on `C-c C-v b` and again on the
+confirm's `y` (2026-12-03), which quarantines every org key until a reload.
+
+**No host change and no WIT change.** Every piece exists and org already
+uses it: `emit-event` to its own events, `buffer-text`, `post-effects` with
+a posted `confirm` and posted `write-to-file`, the `fs:write` grant on
+`org.babel.tangle-directories`. The plugin keeps its 0.7 API pin. Export
+already has this shape (`export/pipeline.rs`), so babel follows it.
+
+**Order.** OB.16 first: it removes the trap risk wherever the plan runs and
+its bench decides OB.20. OB.17 and OB.18 move the work. OB.19 lets export
+use what OB.16 bought. OB.21 is independent.
+
+### OB.16 — one parse per plan 📝 *(plugin)*
+
+A `Parsed` view of the document, built once per plan: the lines, every src
+block with its bounds, name and body hash, and an index of the
+`#+PROPERTY:` lines and headline `:header-args:` drawers so a block's
+effective arguments are a walk up its own ancestors, not a scan of the
+file. `BlockKey::of` / `find`, `run::request`, `run::unpack`, the running
+check, `noweb::expand`, `vars::resolve` and `tangle::plan` take it instead
+of `&[&str]`.
+
+Behaviour does not change; the existing `org_babel` suite is the
+regression net and must pass untouched.
+
+Tests:
+- Unit: a block's key, effective arguments, noweb expansion and `:var`
+  resolution read from `Parsed` equal what the line-slice versions gave,
+  over the fixture files the suite already uses.
+- Bench (plugin `cargo bench`): plan a run and a tangle over 50, 200 and
+  1 000 blocks. Time must grow linearly; the bench prints fuel per line
+  from a wasm run, which OB.20 reads.
+
+### OB.17 — runs are planned on the events seam 📝 *(plugin)*
+
+`C-c C-c` keeps only the in-block check (`src_bounds_at`, a line-at-a-time
+scan bounded by the nearest headline) so it can still decline outside a
+block. It, `C-c C-v b` / `s`, `:org-babel-execute*` and the confirm's `y`
+each emit one request (buffer, cursor line, command, and for `y` the
+keys). The events seam reads `buffer-text`, plans over `Parsed`, and posts
+the confirm or starts the jobs. A refusal (an unconfigured language, a
+running block) is posted as the echo it was.
+
+`C-c C-v k` stays on the keypress, since it is one edit to the block the
+cursor is in, but reads that block and its result through `doc.line`
+instead of copying the whole file first. No babel key calls
+`run::whole_text` after this slice.
+
+Tests:
+- A 50-block file runs with `C-c C-v b` and `y`, every result lands, and
+  no instance is quarantined.
+- The confirm appears and the results land **without another key**
+  (the global constraint).
+- A key typed between the request and the plan is in the plan: a block
+  edited in between runs its new body.
+- The keypress does a fixed amount of work: the grammar call's fuel for
+  `C-c C-v b` is the same on a 10-block and a 500-block file
+  (`PluginHost` exposes consumed fuel to the integration harness;
+  if it does not, assert on a 5 000-block file that nothing traps).
+
+### OB.18 — tangles are planned on the events seam 📝 *(plugin)*
+
+`C-c C-v t` and `:org-babel-tangle` emit a request. The events seam plans
+every target, checks every grant with `can-write-file` (all before any
+write, as now), and posts the `write-to-file` effects and the echo. The
+writes stay effects so an open target changes in place, undoably; the
+executable bit still follows `document-saved`.
+
+Tests:
+- A 50-block tangle into 10 files writes every file, with nothing
+  quarantined and no key pressed after the chord.
+- A tangle with one disallowed target writes nothing (the existing test,
+  now through the event).
+- An open, modified target gets the tangle as one undoable edit.
+
+Known limit, accepted: the editor applies each `write-to-file` with a
+blocking open and save, as it does a `:w`. Making saves async is a host
+change for every save, not babel's.
+
+### OB.19 — export plans its blocks by the bench 📝 *(plugin)*
+
+Export sizes each babel-planning step as `PLAN_LINES / lines` blocks
+because a block's plan read the file several times. With OB.16 a step plans
+over one `Parsed`, so the step is sized by the measured fuel per line
+instead, and a large file stops taking one step per block.
+
+Tests: the existing `a_file_too_large_for_one_call_is_exported_in_steps`,
+plus the same file with 200 `:exports results` blocks.
+
+### OB.20 — a plan too big for one call is stepped 📝 *(plugin)*
+
+Only if OB.16's bench shows a whole-file plan of a realistic large file
+(20 000 lines, 1 000 blocks) above half the events budget. Then the plan
+is a walk over self-emitted steps, as export's is. If the bench shows it
+fits with room, this slice is ❌ with the numbers that decided it.
+
+### OB.21 — `PluginBudget::grammar`'s stale comment 📝 *(lattice)*
+
+The rustdoc on `PluginBudget::grammar()` still describes a strike count
+that `Quarantine::trip` says was removed. Correct it to what a trap does.

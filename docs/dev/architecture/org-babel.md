@@ -304,8 +304,8 @@ language (the same anchor `injections.scm` already uses); the rest are
 header arguments, parsed as `:key value…` pairs. Effective arguments are
 merged in babel's order, later wins: built-in defaults → `#+PROPERTY:
 header-args` → `header-args:<lang>` → the headline's `:header-args:` drawer
-(inherited) → the block's own line. Pure guest-side text work on the
-snapshot the grammar seam already has.
+(inherited) → the block's own line. Pure guest-side text work, done on the
+events seam (§5.5).
 
 ### 5.2 `:results`
 
@@ -379,6 +379,56 @@ configured). Ownership in full: §0.
 `C-c C-c` is shared (table, checkbox, headline, babel), so declining is
 right for it. The `<C-c><C-v>` prefix is babel's alone and its chords never
 decline.
+
+### 5.5 The key starts the work; the events seam does it
+
+**Nothing a key does in babel grows with the file.** A grammar-seam call
+runs while the editor waits for it, on a Reflex budget of about one frame
+(`PluginBudget::grammar`, [`plugin-host.md`](plugin-host.md) §7). Planning a
+run is not that size: it reads the whole buffer, merges every block's
+header arguments, expands noweb, resolves `:var` and keys each block. Done
+on the keypress, it was paid in typing latency. On a file of a dozen blocks
+it also ran the grammar instance out of fuel. A trap quarantines that
+instance, and every org key with it, until a reload.
+
+So every babel key does a fixed amount of work and hands the rest to the
+events seam:
+
+| Key | On the keypress | On the events seam |
+|---|---|---|
+| `C-c C-c` | is the cursor in a src block? A line-at-a-time scan bounded by the nearest headline. Declines outside one (§5.4) | the plan, then the confirm or the run |
+| `C-c C-v b` / `s` | nothing but the request | the same |
+| the confirm's `y` | nothing but the request | the blocks found again by key, then the run |
+| `C-c C-v t` | nothing but the request | the tangle plan, the grant checks and the writes (§7) |
+| `C-c C-v k` | the edit, from the block and its result read line by line, not a copy of the file | — |
+
+The request is one plugin event naming the buffer, the cursor line and the
+command. The events seam reads the text with `buffer-text`. It posts what a
+key would have returned: the confirm, the run request, the tangle's writes,
+the echo. A posted effect reaches the screen without a keypress (§4, part
+3), so nothing waits for the next key.
+
+**The plan reads the buffer as it is when the plan runs**, a moment after
+the key. A key typed in between is in it. That needs no new rule: a run's
+blocks are named by key (§5.3), so a moved or edited block is found again or
+refused, as it is when the confirm is answered later.
+
+**Planning is linear in the file.** The document is parsed once per plan,
+and every step (the confirm's keys, the running check, noweb, `:var`, the
+tangle) reads that parse. The events seam's budget is ten times the
+keypress's, not unbounded. A trap there would end running jobs and
+sessions, which is worse than losing the keys. A quadratic plan would only
+move the cliff further out.
+
+**A plan too big for one call is stepped**, the way export already is
+([`org-export.md`](org-export.md) §7): the plan does a bounded share of the
+file per call and emits an event to itself for the next. Fuel is per call,
+so stepping is what makes the file size unbounded; each step must also end
+inside the call's wall-clock deadline. Whether babel needs it is measured,
+not assumed: the bench in §11 gives the fuel per line of a linear plan, and
+the plan steps once a whole-file plan would come near half the budget.
+Export plans its babel blocks with the same code, so the single parse
+speeds its babel phase too.
 
 ## 6. Cross-block features
 
@@ -468,10 +518,18 @@ Every target is checked *before* any file is written, with the existing
 nothing and names the target and the option to extend
 (`org.babel.tangle-directories`).
 
-**The executable bit follows the save, not the action.** The action runs on
-the grammar seam and hands back effects. Until the editor applies them, the
-target may not exist, so `set-executable` from the action would race its own
-write. The target is recorded in the plugin store instead. The events seam
+**The tangle is planned and written from the events seam** (§5.5). The key
+sends a request; the events seam reads the buffer, plans every target,
+checks every grant, and posts the `write-to-file` effects. A refusal is
+posted as the echo it was. The writes stay effects rather than
+`write-file` calls because a target the user has open must change in place,
+as an undoable edit; `write-file` would refuse a target with unsaved changes
+and reload a clean one.
+
+**The executable bit follows the save, not the plan.** The plan posts
+effects. Until the editor applies them, the target may not exist, so
+`set-executable` from the plan would race its own write. The target is
+recorded in the plugin store instead. The events seam
 calls `set-executable` when it sees that path's `document-saved`, the event
 vim calls `BufWritePost`, which is the first moment the file is there with
 its new text. A record a crash leaves behind is swept at load, as a run's
@@ -529,9 +587,12 @@ host-first per phase:
 
 ## 11. Performance and the UX contract
 
-Nothing on the UI thread: parsing header arguments is a few lines of text on
-the dispatch seam; the program runs in a host job; the result is one edit.
+Nothing on the UI thread, and nothing proportional to the file on the
+keypress (§5.5): a key sends a request, the events seam plans, the program
+runs in a host job, and the result is one edit. The one exception is the
+tangle's writes, which the editor applies and saves as it does a `:w`.
 The keystroke contract holds — the only pixels that change are the block's
 own `#+RESULTS:`, which the user asked to change. Benches: header-argument
 merge on a 5 000-line file with deep `:header-args:` inheritance, and
-result-block location after edits above it.
+result-block location after edits above it, and planning a run and a tangle
+over 50, 200 and 1 000 blocks, which must grow linearly.

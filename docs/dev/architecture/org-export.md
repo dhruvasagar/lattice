@@ -256,10 +256,15 @@ unconfigured language uses its existing result, and the echo names the
 language once.
 
 **The run lives on the events seam**, beside babel's jobs: it holds a copy
-of the text, the pending blocks and the sink. Each block is a babel run
-tagged with the export's id, so its `job-finished` puts the result into the
-copy (where babel would have put it in the file) rather than the file; the
-last one re-parses the copy, which then transcodes and writes. The question's
+of the text, the pending blocks and the sink. The runs are planned as
+babel plans them: the copy read once, in babel's steps, then 200 blocks a
+step over that read. Each block is a babel run tagged with the export's
+id, so its `job-finished` puts the result into the copy (where babel would
+have put it in the file) rather than the file, within the bounds babel
+writes into a buffer within. A file past them runs none of its blocks for
+the export, since their results could not go in: it exports the results
+it has, and says so. After the last, the next step re-parses the copy,
+which then transcodes and writes. The question's
 `y` and `n` are actions on the grammar seam and reach the run as events. `q`
 leaves it waiting, until a newer export of the same file or
 `:org-export-cancel` drops it; cancel also kills its jobs.

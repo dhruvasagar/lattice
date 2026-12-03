@@ -39,7 +39,7 @@ of them inside `org-babel-mode` (design §0).
 | OB.16                     | One parse per plan **(plugin)**                                            | ✅     |
 | OB.17                     | Runs are planned on the events seam **(plugin)**                           | ✅     |
 | OB.18                     | Tangles are planned on the events seam **(plugin)**                        | ✅     |
-| OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | 📝     |
+| OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | ✅     |
 | OB.20                     | A plan too big for one call is stepped **(plugin)**                        | ✅     |
 | OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
 | OB.22                     | A result is written, and a sign placed, without reading every block **(plugin)** | ✅ |
@@ -1209,7 +1209,7 @@ key on a blank line can find another blank; an earlier unterminated
 `#+begin_src` makes a later block read as changed. Whether a result written
 into a CRLF file keeps CRLF is not checked.
 
-### OB.19 — export plans its blocks by the bench 📝 *(plugin)*
+### OB.19 — export plans its blocks by the bench ✅ *(plugin)*
 
 Export sizes each babel-planning step as `PLAN_LINES / lines` blocks
 because a block's plan read the file several times. With OB.16 a step plans
@@ -1218,6 +1218,57 @@ instead, and a large file stops taking one step per block.
 
 Tests: the existing `a_file_too_large_for_one_call_is_exported_in_steps`,
 plus the same file with 200 `:exports results` blocks.
+
+**As built** (org, 2026-12-04). The 200-block file (40,000 lines, 500 KB)
+failed before: no export, a fuel trap. The meter located three costs, not
+one:
+
+| Per events call, on that file | Before | After |
+|---|---|---|
+| a planning step | `Parsed::new` 70M + split 17M, every step | one read in babel's steps, then 200 blocks |
+| a result's splice | split 17M + find 13M + `byte_at` 2 × ~16M | split + find 30M (67M at the bounds) |
+| the last result's settle | the splice, then `reparse` | the splice; `reparse` is the next step |
+
+- `planner::Reading`: babel's split-then-index steps for a walk that holds
+  its own text. Export's `Eval::Planning` holds one over a clone of its
+  copy (unchanged until the runs settle) and plans `PLAN_BLOCKS` a step.
+- `Eval::Settled`: the last settle marks the run, the next step re-parses.
+- `splice` maps positions to bytes from its line slices, and is bounded as
+  `jobs::place` is (`FIND_LINES`, `FIND_BYTES`, `FIND_MARKERS`).
+- A file past those bounds runs nothing for the export (checked in
+  `Eval::Unread`, before the plan), exports the results it has and says
+  so once. A file that grows past them as results go in keeps the rest of
+  its old results, with the same note. The copy is parsed again only when
+  a result went in.
+
+The review found the bound checked only at the splice, after the blocks
+had run, so a too-large file ran its programs for nothing; and the
+re-parse ran when nothing had changed. Metering the bound it shares with
+`place` at its bytes limit gave 84M at 100,000 lines, so `FIND_LINES` is
+70,000 (60M at 1.4 MB, 65M at 2.5 MB).
+
+Found on the way: the split step was bounded by bytes only, and a short
+line costs up to 270 fuel besides its bytes. 1 MB of blank lines metered
+at 283M, so a file with a long run of them trapped the planner's first
+step and with it every running job. `split` now also stops at
+`SPLIT_LINES` (60,000).
+
+Tests:
+- `a_file_too_large_for_one_call_runs_its_blocks_and_exports_in_steps`
+  (fails before; exports in about 1.1 s after).
+- `a_file_too_large_for_fresh_results_runs_nothing` (unit; fails with the
+  check skipped), `a_file_too_large_for_fresh_results_exports_the_old_ones`
+  (unit, the grown file; fails unbounded).
+- `a_reading_in_steps_is_the_reading_in_one` (unit: past the split's line
+  cap, its lines and blocks are the whole read's).
+- `a_file_of_a_million_blank_lines_plans_in_steps`,
+  `a_split_step_is_bounded_by_lines`, and the split equivalence test over
+  line caps too (all fail with the cap off).
+
+Known limits, not this slice's: export's own `chunks()` (at the start and
+in the re-parse) and `Eval::Unread`'s split each walk the whole copy in
+one call, about 33 fuel a byte on short lines, so an export of a file of
+several MB can still trap whether or not it runs blocks.
 
 ### OB.20 — a plan too big for one call is stepped ✅ *(plugin)*
 
@@ -1407,7 +1458,9 @@ reads at most `FIND_LINES` = 100,000 lines, `FIND_BYTES` = 3 MB and
 `FIND_MARKERS` = 20,000 `#+` lines, counted by `markers_within` before the
 find (`lines_within` stops splitting at its bounds, so a larger file costs
 no more than one at them). The worst file within all three, measured, is
-about 60M plus the count. A first cut bounded lines alone, at 50,000, which
+about 60M plus the count. (OB.19 metered the bytes bound too: a file of
+named blocks with results at 100,000 lines was 84M, so `FIND_LINES` is
+now 70,000, about 65M.) A first cut bounded lines alone, at 50,000, which
 the review caught refusing a long prose file the full read could handle;
 bounding the markers separately lets prose through. Past a bound the result
 is refused with an echo and the output kept in `*org-babel*`. The running signs read ten times as much on

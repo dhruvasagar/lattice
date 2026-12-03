@@ -429,8 +429,9 @@ plugin's own `opt-level`, one call's 100M fuel held about 17,000 lines of a
 block-dense file: splitting the text costs about 11 fuel a byte, reading a
 line of prose about 130, and reading a block about 20,000 (its header merge
 most of that). So a plan does a bounded share per call and emits an event
-to itself for the next: split the text, about 1 MB a step; read it, about
-20,000 lines a step; order, check and plan the blocks, 200 a step. Each step
+to itself for the next: split the text, about 1 MB a step and never more
+than 60,000 lines (a line costs up to 270 fuel besides its bytes, so 1 MB
+of blank lines was 283M); read it, about 20,000 lines a step; order, check and plan the blocks, 200 a step. Each step
 is a few percent of the budget, so the size of the file sets how many steps
 there are, not what any one costs. A 12 MB file of 4,000 blocks is tested;
 its split alone is more than one call's fuel.
@@ -475,8 +476,10 @@ a third of the full read on a 20,000-line file and a fifth on one that is
 nothing but blocks, where the split and the marker tests are what is left:
 about 360 fuel a line, and 1,200 more a `#+` line. A result is still
 written in one call, for the reason the next paragraph gives, so `place`
-reads a file of at most 100,000 lines, 3 MB and 20,000 `#+` lines (about
-65M at worst; the markers are counted first, for a few fuel a line). Prose
+reads a file of at most 70,000 lines, 3 MB and 20,000 `#+` lines (about
+65M at worst, measured on a file of named blocks with results; at 100,000
+lines that file was 84M. The markers are counted first, for a few fuel a
+line). Prose
 costs it little, so a long journal with a few blocks is read whole; past a
 bound it says so and leaves the output in `*org-babel*`. The signs, on the decorations seam's ten times larger
 budget, read ten times as much.

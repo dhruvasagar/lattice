@@ -265,8 +265,8 @@ impl Default for PluginBudget {
 
 impl PluginBudget {
     /// The Reflex-class budget for the **synchronous** grammar trampoline
-    /// (PH7.7c; plugin-host.md §7 + audit F1). Grammar `apply` / `parse_args`
-    /// run on the keystroke path (the PH7.7 fork), so — unlike the generous
+    /// (`plugin-host.md` §7). Grammar `apply` / `parse_args` run on the
+    /// keystroke path, so — unlike the generous
     /// lifecycle/async [`default`](Self::default) (~1s epoch) — a plugin
     /// contribution must not stall the keystroke.
     ///
@@ -283,11 +283,18 @@ impl PluginBudget {
     /// (observed under a criterion warmup's millions of iterations). So the epoch
     /// is set generously — it must never trip on scheduling jitter, and only
     /// catch the pathological case fuel somehow misses (near-impossible for a
-    /// sync compute guest). A trap of either kind is caught by
-    /// the trampoline → the contribution is a no-op with a warn
-    /// ([`CommandError::Plugin`](lattice_grammar::CommandError::Plugin)), never a
-    /// hang. Armed before every guest call — distinct from the lifecycle/producer
-    /// budget by design (audit F1).
+    /// sync compute guest). Armed before every guest call — distinct from the
+    /// lifecycle/producer budget by design.
+    ///
+    /// **A trap of either kind ends the instance, not just the call.** The
+    /// trampoline turns it into
+    /// [`CommandError::Plugin`](lattice_grammar::CommandError::Plugin), never a
+    /// hang, and trips the instance's `Quarantine`: a `Store` that trapped
+    /// cannot be trusted again, so `PluginCrashed` fires once and every later
+    /// grammar call to that instance answers "plugin quarantined" until
+    /// `:plugin-reload` mints a fresh one. That is why the deadline must not
+    /// false-trip, and why work that grows with a file belongs on the events
+    /// seam, in bounded steps, rather than on a key.
     ///
     /// **50ms was not jitter-proof, so this is 250.** A trivial org
     /// `:org-clock-in` — read a line, rewrite it, emit an event — overran 50ms
@@ -299,9 +306,7 @@ impl PluginBudget {
     /// 250ms costs nothing real. Fuel remains the actual bound at ~one frame of
     /// compute, so a runaway still dies on fuel in milliseconds; the epoch only
     /// has to exceed the worst descheduling window, and 5× the observed failure
-    /// is that with room. The number is also no longer a cliff: since the strike
-    /// count in [`Quarantine::trip`], one overrun costs that call rather than
-    /// the plugin.
+    /// is that with room.
     pub fn grammar() -> Self {
         Self {
             fuel: 10_000_000,

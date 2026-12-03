@@ -41,7 +41,7 @@ of them inside `org-babel-mode` (design §0).
 | OB.18                     | Tangles are planned on the events seam **(plugin)**                        | ✅     |
 | OB.19                     | Export plans its blocks by the bench, not by a guess **(plugin)**          | ✅     |
 | OB.20                     | A plan too big for one call is stepped **(plugin)**                        | ✅     |
-| OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | 📝     |
+| OB.21                     | `PluginBudget::grammar`'s stale strike-count comment **(lattice)**         | ✅     |
 | OB.22                     | A result is written, and a sign placed, without reading every block **(plugin)** | ✅ |
 
 ## Where this stands (2026-11-23)
@@ -1491,7 +1491,16 @@ their bound are silently absent; `results_extent` and `find_results` scan
 to the end of the file for an unclosed result, which the bounds already
 cap.
 
-### OB.21 — `PluginBudget::grammar`'s stale comment 📝 *(lattice)*
+### OB.21 — `PluginBudget::grammar`'s stale comment ✅ *(lattice)*
 
 The rustdoc on `PluginBudget::grammar()` still describes a strike count
 that `Quarantine::trip` says was removed. Correct it to what a trap does.
+
+**As built.** The rustdoc said a trap made "the contribution a no-op with
+a warn" and that "one overrun costs that call rather than the plugin". It
+now says what the code does: the trampoline returns
+`CommandError::Plugin`, trips the instance's `Quarantine`, `PluginCrashed`
+fires once, and every later grammar call answers "plugin quarantined"
+until `:plugin-reload`; hence the generous deadline, and file-sized work
+on the events seam in steps. Slice IDs in the paragraphs touched were
+dropped. Comment only: rustdoc and fmt are the gates.

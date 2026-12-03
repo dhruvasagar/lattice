@@ -12,10 +12,10 @@ config.
 
 | Slice | Description | Status |
 |---|---|---|
-| PK.1 | Roam `kind = "node"` target: capture into the node at point, found again by `:ID:` when filed **(plugin)** | 📝 |
-| PK.2 | `:org-roam-capture [key]`, template first; `C-c n c` and `C-c n b` **(plugin)** | 📝 |
-| PK.3 | `:org-set-property` / `:org-set-tags` above the first heading: the file drawer and `#+filetags:` **(plugin)** | 📝 |
-| PK.4 | Allowed values: `_ALL` from entry, ancestors, file and `org.global-properties`; the value picker; `:org-property-next-allowed-value` / `-previous-` **(plugin)** | 📝 |
+| PK.1 | Roam `kind = "node"` target: capture into the node at point, found again by `:ID:` when filed **(plugin)** | ✅ org `106e82f` (branch `pkos`) |
+| PK.2 | `:org-roam-capture [key]`, template first; `C-c n c` and `C-c n b` **(plugin)** | ✅ org `4cb6445` (branch `pkos`) |
+| PK.3 | `:org-set-property` / `:org-set-tags` above the first heading: the file drawer and `#+filetags:` **(plugin)** | ✅ org `b2e9b95` (branch `pkos`) |
+| PK.4 | Allowed values: `_ALL` from entry, ancestors, file and `org.global-properties`; the value picker; `:org-property-next-allowed-value` / `-previous-` **(plugin)** | ✅ org `0a1f93c` (branch `pkos`) |
 | PK.4b | `org.property-value-notes`, shown beside values in the picker **(plugin)** | 📝 |
 | PK.5 | `org.tag-alist` / `#+TAGS:`: completion in the tags prompt **(plugin)** | 📝 |
 | PK.5b | Single-key tag selection with exclusive `{ }` groups | ⛔ needs a toggling transient; revisit after PK.5 |

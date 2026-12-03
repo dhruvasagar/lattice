@@ -59,15 +59,28 @@ same rule here: with allowed values, `:org-set-property` offers a **picker**
 over them, and a value outside the set is accepted only when `:ETC` is present.
 Without allowed values it is the free-text prompt it was.
 
+The rule is enforced where the value is written, not only by what the picker
+lists, so a value that arrives another way (a binding, an `init.rs` command
+invoking the write with arguments) meets the same check.
+
+For an `:ETC` set the picker's own **create row** takes the typed text. It is a
+second picker source, identical but for that row: the create row is declared
+per source, and a restricted set must not offer a row that would be refused. A
+second prompt after an "other value" row was rejected, for two reasons. It is
+one more step than typing the value where you are already typing. And an
+`OpenPrompt` produced by an async picker accept falls outside the host's
+off-renderer effect allowlist, so it would be dropped silently.
+
 ### 2.3 Stepping
 
 `:org-property-next-allowed-value [NAME]` and `-previous-` step `NAME` on the
 entry at point — the file drawer above the first heading — through its allowed
 values, wrapping at the end as org does. Without `NAME` they act on the
 property on the cursor's line, which is what `S-<right>` / `S-<left>` do on a
-property line in org, and are bound there. An unset property steps to the
-first value. A property with no allowed values says so rather than doing
-nothing.
+property line in org, and are bound there. Off a property line those keys
+decline, so they keep whatever meaning they have elsewhere. An unset property
+steps to the first value going forward and the last going back. A property
+with no allowed values says so rather than doing nothing.
 
 ### 2.4 Value notes
 

@@ -31,7 +31,7 @@ Three things a user gets that `:set` does not give them:
 ## 2. The model: the buffer is the form, `:w` applies it
 
 `:customize <name>` opens `*customize:<name>*`, whose text is **valid
-`lattice.toml`**: one `key = value` line per option, introduced by comments that
+`lattice.toml`**: one `key = value` line per option, followed by comments that
 carry what is not editable. Its major is `toml-mode`, because TOML is what it
 holds (major = content type); `customize-mode` is the minor that makes it a
 view, and owns everything below.
@@ -41,14 +41,22 @@ view, and owns everything below.
 # Edit values, then :w to apply them to this session.
 # :customize-save writes the ones you changed to lattice.toml.
 
+ui.window.decorations = "none"
 # OS window chrome: full | none | transparent.
 # default full · from lattice.toml · read once, at startup (in effect: full)
-ui.window.decorations = "none"
 
+ui.window.start-maximized = false
 # Open the window maximized.
 # default false · default
-ui.window.start-maximized = false
 ```
+
+**The value comes first, its comments after**, as in Emacs's customize
+buffers. Each option is one fold, from its value line over its comments, so
+`<Tab>` on the line the cursor is on hides the doc and leaves the value, and
+`<S-Tab>` turns the view into the group's values alone. With the comments
+above, a fold could not start on the value without hiding it, and `<Tab>`
+would need a handler of its own to find the fold above the cursor. A fold's
+identity is its option's name, so it keeps its state across a re-render.
 
 You edit it the way you edit anything: `ci"`, `cw`, `.`, macros, `:s`. Nothing
 applies until **`:w`**, which:

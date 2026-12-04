@@ -4,7 +4,8 @@
 //! `toml-mode`, because TOML is what it holds; `customize-mode` is the minor
 //! that makes it a view: it owns `:customize`, the picker over views, the
 //! refresh that re-reads the values, `:w`'s apply (see [`apply`]),
-//! `:customize-reset`, and the rows beside the text (see [`rows`]).
+//! `:customize-reset`, the rows beside the text (see [`rows`]) and one fold
+//! per option.
 //! Design: `docs/dev/architecture/customize.md`.
 //!
 //! Both entry points funnel into one action, [`OPEN_ACTION`]: `:customize`
@@ -21,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use lattice_config::{ConfigRegistry, ConfigValue};
+use lattice_core::FoldOverlayServiceHandle;
 use lattice_grammar::args::{ArgDefault, ArgKind, ArgSpec, Args};
 use lattice_grammar::command::LatencyClass;
 use lattice_grammar::effect::{EchoLevel, Effect};
@@ -110,19 +112,69 @@ impl CustomizeMode {
     }
 }
 
-/// Removes a view's rows, and its refusals, when the mode leaves the buffer.
+/// Namespace of a view's fold source id, OR'd with its buffer id so two open
+/// views register distinct sources.
+const FOLD_NAMESPACE: u64 = 0xC057_0001_0000_0000;
+
+/// A view's folds, one per option, read from its text.
+///
+/// Recomputed on the actor after each edit of the view, so it reads the
+/// rope's lines (borrowed where a line is in one chunk) rather than copying
+/// the text, and keeps its last answer for the text it was computed from.
+struct OptionFolds {
+    id: lattice_core::ProviderId,
+    document: Arc<dyn lattice_runtime::Document>,
+    last: Mutex<Option<(u64, Vec<lattice_core::Fold>)>>,
+}
+
+impl lattice_core::FoldSource for OptionFolds {
+    fn id(&self) -> lattice_core::ProviderId {
+        self.id
+    }
+
+    fn compute_folds(&self) -> Vec<lattice_core::Fold> {
+        let snapshot = self.document.snapshot();
+        let mut last = self.last.lock().ok();
+        if let Some(Some((version, folds))) = last.as_deref()
+            && *version == snapshot.text_version
+        {
+            return folds.clone();
+        }
+        let rope = snapshot.buffer.to_rope();
+        let lines: Vec<std::borrow::Cow<'_, str>> = rope
+            .lines()
+            .map(|line| match std::borrow::Cow::from(line) {
+                std::borrow::Cow::Borrowed(s) => {
+                    std::borrow::Cow::Borrowed(s.trim_end_matches(['\n', '\r']))
+                }
+                std::borrow::Cow::Owned(s) => {
+                    std::borrow::Cow::Owned(s.trim_end_matches(['\n', '\r']).to_string())
+                }
+            })
+            .collect();
+        let folds = view::option_folds(&lines);
+        if let Some(held) = last.as_deref_mut() {
+            *held = Some((snapshot.text_version, folds.clone()));
+        }
+        folds
+    }
+}
+
+/// Removes what the mode put beside a view, its rows, its refusals and its
+/// folds, when the mode leaves the buffer.
 ///
 /// Only its own: if the mode was activated on the buffer again before this
 /// guard dropped, the newer activation's marks replaced these, and its rows
-/// are left in place.
-pub struct RowsRegistration {
+/// and folds are left in place.
+pub struct ViewRegistration {
     registrar: Arc<dyn VirtualRowRegistrar>,
+    folds: Option<(FoldOverlayServiceHandle, lattice_core::ProviderId)>,
     buffer: lattice_core::BufferId,
     marks: Marks,
     own: Arc<ViewMarks>,
 }
 
-impl Drop for RowsRegistration {
+impl Drop for ViewRegistration {
     fn drop(&mut self) {
         let Ok(mut all) = self.marks.lock() else {
             return;
@@ -133,12 +185,15 @@ impl Drop for RowsRegistration {
         {
             all.remove(&self.buffer);
             self.registrar.unregister(self.buffer, PROVIDER_ID);
+            if let Some((service, id)) = &self.folds {
+                service.remove_source(*id);
+            }
         }
     }
 }
 
 impl Mode for CustomizeMode {
-    type Guard = Option<RowsRegistration>;
+    type Guard = Option<ViewRegistration>;
 
     fn id(&self) -> ModeId {
         Self::mode_id()
@@ -166,6 +221,11 @@ impl Mode for CustomizeMode {
     /// A bare `:w` applies the text to the options it shows.
     fn write_action(&self) -> Option<&'static str> {
         Some(APPLY_ACTION)
+    }
+
+    /// `<Tab>` folds the option at the cursor: its doc, leaving its value.
+    fn fold_toggle_action(&self) -> Option<&'static str> {
+        Some(crate::FOLD_TOGGLE_DEFAULT_ACTION)
     }
 
     /// `gr` reads the values again.
@@ -209,8 +269,8 @@ impl Mode for CustomizeMode {
         ]
     }
 
-    /// Put the view's rows beside it. Synchronous, so the headerline is
-    /// there from the first frame.
+    /// Put the view's rows and folds beside it. Synchronous, so the
+    /// headerline is there from the first frame.
     fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
         let registration = register_rows(&ctx, &self.marks);
         Box::pin(async move { Ok(registration) })
@@ -219,7 +279,7 @@ impl Mode for CustomizeMode {
 
 /// Register the rows of the view `ctx` activates on. `None` in a harness with
 /// no buffer store, registries or row registrar.
-fn register_rows(ctx: &ModeContext, marks: &Marks) -> Option<RowsRegistration> {
+fn register_rows(ctx: &ModeContext, marks: &Marks) -> Option<ViewRegistration> {
     let id = lattice_core::BufferId(ctx.buffer_id().0 as u32);
     let store = ctx.service::<BufferStoreHandle>()?;
     let view_name = view::view_of_buffer(&store.name_for(id)?)?.to_string();
@@ -232,12 +292,27 @@ fn register_rows(ctx: &ModeContext, marks: &Marks) -> Option<RowsRegistration> {
         .service::<ThemeRegistryHandle>()
         .map(|t| Arc::clone(&*t));
     let own = install_marks(marks, id);
+    let folds = ctx
+        .service::<FoldOverlayServiceHandle>()
+        .map(|outer| (*outer).clone())
+        .map(|service| {
+            let source = OptionFolds {
+                id: lattice_core::ProviderId(FOLD_NAMESPACE | u64::from(id.0)),
+                document: Arc::clone(&document),
+                last: Mutex::new(None),
+            };
+            // Clear what an earlier activation left under the same id.
+            service.remove_source(source.id);
+            let id = service.add_source(Arc::new(source), id);
+            (service, id)
+        });
     let rows = ViewRows::new(view_name, document, config, modes, Arc::clone(&own), theme);
     // `register` keeps a live id, so clear what an earlier activation left.
     registrar.unregister(id, PROVIDER_ID);
     registrar.register(id, Arc::new(rows));
-    Some(RowsRegistration {
+    Some(ViewRegistration {
         registrar,
+        folds,
         buffer: id,
         marks: Arc::clone(marks),
         own,

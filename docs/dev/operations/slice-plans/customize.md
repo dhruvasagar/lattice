@@ -8,7 +8,7 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.1  | A startup-only option says its change needs a restart: `pending_restart`, the `:set` / `:setglobal` warning, `:describe-option`, `:reload-config`                                                     | ✅     |
 | CU.2  | Oil's `:w` moves onto `Mode::write_action()` (the seam already existed, for the LLM system-prompt buffer); the `BufferKind::Oil` branch in `do_write` goes; the write action gets the buffer's locals | ✅     |
 | CU.3  | `customize-mode` renders a group or mode view as TOML (design §2); `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire                    | ✅     |
-| CU.3b | One fold per option, so `<Tab>` collapses an option's doc block                                                                                                                                       | 📝     |
+| CU.3b | One fold per option, so `<Tab>` collapses an option's doc block                                                                                                                                       | ✅     |
 | CU.4  | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere                     | ✅     |
 | CU.5  | Help while editing: value completion (enum values with docs, bools, paths), live per-line checking                                                                                                    | 📝     |
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | 📝     |
@@ -66,6 +66,19 @@ opens the one accepted; a re-open shows values `:set` since, and leaves the
 buffer clean; `dd` changes nothing; unknown names open nothing; a mode view
 says what the mode sets; `Effect::Customize` opens the same view.
 `sticky_context_layer.rs` covers a plugin namespace.
+
+## CU.3b
+
+The value line now comes first and its comments after it, so a fold starts on
+the line the cursor is on (design §2): the fold source reads the view's text
+on each recompute (`view::option_folds`), registered through the
+`FoldOverlayService` by the mode's activation and removed by its guard. The
+fold's identity is the option's name. `<Tab>` is the shared
+`foldable-view-mode` toggle (`fold_toggle_action`), with no handler of the
+view's own.
+
+Tests: `option_folds` (spans, a key with no comments, identity across a
+move); `customize_view.rs` `tab_on_a_value_folds_its_doc_and_the_fold_survives_a_refresh`.
 
 ## CU.4
 

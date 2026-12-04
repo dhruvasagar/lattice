@@ -558,3 +558,42 @@ fn text_put_back_by_hand_is_clean_after_w() {
     let _ = editor.invoke_command_named(lattice_mode::modes::customize::REFRESH_ACTION, Args::None);
     assert!(text(&editor).contains("\nui.window.start-maximized = true\n"));
 }
+
+/// Each option folds from its value over its doc. `<Tab>` on the value line
+/// hides the doc and leaves the value, and the fold stays closed when the
+/// view is read again.
+#[test]
+fn tab_on_a_value_folds_its_doc_and_the_fold_survives_a_refresh() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    editor.recompute_folds();
+    let key = line_of(&editor, "ui.window.start-maximized = ");
+    let fold = editor
+        .folds
+        .iter()
+        .find(|f| f.start_line == key)
+        .cloned()
+        .expect("the value line starts a fold");
+    assert!(!fold.closed, "a view opens with its docs shown");
+    assert!(
+        text(&editor)
+            .lines()
+            .skip(key as usize + 1)
+            .take((fold.end_line - key) as usize)
+            .all(|l| l.starts_with('#')),
+        "the fold covers the comments under the value and nothing else"
+    );
+
+    editor.cursor = lattice_protocol::position::Position::new(key, 0);
+    let mut partial = Vec::new();
+    let _ = editor.dispatch_chord(
+        lattice_protocol::chord::KeyChord::special(lattice_protocol::chord::SpecialKey::Tab),
+        &mut partial,
+    );
+    let closed = |editor: &Editor| editor.folds.iter().any(|f| f.start_line == key && f.closed);
+    assert!(closed(&editor), "<Tab> closes the option's fold");
+
+    let _ = editor.invoke_command_named(lattice_mode::modes::customize::REFRESH_ACTION, Args::None);
+    editor.recompute_folds();
+    assert!(closed(&editor), "reading the values again keeps it closed");
+}

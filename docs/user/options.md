@@ -119,20 +119,24 @@ Options are organized into **groups** for navigation and
 `:customize <name>` shows a group (`:customize window`), a plugin's
 namespace (`:customize treesitter-context`) or the options a mode sets
 (`:customize rust-mode`) as a buffer, `*customize:<name>*`. Its text is
-`lattice.toml`: one `key = value` line per option, under comments giving
-the option's doc, its default, where its value came from (`default`,
-`from lattice.toml`, `set this session`), its allowed values, and whether
-it is read only at startup. `:customize` with no name opens a picker over
-every group and mode with options to show.
+`lattice.toml`: one `key = value` line per option, with comments under it
+giving the option's doc, its default, where its value came from
+(`default`, `from lattice.toml`, `set this session`), its allowed values,
+and whether it is read only at startup. `:customize` with no name opens a
+picker over every group and mode with options to show.
 
 ```toml
+ui.window.decorations = "full"
 # OS window chrome (GPUI only; ignored by the terminal UI). ...
 # default full · default · one of full | none | transparent
 # read once, at startup: a change applies after a restart
-ui.window.decorations = "full"
 ```
 
 Any line can be copied into `lattice.toml` as it is.
+
+Each option folds: `<Tab>` on its value hides the comments under it and
+leaves the value, and `<S-Tab>` folds them all, leaving only the values.
+A fold stays as you left it when the view is read again.
 
 **Changing values.** Edit the values as you edit any text (`ci"`, `cw`,
 `.`, `:s`), then `:w` to apply them for this session. `:w` applies all

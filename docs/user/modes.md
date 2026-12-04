@@ -445,7 +445,7 @@ metadata).
 ### `:customize <mode-name>`
 
 Shows every option the mode sets, as `lattice.toml` with each
-option's doc and default in the comments above it. Each line also
+option's doc and default in the comments under it. Each line also
 says what the mode sets the option to while it is active, which
 outranks the global value the line shows, so a `:set` of that option
 does not change it in a buffer where the mode is on.

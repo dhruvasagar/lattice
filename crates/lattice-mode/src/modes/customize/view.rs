@@ -4,9 +4,14 @@
 //! namespace (`treesitter-context`), or the options one mode contributes
 //! (`rust-mode`). Its text is valid `lattice.toml` — one `key = value` line per
 //! option, with what is not editable (doc, default, where the value came from)
-//! in the comments above it — so the vim grammar edits configuration like any
+//! in the comments under it — so the vim grammar edits configuration like any
 //! other text, and lists and records are the TOML values the user already
 //! writes. See `docs/dev/architecture/customize.md` §2.
+//!
+//! The value comes first and its comments after, as Emacs's customize buffers
+//! put them: the line the cursor is on starts the option's fold, so `<Tab>`
+//! hides its doc and leaves the value, and a view with every fold closed is
+//! the group's values and nothing else.
 //!
 //! Everything here is a pure function of the two registries: rendering is
 //! O(options in the view) and runs on open and on refresh, never per
@@ -333,6 +338,11 @@ pub fn render(view: &View, config: &ConfigRegistry) -> String {
     let extended = extended_names(config);
     for entry in &view.options {
         out.push('\n');
+        let value = lattice_config::schema::config_value_to_toml(&entry.option.get_value());
+        out.push_str(&format!(
+            "{} = {value}\n",
+            toml_key(entry.option.name(), &extended)
+        ));
         for line in entry.option.doc().lines().map(str::trim) {
             if line.is_empty() {
                 out.push_str("#\n");
@@ -343,13 +353,50 @@ pub fn render(view: &View, config: &ConfigRegistry) -> String {
         for fact in facts(config, entry) {
             out.push_str(&format!("# {fact}\n"));
         }
-        let value = lattice_config::schema::config_value_to_toml(&entry.option.get_value());
-        out.push_str(&format!(
-            "{} = {value}\n",
-            toml_key(entry.option.name(), &extended)
-        ));
     }
     out
+}
+
+/// One fold per option in a view's `lines`: from its `key = value` line over
+/// the comments under it. The fold's identity is the option's name, so a fold
+/// stays closed across a re-render and an edit of the value.
+///
+/// Read from the text rather than from the view, because the text is what is
+/// on screen: a line the user added or removed moves the folds with it. A
+/// value the user spread over several lines (an array, one item a line) has
+/// no comment directly under its key, so its doc does not fold; a view
+/// writes every value on one line.
+pub fn option_folds<S: AsRef<str>>(lines: &[S]) -> Vec<lattice_core::Fold> {
+    use std::hash::{Hash, Hasher};
+    let lines: Vec<&str> = lines.iter().map(|l| l.as_ref()).collect();
+    let mut folds = Vec::new();
+    for (start, line) in lines.iter().enumerate() {
+        let Some(key) = super::apply::key_of_line(line) else {
+            continue;
+        };
+        let comments = lines[start + 1..]
+            .iter()
+            .take_while(|l| l.trim_start().starts_with('#'))
+            .count();
+        if comments == 0 {
+            continue;
+        }
+        let (Ok(start_line), Ok(end_line)) =
+            (u32::try_from(start), u32::try_from(start + comments))
+        else {
+            continue;
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        "customize:option".hash(&mut hasher);
+        key.hash(&mut hasher);
+        folds.push(lattice_core::Fold {
+            start_line,
+            end_line,
+            closed: false,
+            identity: Some(hasher.finish()),
+        });
+    }
+    folds
 }
 
 /// The line the cursor starts on: the first option's `key = value`, so the
@@ -402,6 +449,31 @@ mod tests {
             value_in(&tree, "display.indent-guides.char"),
             Some(&toml::Value::String("|".into()))
         );
+    }
+
+    fn folds_of(text: &str) -> Vec<lattice_core::Fold> {
+        option_folds(&text.lines().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn each_option_folds_its_comments_under_its_value() {
+        let text = "# customize :: w — doc\n# edit\n\na = 1\n# doc a\n# default 0\n\nb = 2\n\nc = 3\n# doc c\n";
+        let folds = folds_of(text);
+        let spans: Vec<(u32, u32)> = folds.iter().map(|f| (f.start_line, f.end_line)).collect();
+        // `b` has no comments under it, so nothing to fold.
+        assert_eq!(spans, vec![(3, 5), (9, 10)]);
+        // The identity is the key's, not the line's: it survives a move.
+        let moved = folds_of(&format!("\n\n{text}"));
+        assert_eq!(moved[0].start_line, 5);
+        assert_eq!(moved[0].identity, folds[0].identity);
+        assert_ne!(folds[0].identity, folds[1].identity);
+        // With the blank line between two options deleted, each fold still
+        // ends at its own comments rather than taking the next value.
+        let joined: Vec<(u32, u32)> = folds_of("a = 1\n# doc a\nb = 2\n# doc b\n")
+            .iter()
+            .map(|f| (f.start_line, f.end_line))
+            .collect();
+        assert_eq!(joined, vec![(0, 1), (2, 3)]);
     }
 
     #[test]

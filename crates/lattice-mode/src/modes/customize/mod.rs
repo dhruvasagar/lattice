@@ -212,10 +212,37 @@ impl Mode for CustomizeMode {
     }
 
     /// The view is edited like any text and has no file: `:w` applies it.
+    /// The sign column is always there, so a line `:w` would refuse is
+    /// marked without moving the text beside it.
     fn options(&self) -> lattice_config::OptionOverrideSet {
         lattice_config::overrides! {
             lattice_config::NoFile = true,
+            lattice_config::SignColumnOption = lattice_config::SignColumn::Yes,
         }
+    }
+
+    /// An error sign on each line `:w` would refuse in the text as it is
+    /// now, checked off the render path by the view's rows provider.
+    fn gutter_decorations(&self, ctx: &crate::DecorationCtx<'_>) -> Vec<crate::GutterDecoration> {
+        let Some(ids) = ctx.service::<crate::BuiltinSignIds>() else {
+            return Vec::new();
+        };
+        let Some(view_marks) = self
+            .marks
+            .lock()
+            .ok()
+            .and_then(|all| all.get(&ctx.buffer_id).cloned())
+        else {
+            return Vec::new();
+        };
+        view_marks
+            .live()
+            .iter()
+            .map(|&line| crate::GutterDecoration::Sign {
+                line,
+                sign: ids.diagnostic_error,
+            })
+            .collect()
     }
 
     /// A bare `:w` applies the text to the options it shows.

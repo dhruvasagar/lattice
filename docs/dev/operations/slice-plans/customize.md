@@ -10,7 +10,8 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.3  | `customize-mode` renders a group or mode view as TOML (design §2); `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire                    | ✅     |
 | CU.3b | One fold per option, so `<Tab>` collapses an option's doc block                                                                                                                                       | ✅     |
 | CU.4  | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere                     | ✅     |
-| CU.5  | Help while editing: value completion (enum values with docs, bools, paths), live per-line checking                                                                                                    | 📝     |
+| CU.5a | Live checking: an error sign on each line `:w` would refuse, the problem in the headerline                                                                                                            | ✅     |
+| CU.5b | Value completion: enum values with their docs, `true` / `false`, paths                                                                                                                                | 📝     |
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | 📝     |
 | CU.7  | Field decorations: the mode publishes typed value spans; GPUI paints checkbox / chip / field in the same cells; a click in either peer is a text edit; paint bench                                    | 📝     |
 | CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
@@ -110,7 +111,18 @@ line changes nothing; a startup-only option says it needs a restart;
 `:customize-reset` then `:w`; `gr` keeps unapplied edits; an option changed
 elsewhere shows without a keypress (asserts the wake, then one tick).
 
-## CU.5
+## CU.5a / CU.5b
+
+CU.5 split in two when it was built: the live marks and the completion source
+share nothing but the view, and each is reviewable alone.
+
+CU.5a: the rows provider already ran `:w`'s check on each text version for
+the headerline's count; it now keeps the lines that check fails on in the
+view's marks, and `customize-mode`'s `gutter_decorations` maps them to the
+built-in `diagnostic.error` sign. The headerline names the first problem.
+No new host seam: the mode instance holds the marks the gutter reads. Test:
+`a_value_w_would_refuse_is_marked_in_the_gutter_without_moving_the_text`
+(sign on the line, headline, row count unchanged, cleared once fixed).
 
 Live checking runs off the keystroke path; the test asserts the diagnostic
 appears without another key, the way async results are tested. It marks a line

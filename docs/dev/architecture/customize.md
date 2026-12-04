@@ -137,11 +137,17 @@ Editing text means knowing the values. The mode supplies what a form would:
 - **Completion** at a value position: an enum's values with their docs, `true` /
   `false`, a path for a path option — the mode's completion source, so `<Tab>`
   and the popup work as in any buffer.
-- **Live checking.** An edited line is checked against its option as you type,
-  off the keystroke path; a bad value gets a diagnostic before `:w` would refuse
-  it. Eventual by a frame or two, as syntax colour is.
+- **Live checking.** The text is checked as you type, off the keystroke path,
+  by the same check `:w` runs: a line `:w` would refuse gets an error sign in
+  the gutter, and the headerline names the first problem. Eventual by a frame
+  or two, as syntax colour is. The check runs in the view's rows provider, on
+  the rows worker, once per text version; the mode's `gutter_decorations`
+  maps the lines it kept to the built-in `diagnostic.error` sign, so the
+  per-frame read is a short list. The view keeps `signcolumn=yes`, so a sign
+  appearing never moves the text.
 - **The headerline** carries the state: "2 changed · :w applies ·
-  :customize-save saves", or "1 not applied, marked under its line". It is
+  :customize-save saves", "`ui.window.decorations`: … (marked in the
+  gutter)", or "1 not applied, marked under its line". It is
   always shown, and only its words change, so typing never adds or removes a
   row above the text.
 - **Refusals do not move the text while you type.** A row under a line that

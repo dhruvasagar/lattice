@@ -12,6 +12,12 @@
 //! line may change on a keystroke. So the headerline is always shown (only its
 //! words change), and a refusal row stays under its key until the next `:w`
 //! replaces it, moving with the key's line as lines are added above it.
+//!
+//! The same check is what `:w` would refuse now, before it is run: the lines
+//! it fails on are kept in the view's [`ViewMarks`] for the mode's gutter
+//! signs, which mark a line without moving any, and the headerline names the
+//! first problem. Computed here, once per text version on the worker, so the
+//! gutter's per-frame read is a copy of a short list.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -38,6 +44,7 @@ const FALLBACK_ERROR_FG: u32 = 0xff5555;
 #[derive(Default)]
 pub struct ViewMarks {
     failures: RwLock<Vec<Failure>>,
+    live: RwLock<Arc<[u32]>>,
     applied: RwLock<Option<Vec<(String, ConfigValue)>>>,
     version: AtomicU64,
 }
@@ -64,6 +71,20 @@ impl ViewMarks {
     /// not one a `:w` asked for.
     pub fn take_applied(&self) -> Option<Vec<(String, ConfigValue)>> {
         self.applied.write().ok().and_then(|mut held| held.take())
+    }
+
+    /// The lines `:w` would refuse in the text as it was last checked.
+    pub fn live(&self) -> Arc<[u32]> {
+        self.live
+            .read()
+            .map(|lines| Arc::clone(&lines))
+            .unwrap_or_else(|_| Arc::from([]))
+    }
+
+    fn set_live(&self, lines: Vec<u32>) {
+        if let Ok(mut held) = self.live.write() {
+            *held = Arc::from(lines);
+        }
     }
 
     /// The refusals the last `:w` made.
@@ -131,30 +152,46 @@ impl ViewRows {
             .unwrap_or(FALLBACK_ERROR_FG)
     }
 
-    /// The headerline's words for `text` and the last `:w`'s `failures`.
-    pub fn headline(&self, text: &str, failures: &[Failure]) -> String {
-        let state = match view::resolve(&self.view_name, &self.config, &self.modes.load()) {
-            Err(_) => "this view no longer exists".to_string(),
-            Ok(view) => {
-                let report = apply::check(text, &view);
-                let changed = report.changes.len();
-                if report.failures.iter().any(|f| f.key.is_none()) {
-                    "the text is not TOML".to_string()
-                } else if changed == 0 {
-                    "no changes".to_string()
-                } else {
-                    format!("{changed} changed · :w applies")
+    /// What `:w` would make of `text` now; `None` when the view is gone.
+    fn check(&self, text: &str) -> Option<apply::Report> {
+        view::resolve(&self.view_name, &self.config, &self.modes.load())
+            .ok()
+            .map(|view| apply::check(text, &view))
+    }
+}
+
+/// The headerline's words for what `:w` would make of the text now,
+/// `report`, and the last `:w`'s `failures`. `all_marked`: every failure
+/// in `report` found a line for its sign.
+fn headline(report: Option<&apply::Report>, all_marked: bool, failures: &[Failure]) -> String {
+    let state = match report {
+        None => "this view no longer exists".to_string(),
+        Some(report) => match report.failures.first() {
+            Some(first) => {
+                let message = one_line(&first.message);
+                let what = match &first.key {
+                    Some(key) => format!("`{key}`: {message}"),
+                    None => message,
+                };
+                let more = report.failures.len() - 1;
+                match (more, all_marked) {
+                    (0, true) => format!("{what} (marked in the gutter)"),
+                    (0, false) => what,
+                    (_, true) => format!("{what} (and {more} more, marked in the gutter)"),
+                    (_, false) => format!("{what} (and {more} more)"),
                 }
             }
-        };
-        if failures.is_empty() {
-            format!(" {state} ")
-        } else {
-            format!(
-                " {} not applied, marked under its line · {state} ",
-                failures.len()
-            )
-        }
+            None if report.changes.is_empty() => "no changes".to_string(),
+            None => format!("{} changed · :w applies", report.changes.len()),
+        },
+    };
+    if failures.is_empty() {
+        format!(" {state} ")
+    } else {
+        format!(
+            " {} not applied, marked under its line · {state} ",
+            failures.len()
+        )
     }
 }
 
@@ -168,6 +205,11 @@ fn anchor(text: &str, failure: &Failure, last_line: u32) -> Option<u32> {
             .and_then(|i| u32::try_from(i).ok())
     });
     by_key.or_else(|| failure.line.map(|line| line.min(last_line)))
+}
+
+/// `message` on one row: an option's refusal can run over several lines.
+fn one_line(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn cells(text: &str, fg: u32) -> Arc<[Cell]> {
@@ -198,11 +240,21 @@ impl VirtualRowProvider for ViewRows {
         let text = snapshot.buffer.as_string();
         let failures = self.marks.failures();
         let last_line = snapshot.buffer.rope_line_count().saturating_sub(1);
+        let report = self.check(&text);
+        let live: Vec<u32> = report
+            .iter()
+            .flat_map(|r| &r.failures)
+            .filter_map(|f| anchor(&text, f, last_line))
+            .collect();
+        let all_marked = report
+            .as_ref()
+            .is_none_or(|r| r.failures.len() == live.len());
+        self.marks.set_live(live);
         let mut rows = vec![VirtualRow {
             media: None,
             anchor_line: 0,
             position: AnchorPosition::Above,
-            cells: cells(&self.headline(&text, &failures), 0),
+            cells: cells(&headline(report.as_ref(), all_marked, &failures), 0),
             height: 1,
             kind: VirtualRowKind::Sticky,
             bg: None,
@@ -219,7 +271,10 @@ impl VirtualRowProvider for ViewRows {
                 media: None,
                 anchor_line: line,
                 position: AnchorPosition::Below,
-                cells: cells(&format!("  ✗ not applied: {}", failure.message), fg),
+                cells: cells(
+                    &format!("  ✗ not applied: {}", one_line(&failure.message)),
+                    fg,
+                ),
                 height: 1,
                 kind: VirtualRowKind::Annotation,
                 bg: None,
@@ -229,5 +284,43 @@ impl VirtualRowProvider for ViewRows {
             });
         }
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(key: Option<&str>, message: &str) -> Failure {
+        Failure {
+            key: key.map(str::to_string),
+            line: None,
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_headline_names_the_first_problem_on_one_line() {
+        let report = apply::Report {
+            changes: Vec::new(),
+            failures: vec![
+                refused(Some("a.b"), "not one of\n  x | y"),
+                refused(None, "z"),
+            ],
+        };
+        assert_eq!(
+            headline(Some(&report), true, &[]),
+            " `a.b`: not one of x | y (and 1 more, marked in the gutter) "
+        );
+    }
+
+    #[test]
+    fn the_headline_claims_no_mark_it_could_not_place() {
+        let report = apply::Report {
+            changes: Vec::new(),
+            failures: vec![refused(Some("a.b"), "bad")],
+        };
+        assert_eq!(headline(Some(&report), false, &[]), " `a.b`: bad ");
+        assert_eq!(headline(None, true, &[]), " this view no longer exists ");
     }
 }

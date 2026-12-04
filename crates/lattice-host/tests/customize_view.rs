@@ -597,3 +597,57 @@ fn tab_on_a_value_folds_its_doc_and_the_fold_survives_a_refresh() {
     editor.recompute_folds();
     assert!(closed(&editor), "reading the values again keeps it closed");
 }
+
+/// The error signs `customize-mode` places in the active view's gutter.
+fn signs(editor: &Editor) -> Vec<u32> {
+    let mut services = lattice_mode::ServiceRegistry::new();
+    services.register(editor.builtin_sign_ids);
+    let ctx = lattice_mode::DecorationCtx::new(editor.active_pane_buffer_id(), &services);
+    let registry = editor.mode_registry.load();
+    let mode = registry
+        .get(CustomizeMode::mode_id())
+        .expect("customize-mode is registered");
+    mode.gutter_decorations(&ctx)
+        .into_iter()
+        .map(|deco| match deco {
+            lattice_mode::GutterDecoration::Sign { line, sign } => {
+                assert_eq!(sign, editor.builtin_sign_ids.diagnostic_error);
+                line
+            }
+        })
+        .collect()
+}
+
+/// A value `:w` would refuse is marked as it is typed: an error sign on its
+/// line and the problem in the headerline, both from the check the rows
+/// provider runs off the keystroke. No row is added, so nothing below the
+/// line moves; fixing the value clears the mark.
+#[test]
+fn a_value_w_would_refuse_is_marked_in_the_gutter_without_moving_the_text() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let rows_before = rows(&editor).len();
+    let _ = ex(
+        &mut editor,
+        r#"%s/ui.window.decorations = "full"/ui.window.decorations = "sideways"/"#,
+    );
+    let line = line_of(&editor, "ui.window.decorations = ");
+
+    // Collect as the rows worker does after an edit; it is what checks the text.
+    let after = rows(&editor);
+    assert_eq!(after.len(), rows_before, "no row is added for the mark");
+    assert_eq!(signs(&editor), vec![line]);
+    let head = headline(&editor);
+    assert!(
+        head.contains("`ui.window.decorations`:") && head.contains("marked in the gutter"),
+        "{head}"
+    );
+
+    let _ = ex(
+        &mut editor,
+        r#"%s/ui.window.decorations = "sideways"/ui.window.decorations = "none"/"#,
+    );
+    let _ = rows(&editor);
+    assert!(signs(&editor).is_empty(), "a fixed value is not marked");
+    assert_eq!(headline(&editor).trim(), "1 changed · :w applies");
+}

@@ -255,6 +255,7 @@ description = "The WASM host, the seams, and how a plugin contributes to the sam
 [[section.group]]
 title = "Writing a plugin"
 docs = [
+  "guides/first-plugin",
   "guides/plugin-authoring",
   "guides/plugin-patterns",
   "architecture/plugin-manifest",
@@ -405,6 +406,7 @@ docs = [
 "architecture/design" = "The design spec"
 "architecture/diagrams" = "Architecture diagrams"
 "guides/developing-lattice" = "Contributor setup"
+"guides/first-plugin" = "Your first plugin"
 "guides/plugin-authoring" = "Writing a plugin"
 "guides/plugin-patterns" = "Plugin patterns"
 "notes/mode-keymap-authoring" = "Authoring a mode's keymap"

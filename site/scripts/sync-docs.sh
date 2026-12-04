@@ -502,6 +502,7 @@ MD_DST = os.path.join(site_dir, 'static', 'md')
 
 # llms-full.txt: everything needed to WRITE A PLUGIN, in reading order.
 LLMS_FULL_HEAD = [
+    'docs/dev/guides/first-plugin.md',
     'docs/dev/guides/plugin-authoring.md',
     'docs/dev/guides/plugin-patterns.md',
     'docs/dev/reference/plugin-api.md',
@@ -577,7 +578,8 @@ def write_agent_files(sections, meta, labels, dev_sections, page_section,
     out.append('')
 
     out += ['## Plugin guides', '']
-    for stem, what in [('plugin-authoring', 'toolchain, ABI and versions, the manifest, sync vs async seams, the runtime contract'),
+    for stem, what in [('first-plugin', 'scaffold, build, rebuild, debug and test a plugin, step by step'),
+                       ('plugin-authoring', 'toolchain, ABI and versions, the manifest, sync vs async seams, the runtime contract'),
                        ('plugin-patterns', 'recipes for each kind of contribution, with code quoted from plugins CI builds')]:
         out.append(f'- [{stem}]({base}{mirror_md(f"docs/dev/guides/{stem}.md")}): {what}')
     out.append('')

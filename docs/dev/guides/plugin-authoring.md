@@ -4,6 +4,10 @@ How to write a lattice plugin: the toolchain, the WIT package, the lifecycle,
 the capability manifest, the per-seam surface, and how to build and test a guest
 against the host runtime.
 
+**New here? Start with [Your first plugin](first-plugin.md)**: scaffold, build,
+debug, test and ship one, step by step. This guide is the reference you come
+back to for the toolchain, the ABI and the manifest.
+
 This is the **how-to** companion to two other docs:
 
 - [`../architecture/plugin-host.md`](../architecture/plugin-host.md) — the design
@@ -12,8 +16,8 @@ This is the **how-to** companion to two other docs:
 - [`../operations/slice-plans/archive/plugin-host.md`](../operations/slice-plans/archive/plugin-host.md)
   — the slice plan: what landed, in what order.
 
-For the end-user view (the `:*-plugin-api` introspection commands and the model
-at a glance), see [`../../user/plugins.md`](../../user/plugins.md).
+For the end-user view (installing plugins, the capability model, the
+`:plugins` manager), see [`../../user/plugins.md`](../../user/plugins.md).
 
 > **Status — read this first.** The plugin **host runtime**
 > (`lattice-plugin-host`) and the editor-side **loader and manager**
@@ -51,6 +55,11 @@ preview 2.
 | Crate type | `crate-type = ["cdylib"]` | A component, not an rlib. |
 | Toolchain isolation | a **standalone `[workspace]`** | A guest must not inherit the host workspace's target/lints/RUSTFLAGS. Keep it a self-contained crate. |
 
+The editor itself builds with Rust 1.94 (`rust-toolchain.toml`; `rust-version =
+"1.94"` in the workspace). The published `lattice-wit` and `lattice-plugin-sdk`
+crates carry the same `rust-version`, so use 1.94 or newer for a plugin that
+depends on them.
+
 Any Component Model language works in principle (Zig, Go, AssemblyScript, …);
 the bindings, fixtures, and this guide use Rust.
 
@@ -72,8 +81,9 @@ wit_bindgen::generate!({
 });
 ```
 
-`path` is `"wit"` — a directory beside your `Cargo.toml`, which you do **not**
-write by hand and do **not** commit. Where it comes from is the next section,
+`path` is `"wit"` — a directory beside your `Cargo.toml`. The API package in it
+you do **not** write by hand and do **not** commit (your own world file is the
+one exception: [Which setup to use](#which-setup-to-use)). Where it comes from is the next section,
 and it is the single most consequential thing to understand about building
 against lattice.
 
@@ -85,6 +95,61 @@ generate scaffolding.
 
 The question this section answers: **a plugin was built months ago against an
 older API. The user upgrades lattice. What happens?**
+
+### Which setup to use
+
+One rule: **the editor that builds your plugin owns its `wit/`; a plugin built
+anywhere else pins the generation it targets.** That gives three cases.
+
+**(a) The editor builds your plugin from source** — scaffolded with
+`lattice --scaffold-plugin`, or installed from a git or local source. Add **no**
+`lattice-wit` dependency. Your `Cargo.toml` depends on `wit-bindgen` (and
+`lattice-plugin-sdk` if you want its helpers) and nothing else. Before every
+build, `refresh_wit_package` writes the running editor's WIT package into
+`wit/`, so what you compile against is always what is about to load you.
+
+What is under `wit/`:
+
+| File | Whose | Commit it? |
+|---|---|---|
+| `user-plugin.wit` | Yours: the world you implement. The refresh never touches it and never deletes a file it did not write. | **Yes** |
+| `types.wit`, `plugin.wit`, one file per seam, … | The editor's API package. Rewritten before every build; a file already holding the right bytes is left alone. | **No.** Ignore it. |
+
+The scaffold writes no `.gitignore`. Add one that ignores the generated
+files and keeps your world, along with the build output:
+
+```gitignore
+/target
+/*.wasm
+/.build-stamp
+/wit/*
+!/wit/user-plugin.wit
+```
+
+(The scaffold seeds `wit/` once so rust-analyzer can resolve your bindings
+before the editor has ever built the plugin. A fresh clone of your repo
+has none until the editor builds it once or you run `lattice --wit-sync
+path/to/plugin`.) A world file named `plugin.wit`, which older scaffolds used,
+collides with a file of the package; the editor moves a `plugin.wit` that
+declares `world user-plugin` to `user-plugin.wit` the first time it builds.
+
+**(b) You publish a release** — built by your CI, installed with no toolchain.
+Add a `lattice-wit` **build-dependency** pinned to the API generation you
+target, with the `build.rs` shown under [Where your `wit/` actually comes
+from](#where-your-wit-actually-comes-from). That pin is your ABI: it opts you
+out of the automatic refresh, and it also lets a plain `cargo build` outside the
+editor work. `/wit` is then entirely generated, so ignore all of it; your world
+can be inline in `wit_bindgen::generate!` (org's is) or in a file kept outside
+`wit/`. The release asset's `api<M>.<m>` name comes from this pin.
+
+**(c) A bundled plugin in this repository** (`plugins/*`). These use neither: they
+depend on `lattice-plugin-sdk` by **path** and point `generate!` at the
+in-tree package, `path: "../../crates/lattice-wit/wit"`, with no `wit/` of their
+own and no `lattice-wit` dependency. That only works inside this checkout, so
+copy their *code*, not their manifest.
+
+The case you are in is decided by who runs `cargo`. If the editor does, (a). If
+your CI does and users get a binary, (b).
 
 ### Three versions, and they are not the same thing
 
@@ -162,9 +227,11 @@ fn main() {
 }
 ```
 
-Add `/wit` to `.gitignore`. Committing it is how a copy drifts behind the
-editor: it happened here, three ABI changes in one day, and the only symptom
-was a plugin that silently stopped loading.
+Add `/wit` to `.gitignore`: with this pin the whole directory is generated.
+Committing it is how a copy drifts behind the editor: it happened here, three
+ABI changes in one day, and the only symptom was a plugin that silently
+stopped loading. (An editor-built plugin without the pin keeps its own
+`wit/user-plugin.wit`; see [Which setup to use](#which-setup-to-use).)
 
 ### So: old plugin, new editor
 
@@ -192,6 +259,54 @@ produces the same mismatched component. The fixes are yours to make:
   objects to, release;
 - **or drop the pin** and let the loader's refresh keep you current, accepting
   that a standalone `cargo build` then needs the editor to have run once.
+
+### Upgrading across an API bump
+
+When a release's CHANGELOG has a **Plugin API** entry marked breaking:
+
+1. **Read that entry.** It names what changed (a type, a signature, a new
+   seam) and what to pass or rename.
+2. **Bump the pin, if you have one.** Case (b): `lattice-wit = "0.8"`. Update
+   `lattice-plugin-sdk` the same way; the three crates share one version, and
+   its `major.minor` is the ABI generation.
+3. **If the editor builds you, there is nothing to do but rebuild**, and that
+   happens by itself: the ABI fingerprint is part of the build stamp, so a
+   new editor forces one on the next start (or press `b` on your row in
+   `:plugins`).
+4. **Fix the compile errors.** A changed type or signature stops the build,
+   which is the good case. An additive change (a new seam or function) needs
+   no code change.
+5. **If `wit/` is stale or `init.rs` will not load**, run
+   `lattice --wit-sync` (or `lattice --wit-sync path/to/plugin`), then
+   restart. It rewrites `wit/` from the editor you are running and does not
+   build. Your `init.rs` also has its own `wit/init.wit`, whose `package`
+   line is the one thing you move by hand.
+6. **Raise `min_lattice`** in your manifest to the first editor that speaks the
+   generation you now target (table below), so an older editor refuses you by
+   name instead of failing to instantiate.
+7. **A release needs a new asset** for the new generation. See
+   [Supporting two API generations](#supporting-two-api-generations) if you
+   still serve the old one.
+
+### Which editor speaks which API
+
+An editor runs one plugin API generation, the `major.minor` of its
+`lattice-wit` crate. From the CHANGELOG's **Plugin API** entries:
+
+| Plugin API | First lattice release | Breaking? |
+|---|---|---|
+| 0.2.0 | 0.9.7 | |
+| 0.3.0 | 0.9.8 | |
+| 0.4.0 | 0.9.12 | yes |
+| 0.5.0 | 0.10.1 | yes |
+| 0.6.0 | 0.10.3 | yes |
+| 0.7.0 | 0.10.4 | yes |
+| 0.7.1 | 0.10.6 | no: same generation as 0.7.0 |
+| 0.8.0 | unreleased | yes |
+
+A patch (`0.7.1`) is a packaging or additive change to the crates and is not a
+new generation; plugins built for `0.7` keep loading. `lattice --version` shows
+the editor; `lattice-wit`'s `Cargo.toml` shows its generation.
 
 ### Integration tests that boot a real editor
 
@@ -315,7 +430,7 @@ with a `<same name>.sha256` beside it whose first word is the asset's hex
 SHA-256. The installer:
 
 1. picks the asset whose `api<M>.<m>` is the editor's own plugin API
-   generation — the `major.minor` of `lattice-wit` (0.8 for lattice 0.10.9);
+   generation — the `major.minor` of `lattice-wit` (0.7 for lattice 0.10.9, 0.8 for the next release);
 2. downloads the `.sha256`, then the asset, and refuses a mismatch — or a
    mismatch with the user's own `sha256` pin;
 3. reads the component's embedded `lattice-manifest` section and refuses one
@@ -587,6 +702,94 @@ renderer itself never calls WASM** — that invariant is absolute, and it is why
 `dashboard`'s render is on the *compositor* (which builds content) rather than
 in a paint path.
 
+## Shipping a language, help pages and a dashboard section
+
+Three seams have a rule you will not guess from their signatures.
+
+### A language
+
+A plugin that provides the `language` seam hands over a grammar and its queries
+once, at load. After that the language behaves like a built-in one: files
+select it by extension, it highlights, folds and reparses incrementally, and
+unloading the plugin takes it away.
+
+```rust
+register_language(&LanguageSpec {
+    name: "org".into(),
+    extensions: vec!["org".into(), "org_archive".into()],
+    grammar: GRAMMAR.to_vec(),                 // wasm, baked in
+    highlights: Some(include_str!("../queries/highlights.scm").into()),
+    folds: Some(include_str!("../queries/folds.scm").into()),
+    ..Default::default()
+});
+```
+
+The non-obvious half is the grammar. It must be a tree-sitter grammar compiled
+to WebAssembly, and it is *your* build artefact, not the editor's:
+
+```sh
+tree-sitter build --wasm            # the upstream tool (needs emscripten or docker)
+scripts/build-wasm-grammar.sh org path/to/grammar/src   # lattice's, needs only clang + rustup
+```
+
+`include_bytes!` the result, as `help` does with its markdown. The grammar
+travels with the plugin and disappears with it.
+
+- **Queries compile when the plugin loads**, not on first use. A typo in
+  `folds.scm` fails the language at load with the file named, rather than
+  quietly meaning "folding does nothing here".
+- **A failed language costs only itself.** The rest of your plugin and your
+  other languages stay registered.
+- **You cannot replace a built-in language.** Registering `rust` is refused.
+  Claiming a built-in *extension* is allowed but never wins: the built-in
+  table is consulted first.
+- If the grammar's entry point does not match the language name (lattice's
+  `sql` rides `tree-sitter-sequel`, which exports `tree_sitter_sequel`), set
+  `grammar-name` to the grammar's name and leave `name` as what users type.
+
+[`lattice-org-plugin`](https://github.com/dhruvasagar/lattice-org-plugin) is a
+complete worked example, in a separate repository: a language, four modes, an
+editing grammar, the agenda and org-roam, with nothing in lattice's tree.
+
+### Help pages
+
+There is no docs directory. Compile your markdown into the component with
+`include_str!` and hand it to the editor once, at load:
+
+```rust
+fn register_help_topics() {
+    // `:help fugitive`: an empty name means the bare plugin id.
+    let _ = register_topic("", "Git from inside lattice.",
+                           include_str!("../doc/index.md"), &[]);
+    // `:help fugitive.status`
+    let _ = register_topic("status", "The status buffer.",
+                           include_str!("../doc/status.md"), &[]);
+}
+```
+
+- **Topic names are namespaced for you**, with the id the editor read from your
+  manifest, never one you pass. You cannot shadow a built-in page or collide
+  with another plugin.
+- **Docs have the plugin's lifetime.** Uninstalling removes the pages, and a
+  plugin that failed to load leaves none behind.
+- `related-commands` takes substring patterns matched against command names;
+  `:describe-command` uses them to link back to your page.
+
+### A dashboard section
+
+The reverse of `help`: you declare section ids once at load, and the editor
+calls you back **every time the page composes**, passing the pane width,
+whether Nerd Font glyphs are available and the editor version. A section can
+therefore show live state.
+
+- Return promptly: the call is budgeted, and a section that overruns or
+  crashes renders nothing while the rest of the page composes.
+- Section ids are **not** namespaced. Registering `getting-started` replaces
+  the built-in section of that name, and unloading your plugin puts it back.
+- If you draw icons, honour the `nerd-fonts` flag and keep both glyphs the same
+  display width, or the columns shift when the user turns Nerd Font icons on
+  or off.
+
 ## The runtime contract you author against
 
 - **Capabilities are deny-by-default.** You get the *intersection* of what you
@@ -622,7 +825,8 @@ WIT — the best templates there are:
 
 ## Building + testing a guest
 
-Out-of-tree, test against a running editor from a separate package — see
+Out-of-tree, test pure logic with plain `cargo test` on the host target
+([Testing](first-plugin.md#testing)), and test against a running editor from a separate package — see
 [Integration tests that boot a real editor](#integration-tests-that-boot-a-real-editor).
 
 In-tree, the host crate's [`build.rs`](../../../crates/lattice-plugin-host/build.rs)

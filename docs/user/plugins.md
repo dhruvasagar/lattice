@@ -383,147 +383,40 @@ one place. Guest logs obey the same per-plugin verbosity gate.
 
 ---
 
-## The extension seams
+## What plugins can do
 
-Each seam is a typed interface a plugin implements or calls. They mirror the
-native traits the editor already exercises, so the plugin path and the built-in
-path are the same code shape.
+Plugins plug into the same seams the built-in features use, so a plugin's
+contribution behaves like a native one. A plugin can:
 
-| Seam | A plugin can… |
-|---|---|
-| **picker-source** | Contribute a fuzzy-picker source (like the file picker) — produce candidates, handle accept, route to an editor action. |
-| **completion-source** | Contribute an Insert-mode completion source that generates candidates off-keystroke (the same async pattern LSP completion uses). |
-| **grammar** | Register new vim motions, operators, text objects, actions, and ex-commands — extending the modal grammar itself. This is the one seam that runs *synchronously* on a keystroke (so an operator can compose with a plugin motion), under a strict sub-frame budget. A plugin's ex-commands become first-class the moment it loads: they appear in `:`-line `<Tab>` completion, `:describe-command`, `:apropos`, and `:list-commands` (and disappear when it unloads). |
-| **events / hooks** | Subscribe to typed editor events (the unified autocmd/hook bus) and react off the hot path. |
-| **decorations** | Produce gutter/line decorations as an off-render producer (the `git-gutter`-style seam). |
-| **config** | Register typed options into the same registry `:set` reads, auto-namespaced by the plugin's id. |
-| **theme** | Declare theme elements with default styles. A plugin's element lands in the same registry built-in ones do, so your colourscheme restyles it and `:customize` edits it. |
-| **context** | Produce the sticky scope headers pinned above the text (what `treesitter-context` uses). |
-| **error-parser** | Teach lattice to recognise diagnostics from a build tool it has never heard of — fed one line of compilation output at a time. |
-| **plugin-manager** | Declare the plugins you want (`require`), which the editor then fetches, builds and loads. This is the `init.rs` seam; declaring software to install is a larger authority than setting an option, which is why it is its own entry in a manifest's `provides`. |
-| **modes** | Declare a major/minor mode (kind, keymap, capabilities) that registers into the mode registry. The editor auto-generates a `:<mode-name>` toggle command for it (exactly like a built-in mode), and it shows in `:list-modes` / `:describe-mode`. |
-| **keymap** | Bind user keys above the built-in grammar (the `init.rs` keybinding path). |
-| **host-services** | Call back into the editor for capability-gated services (e.g. filesystem enumeration). |
-| **project** | Ask which project a buffer or path belongs to, and where its root is. |
-| **tree-sitter** | Query the parse tree of a buffer through a borrowed snapshot. |
-| **help** | Ship its own `:help` pages. The markdown is compiled into the plugin's own `.wasm` (see below); the topic then opens, `<Tab>`-completes and cross-links exactly like a built-in doc. |
-| **dashboard** | Add — or replace — a section on the `:dashboard` launch page, rendered from the live pane width, icon palette and editor version. |
-| **language** | Ship a whole **language**: a tree-sitter grammar compiled to WebAssembly plus its highlight, fold, indent, injection and text-object queries. The language is then selected by file extension, highlighted, folded and reparsed exactly like a built-in one (see below). |
-| **logging** | Emit the plugin's own log narrative into the boundary trace (Layer 2). |
+- add vim **motions, operators, text objects and ex-commands**, and bind keys
+  to actions. A plugin's ex-commands show up in `:`-line `<Tab>` completion,
+  `:describe-command`, `:apropos` and `:list-commands` the moment it loads, and
+  go away when it unloads;
+- own a **mode** (major or minor) with its keymap and options. The editor
+  generates a `:<mode-name>` toggle for it, and it shows in `:list-modes` and
+  `:describe-mode`;
+- contribute **pickers**, **completion sources**, gutter and line
+  **decorations**, sticky **context** headers and **error parsers** for build
+  tools lattice has never heard of;
+- react to editor **events** off the hot path, register typed **options** (in
+  the same registry `:set` reads) and **theme elements** that your
+  colourscheme restyles;
+- ship a whole **language**: a tree-sitter grammar plus its highlight, fold,
+  indent and text-object queries. Files select it by extension and it
+  highlights, folds and reparses like a built-in language, and unloading the
+  plugin takes it away. The org plugin is the worked example;
+- ship its own **`:help` pages**, which open, `<Tab>`-complete and cross-link
+  like a built-in doc and live exactly as long as the plugin is installed;
+- add (or replace) a section on the **`:dashboard`** launch page.
 
-Run `:describe-plugin-api <seam>` for the exact function signatures of any of
-these; `:list-plugin-apis` lists them all, and `:export-plugin-api` dumps the
-whole catalog as Markdown or JSON (useful for scaffolding).
+Which of these a plugin uses is in its `:describe-plugin` page, and
+`:list-plugin-apis` / `:describe-plugin-api <seam>` browse the full catalog
+(`:export-plugin-api` dumps it as Markdown or JSON). The catalog is parsed from
+the WIT package at build time, so it cannot disagree with the actual API.
 
-That catalog is parsed from the WIT package at build time, so it can never
-disagree with the actual API — if this table and `:list-plugin-apis` ever
-differ, believe the command.
-
-### A plugin can ship a whole language
-
-Which languages the editor knows is **not** fixed when it is built. A plugin
-that provides the `language` seam hands over a grammar and its queries once,
-at load, and from then on the language behaves like any built-in one — `.org`
-files select it, headings highlight, sections fold, incremental reparse works,
-and unloading the plugin takes the language with it.
-
-```rust
-register_language(&LanguageSpec {
-    name: "org".into(),
-    extensions: vec!["org".into(), "org_archive".into()],
-    grammar: GRAMMAR.to_vec(),                 // wasm, baked in
-    highlights: Some(include_str!("../queries/highlights.scm").into()),
-    folds: Some(include_str!("../queries/folds.scm").into()),
-    ..Default::default()
-});
-```
-
-**The non-obvious half is the grammar.** It has to be a tree-sitter grammar
-compiled to WebAssembly, and it is *your* build artefact, not the editor's:
-
-```sh
-tree-sitter build --wasm            # the upstream tool (needs emscripten or docker)
-scripts/build-wasm-grammar.sh org path/to/grammar/src   # lattice's, needs only clang + rustup
-```
-
-Then `include_bytes!` the result, exactly as `help` bakes in its markdown. The
-grammar travels with the plugin and disappears with it.
-
-Three rules worth knowing before you hit them:
-
-- **Queries compile when the plugin loads, not on first use.** A typo in
-  `folds.scm` fails the language at load with the offending file named —
-  rather than quietly meaning "folding does nothing in org files", which is
-  indistinguishable from the feature not existing.
-- **A failed language costs only itself.** A bad grammar or query leaves the
-  rest of your plugin — and your other languages — registered and working.
-- **You cannot replace a built-in language.** Registering the name `rust` is
-  refused. Claiming a built-in *extension* is allowed but never wins: the
-  built-in table is consulted first.
-
-If your grammar's entry point does not match the language name — lattice's own
-`sql` rides the `tree-sitter-sequel` grammar, which exports
-`tree_sitter_sequel` — set `grammar-name` to the grammar's name and leave
-`name` as what users type.
-
-[`lattice-org-plugin`](https://github.com/dhruvasagar/lattice-org-plugin) is a complete worked example — a
-**separate repository**, which is the point: it contributes a language, four
-modes, a whole editing grammar, the agenda and org-roam without a single line
-in lattice's own tree.
-
-### A plugin's docs live inside the plugin
-
-The `help` seam has one non-obvious rule: **there is no docs directory.** A
-plugin's markdown is compiled into its own component with `include_str!` and
-handed to the editor once, at load.
-
-```rust
-fn register_help_topics() {
-    // `:help fugitive` — an empty name means the bare plugin id, so a
-    // one-page plugin does not answer to `fugitive.fugitive`.
-    let _ = register_topic("", "Git from inside lattice.",
-                           include_str!("../doc/index.md"), &[]);
-    // `:help fugitive.status`
-    let _ = register_topic("status", "The status buffer.",
-                           include_str!("../doc/status.md"), &[]);
-}
-```
-
-Two consequences worth knowing before you write the first page:
-
-- **Topic names are namespaced for you.** The editor prefixes every name with
-  your plugin's id, using the id it read from your manifest rather than
-  anything you pass. You cannot shadow a built-in page or collide with another
-  plugin, and you do not have to think about it.
-- **Docs have the plugin's lifetime.** Uninstalling removes the pages; a
-  plugin that failed to load leaves none behind. This is the reason the docs
-  travel *in* the artefact instead of being copied into a shared directory at
-  install time.
-
-The `related-commands` argument takes substring patterns matched against
-command names — `:describe-command` uses them to emit a *See also* link back to
-your page, the same way a built-in doc's frontmatter does.
-
-### Dashboard sections are rendered, not stored
-
-The `dashboard` seam works the other way round from `help`, and the difference
-matters when you write one. You declare your section ids once at load, and the
-editor calls you back **every time the page composes** — passing the current
-pane width, whether Nerd Font glyphs are available, and the editor version. So
-a section can show something live (recent projects, repository state) rather
-than a frozen block of text.
-
-Because it runs while the page is being built, a section should return
-promptly; the editor budgets the call and a section that overruns or crashes
-simply renders nothing while the rest of the page composes normally.
-
-Section ids are **not** namespaced, deliberately: registering `getting-started`
-replaces the built-in section of that name. That is a supported thing to do —
-and unloading your plugin puts the original back.
-
-If your section draws icons, honour the `nerd-fonts` flag and keep both
-glyphs the same display width, or the page's columns will shift when the user
-toggles `ui.nerd_fonts`.
+How to build any of these is not covered here: see the
+[plugin authoring guide](../dev/guides/plugin-authoring.md) and its
+[patterns](../dev/guides/plugin-patterns.md).
 
 ---
 
@@ -648,73 +541,31 @@ Revive it with `:plugin-reload` (or `r` in the `:plugins` view).
 
 ## Writing a plugin
 
-**Scaffold one:** `lattice --scaffold-plugin <name>` writes a complete, buildable
-plugin project into `~/.config/lattice/plugins/<name>/` — a grammar action, a
-minor mode (`<name>-mode`) that binds a key to it, the `<name>.enabled` gate, and
-a `wit/` copy of the editor's API. Then just start lattice: **the editor builds
-it**, the same way it builds your `init.rs`, and loads it with its mode on by
-default — toggle it any time with `:<name>-mode`. The name must be lowercase
-kebab-case.
+A plugin is a Rust (or any Component Model language) project that the editor
+builds for you. To make one, start with the
+**[first-plugin tutorial](../dev/guides/first-plugin.md)**: `lattice
+--scaffold-plugin <name>` writes a buildable project into
+`~/.config/lattice/plugins/<name>/`, and the editor builds and loads it on
+start. The [plugin authoring guide](../dev/guides/plugin-authoring.md) covers
+the toolchain, the API and its versions, the manifest and the runtime
+contract.
 
-That applies to any plugin whose source sits in its own directory under
-`~/.config/lattice/plugins/` — a cargo project. At start the
-editor checks each one against the stamp from its last build and compiles the
-ones whose source changed; an unchanged plugin is a plain load and no toolchain
-runs. While you work on it, `b` on its row in `:plugins` rebuilds and reloads
-without a restart, and `:plugin-load <dir>` builds and loads one that is not
-loaded yet. A build that fails keeps the previous build running if there is one,
-and either way puts the compiler's report in `:plugins`. You can still run
-`cargo build` yourself — the component goes beside `Cargo.toml` as `<name>.wasm`.
+Two things matter to anyone running plugins, not only writing them:
 
-Your plugin's own world lives in `wit/user-plugin.wit`. Everything else in
-`wit/` is the editor's API and is rewritten before each build; a plugin
-scaffolded before 0.9.4 kept its world in `wit/plugin.wit`, which collides with
-one of those files — the editor moves it to `user-plugin.wit` for you the first
-time it builds the plugin.
-
-Building a plugin needs Rust and the `wasm32-wasip2` target — the same
-[requirements as `init.rs`](help:init#what-you-need). `--scaffold-plugin`
-checks for both when it runs, and adds the target itself if you have `rustup`.
-*Using* a plugin that ships a prebuilt `.wasm` needs neither.
-
-**The API definition keeps itself current.** That `wit/` copy is a *cache* of
-lattice's canonical API, not a fork of it. The editor rewrites it from its own
-embedded package immediately before every build it runs, so a plugin is always
-compiled against the API of the lattice that is about to load it — you never
-have to re-copy anything after an editor upgrade. `wit/` is generated output;
-there is no reason to commit it.
-
-**When a plugin silently isn't there,** check `:plugins`: anything that tried to
-load and failed is listed under *Failed to load* with the reason and the
-directory, and a plugin still running an older build because the latest one did
-not compile is listed under *Build failed*. Both show the whole error — the
-compiler's report or the trap backtrace, highlighted — and the view updates by
-itself as builds finish ([`plugins-mode`](help:plugins-mode#when-something-is-wrong)). The usual cause after an editor upgrade is a component built against
-an older API, and the usual fix is to let it rebuild — which happens on the next
-start.
-
-The exception, and the reason `--wit-sync` exists: if your **`init.rs` itself**
-will not load, nothing it `require`s installs or rebuilds either, including
-`init.rs`. Nothing can repair itself from inside that. So:
-
-```
-lattice --wit-sync      # rewrite wit/ for init and every plugin source
-```
-
-then restart, and the normal rebuild takes over. Pass a directory
-(`lattice --wit-sync path/to/plugin`) to sync just one. It repairs the API
-definition and stops there — it deliberately does not build, so a build failure
-afterwards is legible on its own terms rather than buried inside the repair.
-
-**Options are auto-namespaced.** A plugin registers config options with SHORT
-names (`register_option("style", …)`); the host prefixes them with the plugin id,
-so they land as `<id>.style` (`auto-pair.style`) and no two plugins can collide in
-the global option namespace. `get`/`set-option` resolve the same way — a plugin
-reads its own options by short name, and users set them by the full `auto-pair.style`.
-
-For the toolchain (`wasm32-wasip2`, `wit-bindgen`), a seam-by-seam walkthrough,
-the manifest format, fuel budgets, and the bundled plugins to start from, see the
-**[plugin authoring guide](../dev/guides/plugin-authoring.md)**.
+- **Plugin options are namespaced.** A plugin registers an option as `style`
+  and it appears as `<id>.style` (`auto-pair.style`), so you set it by the full
+  name and no two plugins can collide.
+- **When a plugin silently isn't there,** check `:plugins`. Anything that tried
+  to load and failed is under *Failed to load* with the reason and the
+  directory, and a plugin still running an older build because the latest did
+  not compile is under *Build failed*. Both show the whole error, and the view
+  updates as builds finish
+  ([`plugins-mode`](help:plugins-mode#when-something-is-wrong)). After an editor
+  upgrade the usual cause is a component built against an older API, and the
+  usual fix is to let it rebuild, which happens on the next start. If your
+  `init.rs` itself will not load, `lattice --wit-sync` repairs the API
+  definition so the rebuild can run; see
+  [upgrading across an API bump](../dev/guides/plugin-authoring.md#upgrading-across-an-api-bump).
 
 ## See also
 

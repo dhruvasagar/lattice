@@ -67,7 +67,8 @@ specs above — these tell you how to *build* against a subsystem).
 
 | Doc                                                              | What it covers                                                                     |
 |------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| [plugin-authoring.md](dev/guides/plugin-authoring.md)            | Writing a plugin: toolchain (`wasm32-wasip2`, `wit-bindgen`), the WIT package, lifecycle + manifest, per-seam surface, fuel/capability model, building + testing a guest, the `fuzzy-finder` example. |
+| [first-plugin.md](dev/guides/first-plugin.md)                    | Start here to write a plugin: scaffold with `lattice --scaffold-plugin`, first run, the rebuild loop, debugging (trace, quarantine, budgets), unit testing, shipping. |
+| [plugin-authoring.md](dev/guides/plugin-authoring.md)            | Writing a plugin, the reference: toolchain, which `wit/` setup to use, the ABI and which editor speaks which API, upgrading across a bump, releases, lifecycle + manifest, per-seam surface, fuel/capability model, testing a guest. |
 
 ## dev/operations/
 

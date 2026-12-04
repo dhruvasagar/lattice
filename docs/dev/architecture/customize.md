@@ -1,0 +1,217 @@
+---
+title: Customize
+related: [config, options, customize, set, describe-option, lattice.toml, oil]
+---
+
+# Customize — a group of options as a buffer you edit and write
+
+Slice plan: [`customize.md`](../operations/slice-plans/customize.md).
+Implements design §5.12.7 and [`mode-architecture.md`](mode-architecture.md)
+§6.7, and replaces their sketch where the two differ (§9 below). Builds on
+[`typed-configuration.md`](typed-configuration.md), which gives every option the
+schema this page edits against.
+
+## 1. What it is for
+
+`:set` changes one option whose name you already know. `:customize <name>`
+shows a **related set** — a group (`window`, `lsp`, a plugin's namespace) or the
+options one mode contributes — with each option's value, default, doc and where
+the value came from, and lets you change any of them in place.
+
+Three things a user gets that `:set` does not give them:
+
+- **Discovery.** The options of a group, with their docs, in one place.
+- **Context per value.** The default, the source (default, `lattice.toml`, a
+  `:set` this session, a mode), the allowed values, and for an option read only
+  at startup, the value in effect beside the one the next start reads.
+- **Keeping a change.** `:set` lasts the session. Customize can write what you
+  changed to `lattice.toml`, which is the only way a startup-only option
+  (`ui.window.decorations`) can be changed from inside the editor at all.
+
+## 2. The model: the buffer is the form, `:w` applies it
+
+`:customize <name>` opens a buffer in `customize-mode` whose text is **valid
+`lattice.toml`**: one `key = value` line per option, introduced by comments that
+carry what is not editable.
+
+```toml
+# customize :: window — GPUI window options: OS chrome and start state.
+# Edit values, then :w to apply them to this session.
+# :customize-save writes the ones you changed to lattice.toml.
+
+# OS window chrome: full | none | transparent.
+# default full · from lattice.toml · read once, at startup (in effect: full)
+ui.window.decorations = "none"
+
+# Open the window maximized.
+# default false · default
+ui.window.start-maximized = false
+```
+
+You edit it the way you edit anything: `ci"`, `cw`, `.`, macros, `:s`. Nothing
+applies until **`:w`**, which:
+
+1. parses the buffer as TOML (a syntax error is a diagnostic at its line; no
+   option changes);
+2. takes every key whose value differs from what the option holds now;
+3. checks each against its option — the same parse and schema check `:set` runs
+   — **before applying any**;
+4. if one fails, applies **none**: each failure is a diagnostic on its line and
+   the buffer stays modified, so a group never ends half-applied;
+5. otherwise applies each through the `:set` path (one `Effect::SetOption` per
+   option, so every option's change cascade runs as it does for `:set`), and
+   re-renders the buffer from the registry.
+
+This is oil's model — the text is the edit, `:w` commits it — chosen so that the
+vim grammar edits configuration like anything else (paramount #3), and so that
+lists and records need no special editor: they are TOML values, the format the
+user already writes in `lattice.toml`.
+
+**What the buffer text means.**
+
+- **Comments** are the buffer's own annotations, regenerated on every render.
+  Editing them changes nothing.
+- **A removed line** changes nothing. Resetting is explicit: write the default
+  value (the comment names it), or `:customize-reset` on the line.
+- **A key that is not an option of this view** is a diagnostic, not applied —
+  a view writes only what it shows.
+- **Mode views** (`:customize rust-mode`) write the global value, as `:set`
+  does. While the mode is active on a buffer, its contribution outranks that
+  write there, and the line's comment says so.
+
+## 3. Saving: `:customize-save`
+
+`:w` applies for the session. `:customize-save` writes to the **user's**
+`lattice.toml` (never the project's `.lattice/config.toml`) every option in the
+view whose value differs from what that file sets. It edits the file in place
+through `toml_edit`, keeping comments, order and the user's choice of dotted
+keys or tables, and adds a key that is not there at the end. The echo names the
+options it wrote.
+
+Two things it must say rather than hide:
+
+- **`init.rs` sets it too.** `init.rs` runs after `lattice.toml` at every start,
+  so a value it sets wins over the saved one. The registry records which options
+  `init.rs` set; saving one warns that `init.rs` will override it, and the line's
+  comment says so before you try.
+- **Startup-only options.** After a save, the line reads "applies after a
+  restart" rather than "needs `lattice.toml` to keep it" — the same
+  `ConfigRegistry::pending_restart` that `:set` reports from.
+
+`:customize-save` on a buffer with unapplied edits refuses and says `:w` first:
+saving writes what the options hold, so text not yet applied would be silently
+left out.
+
+## 4. Help while editing
+
+Editing text means knowing the values. The mode supplies what a form would:
+
+- **Completion** at a value position: an enum's values with their docs, `true` /
+  `false`, a path for a path option — the mode's completion source, so `<Tab>`
+  and the popup work as in any buffer.
+- **Live checking.** An edited line is checked against its option as you type,
+  off the keystroke path; a bad value gets a diagnostic before `:w` would refuse
+  it. Eventual by a frame or two, as syntax colour is.
+- **The headerline** carries the state: "2 changed · :w applies ·
+  :customize-save saves", or "1 not applied: see diagnostics".
+
+## 5. Richer in the window peer, the same buffer
+
+The window peer (GPUI) draws widgets over the values: a checkbox over a bool, a
+chip with ▾ over an enum, a field over a string. It does so from **field
+decorations** the mode publishes beside the text — one per value span, with its
+kind (`toggle`, `choice`, `text`, `composite`) — so there is still one buffer,
+one keymap and one apply path (§6.7.2's rule, which this keeps).
+
+- A widget covers exactly the cells of its value text, so toggling the renderer
+  or the font never moves a column (the icon-palette rule, applied to widgets).
+- **A click is a text edit.** Ticking the checkbox replaces `false` with `true`;
+  picking from the chip's list replaces the value. The buffer turns modified and
+  `:w` applies, exactly as if the user had typed it — so mouse and keyboard
+  never mean different things, and the terminal peer honours the same click on
+  the same span.
+- The terminal peer paints the text as it is, with the value spans styled by
+  kind; nothing in it depends on the decorations.
+
+Field decorations are a general primitive — a typed, clickable span — not a
+customize feature. Magit's transient toggles and the dashboard are the next
+likely users.
+
+## 6. `:w` belongs to the mode
+
+There is no seam today for a mode to own `:w`: oil's commit is a
+`BufferKind::Oil` branch at the top of the host's `do_write`, which is the
+half-migration the mode-ownership rule forbids. Customize adds the seam rather
+than a second branch:
+
+```rust
+trait Mode {
+	/// The action a bare `:w` dispatches in this mode's buffers instead of
+	/// writing a file. `None` (the default): `:w` writes the buffer's file.
+	fn write_action(&self) -> Option<&'static str> { None }
+}
+```
+
+The same shape as `fold_toggle_action()` and `refresh_action()`: the mode names
+its action, the host's generic `:w` dispatches it. `:w <path>` still writes a
+file, as it does from any buffer. Oil moves onto the seam in the same slice,
+which removes the kind branch and proves the seam with a second user.
+
+## 7. Ownership
+
+`customize-mode` lives in `lattice-mode` (`modes/customize/`): `ModeContext`
+carries the `ConfigRegistry`, and every option, group and mode it lists is
+reachable from there. No new crate — the dependency surface is the config
+registry `lattice-mode` already depends on (heuristic #6).
+
+The mode owns: rendering the view, its keymap and folds (one fold per option),
+`write_action` (`:w`), `:customize-save` and `:customize-reset`, the completion
+source, the live diagnostics, the headerline, and the field decorations. The host
+keeps only generic seams: `:w` dispatching a declared action, `Effect::SetOption`,
+and the field-decoration paint in each renderer.
+
+`:customize` with no name opens a **picker** over groups and modes, with each
+one's doc and option count as marginalia; accepting opens that view. The help
+page it is today, its `customize:` / `customize-edit:` links and the builders in
+`dispatch.rs` are retired.
+
+## 8. Paramount goals
+
+- **#1 Performance.** Rendering a view is O(options in it) and happens on open,
+  on `:w` and on an option change from elsewhere — never per keystroke. Live
+  checking parses the edited line only. The field-decoration paint is per frame
+  and O(visible fields), with its own bench.
+- **#2 Extensibility.** Plugin options appear in their namespace's view the same
+  way native ones do; the registry is the only source.
+- **#3 Vim grammar.** The values are text edited with the full grammar, and the
+  commit is `:w`.
+- **#4 Asynchronicity.** The save's file write is off the UI thread, as every
+  write is; nothing in the mode blocks the actor on I/O beyond that.
+
+## 9. Departures from the earlier sketch
+
+- **§5.12.7 had widgets as the model** ("bools are checkboxes, enums are
+  dropdowns"). Here the text is the model and widgets are the window peer's
+  rendering of it. The terminal needs no widget set, and lists and records need
+  no list editor.
+- **§6.7.3 had each edit apply as it is made**, with write-through deferred past
+  v1. Here edits apply together on `:w`, all or none, and saving is in scope:
+  without it a startup-only option cannot be changed from the editor.
+- **§6.7.2's "source layer" per row** is kept. The global layer does not tell a
+  `:set` from a file write, so the source is read from what the config files
+  applied: a value equal to it is "from `lattice.toml`", another non-default
+  value is "`:set` this session".
+
+## 10. Rejected
+
+- **Row actions instead of text** (`<CR>` toggles, a picker per enum, a prompt
+  per string). The convention of settings UIs, and it cannot produce an invalid
+  value — but every list and record would need an editor of its own, and the
+  values could not be edited with the grammar. Completion and live checking
+  (§4) recover most of what it offered.
+- **A form drawn only by the window peer.** Breaks parity with the terminal peer
+  and puts a second apply path beside the buffer (§6.7.2).
+- **Another `BufferKind` branch in `do_write`.** Works, and is how oil does it
+  today; it is the host owning a mode's behaviour (§6).
+- **Saving on `:w`.** Merges trying a value with keeping it; `:set` and `:w`
+  both mean "this session" here, and keeping is a separate decision.

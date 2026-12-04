@@ -135,6 +135,7 @@ title = "Configuration"
 docs = [
   "architecture/buffer-local-options",
   "architecture/typed-configuration",
+  "architecture/customize",
 ]
 
 [[section]]

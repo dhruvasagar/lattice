@@ -2587,6 +2587,11 @@ Validation runs at the dispatcher; type errors surface as a parse error on the c
 
 #### 5.12.7 Customize as a buffer-backed view
 
+> **Status.** Designed in [`customize.md`](customize.md), which supersedes this
+> sketch where they differ: the buffer's text is the form (TOML), `:w` applies
+> it, `:customize-save` writes `lattice.toml`, and the widgets below are how the
+> window peer draws the values rather than the model.
+
 A built-in command (`:customize`, or the `customize` major mode) opens a buffer that lists every registered option grouped by `group`. The view is rendered with type-aware widgets: bools are checkboxes, enums are dropdowns, paths are completable strings, lists are addable-removable. Edits dispatch the same `:set` invocations described above. Saved customizations are written back to `options.toml` -- which the user can then move into `init.rs` if they need code around them. Filtering (`/`) and folding (`za`) work because it is a buffer.
 
 #### 5.12.8 Options are addressable from every entry point

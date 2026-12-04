@@ -1421,6 +1421,10 @@ time as the unavoidable cost of being external code.
 
 #### 6.7.2 Buffer-backed form: TUI parity is non-negotiable
 
+> **Status.** [`customize.md`](customize.md) carries the current design; it
+> keeps this section's rule (one buffer, both peers) and replaces §6.7.3's
+> apply semantics (edits apply together on `:w`, and saving is in scope).
+
 `:customize` opens a buffer in `customize-mode`. It is not a
 GPUI-only feature. The buffer's content is the form rendered
 as a sequence of rows; the *rendering* of those rows differs

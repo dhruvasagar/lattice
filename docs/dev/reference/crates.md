@@ -3,7 +3,7 @@
 
 # Crate map
 
-The workspace's 41 crates, layered by dependency: a crate appears in a layer above everything it depends on, so layer 0 is the foundation and layer 15 is the binary. Each summary is the first paragraph of the crate's own overview (`src/lib.rs`), and each name links to its published rustdoc. Only `lattice-*` runtime dependencies are shown — dev- and build-dependencies are not the architecture.
+The workspace's 41 crates, layered by dependency: a crate appears in a layer above everything it depends on, so layer 0 is the foundation and layer 16 is the binary. Each summary is the first paragraph of the crate's own overview (`src/lib.rs`), and each name links to its published rustdoc. Only `lattice-*` runtime dependencies are shown — dev- and build-dependencies are not the architecture.
 
 Why a crate exists at all is a design rule, not an accident of history: a new crate needs a new *mechanism* — a dependency surface it must keep out, enforced structurally — not merely a new feature. See heuristic #6 in `CLAUDE.md`.
 
@@ -52,10 +52,15 @@ Why a crate exists at all is a design rule, not an accident of history: a new cr
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
-| [`lattice-mode`](https://dhruvasagar.github.io/lattice/api/lattice_mode/) | The mode system's foundation: the `Mode` trait, the mode registry, the per-buffer set of active modes, and the typed lifecycle events — plus the generic host seams a mode uses to own its whole surface (action handlers, services, inbound wakes, buffer creation) and the foundation modes that have no other owning crate. | `lattice-cells`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-keymap`, `lattice-protocol`, `lattice-runtime`, `lattice-theme` | `lattice-agent`, `lattice-ai`, `lattice-cli`, `lattice-compilation`, `lattice-dashboard`, `lattice-diff`, `lattice-help`, `lattice-host`, `lattice-listing`, `lattice-lsp`, `lattice-magit`, `lattice-multibuffer`, `lattice-notify`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-plugin-manager`, `lattice-plugin-trace`, `lattice-snippet`, `lattice-syntax`, `lattice-terminal`, `lattice-ui-gpui`, `lattice-ui-tui` |
-| [`lattice-picker`](https://dhruvasagar.github.io/lattice/api/lattice_picker/) | Vertico-style picker (DESIGN.md §5.9.7, §5.9.10). | `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-protocol` | `lattice-ai`, `lattice-host`, `lattice-magit`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-snippet`, `lattice-ui-gpui`, `lattice-ui-tui` |
+| [`lattice-picker`](https://dhruvasagar.github.io/lattice/api/lattice_picker/) | Vertico-style picker (DESIGN.md §5.9.7, §5.9.10). | `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-protocol` | `lattice-ai`, `lattice-host`, `lattice-magit`, `lattice-mode`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-snippet`, `lattice-ui-gpui`, `lattice-ui-tui` |
 
 ## Layer 6
+
+| Crate | What it is | Depends on | Used by |
+|---|---|---|---|
+| [`lattice-mode`](https://dhruvasagar.github.io/lattice/api/lattice_mode/) | The mode system's foundation: the `Mode` trait, the mode registry, the per-buffer set of active modes, and the typed lifecycle events — plus the generic host seams a mode uses to own its whole surface (action handlers, services, inbound wakes, buffer creation) and the foundation modes that have no other owning crate. | `lattice-cells`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-keymap`, `lattice-picker`, `lattice-protocol`, `lattice-runtime`, `lattice-theme` | `lattice-agent`, `lattice-ai`, `lattice-cli`, `lattice-compilation`, `lattice-dashboard`, `lattice-diff`, `lattice-help`, `lattice-host`, `lattice-listing`, `lattice-lsp`, `lattice-magit`, `lattice-multibuffer`, `lattice-notify`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-plugin-manager`, `lattice-plugin-trace`, `lattice-snippet`, `lattice-syntax`, `lattice-terminal`, `lattice-ui-gpui`, `lattice-ui-tui` |
+
+## Layer 7
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
@@ -67,7 +72,7 @@ Why a crate exists at all is a design rule, not an accident of history: a new cr
 | [`lattice-syntax`](https://dhruvasagar.github.io/lattice/api/lattice_syntax/) | Tree-sitter-backed syntax highlighting for `lattice` (DESIGN.md §5.3). | `lattice-cells`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-mode`, `lattice-protocol`, `lattice-theme` | `lattice-diff`, `lattice-format`, `lattice-help`, `lattice-host`, `lattice-lsp`, `lattice-magit`, `lattice-multibuffer`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-ui-gpui`, `lattice-ui-tui` |
 | [`lattice-terminal`](https://dhruvasagar.github.io/lattice/api/lattice_terminal/) | lattice-terminal: PTY-backed terminal-buffer substrate. | `lattice-config`, `lattice-core`, `lattice-mode`, `lattice-protocol`, `lattice-runtime` | `lattice-host`, `lattice-ui-gpui`, `lattice-ui-tui` |
 
-## Layer 7
+## Layer 8
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
@@ -76,7 +81,7 @@ Why a crate exists at all is a design rule, not an accident of history: a new cr
 | [`lattice-multibuffer`](https://dhruvasagar.github.io/lattice/api/lattice_multibuffer/) | Multibuffers: one buffer composed of excerpts from other buffers and files, and every concern that comes with them. | `lattice-cells`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-mode`, `lattice-protocol`, `lattice-runtime`, `lattice-syntax`, `lattice-theme` | `lattice-ai`, `lattice-host`, `lattice-lsp`, `lattice-magit`, `lattice-plugin-loader` |
 | [`lattice-plugin-host`](https://dhruvasagar.github.io/lattice/api/lattice_plugin_host/) | Plugin host — the WASM Component Model extension substrate (Phase 7). | `lattice-cells`, `lattice-compilation`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-dashboard`, `lattice-grammar`, `lattice-keymap`, `lattice-mode`, `lattice-picker`, `lattice-protocol`, `lattice-runtime`, `lattice-syntax`, `lattice-theme` | `lattice-plugin-loader`, `lattice-plugin-manager`, `lattice-plugin-trace` |
 
-## Layer 8
+## Layer 9
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
@@ -85,44 +90,44 @@ Why a crate exists at all is a design rule, not an accident of history: a new cr
 | [`lattice-lsp`](https://dhruvasagar.github.io/lattice/api/lattice_lsp/) | `lattice-lsp` -- the LSP client (DESIGN.md §5.4, Phase 4). | `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-help`, `lattice-mode`, `lattice-multibuffer`, `lattice-protocol`, `lattice-runtime`, `lattice-syntax` | `lattice-ai`, `lattice-host`, `lattice-ui-gpui`, `lattice-ui-tui` |
 | [`lattice-magit`](https://dhruvasagar.github.io/lattice/api/lattice_magit/) | Magit — git porcelain as a core plugin. | `lattice-cells`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-diff`, `lattice-grammar`, `lattice-keymap`, `lattice-listing`, `lattice-mode`, `lattice-multibuffer`, `lattice-picker`, `lattice-protocol`, `lattice-runtime`, `lattice-syntax`, `lattice-theme`, `lattice-vcs` | `lattice-host` |
 
-## Layer 9
+## Layer 10
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
 | [`lattice-ai`](https://dhruvasagar.github.io/lattice/api/lattice_ai/) | `lattice-ai` — lattice's AI coding-agent integration layer. | `lattice-agent`, `lattice-cells`, `lattice-config`, `lattice-core`, `lattice-diff`, `lattice-grammar`, `lattice-keymap`, `lattice-lsp`, `lattice-mode`, `lattice-multibuffer`, `lattice-picker`, `lattice-protocol`, `lattice-runtime` | `lattice-cli`, `lattice-host`, `lattice-plugin-loader` |
 
-## Layer 10
+## Layer 11
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
 | [`lattice-plugin-loader`](https://dhruvasagar.github.io/lattice/api/lattice_plugin_loader/) | `lattice-plugin-loader` — the editor-side plugin loader (Phase 8). | `lattice-ai`, `lattice-compilation`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-dashboard`, `lattice-grammar`, `lattice-help`, `lattice-keymap`, `lattice-mode`, `lattice-multibuffer`, `lattice-picker`, `lattice-plugin-host`, `lattice-protocol`, `lattice-runtime`, `lattice-syntax`, `lattice-theme`, `lattice-wit` | `lattice-cli`, `lattice-host`, `lattice-plugin-manager`, `lattice-plugin-trace` |
 
-## Layer 11
+## Layer 12
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
 | [`lattice-plugin-trace`](https://dhruvasagar.github.io/lattice/api/lattice_plugin_trace/) | The buffer-backed plugin boundary-trace views: `plugin-trace-mode` and the `:plugin-trace` ex-command (PO.4). | `lattice-cells`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-mode`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-protocol`, `lattice-runtime`, `lattice-theme` | `lattice-host`, `lattice-plugin-manager` |
 
-## Layer 12
+## Layer 13
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
 | [`lattice-plugin-manager`](https://dhruvasagar.github.io/lattice/api/lattice_plugin_manager/) | The buffer-backed `:plugins` manager view: `plugins-mode` and the `:plugins` ex-command (PL8.H.2). | `lattice-cells`, `lattice-compilation`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-mode`, `lattice-plugin-host`, `lattice-plugin-loader`, `lattice-plugin-trace`, `lattice-protocol`, `lattice-runtime` | `lattice-host` |
 
-## Layer 13
+## Layer 14
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
 | [`lattice-host`](https://dhruvasagar.github.io/lattice/api/lattice_host/) | `lattice-host` -- the renderer-agnostic editor substrate. | `lattice-ai`, `lattice-cells`, `lattice-compilation`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-dashboard`, `lattice-diff`, `lattice-format`, `lattice-grammar`, `lattice-help`, `lattice-keymap`, `lattice-listing`, `lattice-lsp`, `lattice-magit`, `lattice-media`, `lattice-mode`, `lattice-multibuffer`, `lattice-notify`, `lattice-picker`, `lattice-plugin-api`, `lattice-plugin-loader`, `lattice-plugin-manager`, `lattice-plugin-trace`, `lattice-protocol`, `lattice-runtime`, `lattice-snippet`, `lattice-syntax`, `lattice-terminal`, `lattice-theme`, `lattice-vcs` | `lattice-ui-gpui`, `lattice-ui-tui` |
 
-## Layer 14
+## Layer 15
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
 | [`lattice-ui-gpui`](https://dhruvasagar.github.io/lattice/api/lattice_ui_gpui/) | The GPUI renderer: lattice's windowed, GPU-accelerated front end, a peer of the terminal renderer (`lattice-ui-tui`) over the same `lattice-host` editor substrate (Phase 5.7). The real window needs the `window` feature, which `lattice-cli` turns on under its `gui` feature. | `lattice-cells`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-help`, `lattice-host`, `lattice-listing`, `lattice-lsp`, `lattice-media`, `lattice-mode`, `lattice-notify`, `lattice-picker`, `lattice-syntax`, `lattice-terminal` | `lattice-cli` |
 | [`lattice-ui-tui`](https://dhruvasagar.github.io/lattice/api/lattice_ui_tui/) | Terminal renderer for `lattice` (DESIGN.md §5.6.1 `TuiRenderer`). | `lattice-cells`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-grammar`, `lattice-help`, `lattice-host`, `lattice-listing`, `lattice-lsp`, `lattice-mode`, `lattice-notify`, `lattice-picker`, `lattice-protocol`, `lattice-runtime`, `lattice-snippet`, `lattice-syntax`, `lattice-terminal` | `lattice-cli` |
 
-## Layer 15
+## Layer 16
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|

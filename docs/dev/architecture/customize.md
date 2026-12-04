@@ -30,9 +30,11 @@ Three things a user gets that `:set` does not give them:
 
 ## 2. The model: the buffer is the form, `:w` applies it
 
-`:customize <name>` opens a buffer in `customize-mode` whose text is **valid
+`:customize <name>` opens `*customize:<name>*`, whose text is **valid
 `lattice.toml`**: one `key = value` line per option, introduced by comments that
-carry what is not editable.
+carry what is not editable. Its major is `toml-mode`, because TOML is what it
+holds (major = content type); `customize-mode` is the minor that makes it a
+view, and owns everything below.
 
 ```toml
 # customize :: window — GPUI window options: OS chrome and start state.
@@ -75,6 +77,10 @@ user already writes in `lattice.toml`.
   value (the comment names it), or `:customize-reset` on the line.
 - **A key that is not an option of this view** is a diagnostic, not applied —
   a view writes only what it shows.
+- **A name another option's name extends** (`display.indent-guides`, beside
+  `display.indent-guides.char`) is written as one quoted key,
+  `"display.indent-guides" = true`: TOML cannot hold a value and a table at the
+  same path, and the loader reads the quoted spelling as the same name.
 - **Mode views** (`:customize rust-mode`) write the global value, as `:set`
   does. While the mode is active on a buffer, its contribution outranks that
   write there, and the line's comment says so.
@@ -159,10 +165,20 @@ customize became its third user.
 
 ## 7. Ownership
 
-`customize-mode` lives in `lattice-mode` (`modes/customize/`): `ModeContext`
-carries the `ConfigRegistry`, and every option, group and mode it lists is
-reachable from there. No new crate — the dependency surface is the config
-registry `lattice-mode` already depends on (heuristic #6).
+`customize-mode` lives in `lattice-mode` (`modes/customize/`): the config and
+mode registries it reads are services every mode reaches, and every option,
+group and mode it lists is reachable from there. No new crate (heuristic #6).
+The picker over views is the mode's too, so `lattice-mode` depends on
+`lattice-picker`; that crate depends on nothing of `lattice-mode`'s, so there
+is no cycle, and the cost is `ignore` / `walkdir` / `bincode` in its build.
+
+`:customize`'s own body cannot reach the registries (an ex-command is handed
+its arguments, not services), so it is one line: `Effect::InvokeCommand` of the
+mode's open action, whose handler can. The picker's accept invokes the same
+action, and so does a plugin's `Effect::Customize`, so the three cannot open
+different things. Opening a view again re-renders it through
+`refresh_on_open`; the refresh writes the text as the view's owner (past the
+read-only gate, marked clean), because a refresh run on open must apply itself.
 
 The mode owns: rendering the view, its keymap and folds (one fold per option),
 `write_action` (`:w`), `:customize-save` and `:customize-reset`, the completion

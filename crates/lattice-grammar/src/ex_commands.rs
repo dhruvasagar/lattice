@@ -182,8 +182,6 @@ pub struct ExBuiltins {
     pub describe_mode: ExCommandId,
     /// `ex:describe-option-resolution`: `:describe-option-resolution <name>` — which resolver layer supplies an option's value on the active buffer.
     pub describe_option_resolution: ExCommandId,
-    /// `ex:customize`: `:customize [name]` — the customize buffer: typed option editing that writes back to user TOML.
-    pub customize: ExCommandId,
     /// `ex:tutor`: `:tutor [N]` — open the interactive tutor at lesson `N` (default 1).
     pub tutor: ExCommandId,
     /// `ex:tutor-next`: `:tutor-next` — next tutor exercise (as `<CR>` in tutor-mode).
@@ -1821,42 +1819,6 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             surface_form: SurfaceForm::Keyword,
         },
     );
-    let customize = registry.register_ex_command(
-        "ex:customize",
-        "Open the customize buffer (`:customize [name]`). With no \
-         arg, opens the picker listing every registered group + \
-         every mode with at least one customizable option. With \
-         a `<name>-mode` arg, opens the focused view of that \
-         mode's contributions. With a group name (no `-mode` \
-         suffix), opens the cross-mode group view.",
-        ExCommandSpec {
-            latency_class: LatencyClass::Display,
-            accepts_bang: false,
-            accepts_range: false,
-            parse_args: Arc::new(parse_optional_path),
-            apply: Arc::new(|ctx| match &ctx.args {
-                Args::None => Ok(Effect::Customize { name: None }),
-                Args::String(name) => Ok(Effect::Customize {
-                    name: Some(name.to_string()),
-                }),
-                _ => Err(CommandError::BadArgs(
-                    "expected at most one argument".into(),
-                )),
-            }),
-            args_schema: vec![ArgSpec {
-                name: "name".into(),
-                kind: ArgKind::String,
-                doc: "Group name (e.g. `editor`, `lsp`) OR mode name \
-                      ending in `-mode` (e.g. `lsp-completion-mode`)."
-                    .into(),
-                prompt: "customize:".into(),
-                default: ArgDefault::None,
-                completion: Some("gen:customize".into()),
-                picker: None,
-            }],
-            surface_form: SurfaceForm::Keyword,
-        },
-    );
     let hover = registry.register_ex_command(
         "ex:hover",
         "Open a hover popup at the cursor (`:hover [markdown]`). v1 path: feed text manually; \
@@ -2803,7 +2765,6 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
         list_modes,
         describe_mode,
         describe_option_resolution,
-        customize,
         tutor,
         tutor_next,
         tutor_prev,
@@ -4085,7 +4046,7 @@ mod tests {
 
     #[test]
     fn introspection_commands_advertise_completion_sources() {
-        // Every `:describe-*` / `:customize` / `:lsp-*` command
+        // Every `:describe-*` / `:lsp-*` command
         // that consumes a registry-like arg must advertise a
         // completion source so `<Tab>` returns candidates. Source
         // names are stable; the boot path registers a generator
@@ -4097,7 +4058,6 @@ mod tests {
             (ex.describe_mode, "gen:modes"),
             (ex.describe_option, "gen:options"),
             (ex.describe_option_resolution, "gen:options"),
-            (ex.customize, "gen:customize"),
         ];
         for (id, expected) in cases {
             let cmd = registry.lookup(id.0).unwrap();

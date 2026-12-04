@@ -1,6 +1,6 @@
 ---
 summary: "snippet-mode: the per-buffer snippet gate — C-x C-s expands directly, and it brings the snippet completion source with it."
-related: [snippet, snippets, ex:customize]
+related: [snippet, snippets, customize]
 ---
 
 # snippet-mode

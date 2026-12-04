@@ -58,10 +58,8 @@ here.
 - A substitute with a range other than `%` has no live preview.
 - Completion inside `:s/.../.../`.
 - `:autocmd` / `:add-hook`.
-- `:customize` — browsing and picking groups/modes works, and
-  `:customize-edit <name>` opens the option in the `:` line via `:set`; there
-  is no TOML write-back, so a change made this way is not persisted back to
-  your config file.
+- `:customize` shows a group's options as `lattice.toml` but cannot change
+  them yet: use `:set`, and copy a line into `lattice.toml` to keep it.
 - `:history-*` (the dashed spelling) does not exist; use `:history
   [commands|searches|pane-buffers]` instead — it ships today with all three
   kinds.

@@ -22,7 +22,7 @@ where, and in what order.
 | Blank a zone                       | `:set ui.modeline.center=` (empty)                   |
 | Change the separator (auto-spaced) | `:set ui.modeline.separator=·` → shows ` · `         |
 | Add/remove start/end margin        | `:set ui.modeline.padding=2` (or `0` to flush)       |
-| Edit it all in a buffer            | `:customize modeline`                                |
+| See it all in one buffer           | `:customize modeline`                                |
 | See the full mode name             | it flashes in the echo area on every mode change     |
 
 ## Zones
@@ -102,8 +102,8 @@ restores the default:
 :set ui.modeline.left=auto
 ```
 
-`:customize modeline` opens a buffer where you can edit all five at
-once.
+`:customize modeline` shows all five together, with their docs and
+defaults.
 
 ### Spacing
 

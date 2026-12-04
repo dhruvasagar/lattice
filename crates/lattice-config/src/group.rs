@@ -462,6 +462,17 @@ static DIAGNOSTICS_GROUP_LINK: &OptionGroupMetadata =
 
 #[linkme::distributed_slice(GROUP_DECLS)]
 static WINDOW_GROUP_LINK: &OptionGroupMetadata = &OptionGroupMetadata::for_group::<Window>();
+#[linkme::distributed_slice(GROUP_DECLS)]
+static MAGIT_GROUP_LINK: &OptionGroupMetadata = &OptionGroupMetadata::for_group::<Magit>();
+#[linkme::distributed_slice(GROUP_DECLS)]
+static NOTIFICATIONS_GROUP_LINK: &OptionGroupMetadata =
+    &OptionGroupMetadata::for_group::<Notifications>();
+#[linkme::distributed_slice(GROUP_DECLS)]
+static PROJECT_GROUP_LINK: &OptionGroupMetadata = &OptionGroupMetadata::for_group::<Project>();
+#[linkme::distributed_slice(GROUP_DECLS)]
+static PANE_GROUP_LINK: &OptionGroupMetadata = &OptionGroupMetadata::for_group::<Pane>();
+#[linkme::distributed_slice(GROUP_DECLS)]
+static PLUGIN_GROUP_LINK: &OptionGroupMetadata = &OptionGroupMetadata::for_group::<Plugin>();
 
 #[linkme::distributed_slice(GROUP_DECLS)]
 static AI_GROUP_LINK: &OptionGroupMetadata = &OptionGroupMetadata::for_group::<Ai>();

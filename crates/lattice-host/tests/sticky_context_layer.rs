@@ -204,25 +204,24 @@ fn customize_groups_runtime_plugin_options_by_namespace() {
     }
     editor.config = std::sync::Arc::new(cfg);
 
-    let group = editor
-        .build_customize_group_content("treesitter-context")
+    use lattice_mode::modes::customize::view;
+    let modes = editor.mode_registry.load();
+    let group = view::resolve("treesitter-context", &editor.config, &modes)
         .expect("a plugin namespace is a group even with no compile-time decl");
-    let text = group.lines().join("\n");
+    let text = view::render(&group, &editor.config);
     assert!(
-        text.contains("treesitter-context.max-lines"),
+        text.contains("treesitter-context.max-lines = "),
         "the plugin's options are listed: {text}"
     );
-    assert!(text.contains("treesitter-context.anchor"));
+    assert!(text.contains("treesitter-context.anchor = "));
 
-    // And the picker offers the namespace as a navigable group.
-    let picker = editor.build_customize_picker_content();
-    let ptext = picker.lines().join("\n");
-    // Assert the RENDERED name, not the link target: `HelpContent` parses
-    // markup out of `lines()`, so `customize:<group>` never appears there.
-    assert!(
-        ptext.contains("- treesitter-context (2)"),
-        "the group is listed in the picker with its option count: {ptext}"
-    );
+    // And the picker offers the namespace as a group, with its option count.
+    let listed = view::entries(&editor.config, &modes)
+        .into_iter()
+        .find(|e| e.name == "treesitter-context")
+        .expect("the namespace is listed");
+    assert_eq!(listed.count, 2);
+    assert_eq!(listed.kind, view::ViewKind::Group);
 }
 
 /// Losing focus to `:` must be a DIMMING change and nothing else.

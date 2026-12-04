@@ -444,12 +444,11 @@ metadata).
 
 ### `:customize <mode-name>`
 
-Opens an interactive form view of every option the mode
-contributes. Edit values inline (`<CR>` on a row prefills
-`:set NAME=current` for editing). When the mode is active on
-the current buffer, each row gets a `[mode-shadow]` indicator
-— the user understands that a `:set` write would be overridden
-by the mode-contribution layer until the mode deactivates.
+Shows every option the mode sets, as `lattice.toml` with each
+option's doc and default in the comments above it. Each line also
+says what the mode sets the option to while it is active, which
+outranks the global value the line shows, so a `:set` of that option
+does not change it in a buffer where the mode is on.
 
 See [`options`](help:options) for the customize surface.
 

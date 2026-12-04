@@ -227,29 +227,14 @@ impl CandidateGenerator for LspServersGenerator {
     }
 }
 
-/// `gen:customize` -- candidates for `:customize <name>`. Merges
-/// two sources:
+/// `gen:customize` -- candidates for `:customize <name>`: every view the
+/// `:customize` picker lists (groups, plugin namespaces and modes with options
+/// to show), from the same `customize-mode` function, so `<Tab>` never offers
+/// a name the picker would not.
 ///
-/// - Every group declared via the `groups!` macro
-///   (`GROUP_DECLS` distributed slice) -- bare names like
-///   `editor`, `display`, `lsp`.
-/// - Every registered mode -- names ending in `-mode` like
-///   `lsp-completion-mode`, `text-mode`.
-/// - Every plugin option namespace in the live [`ConfigRegistry`]
-///   -- `treesitter-context`, and whatever else is loaded.
-///
-/// The `:customize` parser routes on the `-mode` suffix, so a
-/// single candidate set covers both forms. Same [`Weak`] discipline
-/// as [`ModesGenerator`].
-///
-/// The third source exists because the first two are COMPILE-time
-/// slices. A plugin registers its options at runtime, so a
-/// decl-only candidate set silently omits every plugin group --
-/// `:customize <plugin>` works but is never offered, which reads as
-/// "the feature isn't there". The config handle is a strong `Arc`
-/// (matching `gen:options`, which holds the same registry) because
-/// the registry outlives the completion registry rather than the
-/// other way round.
+/// The mode registry is held [`Weak`], the same discipline as
+/// [`ModesGenerator`]; the config handle is a strong `Arc`, as `gen:options`
+/// holds it, because the registry outlives the completion registry.
 pub struct CustomizeNamesGenerator {
     pub registry: Weak<arc_swap::ArcSwap<lattice_mode::ModeRegistry>>,
     pub config: std::sync::Arc<lattice_config::ConfigRegistry>,
@@ -257,52 +242,18 @@ pub struct CustomizeNamesGenerator {
 
 impl CandidateGenerator for CustomizeNamesGenerator {
     fn generate(&self, _ctx: &GenerateContext<'_>) -> Vec<RawCandidate> {
-        let mut out: Vec<RawCandidate> = Vec::new();
-        for meta in lattice_config::group::GROUP_DECLS.iter() {
-            out.push(RawCandidate {
-                insert_text: None,
-                text: meta.name.to_string(),
-                display: meta.name.to_string(),
-                kind: CandidateKind::Plain,
-                data: CandidateData::Plain,
-                source: None,
-                accept_action: None,
-                annotations: Vec::new(),
-                display_spans: Vec::new(),
-            });
-        }
-        for ns in lattice_config::plugin_option_groups(&self.config).keys() {
-            out.push(RawCandidate {
-                insert_text: None,
-                text: ns.clone(),
-                display: ns.clone(),
-                kind: CandidateKind::Plain,
-                data: CandidateData::Plain,
-                source: None,
-                accept_action: None,
-                annotations: Vec::new(),
-                display_spans: Vec::new(),
-            });
-        }
-        if let Some(registry) = self.registry.upgrade() {
-            let registry = registry.load();
-            for (id, _kind) in registry.iter_meta() {
-                out.push(RawCandidate {
-                    insert_text: None,
-                    text: id.as_str().to_string(),
-                    display: id.as_str().to_string(),
-                    kind: CandidateKind::Plain,
-                    data: CandidateData::Plain,
-                    source: None,
-                    accept_action: None,
-                    annotations: Vec::new(),
-                    display_spans: Vec::new(),
-                });
-            }
-        }
-        out.sort_by(|a, b| a.text.cmp(&b.text));
-        out.dedup_by(|a, b| a.text == b.text);
-        out
+        let Some(registry) = self.registry.upgrade() else {
+            return Vec::new();
+        };
+        lattice_mode::modes::customize::view::entries(&self.config, &registry.load())
+            .into_iter()
+            .map(|entry| {
+                let mut candidate = RawCandidate::plain(entry.name, CandidateKind::Plain);
+                candidate.annotations =
+                    vec![lattice_completion::Annotation::DocSnippet(entry.doc.into())];
+                candidate
+            })
+            .collect()
     }
 }
 

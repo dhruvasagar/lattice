@@ -764,6 +764,10 @@ impl Editor {
         // by the binary before boot (`set_version_report`); the mode owns the
         // buffer, the command and `Y`.
         lattice_mode::modes::version::install(&mut boot);
+        // `:customize`: `customize-mode`, its picker's action and the command.
+        // The picker source itself joins the picker registry below, once the
+        // mode registry it lists modes from is frozen.
+        lattice_mode::modes::customize::install(&mut boot);
         // PO.4.1: the plugin boundary-trace views — registers `plugin-trace-mode`
         // (major, read-only) + the `:plugin-trace` ex-command (returns
         // `Effect::OpenSyntheticBuffer`). A pure provider crate: the mode resolves
@@ -1159,8 +1163,8 @@ impl Editor {
             crate::host_generators::LspServersGenerator { lsp: lsp.clone() },
         );
         completion_registry.register_generator(
-            "gen:customize",
-            "Group names + mode names; used by `:customize <Tab>`.",
+            lattice_mode::modes::customize::NAME_GENERATOR,
+            "Groups, plugin namespaces and modes with options to show; used by `:customize <Tab>`.",
             crate::host_generators::CustomizeNamesGenerator {
                 registry: Arc::downgrade(&mode_registry),
                 config: config.clone(),
@@ -1228,27 +1232,35 @@ impl Editor {
         // loaded picker plugin's source at runtime while the picker-open path
         // reads it wait-free. Registered as a `PickerRegistryHandle` service
         // below so `lattice-plugin-loader` reaches it without a host dep.
+        let mut pickers = built_in_picker_registry(
+            registry.clone(),
+            config.clone(),
+            keybinding_reverse,
+            grep_highlighter,
+            snippet_registry_handle.clone(),
+            theme_registry.clone(),
+            // MR.6: magit's pickers list the repository the picker was
+            // opened over. Both handles exist by now — this runs after
+            // the Phase-B install list, where magit registers its
+            // `RepoScopes` — which is what lets the lens be built here
+            // rather than threaded through the whole builder.
+            match boot.service::<lattice_magit::repo_scope::RepoScopesHandle>() {
+                Some(scopes) => lattice_magit::picker_sources::RepoLens::new(
+                    buffer_store_handle.clone(),
+                    (*scopes).clone(),
+                ),
+                None => lattice_magit::picker_sources::RepoLens::default(),
+            },
+        );
+        // `customize-mode`'s list of views reads the mode registry, which the
+        // builder above has no use for.
+        lattice_mode::modes::customize::picker::register(
+            &mut pickers,
+            config.clone(),
+            mode_registry.clone(),
+        );
         let picker_registry: lattice_picker::PickerRegistryHandle =
-            Arc::new(arc_swap::ArcSwap::from_pointee(built_in_picker_registry(
-                registry.clone(),
-                config.clone(),
-                keybinding_reverse,
-                grep_highlighter,
-                snippet_registry_handle.clone(),
-                theme_registry.clone(),
-                // MR.6: magit's pickers list the repository the picker was
-                // opened over. Both handles exist by now — this runs after
-                // the Phase-B install list, where magit registers its
-                // `RepoScopes` — which is what lets the lens be built here
-                // rather than threaded through the whole builder.
-                match boot.service::<lattice_magit::repo_scope::RepoScopesHandle>() {
-                    Some(scopes) => lattice_magit::picker_sources::RepoLens::new(
-                        buffer_store_handle.clone(),
-                        (*scopes).clone(),
-                    ),
-                    None => lattice_magit::picker_sources::RepoLens::default(),
-                },
-            )));
+            Arc::new(arc_swap::ArcSwap::from_pointee(pickers));
         boot.register_service::<lattice_picker::PickerRegistryHandle>(picker_registry.clone());
 
         // PL8.E: the runtime-mutable registry of async gutter-decoration

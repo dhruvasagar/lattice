@@ -62,6 +62,13 @@ lattice-cells = { path = "../lattice-cells" }
 # SI.12: a mode's range highlights name the theme element that tints
 # them (`ElementId`). `lattice-theme` is a leaf crate, so no cycle.
 lattice-theme = { path = "../lattice-theme" }
+# `:customize` with no name is a picker over views, and the source that lists
+# them is the mode's. `lattice-picker` depends on nothing of this crate's, so
+# no cycle; it adds `ignore` / `walkdir` / `bincode` to the build.
+lattice-picker = { path = "../lattice-picker" }
+# A customize view's text is `lattice.toml`, rendered with the same `toml` the
+# config loader parses it with.
+toml = { workspace = true }
 # M-async.2: `ModeEvent` registered as a typed event via
 # `register_event!` so the dispatcher publishes lifecycle
 # transitions through the typed event bus. `register_event!`

@@ -105,7 +105,6 @@ Options are organized into **groups** for navigation and
   priorities, commit chars, ghost text).
 - **`lsp`** — every option owned by an LSP mode
   (`lsp-completion-mode`, `lsp-diagnostics-mode`, ...).
-  `:customize lsp` will show the union sectioned by owning mode.
 - **`picker`** — file finder / command palette / symbol search.
 - **`pane`** — per-pane behaviour. Today:
   `pane.buffer-history-size` (default `100`), how many buffers each
@@ -114,6 +113,33 @@ Options are organized into **groups** for navigation and
 - **`filetree`** / **`oil`** / **`help`** — mode-specific
   options for those buffer kinds.
 - **`appearance`** — theming, sprite icons, font rendering.
+
+### The customize view
+
+`:customize <name>` shows a group (`:customize window`), a plugin's
+namespace (`:customize treesitter-context`) or the options a mode sets
+(`:customize rust-mode`) as a buffer, `*customize:<name>*`. Its text is
+`lattice.toml`: one `key = value` line per option, under comments giving
+the option's doc, its default, where its value came from (`default`,
+`from lattice.toml`, `set this session`), its allowed values, and whether
+it is read only at startup. `:customize` with no name opens a picker over
+every group and mode with options to show.
+
+```toml
+# OS window chrome (GPUI only; ignored by the terminal UI). ...
+# default full · default · one of full | none | transparent
+# read once, at startup: a change applies after a restart
+ui.window.decorations = "full"
+```
+
+Any line can be copied into `lattice.toml` as it is. The view is
+read-only for now: change a value with `:set NAME=VALUE`, and `gr` (or
+opening the view again) shows the values as they are now.
+
+An option that another option's name extends is written as one quoted
+key, `"display.indent-guides" = true`, because TOML cannot hold a value
+at `display.indent-guides` and a table there for
+`display.indent-guides.char`. `lattice.toml` reads that spelling too.
 
 ### Customizable vs internal
 

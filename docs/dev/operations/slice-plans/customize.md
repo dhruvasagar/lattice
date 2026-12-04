@@ -7,7 +7,8 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.0 | Design fragment and this plan; §5.12.7 and §6.7 point to it | ✅ |
 | CU.1 | A startup-only option says its change needs a restart: `pending_restart`, the `:set` / `:setglobal` warning, `:describe-option`, `:reload-config` | ✅ |
 | CU.2 | Oil's `:w` moves onto `Mode::write_action()` (the seam already existed, for the LLM system-prompt buffer); the `BufferKind::Oil` branch in `do_write` goes; the write action gets the buffer's locals | ✅ |
-| CU.3 | `customize-mode` renders a group or mode view as TOML (design §2), one fold per option; `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire | 📝 |
+| CU.3 | `customize-mode` renders a group or mode view as TOML (design §2); `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire | ✅ |
+| CU.3b | One fold per option, so `<Tab>` collapses an option's doc block | 📝 |
 | CU.4 | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere | 📝 |
 | CU.5 | Help while editing: value completion (enum values with docs, bools, paths), live per-line checking | 📝 |
 | CU.6 | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns | 📝 |
@@ -40,11 +41,31 @@ unchanged.
 
 ## CU.3
 
-Read-only until CU.4 wires `:w` (`read-only-mode` implied, so `dd` says why).
-Tests: the TOML of a view parses back to the values the registry holds, for a
-native group, a plugin namespace and a mode view; a composite renders as a TOML
-value the option's own parser accepts; the picker lists every group and every
-mode with a customizable option.
+Read-only until CU.4 wires `:w` (`read-only-mode` implied). The buffer is
+`toml-mode` with `customize-mode` as a minor (design §2, §7).
+
+Folds moved to CU.3b: the views that fold today get their blocks from a
+grouped buffer's structure, and a TOML buffer has none to give, so one fold
+per option needs a fold source of its own rather than a line in this slice.
+
+Found while testing, fixed here:
+
+- Five option groups (`magit`, `notifications`, `project`, `pane`, `plugin`)
+  were declared but never linked into `GROUP_DECLS`, so `:customize` (old and
+  new) refused them. The picker test, which asks for every customizable
+  option's group, caught it.
+- `display.indent-guides` is a value and the parent of two more options, which
+  no TOML can write as dotted keys; such names render as one quoted key.
+
+Tests: `customize_view.rs` (lattice-host): every view the picker lists renders
+TOML that reads back as the values the registry holds, each accepted by its
+option, and loads through `load_file` without a warning (no option holds a
+list or record today, so "a composite renders" is covered by the loop rather
+than by a case); the picker lists every group with a customizable option and
+opens the one accepted; a re-open shows values `:set` since, and leaves the
+buffer clean; `dd` changes nothing; unknown names open nothing; a mode view
+says what the mode sets; `Effect::Customize` opens the same view.
+`sticky_context_layer.rs` covers a plugin namespace.
 
 ## CU.4
 

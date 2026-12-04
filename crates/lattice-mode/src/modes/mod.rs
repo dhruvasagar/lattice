@@ -33,6 +33,7 @@
 //! boot path calls alongside this one.
 
 pub mod completion;
+pub mod customize;
 pub mod display;
 pub mod help;
 pub mod hover;

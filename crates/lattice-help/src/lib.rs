@@ -522,19 +522,6 @@ pub enum HelpLinkTarget {
     /// leading colon). Multi-arg commands like `lsp-log rust`
     /// pass through verbatim.
     Execute(String),
-    /// `[label](customize:NAME)` -- re-dispatches `:customize NAME`
-    /// (M.9.1). Used by the customize picker so each group / mode
-    /// row in the no-args view follows to its own focused buffer
-    /// on `<CR>`.
-    Customize(String),
-    /// `[label](customize-edit:NAME)` -- prefills the cmdline
-    /// with `:set NAME=<current-value>` and enters Command
-    /// mode (M.9.2). Used by the customize buffer's per-row
-    /// links so `<CR>` on an option row opens an inline edit.
-    /// The actual write goes through the existing `:set`
-    /// machinery, so validation, cascade, and event-bus
-    /// publishing all run unchanged.
-    CustomizeEdit(String),
     /// `[label](mode:NAME)` -- re-dispatches `:describe-mode NAME`.
     /// Used by `:describe-buffer` (the "modes active here" section)
     /// so each mode name in the list is clickable; follow-link
@@ -726,12 +713,6 @@ fn classify_link_url(url: &str) -> HelpLinkTarget {
         HelpLinkTarget::Chord(rest.to_string())
     } else if let Some(rest) = url.strip_prefix("help:") {
         HelpLinkTarget::Topic(rest.to_string())
-    } else if let Some(rest) = url.strip_prefix("customize-edit:") {
-        // Order: `customize-edit:` must precede `customize:`
-        // because both share the leading prefix.
-        HelpLinkTarget::CustomizeEdit(rest.to_string())
-    } else if let Some(rest) = url.strip_prefix("customize:") {
-        HelpLinkTarget::Customize(rest.to_string())
     } else if let Some(rest) = url.strip_prefix("mode:") {
         HelpLinkTarget::Mode(rest.to_string())
     } else if let Some(rest) = url.strip_prefix('#') {
@@ -757,7 +738,7 @@ fn classify_link_url(url: &str) -> HelpLinkTarget {
     } else if is_external_url(url) {
         // A real network / app URL — opened by the OS handler on follow.
         // Checked AFTER every known help scheme (`command:`, `exec:`,
-        // `help:`, `customize:`, `file:`, …) so those never leak here;
+        // `help:`, `mode:`, `file:`, …) so those never leak here;
         // none of them use a `scheme://` authority or the `mailto:`
         // scheme, so this can't shadow them.
         HelpLinkTarget::Url(url.to_string())
@@ -1132,38 +1113,6 @@ mod tests {
     }
 
     #[test]
-    fn classify_link_url_routes_customize_scheme() {
-        // M.9.1: `customize:NAME` follows to `:customize NAME`.
-        match classify_link_url("customize:lsp-completion-mode") {
-            HelpLinkTarget::Customize(s) => {
-                assert_eq!(s, "lsp-completion-mode");
-            }
-            other => panic!("expected Customize, got {other:?}"),
-        }
-        match classify_link_url("customize:editor") {
-            HelpLinkTarget::Customize(s) => assert_eq!(s, "editor"),
-            other => panic!("expected Customize, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn classify_link_url_routes_customize_edit_scheme_separately() {
-        // M.9.2: `customize-edit:NAME` is a distinct scheme
-        // from `customize:NAME` (must come first in the parse
-        // chain since they share a prefix).
-        match classify_link_url("customize-edit:tabstop") {
-            HelpLinkTarget::CustomizeEdit(s) => assert_eq!(s, "tabstop"),
-            other => panic!("expected CustomizeEdit, got {other:?}"),
-        }
-        // The plain `customize:` scheme stays correct -- not
-        // accidentally captured by the longer prefix's parse.
-        match classify_link_url("customize:editor") {
-            HelpLinkTarget::Customize(s) => assert_eq!(s, "editor"),
-            other => panic!("expected Customize, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn classify_link_url_routes_external_urls() {
         // Real network / app schemes → Url (opened by the OS handler).
         for url in [
@@ -1192,10 +1141,6 @@ mod tests {
         assert!(matches!(
             classify_link_url("exec:tutor"),
             HelpLinkTarget::Execute(_)
-        ));
-        assert!(matches!(
-            classify_link_url("customize:editor"),
-            HelpLinkTarget::Customize(_)
         ));
         // Schemeless / ambiguous strings stay Unresolved — no shelling out.
         assert!(matches!(

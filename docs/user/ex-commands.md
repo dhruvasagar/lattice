@@ -101,9 +101,9 @@ the keymap equivalents.
 | `:options`                         | List every customizable option                    |
 | `:describe-option NAME`            | Show one option's full metadata                   |
 | `:describe-option-resolution NAME` | Show which resolver layer provides `NAME`'s value |
-| `:customize`                       | Open the customize picker                         |
-| `:customize <group>`               | Open the focused group view                       |
-| `:customize <mode-name>`           | Open the mode's contributed-options view          |
+| `:customize`                       | Pick a group or mode to customize                 |
+| `:customize <group>`               | Show a group's options as `lattice.toml`          |
+| `:customize <mode-name>`           | Show the options a mode sets, as `lattice.toml`   |
 
 ### Modes
 

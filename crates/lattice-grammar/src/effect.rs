@@ -2012,16 +2012,10 @@ pub enum Effect {
         name: String,
     },
 
-    /// `:customize [name]` -- open the customize buffer
-    /// (M.9). With no arg, opens the group + mode picker.
-    /// With an arg ending in `-mode`, opens the focused
-    /// view of that mode's contributed options. Otherwise,
-    /// opens the cross-mode group view (every option in the
-    /// named group, sectioned by owning mode).
-    ///
-    /// M.9.0 ships the read-only listing form. M.9.1 wires
-    /// per-row navigation + Enter-to-edit; for now edits run
-    /// via the existing `:set` machinery on the cmdline.
+    /// Open a customize view, as `:customize [name]` does: a group or a
+    /// mode's options as a `lattice.toml` buffer, or with no name the picker
+    /// over views. `customize-mode` owns what it opens; this is how a plugin
+    /// asks for it.
     Customize {
         /// Group or `*-mode` name; `None` = the picker.
         name: Option<String>,

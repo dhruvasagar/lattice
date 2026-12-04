@@ -701,7 +701,6 @@ static ALIAS_TABLE: &[(&str, &str)] = &[
         "describe-option-resolution",
         "ex:describe-option-resolution",
     ),
-    ("customize", "ex:customize"),
     ("tutor", "ex:tutor"),
     ("Tutor", "ex:tutor"),
     ("tutor-next", "ex:tutor-next"),

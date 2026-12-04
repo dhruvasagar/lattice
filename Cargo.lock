@@ -6041,6 +6041,7 @@ dependencies = [
  "lattice-core",
  "lattice-grammar",
  "lattice-keymap",
+ "lattice-picker",
  "lattice-protocol",
  "lattice-runtime",
  "lattice-theme",
@@ -6048,6 +6049,7 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.18",
  "tokio",
+ "toml 0.8.23",
  "tracing",
  "unicode-width 0.2.0",
 ]

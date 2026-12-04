@@ -137,3 +137,11 @@ for the AP.3 detail.
 Incremental match-streaming query cursors, anonymous-node access, tree editing
 from WASM (the host owns parsing — likely never), and a higher-level query
 builder.
+
+## History from the design doc
+
+- **Promotion to v1 (2026-07-19).** The seam started as a later refinement and was promoted to v1: a customizable, tree-sitter-driven editor needs plugins to query the parse tree early. It landed 2026-07-20 as TS.1 + TS.2 + TS.3.
+- **Status detail.** TS.1 landed the snapshot + node core (`root` / `node-at` / `enclosing` + projection/navigation), the `tree-sitter` capability gate, and the sync-path `enclosing` query on the grammar action context. TS.2 added `compile-query` / `run-query` with host-side `#eq?` / `#match?` / `#any-of?` evaluation and the `tree-cursor` walk. TS.3 landed the first consumer end to end (auto-pair's `manual` style, AP.3).
+- **Two dispatch routes (OT.1, RF.4a/b).** TS.1 wired `GrammarEnv::syntax` only on the Action gate (`Editor::dispatch_invocation`), because grammar actions were then the only consumer; the actor arm (`Editor::dispatch_blocking` -> `DispatchEnv` -> `actor.rs`) carried a hard `syntax: None`. OT.1 gave motions and text objects the handle in the WIT, the trampoline and the guest, but not in `DispatchEnv`, which had no field for it, so the seam delivered `none` on every real keystroke for a slice. `tree_seam.rs` built the env by hand, so it could not catch it. Operators took no tree until plugin API 0.5.0 (RF.4a), when the refactor operators needed the node their range covers; RF.4b's end-to-end test (a raise operator driven by real keystrokes) proves the production gate.
+- **Grant without a grammar (OT.4).** Org shipped with an org grammar, `folds.scm` and `highlights.scm` but without the `tree-sitter` capability in its manifest, so its guest never saw a tree until OT.4 added the grant.
+- **Measurement.** `treesitter-context` measured the node-form whole-file query at 287 ms at 5k lines and a trap past 20k, versus 9 ms and 28 ms in ranges form (~1.4 us/line); that is why `run-query-ranges` exists.

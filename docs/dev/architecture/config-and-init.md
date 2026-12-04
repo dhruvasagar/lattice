@@ -1,5 +1,5 @@
 ---
-summary: "The configuration + init lifecycle: lattice.toml and init.rs as two front-ends, init.rs loaded before every user plugin, plugin config deferred via typed plugin-lifecycle events (with-eval-after-load), and the available-vs-enabled minor-mode model. Replaced the init.rs-as-async-discovered-plugin lifecycle."
+summary: "The configuration + init lifecycle: lattice.toml and init.rs as two front-ends, init.rs loaded before every user plugin, plugin config deferred via typed plugin-lifecycle events (with-eval-after-load), and the available-vs-enabled minor-mode model."
 related: [init, config, plugin, events, modes, lifecycle, enable-mode, plugin-loaded]
 ---
 
@@ -11,9 +11,9 @@ time. This fragment settles the init.rs lifecycle, the plugin-lifecycle event, a
 the available-vs-enabled minor-mode model as one coherent story.
 
 > **Status:** built. `init.rs` loads before every user plugin, awaited, and
-> plugin-lifecycle events drive deferred config. It replaced the earlier
-> arrangement where `init.rs` loaded async, after other plugins, like any
-> discovered plugin. Slice plan: [`../operations/slice-plans/archive/config-and-init.md`](../operations/slice-plans/archive/config-and-init.md).
+> plugin-lifecycle events drive deferred config. Sequencing and history:
+> [slice plan](../operations/slice-plans/archive/config-and-init.md) and
+> [reload slice plan](../operations/slice-plans/archive/config-reload.md).
 
 ## 1. Why — two problems
 
@@ -105,7 +105,7 @@ cannot miss a user plugin's event.
 **eventual-consistency** window (a frame or two, CLAUDE.md-sanctioned: "absent
 then present", never a flicker of *wrong* state).
 
-## 4. Plugin-lifecycle events (the new primitive)
+## 4. Plugin-lifecycle events
 
 `Event::PluginLoaded { name, id }` and `Event::PluginUnloaded { name, id }` —
 mirroring the existing `Event::PluginCrashed` (enum variant + `EventKind` + the
@@ -119,7 +119,7 @@ registered (its modes, options, commands all exist) — so a handler observes a
 dependent setup.
 
 A general primitive: lazy-loading, per-plugin setup, and plugin dependency
-ordering all ride it later — not auto-pair scaffolding.
+ordering all ride it.
 
 ### 4.1 `pre-plugin-loaded` — for options the plugin reads while loading
 
@@ -131,25 +131,24 @@ itself.
 
 org does. `register-theme-elements` derives one theme element per TODO keyword
 from `org.todo-keywords`, and `register-languages` generates a highlight-query
-rule per keyword from the same option. Both run at load. A `plugin-loaded`
-handler setting `org.todo-keywords` therefore changed a value that had already
-been consumed, and every keyword past the compiled `TODO | DONE` default
-rendered unstyled — the reported bug, with correct-looking config in the file.
+rule per keyword from the same option. Both run at load, so a `plugin-loaded`
+handler setting `org.todo-keywords` would change a value already consumed, and
+every keyword past the compiled `TODO | DONE` default would render unstyled.
 
-Neither existing home could reach it. `lattice.toml` is applied on the boot
-thread, before plugin loading (which is deliberately spawned off it), so an
-`org.*` key names an option that does not exist yet. It is not dropped: a key in a
+Neither other home reaches it. `lattice.toml` is applied on the boot thread,
+before plugin loading (which is deliberately spawned off it), so an `org.*` key
+names an option that does not exist yet. It is not dropped: a key in a
 namespace nothing has registered is **held** (`awaits_plugin` in
 `lattice-config/src/loader.rs`; `HeldSource` in `ConfigRegistry`) and applied when
 the plugin registers the option. An option no plugin claims is reported at the end
 of boot (`unclaimed_held`, `report_unclaimed_options`); an unknown name inside a
 namespace that *is* registered is a typo and is reported at once. The held value
-still lands at registration, which is after a plugin that reads the option during
-load has read it — the case this event exists for. `init.rs`'s `register_options`
-runs before user plugins by design. `plugin-loaded` runs after. The window
-between "org declared its options" and "org read them" had no door.
+lands at registration, which is after a plugin that reads the option during
+load has read it. `init.rs`'s `register_options` runs before user plugins by
+design; `plugin-loaded` runs after. The window between "org declared its
+options" and "org read them" needs its own door.
 
-`Event::PrePluginLoaded { name }` is that door.
+`Event::PrePluginLoaded { name }` is that door.`Event::PrePluginLoaded { name }` is that door.
 
 **Contract:** fires **once per load**, after the plugin's `config` seam has
 drained — so every option it declares exists and can be set — and before the
@@ -160,23 +159,19 @@ without it the handler would simply race the export it exists to precede — a
 race that is invisible when lost, because the export produces a plausible wrong
 answer rather than an error.
 
-The seam boundary is enforced by `PluginSeam::drain_rank`, where `config` now
-ranks strictly below `theme` and `language`. They previously tied, so the order
-came from the stable sort — i.e. from the order a **guest-authored** manifest
-happened to list them in, which is the class of invariant `drain_rank` exists to
-remove.
+The seam boundary is enforced by `PluginSeam::drain_rank`, where `config` ranks
+strictly below `theme` and `language`. A tie would be broken by the stable sort —
+i.e. by the order a **guest-authored** manifest happened to list the seams in,
+which is the class of invariant `drain_rank` exists to remove.
 
 `name` is carried rather than the event firing anonymously: the handler runs for
 every plugin on the disk and must configure exactly one, and a handler that
 cannot tell which plugin is loading is a handler that cannot be written.
 
-**A wiring gap sat behind the ordering one, and it was the larger half.** The
-`theme` and `language` stores carried no config registry at all, so `get-option`
-inside those exports answered `none` regardless of ordering — org's keyword set
-came from the compiled default by construction. `PluginHost` now stamps the
-registry onto **every** store it mints (the `project` shape, set once at wiring)
-rather than leaving it to each seam's spawn signature, which had been answered
-correctly only for the seams somebody had thought about.
+**Every store carries the config registry.** `PluginHost` stamps the registry onto
+**every** store it mints (set once at wiring) rather than leaving it to each
+seam's spawn signature; otherwise `get-option` inside a seam's exports (`theme`,
+`language`) answers `none` regardless of ordering.
 
 **The rule for `init.rs`, stated once:** set a plugin's options from
 `pre-plugin-loaded`; do things that need the plugin fully loaded — `enable_mode`
@@ -192,7 +187,7 @@ express; `init.rs` is the escape hatch. TOML may also declare **release** plugin
 (`[plugins.<id>]`), lowered to the same `require` queue `init.rs` fills, so a
 user with no Rust toolchain still gets plugins ([`plugin-toml.md`](plugin-toml.md)).
 Both **set** option values through the
-same path: TOML at boot, `init.rs` via the config-seam **`set-option`** (CI.7),
+same path: TOML at boot, `init.rs` via the config-seam **`set-option`**,
 which wraps the `:set name=value` machinery (coerce + validate + `OptionChanged`).
 Without `set-option`, `init.rs` could only *declare* options, not override values
 — so it's load-bearing for the "two value-setting front-ends" claim.
@@ -208,11 +203,11 @@ per keystroke, not at load).
 
 The user, not the plugin author, owns which extension modes are live (the emacs
 global-minor-mode model: a package *provides* `electric-pair-mode`; you *enable*
-it). Today a plugin declaring `ActivationPolicy::Global` auto-activates on every
-document buffer with no consent — wrong for a third-party contribution.
+it). A third-party mode that auto-activated on every document buffer with no consent
+would be wrong, so activation is gated on enablement.
 
 **Declaration ≠ enablement:**
-- A plugin-declared minor mode is **registered but inert**. `ActivationPolicy` now
+- A plugin-declared minor mode is **registered but inert**. `ActivationPolicy`
   describes only its *eligible scope* (where it applies *when on*), not whether it
   self-activates. `auto_activatable_minors` returns a minor iff
   `admits(major, kind) AND enabled(id)`.
@@ -224,27 +219,26 @@ document buffer with no consent — wrong for a third-party contribution.
   the mode-registry handle). Called from an `on-plugin-loaded` handler in init.rs,
   or a future `:mode-enable`. **Only from init.rs**, the config authority: from any
   other plugin the call is dropped, since it would override the user's choice of
-  which modes run (review, 2026-11-23; `plugin-host.md`, D1).
+  which modes run (`plugin-host.md`).
 - **Re-activation:** because plugins load async *after* render, enabling a mode
   must activate it on **buffers already open** — bounded (O(open buffers) whose
   major admits it). The one piece of real machinery here; legitimate anyway
   (`:reload-config`, `:mode-enable` need it too).
 
-> **Superseded for core plugins (2026-07-20, PM.3/PM.4).** auto-pair is now a
-> **core plugin**: it ships prebuilt, is discovered at boot, and is enabled by a
-> config gate — its manifest declares `default_mode = "auto-pair-mode"`, and the
-> loader auto-registers `auto-pair.enabled` (default `true`) that turns the mode
-> on out of the box. So auto-pair needs **no** `init.rs` to enable it; the user
-> *configures* it (`config::set_option("auto-pair.enabled", "false")` /
-> `"auto-pair.style"` in `register_options`) at the top level, and `:set
-> auto-pair.enabled=false`
-> toggles it live. Beyond the config gate, every registered plugin mode also gets
-> the auto-generated `:<mode-name>` toggle ex-command (built by the shared
+> **Core plugins are enabled by a config gate, not by `init.rs`.** auto-pair is
+> a **core plugin**: it ships prebuilt, is discovered at boot, and its manifest
+> declares `default_mode = "auto-pair-mode"`; the loader auto-registers
+> `auto-pair.enabled` (default `true`), which turns the mode on out of the box.
+> So auto-pair needs **no** `init.rs` to enable it; the user *configures* it
+> (`config::set_option("auto-pair.enabled", "false")` / `"auto-pair.style"` in
+> `register_options`) at the top level, and `:set auto-pair.enabled=false`
+> toggles it live. Every registered plugin mode also gets the auto-generated
+> `:<mode-name>` toggle ex-command (built by the shared
 > `mode_toggle_ex_command_spec`, registered under `SourceLayer::Plugin(id)` by
 > `drain_mode`), so `:auto-pair-mode` toggles it on the active buffer and it
 > resolves in `:describe-command` / `:apropos` / `:`-completion exactly like a
 > native mode. See [`plugin-manager.md`](plugin-manager.md) §7. The
-> `on-plugin-loaded → enable-mode` pattern below remains the tool for **user**
+> `on-plugin-loaded → enable-mode` pattern below is the tool for **user**
 > plugins with off-by-default modes (and for any deferred config of a
 > not-yet-loaded plugin).
 
@@ -297,7 +291,7 @@ writes a compilable starter.
 2. the host re-derives what it caches from them — the theme, the option cache,
    the `[lsp]` tree, `completion.per-language` — and publishes
    `ConfigFilesReloaded` so every other owner of a table re-reads its own
-   (`[llm]` today);
+   (`[llm]`);
 3. the `[plugins]` table is reconciled and `init.rs` rebuilt and reloaded.
 
 `init.rs` runs last, as at boot, so it still wins a conflict with the file.
@@ -328,8 +322,7 @@ the user `:set` in the session for options the file never mentions.
 Ownership: the config registry owns the record of what a file applied
 (`lattice-config`); the host owns the order and its own caches; each other
 table's owner re-reads it on `ConfigFilesReloaded`. No subsystem learns about
-another's table. Slice plan:
-[`../operations/slice-plans/archive/config-reload.md`](../operations/slice-plans/archive/config-reload.md).
+another's table. See the [reload slice plan](../operations/slice-plans/archive/config-reload.md).
 
 ## 7. Paramount-goal alignment
 
@@ -345,12 +338,12 @@ another's table. Slice plan:
 
 ## 8. Rejected alternatives
 
-- **Pending-value config store** (buffer config for not-yet-registered options,
-  adopt on register) — first rejected as premature, since the event-deferred handler
-  covers imperative refs (keymaps, commands) as well as option values. It shipped
-  anyway, as the held layer, because `lattice.toml` has no handler to defer to: a
-  plugin option written there must wait for the plugin. The held layer serves
-  declarative values only; `init.rs` keeps the event-deferred model.
+- **Pending-value config store as the general mechanism** (buffer config for
+  not-yet-registered options, adopt on register) — the event-deferred handler
+  covers imperative refs (keymaps, commands) as well as option values. A held
+  layer exists only because `lattice.toml` has no handler to defer to: a plugin
+  option written there must wait for the plugin. It serves declarative values
+  only; `init.rs` keeps the event-deferred model.
 - **Blocking boot** (load all bundled plugins + init.rs before first render so
   every reference resolves) — rejected: sacrifices fast startup and violates "no
   plugin cold-start delays startup". The event model keeps async loading.
@@ -363,11 +356,11 @@ another's table. Slice plan:
 
 ## 9. API / seam surface touched
 
-- **events** — new `plugin-loaded` (+ `plugin-unloaded`) `event-kind` / `event`
-  arm; `init.rs` subscribes with a name filter.
+- **events** — `plugin-loaded` (+ `plugin-unloaded`, `pre-plugin-loaded`) `event-kind` / `event`
+  arms; `init.rs` subscribes with a name filter.
 - **modes** — `enable-mode(id)` / `disable-mode(id)`; `register_available`
   (host-side) for plugin modes.
-- **config** — `set-option(name, value)` (CI.7): the value-setting front-end that
+- **config** — `set-option(name, value)`: the value-setting front-end that
   makes `init.rs` symmetric with `lattice.toml`. Backed by the SAME
   `ConfigRegistry::parse_and_set_command` path `:set name=value` uses (type-coerce
   + validate + publish `OptionChanged`); `false` on unknown option / invalid value
@@ -378,6 +371,6 @@ another's table. Slice plan:
 - **world** — lattice ships no combined "init" world (a mega-world would force a
   user to implement every `register-*` export even for a keymap-only config). A
   multi-seam `init.rs` declares its OWN combined world listing exactly the seams
-  it uses — the AP.1.0 multi-seam pattern; `provides` names the seams it
+  it uses; `provides` names the seams it
   contributes into (`config`/`keymap`/`events`/`grammar`), while a seam it only
   *calls* (`modes`, for `enable-mode`) is imported but not provided.

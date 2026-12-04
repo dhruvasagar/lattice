@@ -1,11 +1,6 @@
 # Plugin-contributed transient menus
 
-**Status:** TR.1, TR.2a, TR.2b, TR.3a, TR.3b landed. Extends
-[`plugin-host.md`](plugin-host.md)
-(the seam vocabulary). Slice plan:
-[`../operations/slice-plans/archive/org-capture.md`](../operations/slice-plans/archive/org-capture.md),
-which sequences this together with the org capture overhaul that motivated
-it.
+> **Status:** built, except the `Submenu` and `Variable` row kinds (§6, not crossed). Extends [`plugin-host.md`](plugin-host.md) (the seam vocabulary). Sequencing and history: [slice plan](../operations/slice-plans/archive/org-capture.md), which sequences this together with the org capture overhaul that motivated it.
 
 ## 1. What is missing
 
@@ -33,23 +28,23 @@ Two things follow, and the second is the sharper:
 > the registry exists because the editor has a picker, not because it has
 > magit.
 
-## 3. TR.1 — the registry is the editor's
+## 3. The registry is the editor's
 
-The service registration moves to `editor_boot`, beside its sibling
+The service registration lives in `editor_boot`, beside its sibling
 `PickerRegistryHandle`. Magit keeps registering its own *sources* into it and
-loses only the `new()` + `register_service` pair.
+does not construct or register it.
 
 This is not tidying. It is the difference between "org's menu depends on the
 picker" (true, and declared) and "org's menu depends on magit" (accidental,
 and invisible until it fails).
 
-## 4. TR.2a — a build that can answer later
+## 4. A build that can answer later
 
-The registry's builders were `Fn(&TransientContext) -> TransientSpec`:
+A native builder is `Fn(&TransientContext) -> TransientSpec`:
 synchronous, because every native menu is a pure function of the open
 context. A guest's `build` cannot be — it is an async call on the plugin's
 own actor task, and blocking the editor actor on it is paramount-#4
-territory. So a builder now answers a value:
+territory. So a builder answers a value:
 
 ```rust
 pub enum TransientBuild {
@@ -58,8 +53,8 @@ pub enum TransientBuild {
 }
 ```
 
-Native builders answer `Ready` through the unchanged `register`, and seat in
-the frame the chord fired — nothing about magit changed. A guest-backed one
+Native builders answer `Ready` through `register`, and seat in
+the frame the chord fired. A guest-backed one
 registers through `register_async` and answers `Future`; the host spawns it on
 the plugin runtime, parks it in `Editor::pending_transient_build`, and seats it
 from `drain_pending_transient_build` on the **async-landed wake** — never on the
@@ -68,31 +63,30 @@ design out. A second open supersedes the first (its token is cancelled), for the
 same reason `pending_picker_init` is single-slot: the user pressed another chord.
 
 Making that difference a *value* rather than a second registry is what keeps
-`Effect::OpenTransient { source }` one code path — the effect still carries only
-a name, and neither the chord nor the ex-command that emits it knows which kind
-of builder answers. The whole open body moved onto `Editor::open_named_transient`
-in the same slice, so the two renderer peers are one call rather than two copies
-that would each have needed the async path written into them.
+`Effect::OpenTransient { source, args }` one code path — the effect identifies the menu only
+by name, and neither the chord nor the ex-command that emits it knows which kind
+of builder answers. The whole open body is `Editor::open_named_transient`, so the two
+renderer peers are one call rather than two copies that would each need the async
+path written into them.
 
 ### Per-row arguments
 
-`TransientItemKind::Action` gained an `args: Args` slot, and this is a
-correction the seam forced rather than a convenience. A row's arguments used to
-come from exactly one place: the menu's `TransientState`, projected through the
-fired command's `args_schema` (MG.17a — the flags the user toggled before
-pressing the key). That is per-MENU, so it cannot express *"this row means
+`TransientItemKind::Action` carries an `args: Args` slot, which the seam forces
+rather than offers as a convenience. A row's arguments otherwise come from exactly
+one place: the menu's `TransientState`, projected through the fired command's
+`args_schema` (the flags the user toggled before pressing the key). That is per-MENU, so it cannot express *"this row means
 template `t`, that one means `n`"* — which is the shape every plugin menu has,
 starting with the one that motivated this fragment. Without the slot, org's
 capture menu would need one registered command per template, and templates are
 a config option read at capture time, not at plugin load.
 
 Native rows build through `TransientItemKind::action(cmd)` and leave it
-`Args::None`, keeping today's behaviour exactly. A row that fills it wins over
+`Args::None`. A row that fills it wins over
 the state projection, because the row's args were chosen when the row was built
 and the state's were not. `Variable` keeps no slot: its action prompts for its
 own value.
 
-## 5. TR.2b — the seam
+## 5. The `transient-source` seam
 
 Mirrors `picker-source` exactly, because the shapes are the same: a named
 thing the host asks a guest to build, given a context the host owns.
@@ -116,14 +110,13 @@ called once, at load, to name the registry entry; `build` per open, its future
 parked and seated on the async-landed wake.
 
 `transient-context` is the owned projection of `TransientContext`
-(`major-mode`, `minor-modes`, `buffer`, and TR.3a's `args`) — the
+(`major-mode`, `minor-modes`, `buffer`, and `args`, §6) — the
 `picker-context` precedent.
 
-## 6. TR.3a — an open carries its arguments
+## 6. An open carries its arguments
 
-`Effect::OpenTransient` carried only a name, and `TransientContext` said only
-*where* a menu was opened. Neither said what it was opened **for**, which makes
-a menu unable to drill down: org's capture menu has a row per template, and the
+A name plus a `TransientContext` that says only *where* a menu was opened does
+not say what it was opened **for**, which would leave a menu unable to drill down: org's capture menu has a row per template, and the
 fields menu that row opens has to know which template it is collecting for.
 
 The only alternative is the guest remembering the subject between the two
@@ -138,20 +131,17 @@ menu today.
 
 ### The same gap exists on the buffer-open path
 
-This is worth naming because magit already pays for it. `Effect::
-OpenSyntheticBuffer { name, mode_id }` carries no arguments either, so magit
-keeps **two** `Mutex<HashMap<buffer-name, payload>>` side tables —
-`ViewArgsRequests` and `BlameRequests` — whose own doc explains the reason:
-*"the `d` / `l` rows became argument transients, but the toggles are answered
-BEFORE the buffer exists — there is nothing yet to hold them."* Their `take`
-is deliberately once-only, because *"leaving it would make the next plain
-`:magit-diff` silently inherit the previous menu's toggles"* — the same stale-
-subject hazard, worked around by hand.
+`Effect::OpenSyntheticBuffer { name, mode_id }` carries no arguments, so magit
+keeps **two** `Mutex<HashMap<buffer-name, payload>>` side tables,
+`ViewArgsRequests` and `BlameRequests`: the `d` / `l` rows are argument
+transients whose toggles are answered BEFORE the buffer exists, so there is
+nothing yet to hold them. Their `take` is deliberately once-only, because leaving
+the payload would make the next plain `:magit-diff` silently inherit the previous
+menu's toggles, the same stale-subject hazard as above, worked around by hand.
 
-Giving `OpenSyntheticBuffer` an `args` field would let both tables be deleted.
-Deliberately NOT done in TR.3a: org validates the shape on the transient path
-first, and magit's collapse is then a mechanical follow-on rather than two
-designs landing at once.
+An `args` field on `OpenSyntheticBuffer` would let both tables be deleted. It is
+not added: the shape was validated on the transient path first, and magit's
+collapse is a mechanical follow-on rather than two designs at once.
 
 **`parse_buffer_name` is a different problem and stays.** It carries a buffer's
 *identity* — which diff, which blame, which revision this buffer IS — and has
@@ -162,20 +152,20 @@ argument is for one open; an identity is for as long as the buffer exists.
 
 `TransientItemKind` has six variants. The seam mirrors **four**:
 
-| Variant | v1 | Why |
+| Variant | Crosses | Why |
 |---|---|---|
-| `Action` | ✅ | The whole point. Crosses as a **command name plus its `args`**, the name resolved to a `CommandId` host-side — a plugin cannot forge an id (§9, the `register_*` rule). The args are the per-row slot TR.2a added; without them a menu whose rows differ only in a parameter is inexpressible. |
-| `Dismiss` | ✅ | Free, and a menu without `q` is a trap. |
-| `Submenu` | 📝 | `Arc<TransientSpec>` is recursive; the WIT mirror needs the same care `Range`'s recursion needed. No consumer yet. |
-| `Argument` | ✅ (TR.3b) | The field mechanism — see §7. |
-| `Flag` | ✅ (0.7.0) | `flag(transient-flag { name, default })`, crossing as the native switch, so the host's own machinery does the rest: `default` seeds the state at open, the key flips it in place, and a fired command's `args-schema` slot of that name receives it as a `bool`. A guest that wants a switch to stay set across opens keeps it in its store and sets `default` from it; the host keeps no state between opens. Deferred until something needed a boolean toggle; org export's dispatcher does (`C-s` subtree, `C-b` body only, [`org-export.md`](org-export.md) §6). |
-| `Variable` | 📝 | Prefetched external value + an action that prompts. Wants the config seam more than the transient one. |
+| `Action` | yes | The whole point. Crosses as a **command name plus its `args`**, the name resolved to a `CommandId` host-side — a plugin cannot forge an id (§9, the `register_*` rule). The args are the per-row slot of §4; without them a menu whose rows differ only in a parameter is inexpressible. |
+| `Dismiss` | yes | Free, and a menu without `q` is a trap. |
+| `Submenu` | no | `Arc<TransientSpec>` is recursive; the WIT mirror needs the same care `Range`'s recursion needed. No consumer. |
+| `Argument` | yes | The field mechanism — see §7. |
+| `Flag` | yes | `flag(transient-flag { name, default })`, crossing as the native switch, so the host's own machinery does the rest: `default` seeds the state at open, the key flips it in place, and a fired command's `args-schema` slot of that name receives it as a `bool`. A guest that wants a switch to stay set across opens keeps it in its store and sets `default` from it; the host keeps no state between opens. Org export's dispatcher uses it (`C-s` subtree, `C-b` body only, [`org-export.md`](org-export.md) §6). |
+| `Variable` | no | Prefetched external value + an action that prompts. Wants the config seam more than the transient one. |
 
 `TransientSpec::preview` is a `Box<dyn Fn(&TransientState) -> String>` and
 does **not** cross at all — a closure has no WIT form. A guest spec gets
 `preview: None`. Saying so here rather than discovering it at bindgen.
 
-## 7. TR.3b — `Argument` rows, and what the fields project into
+## 7. `Argument` rows, and what the fields project into
 
 A menu that only fires things cannot express *"collect three named answers,
 then act"* — which is what a capture template's `%^{Question}`s are, and what
@@ -185,13 +175,13 @@ Lattice already has the mechanism and magit uses it:
 `PendingTransientArgument` parks the whole menu, a one-line prompt collects the
 value, it lands in `TransientState` under the row's `name`, and
 `resume_parked_transient` puts the menu back — `<Esc>` cancels the value with
-the menu untouched. TR.3b only lets a **guest declare** such a row; none of the
+the menu untouched. The seam only lets a **guest declare** such a row; none of the
 machinery is new.
 
-**This was chosen over a run of sequential prompts carrying their answers in
+**Rejected: a run of sequential prompts carrying their answers in
 `open-prompt-payload.buffer-name`.** That channel is real and documented, and
 magit's blame / diff / revision modes use it — but for buffer *identity*, not
-for multi-step input. Using it to accumulate answers would have been a second
+for multi-step input. Using it to accumulate answers would be a second
 spelling of park/resume, with a bespoke codec on top. The visible difference is
 that the menu stays the surface throughout: a form the user can go back into,
 rather than a questionnaire that has already moved on.
@@ -211,8 +201,8 @@ being skipped — skipping would slide the third answer into the second slot.
 
 ### A row can say two things at once
 
-TR.2a had a row's own args REPLACE the state projection, which was right while
-a menu was *either* parameterised rows *or* fields. A menu that drills down is
+A row's own args replace the state projection when the command has a schema; that is right while
+a menu is *either* parameterised rows *or* fields. A menu that drills down is
 both: org's fields menu carries the template key on its fire row **and**
 collects that template's answers.
 

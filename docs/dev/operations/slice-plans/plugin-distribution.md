@@ -213,3 +213,21 @@ maintainer's act.
 - `docs/user/org.md` and org's README: lead with `require-release`.
 - `plugin-manager.md`: point §4 / §7 at the design fragment; fix its stale
   "📝 designed, not built" status line.
+
+## History from the design doc
+
+- The design was written 2026-10-16 and amended 2026-10-17 by
+  `plugin-manifest.md` (a component carries its manifest, so a release asset is
+  the component alone and grants follow options); its §2, §3 and §5 were revised
+  to match.
+- **Archive format, superseded.** §2 first specified a `.tar.gz` holding
+  `plugin.toml` + the component. An archive was needed only because the manifest
+  was a second file; with it embedded, the archive, its extractor and its
+  entry-validation rules are unnecessary.
+- **Grants, superseded.** §5 first proposed a `grants` list on `release-spec`
+  replacing the manifest's capabilities (PRL.6). Instead a filesystem grant names
+  one of the plugin's own options with a default
+  (`fs:write:{org.directory|~/org}`), so the path comes from the user's
+  configuration for every source kind (`plugin-manifest.md` PMF.3–PMF.5).
+- The download core is lighthouse's LH.0 (`download_host` /
+  `download_to_file`), factored out as PRL.1.

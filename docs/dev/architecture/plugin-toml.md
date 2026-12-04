@@ -1,25 +1,19 @@
 # Release plugins declared in `lattice.toml`
 
-**Status: built; a lockfile is deferred.** Option (B), `[plugins.<id>]` keyed tables.
-Sequencing and status: [`../operations/slice-plans/plugin-toml.md`](../operations/slice-plans/plugin-toml.md).
+> **Status:** built, except the lockfile (deferred — see the
+> [slice plan](../operations/slice-plans/plugin-toml.md), which also holds the
+> sequencing and the original ask).
 
-## The ask
-
-> We can add plugin configuration in lattice.toml, however we still need
-> init.rs to register plugins, which requires rust toolchain. I want to
-> explore if we could potentially support adding plugins (only release spec)
-> via lattice.toml. This wouldn't change what init.rs can do, just add an
-> option to allow users to be lean and not require a rust toolchain to still
-> be able to refer plugins. — Dhruva
+## What it is
 
 A user declares **release** plugins (prebuilt `.wasm` from a published
 release; not git, path or build-from-source) in `lattice.toml`, and needs no
 Rust toolchain. `init.rs` keeps every capability it has. This is a second,
 leaner front-end over the same install path, not a replacement:
-`plugin-manager.md` §3 / §11 already allow a TOML list "as declarative sugar
-over the same `require` for the trivial case", and this is that sugar.
+`plugin-manager.md` §3 / §11 allow a TOML list as declarative sugar over the
+same `require` for the trivial case, and this is that sugar.
 
-## 1. How it works today
+## 1. How it works
 
 **Registration from `init.rs`.**
 - The `register-plugins` export calls `plugin_manager::require(PluginSpec)` or
@@ -49,8 +43,8 @@ over the same `require` for the trivial case", and this is that sugar.
 Step 2 sits inside `if let Some(init_dir)`, but `default_init_dir()` is `Some`
 whenever a config root resolves, whether or not the directory exists. With no
 `init.rs` the load fails at `debug!` and step 3 still runs, on an empty queue.
-The boot path is therefore already toolchain-free; it only lacks a second
-source for the queue.
+The boot path is therefore toolchain-free; TOML is a second source for the
+queue.
 
 **Per release spec** (`pipeline.rs`, `resolve.rs`):
 1. `check_release_spec` refuses a repo that is not `owner/name` or a tag with
@@ -71,7 +65,7 @@ artifact present and the marker matching does no network I/O.
 `:plugin-update` works from the marker and declines on a pinned tag. `sha256`
 is recorded only when the user pinned it.
 
-**`lattice.toml` today.**
+**`lattice.toml`.**
 - `lattice_config::load_default_paths` reads the user's `lattice.toml`, then
   the project's `.lattice/config.toml`. Its production caller is
   `Editor::load_persistent_config`, at boot; `:reload-config` re-reads the
@@ -95,12 +89,11 @@ declarative; logic stays code").
 
 Two tensions, stated:
 
-- **Wording.** CLAUDE.md said "TOML covers static option overrides only". A
-  plugin declaration is not an option override. The principle holds; the
-  sentence is amended to "static option overrides and release-plugin
+- **Wording.** A plugin declaration is not an option override, so the rule
+  reads "TOML covers static option overrides and release-plugin
   declarations", and `plugin-manager.md` §3 / §11 / §12 and
   `config-and-init.md` §5 point here.
-- **Trust.** `lattice.toml` was inert; it now fetches and runs third-party
+- **Trust.** A `lattice.toml` that installs plugins fetches and runs third-party
   code at boot. That code is still capability-gated and sandboxed by its
   manifest, but the vector is new. It drives three rules:
   - project config may not declare plugins;
@@ -114,23 +107,9 @@ None adds a WIT function or a crate.
 
 ### (A) A `[[plugins]]` array of tables — rejected
 
-```toml
-[[plugins]]
-name = "org"
-repo = "owner/lattice-org-plugin"
-version = "v0.2.0"
-```
-
-> **UX (higher court):** neutral; installs with the same eventual
-> consistency as `init.rs`, off the keystroke path.
-> **Paramount goals:** protects #2 (no-toolchain users get plugins) and #1
-> (warm boot stays network-free); sacrifices none.
-> **Heuristic #1:** the weaker fit. Arrays allow duplicate `name`s silently,
-> so uniqueness is hand-written code; and the id is a value here but the
-> *key* everywhere else (`[org]`, `org.enabled`, the install directory).
-> **Heuristic #2:** anchored on #2. **Heuristic #3:** see B and C.
-> **Heuristic #6:** no new crate. **Mode ownership:** no chord, command or
-> action touched.
+Arrays allow duplicate `name`s silently, so uniqueness is hand-written code, and
+the id would be a value here but the *key* everywhere else (`[org]`,
+`org.enabled`, the install directory).
 
 ### (B) `[plugins.<id>]` keyed tables, with a one-line shorthand — chosen
 
@@ -167,18 +146,11 @@ file order. Harmless: installs are independent.
 
 ### (C) A separate `plugins.toml` — rejected
 
-> **UX:** neutral to slightly better on trust (a shared dotfile fragment
-> cannot install code by accident); worse on discoverability (a second file
-> to learn).
-> **Paramount goals:** #2 as A.
-> **Heuristic #1:** cleaner on trust and on lockfile placement, but the
-> argument is trust, not a paramount goal. **Heuristic #2:** not anchored on
-> a paramount goal.
-> **Heuristic #6:** no new crate.
-
-Rejected because the ask names `lattice.toml`, the trust argument is answered
-by the project-config refusal (§4), and the lowering is identical, so moving
-the table later costs only a parser entry point.
+It is cleaner on trust (a shared dotfile fragment cannot install code by
+accident) but worse on discoverability, and the argument is trust rather than a
+paramount goal. The need is served by `lattice.toml` itself, the trust argument
+is answered by the project-config refusal (§4), and the lowering is identical,
+so moving the table later costs only a parser entry point.
 
 ## 4. Behaviour
 
@@ -263,7 +235,7 @@ plugin and the TOML entries the parser rejected.
 - `<id>.enabled` keeps working for plugins that declare a default mode.
 - No declaration-level `enabled = false`. The user-root scan loads every
   installed plugin whether or not it is declared, so removing a declaration
-  unloads nothing. That is true of `init.rs` today, and the two front-ends
+  unloads nothing. That is true of `init.rs`, and the two front-ends
   must not differ on it. Uninstalling stays the `:plugins` view's `clean`
   verb.
 
@@ -281,8 +253,8 @@ reconcile: see [`config-and-init.md`](config-and-init.md) §6a.
 
 v1 reuses `version` + `sha256` and the existing `.source` markers; there is no
 lockfile. The guide says plainly that an unpinned declaration records no
-digest and is not reproducible across machines. A lockfile is deferred (slice
-plan PT.7).
+digest and is not reproducible across machines. A lockfile is deferred (see the
+slice plan).
 
 ## 5. Paramount-goal alignment
 

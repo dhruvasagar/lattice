@@ -1,35 +1,32 @@
 # Plugin manifest — one file, and grants that follow your configuration
 
-Status: design fragment (2026-10-17). Slice plan:
-[`../operations/slice-plans/plugin-manifest.md`](../operations/slice-plans/plugin-manifest.md).
+> **Status:** built. Sequencing and history:
+> [slice plan](../operations/slice-plans/plugin-manifest.md).
 
 Anchors: [`plugin-host.md`](plugin-host.md) (the capability model this
 narrows), [`plugin-manager.md`](plugin-manager.md) §4 (source kinds and
 staging), [`plugin-distribution.md`](plugin-distribution.md) (release installs,
 whose asset is the component alone), paramount goal #2.
 
-A plugin today is two files: the component, and a `plugin.toml` beside it
-that the loader drains seams and grants capabilities from. Two problems follow
-from that split:
+A plugin as a pair of files — the component, and a `plugin.toml` beside it that
+the loader drains seams and grants capabilities from — has two problems:
 
 - **User data lives in a plugin-owned file.** A filesystem grant is a path,
-  and a path is the user's — the org plugin's shipped manifest granted
-  `fs:write:~/src/dhruvasagar/org-files`, its author's notes directory. To
-  point it elsewhere a user edits `plugin.toml`, and for a `Git` / `Local`
-  source the build stages `plugin.toml` from the source tree on every
-  rebuild, so the edit is silently undone by the next update.
+  and a path is the user's — a manifest that hard-codes its author's notes
+  directory cannot be pointed elsewhere without editing `plugin.toml`, and for a
+  `Git` / `Local` source the build stages `plugin.toml` from the source tree on
+  every rebuild, so the edit is silently undone by the next update.
 - **Two files that must agree.** `provides` names the seams the component
   implements; nothing checks they match, and a hand install has to copy both.
 
-This fragment makes the component the only file, and makes a filesystem grant
+The design makes the component the only file, and makes a filesystem grant
 a function of the user's own configuration rather than of the manifest.
 
 ## 1. The manifest is inside the component
 
 A component carries its manifest in a wasm **custom section** named
 `lattice-manifest`. The payload is the manifest in the same TOML schema
-`plugin.toml` uses today, so nothing about its meaning changes — only where it
-lives.
+`plugin.toml` uses, so the meaning is the same wherever it lives.
 
 - **Written at build time** with `#[link_section]` on a static. Authors never
   write that: `lattice-plugin-sdk` provides `manifest!(<TOML text>)`, which emits
@@ -40,9 +37,9 @@ lives.
   and payload schema are the contract, documented beside the WIT.
 - **Read without instantiating.** The loader walks the component's sections —
   the custom section sits inside the wrapped core module — before compile,
-  exactly where it reads `plugin.toml` now. A scan of the bytes already in
+  at the point it would otherwise read `plugin.toml`. A scan of the bytes already in
   memory; off the UI thread like the rest of loading.
-- **Verified, not assumed** (2026-10-17 spike): a `#[link_section]` static in
+- **Verified, not assumed:** a `#[link_section]` static in
   a `wasm32-wasip2` cdylib arrives in the component as a genuine
   `lattice-manifest` custom section of the nested core module, intact under
   `strip = "symbols"`, LTO and `opt-level = "s"` — org's release profile.
@@ -85,9 +82,8 @@ API. So the manifest carries an optional `min_lattice = "0.9.11"`. A loader
 older than that refuses the plugin by name — *"org needs lattice ≥ 0.9.11;
 this is 0.9.9"* — in `:plugins`, instead of failing on the first field it
 does not understand. Absent means "any version that can read the manifest",
-which is every plugin written so far. Both features ship in 0.9.11 (0.9.10
-was never released — the tree carried it ahead of the release that skipped
-it), so a plugin using either declares at least that.
+which is every plugin written so far. Both features arrived in 0.9.11, so a plugin
+using either declares at least that.
 
 **Why not a WIT export (`manifest() -> plugin-manifest`).** Calling an export
 needs an instance, and an instance needs its capability grant — which is what
@@ -113,7 +109,7 @@ grant with it, in their own config, and never edits a plugin file.
 
 1. the option's value if the user has set one (`lattice.toml`, `init.rs`,
    `:set`) — including a value set before the plugin registered the option,
-   which the registry holds until it does (PMF.15/16);
+   which the registry holds until it does;
 2. otherwise the template's default (`~/org`), so the plugin starts with
    access to where it would look by default;
 3. `~` expands; an explicitly empty value grants nothing.
@@ -184,7 +180,7 @@ A hand install becomes: download one file into the plugins directory, set
   custom section, and no plugin-owned file a user must edit.
 - **#1 performance** — the section read is a scan of bytes already loaded;
   a reload happens only when a grant-bearing option actually changes.
-- **Security** — narrower than today: the paths come from the user, and the
+- **Security** — narrow: the paths come from the user, and the
   plugin cannot change them.
 
 ## 6. Rejected alternatives
@@ -192,7 +188,7 @@ A hand install becomes: download one file into the plugins directory, set
 - **A user grants file** (`plugin-grants.toml`) and an `init.rs`
   `set-grants` call. Both work, and both make the user state a path twice —
   once for the plugin to look in, once to allow it. Kept in reserve for a
-  plugin that needs a path no option of its own describes; none does today.
+  plugin that needs a path no option of its own describes; no plugin needs one.
 - **A consent prompt for every path.** With defaults and option-bound grants
   there is nothing to ask at first run; the refusal message (§3) covers the
   case where a user's notes are elsewhere.

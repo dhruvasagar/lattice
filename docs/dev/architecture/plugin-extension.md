@@ -1,8 +1,6 @@
 # Plugins that extend plugins
 
-**Status: built.** `requires` is parsed in the plugin manifest and honoured by the loader (parking, cycle and unload handling); option contributions are in the `config` seam. First consumer:
-[`org-clients.md`](org-clients.md). Sequencing and status:
-[`../operations/slice-plans/org-clients.md`](../operations/slice-plans/org-clients.md).
+> **Status:** built. First consumer: [`org-clients.md`](org-clients.md). Sequencing and history: [slice plan](../operations/slice-plans/org-clients.md).
 
 ## 1. The gap
 

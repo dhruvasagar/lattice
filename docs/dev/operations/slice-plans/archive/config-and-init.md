@@ -125,3 +125,39 @@ compiles conceptually against the real seams. (Doc slice — no code/test.)
 - **Deferred:** full deferred-binding for *imperative* refs to third-party plugins
   loaded at runtime via `:plugin-load` (beyond the boot `plugin-loaded` handlers) —
   the same event primitive covers it, but the runtime-install UX is a later slice.
+
+## History from the design doc
+
+- **Lifecycle replaced.** `config-and-init.md` describes the init-first,
+  event-deferred model. It replaced the arrangement where `init.rs` loaded async
+  through plugin discovery, after boot and after other plugins, so its config
+  raced a live editor (a mode activated a frame late, an option flipped after a
+  subsystem had read it) and forced re-activation complexity.
+- **`pre-plugin-loaded` (the org TODO-keywords bug).** `plugin-loaded` fires
+  after a plugin's full drain, so it was too late to configure options a plugin
+  reads while loading. org derives theme elements and highlight rules from
+  `org.todo-keywords` during `register-theme-elements` / `register-languages`; a
+  `plugin-loaded` handler setting the option changed a value already consumed,
+  and every keyword past the compiled `TODO | DONE` default rendered unstyled —
+  with correct-looking config in the file. `Event::PrePluginLoaded { name }`
+  fires after the `config` seam drains and is delivered awaited
+  (`EventBus::publish_awaited`).
+- **Two defects behind it.** `PluginSeam::drain_rank` tied `config` with `theme`
+  and `language`, so their order came from the guest-authored manifest's listing
+  order; `config` now ranks strictly below them. And the `theme` / `language`
+  stores carried no config registry at all, so `get-option` inside those exports
+  answered `none` regardless of ordering; `PluginHost` now stamps the registry
+  onto every store it mints.
+- **Core-plugin enablement (2026-07-20, PM.3/PM.4).** auto-pair became a core
+  plugin enabled by its manifest `default_mode` plus an auto-registered
+  `<plugin>.enabled` gate, so it needs no `init.rs`; this superseded the CI.5
+  arrangement (off-by-default, enabled from an `on-plugin-loaded` handler), which
+  remains the pattern for user plugins.
+- **`enable-mode` from plugins other than `init.rs` is dropped** (review,
+  2026-11-23; `plugin-host.md` D1).
+- **Held layer.** The pending-value store was first rejected as premature
+  (the event-deferred handler covers imperative refs and option values) and
+  shipped anyway as the held layer, because `lattice.toml` has no handler to
+  defer to.
+- Seam additions as the design doc listed them: `config.set-option` (CI.7), the
+  multi-seam init world pattern (AP.1.0).

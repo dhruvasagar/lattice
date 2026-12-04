@@ -7,10 +7,7 @@ Status icons: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred (not 
 **Status:** ✅ complete (2026-08-27). MO.1 + MO.2 landed together in this repo;
 MO.3 landed in `lattice-org-plugin` (`2363ed4`).
 
-One thing stays open and is deliberately **not** a slice here: a plugin cannot
-override an option it registered itself. That is design §3(c), it has no
-consumer, and it is pinned by a test so the limit is on record. See "The known
-hole" below.
+A plugin overriding an option it registered itself (design §3(c)) was deferred here and later built as RF.4e′ (2026-11-16, see "History from the design doc" below); "The known hole" below describes the state at MO.1–MO.3.
 
 ## Why now
 
@@ -159,3 +156,9 @@ regenerated itself from the `lattice-wit` build-dependency — WT.2 doing its jo
 an ABI field added upstream in the morning picked up by a rebuild.
 
 224 org tests green afterwards.
+
+## History from the design doc
+
+- **Why option (a) before (c).** The design first chose (a), name + string value over native options only, and deferred (c) (a key for plugin-declared options) with the argument that nothing needed it yet: org's ask was `foldmethod`, a native option, and widening the resolver key before a consumer existed was abstraction for its own sake. The slice sketch was MO.1 (`mode-option-override` in `wit/modes.wit` + `mode-declaration.options`), MO.2 (host adapter: name -> `TypeId`, string -> typed value, skip-and-warn), MO.3 (org declares `foldmethod = syntax` on `org-mode`).
+- **User overrides for a mode you do not own (7a).** Landed after MO.3: `minor_modes` on `EventFilter` (previously `major_modes` was the only mode filter and `event_major_mode` answers `None` for the minor lifecycle, so a `major_modes`-constrained `MinorActivated` subscription matched nothing and an unconstrained one matched everything), and `set-option-in-buffer` in the config seam (WIT `set-option` writes the GLOBAL layer; the buffer-local layer lives on the `Editor`, hence the host-internal `BufferOptionOverrideRequested` bridge, the shape `enable-mode` uses). `Resolver::candidate_better` was changed so a `BufferLocal` candidate outranks a `ModeContribution` one even at `OverridePriority::High`; before that the documented "a `:setlocal` still wins over a mode" held only against `Normal` contributions. Pinned by `lattice-host/tests/buffer_scoped_option_override.rs`.
+- **RF.4e′ (2026-11-16).** The `refactor` plugin's `refactor.declaration` was the consumer for (c); Dhruva gave the go 2026-11-16. Before it, `:setlocal` on a plugin option answered E518 and `get-option-in-buffer` returned the global value. Landed as `OptionKey { Native(TypeId), Plugin(name) }`; the slice is tracked in `refactor.md`'s slice plan.

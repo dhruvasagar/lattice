@@ -1,8 +1,7 @@
 # Plugin observability
 
-> **Design fragment.** Contracts, data model, rationale, rejected alternatives,
-> paramount-goal alignment. Sequencing lives in the slice plan
-> ([`../operations/slice-plans/archive/plugin-observability.md`](../operations/slice-plans/archive/plugin-observability.md)).
+> **Status:** built, except Layer 3 (deferred by design, §3). Sequencing and history:
+> [slice plan](../operations/slice-plans/archive/plugin-observability.md).
 > Sibling fragments: [`plugin-host.md`](plugin-host.md) (the seam spine +
 > capability/fuel/crash model), [`boot-composition.md`](boot-composition.md)
 > (the `install(boot)` contract).
@@ -13,8 +12,7 @@ A WebAssembly Component-Model plugin host has three audiences who need to see
 what a plugin is doing, and the tooling must serve all three:
 
 - **Plugin users** — "which plugin caused this? is it healthy? why did it
-  crash?" Low-detail, actionable. Surfaced by the `:plugins` manager view
-  (PL8.H) and `*messages*`.
+  crash?" Low-detail, actionable. Surfaced by the `:plugins` manager view and `*messages*`.
 - **Plugin authors** — developing an extension: every host↔guest call, its
   arguments, timing, fuel cost, capability denials, and trap provenance.
   High-detail, opt-in.
@@ -40,11 +38,11 @@ it is the backbone of this design.
 
 | | Host-observable (portable) | Needs guest cooperation / debug-info |
 |---|---|---|
-| Every WIT call (args, timing, fuel, result) | ✅ boundary instrumentation | — |
-| Traps + wasm backtrace | ✅ wasmtime (backtraces on by default; we classify fuel/epoch/trap) | source-level frames need DWARF |
-| Capability grants/denials, lifecycle | ✅ (`grant` outcome + `PluginCrashed`) | — |
-| The guest's own narrative ("parsing X") | — | ✅ a `wasi:logging` host import the guest calls |
-| Step-through, locals, breakpoints | — | ✅ wasmtime DWARF + gdb/lldb (author-side) |
+| Every WIT call (args, timing, fuel, result) | yes, boundary instrumentation | — |
+| Traps + wasm backtrace | yes, wasmtime (backtraces on by default; we classify fuel/epoch/trap) | source-level frames need DWARF |
+| Capability grants/denials, lifecycle | yes (`grant` outcome + `PluginCrashed`) | — |
+| The guest's own narrative ("parsing X") | — | a `wasi:logging` host import the guest calls |
+| Step-through, locals, breakpoints | — | yes, wasmtime DWARF + gdb/lldb (author-side) |
 
 ### The Emacs-debugger analogy, corrected
 
@@ -59,12 +57,12 @@ property of the architecture, not a limitation of it.
 
 ## 3. The layered stack
 
-Four layers, each serving a paramount goal and an audience. This fragment
-specifies Layers 1–2; Layer 0 is built; Layer 3 is deferred.
+Four layers, each serving a paramount goal and an audience. Layers 0–2 are
+built; Layer 3 is deferred.
 
-- **Layer 0 — lifecycle + crash isolation (resilience).** *Built.*
-  `Event::PluginCrashed` + quarantine (PH7.12b) + the loader health/status model
-  (PL8.H.1). The `:plugins` manager view (PL8.H) is its user-facing surface.
+- **Layer 0 — lifecycle + crash isolation (resilience).** 
+  `Event::PluginCrashed` + quarantine + the loader health/status model. The
+  `:plugins` manager view is its user-facing surface.
 - **Layer 1 — boundary trace (transparency).** Instrument the host side of every
   import/export: `[plugin:name] apply-motion(args…) → ok 34µs, 1.2k fuel`.
   Config-gated verbosity, streamed to a plugin-trace buffer. **Language-agnostic;
@@ -77,7 +75,7 @@ specifies Layers 1–2; Layer 0 is built; Layer 3 is deferred.
   available today), per-call fuel/time profiles, and — as an advanced escape
   hatch only — the wasmtime DWARF/gdb path for authors who ship debug-info. **Not
   core:** it serves only some authors and no users, and is a large,
-  language-dependent surface. Documented as an escape hatch, not built.
+  language-dependent surface. An escape hatch, not built.
 
 ## 4. The hot-path contract (paramount #1 + #4) — LOAD-BEARING
 
@@ -157,7 +155,7 @@ Everything-is-a-buffer. The trace surfaces as synthetic Documents, the
   tagged by plugin. The firehose.
 - **`*plugin-trace:<name>*`** — a per-plugin filtered view over the same
   underlying stream, opened on demand. A `t` chord on a row in the `:plugins`
-  manager view (PL8.H) drills into that plugin's trace.
+  manager view drills into that plugin's trace.
 
 Both are read-only synthetic Documents whose mode `on_activate` seeds from the
 ring and subscribes to `PluginTracePushed` for the live tail (filtering by
@@ -216,11 +214,3 @@ hot-path involvement (logging is an async-linker import).
 - **Per-call tracing on by default** — rejected: needless hot-path cost and
   buffer noise; default `info` (no per-call), authors opt a plugin up to
   `debug`/`trace`.
-
-## 11. Slices
-
-See the slice plan
-([`../operations/slice-plans/archive/plugin-observability.md`](../operations/slice-plans/archive/plugin-observability.md)):
-PO.1 trace record + event + tracer sink · PO.2 instrument the async seams · PO.3
-the hot-path grammar seam (gated + benched) · PO.4 the trace-buffer views
-(shared + per-plugin, manager drill-in) · PO.5 `wasi:logging` guest import.

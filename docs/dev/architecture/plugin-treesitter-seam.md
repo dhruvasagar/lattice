@@ -1,27 +1,17 @@
 # Plugin tree-sitter seam — structural queries for plugins
 
-> **Design fragment.** Contracts, data model, rationale, rejected alternatives,
-> paramount-goal alignment. Slice sequencing is §11 (splits to a slice-plan file
-> if it grows). Sibling fragments: [`plugin-host.md`](plugin-host.md) (the seam
-> spine + capability model), [`treesitter-motions.md`](treesitter-motions.md) +
+> **Status:** built. Sequencing and history: [slice plan](../operations/slice-plans/archive/plugin-treesitter-seam.md).
+> Sibling fragments: [`plugin-host.md`](plugin-host.md) (the seam spine and
+> capability model), [`treesitter-motions.md`](treesitter-motions.md) +
 > [`tree-sitter-text-objects.md`](tree-sitter-text-objects.md) (the *native*
 > structural surface this publishes to WASM),
-> [`plugin-auto-pair.md`](plugin-auto-pair.md) (its first consumer — the
+> [`plugin-auto-pair.md`](plugin-auto-pair.md) (its first consumer: the
 > enclosing-scope query that bounds the manual-pair scan).
 >
-> **Status: ✅ built (2026-07-20) — TS.1 + TS.2 + TS.3.** A **v1**
-> foundational seam (promoted from a later refinement, 2026-07-19, Dhruva): a
-> truly customizable, tree-sitter-driven editor needs plugins to query the parse
-> tree early. This is the seam that makes paramount goal #3 real — structural
-> motions / text objects / folds / refactors / rainbow-delimiters as plugins.
-> TS.1 landed the snapshot + node core (`root` / `node-at` / `enclosing` +
-> projection/navigation), the `tree-sitter` capability gate, and the sync-path
-> `enclosing` query wired onto the grammar action context. TS.2 added the full
-> query surface (`compile-query` / `run-query` with host-side `#eq?`/`#match?`/
-> `#any-of?` predicate eval, §3.3) and the `tree-cursor` walk (§3.4). TS.3 landed
-> the first structural consumer end to end — auto-pair's `manual` style (AP.3)
-> bounds its `find_pair` scan to the `enclosing` scope through the seam. See the
-> slice plan for what shipped.
+> A foundational seam: a customizable, tree-sitter-driven editor needs plugins to
+> query the parse tree. This is the seam that makes paramount goal #3 real:
+> structural motions, text objects, folds, refactors and rainbow-delimiters as
+> plugins.
 
 ## 1. Why
 
@@ -46,7 +36,7 @@ symbol outlines, rainbow-delimiters, structural refactors.
 
 `lattice-syntax` runs reparses **off-thread** and publishes a `SyntaxSnapshot`
 (owning the tree-sitter `Tree`, itself Arc-internal) via **`ArcSwap`**
-(`handle.rs`). That is the whole concurrency story the seam needs:
+(`SyntaxHandle`). That is the whole concurrency story the seam needs:
 
 > **A plugin reads a *point-in-time* tree snapshot.** It acquires a
 > **tree-snapshot handle** (an `Arc<SyntaxSnapshot>` bump — O(1), no copy);
@@ -65,10 +55,10 @@ crosses — the `document.slice` model, applied to structure.
 The one exception to "the host already parsed it" is `parse-file` (§3.1): the
 host reads and parses a file that is not an open buffer, on a plugin's request.
 
-## 3. The API surface (v1 — the fuller set)
+## 3. The API surface
 
-Confirmed v1 scope: enough for auto-pair *and* the first structural-plugin wave,
-including query predicates, field names, and a cursor walk.
+Enough for auto-pair *and* the first structural-plugin wave, including query
+predicates, field names, and a cursor walk.
 
 ### 3.1 The tree-snapshot handle
 
@@ -126,8 +116,8 @@ Navigation (each returns a fresh `node` handle, or `none`):
   Every `node` a query returns is a resource: a host table entry holding its own
   snapshot bump, which the guest drops one at a time across the boundary. For a
   whole-file structural query that is tens of thousands of round trips, and it
-  is what makes the node form superlinear — `treesitter-context` measured 287 ms
-  at 5k lines and a TRAP past 20k, versus 9 ms and 28 ms for the same query in
+  is what makes the node form superlinear: the context-header query measured 287 ms
+  at 5k lines and trapped past 20k, versus 9 ms and 28 ms for the same query in
   ranges form. `match-index` groups captures from one pattern match so a query
   can capture a construct and its body and the guest can pair them without a
   second query or a containment test.
@@ -160,8 +150,8 @@ cheap (an `Arc` bump) — rather than holding a stale one.
 
 ## 5. Capability
 
-Gated on the **`tree-sitter` editor-capability** (already a manifest
-`editor_capabilities` value — `capability.rs`, alongside `lsp` / `folds` /
+Gated on the **`tree-sitter` editor-capability** (a manifest
+`editor_capabilities` value, alongside `lsp` / `folds` /
 `diagnostics`). Read-only: the seam exposes *queries*, never tree mutation (the
 host owns parsing). A plugin without the grant gets no `tree-snapshot` handle.
 Bundled plugins are pre-granted; user-installed plugins declare it and the tier
@@ -171,9 +161,8 @@ gates it.
 language through the `language` seam and still have no `tree-sitter` capability,
 in which case it registers a grammar the host parses with and it cannot read the
 result. Nothing fails; every handle is simply `none` and the plugin falls back to
-whatever it does without structure. Org shipped in exactly that state until OT.4
-— an org grammar, an org `folds.scm`, an org `highlights.scm`, and a guest that
-had never once seen a tree. The gate is doing its job; the manifest has to ask.
+whatever it does without structure. The gate is doing its job; the manifest has
+to ask.
 
 ### 5.1 How the handle reaches a seam — two dispatch paths, not one
 
@@ -185,33 +174,26 @@ added to one of them does not automatically get the other:
 | The **Action gate** | `Editor::dispatch_invocation` | grammar actions (`apply-action`) and ex-commands (`apply-ex-command`, from the command context's `syntax`) |
 | The **document actor** | `Editor::dispatch_blocking` → `DispatchEnv` → `actor.rs` | motions, operators, text objects |
 
-TS.1 wired only the first, because grammar actions were then the only consumer,
-and the actor arm carried a hard `syntax: None` with a comment saying so. OT.1
-gave motions and text objects the same handle in the WIT, the trampoline and the
-guest — but not in `DispatchEnv`, which had no field to carry it. The seam read
-as wired end to end and delivered `none` on every real keystroke.
+Wiring one route does not wire the other: a consumer added to the Action gate
+sees a real handle while the actor route can still carry `none`, so the seam reads
+as wired end to end and delivers `none` on every real keystroke. Two things make
+that easy to miss, and both generalise past this seam:
 
-Two things made that survivable for a whole slice, and both are worth naming
-because they generalise past this seam:
-
-* **The tests built the env by hand.** `tree_seam.rs` constructs
+* **Seam tests that build the env by hand.** `tree_seam.rs` constructs
   `GrammarEnv { syntax: Some(&snapshot), .. }` directly, which proves the guest
   and the trampoline and says nothing about who fills the field in production.
-  A seam test that supplies its own context tests everything except the gate.
+  A seam test that supplies its own context tests everything except the gate;
+  the production gate needs an end-to-end test driven by real keystrokes.
 * **`scope_resolver` looks like it already covers this.** It does not: it is
   deliberately erased to one question for the native structural objects, and the
   concrete `SyntaxSnapshot` cannot be recovered from it to mint a resource. The
   two fields coexist for that reason.
 
-Operators were on the actor route's consumer list before they consumed
-anything: `apply-operator` took no tree until plugin API 0.5.0 (RF.4a), when
-the refactor operators needed the node their range covers
-(`refactor.md` §9). The native `OperatorContext::syntax` is filled from the
-same `GrammarEnv::syntax` at both operator call sites in the dispatcher, so the
-operator seam inherits this route rather than adding a third. Following the
-lesson above, `tree_seam.rs`'s operator tests prove the trampoline only; the
-production gate is proven by RF.4b's end-to-end test, a raise operator driven
-through real keystrokes.
+Operators are on the actor route: `apply-operator` receives the tree for the range
+it covers (the refactor operators need it, `refactor.md` §9). The native
+`OperatorContext::syntax` is filled from the same `GrammarEnv::syntax` at both
+operator call sites in the dispatcher, so the operator seam inherits this route
+rather than adding a third.
 
 A composed multibuffer view is the one place the answer is legitimately `none`:
 an excerpt list spans several files, so there is no single snapshot to hand over
@@ -320,14 +302,8 @@ interface tree-sitter {
 }
 ```
 
-## 11. Slices
+## 11. Not built
 
-Sequencing, exit criteria, and status live in the slice plan
-([`../operations/slice-plans/archive/plugin-treesitter-seam.md`](../operations/slice-plans/archive/plugin-treesitter-seam.md)):
-**TS.1** the snapshot + node core (enough for auto-pair's `enclosing`) → **TS.2**
-queries + the cursor walk (the structural-plugin class) → **TS.3** a first
-structural consumer end to end.
-
-**Deferred:** query cursors with incremental match streaming, anonymous-node
-access, tree editing from WASM (the host owns parsing — likely never), and a
-higher-level query builder.
+Query cursors with incremental match streaming, anonymous-node access, tree
+editing from WASM (the host owns parsing, so likely never), and a higher-level
+query builder.

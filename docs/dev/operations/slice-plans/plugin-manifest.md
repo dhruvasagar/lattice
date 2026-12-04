@@ -9,8 +9,12 @@ Status icons: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred (not 
 Every non-trivial slice ships the four artefacts (doc + bench where perf-relevant
 + tests including failure modes + graceful error handling).
 
-**Status: 🚧 in progress (2026-10-17).** The embedding spike passed (design §1).
-Branch `plugin-manifest`, merged by PR; targets **0.9.10**.
+**Status: ✅ all slices landed.** The embedding spike (2026-10-17) passed: a
+`#[link_section]` static in a `wasm32-wasip2` cdylib arrives as a genuine
+`lattice-manifest` custom section, intact under `strip = "symbols"`, LTO and
+`opt-level = "s"`. Branch `plugin-manifest`, merged by PR; targeted **0.9.10**,
+which was never released, so both features shipped in **0.9.11** (the
+`min_lattice` the design doc cites).
 
 | Slice | What | Repo | Status |
 |---|---|---|---|

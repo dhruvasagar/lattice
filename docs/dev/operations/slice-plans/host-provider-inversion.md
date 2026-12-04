@@ -52,6 +52,18 @@ stop compiling (the types leave host scope).
 > So the one genuine type-enforcement win is the **dependency inversion** —
 > nothing else.
 
+## State of the tree
+
+Oil and file-tree have since merged into one crate, `lattice-listing` (`oil` and
+`file_tree` modules, one install entry; the slices below name the earlier
+`lattice-oil` / `lattice-file-tree`). `lattice-host` still depends on it and still
+owns `Editor::run_oil_invocation` / `run_file_tree_invocation` (registered in
+`editor_boot.rs`). What moved: the modes carry their chord bodies through
+`action_handlers()` in `lattice-listing`. What did not: the host-side invocation
+runners and the dependency edge, so the design's invariant does not hold today.
+The design doc's earlier "624 refs" figure for LSP's `Editor` coupling is a
+2026-06 measurement.
+
 ## Slices
 
 | Slice | Title | Status |

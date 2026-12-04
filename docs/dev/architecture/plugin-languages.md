@@ -1,15 +1,13 @@
 # Plugin-contributed languages
 
-**Status:** design. Slice plan:
-[`../operations/slice-plans/archive/plugin-languages.md`](../operations/slice-plans/archive/plugin-languages.md).
-First consumer: an org-mode plugin (§7).
+> **Status:** built. Sequencing, gate outcomes and history: [slice plan](../operations/slice-plans/archive/plugin-languages.md). First consumer: an org-mode plugin (§7).
 
 ## 1. The gap
 
-A plugin can contribute motions, operators, text objects, ex-commands,
+Without this seam a plugin can contribute motions, operators, text objects, ex-commands,
 modes, keymaps, options, themes, pickers, completion sources, gutter
 decorations, sticky context, compilation parsers, `:help` pages and
-dashboard sections. It cannot contribute a **language**.
+dashboard sections. It cannot contribute a **language**; the language seam closes that.
 
 Every grammar lattice supports is a workspace dependency compiled into
 the binary, and `Lang` is a closed enum. Adding a language means editing
@@ -103,15 +101,13 @@ declares none. See `conceal.md`.
 Deliberately **data, not callbacks**. A language is a static description;
 nothing here needs the guest alive afterwards, so the store is dropped
 once registration returns — the same shape, and the same reasoning, as
-the `help` seam (CR.3) rather than `dashboard`'s live sections.
+the `help` seam rather than `dashboard`'s live sections.
 
-**`grammar-name` was added when the seam was built (LG.3c).** The design
-originally assumed the language name and the grammar's entry point were
-the same string. They usually are — but not always, and lattice's own
-bundled set is the counter-example: `sql` rides `tree-sitter-sequel`,
-which exports `tree_sitter_sequel`. Without the split, a plugin shipping
-such a grammar would have to name its language after the grammar's
-upstream project rather than after the filetype users type.
+**`grammar-name` splits the language name from the grammar's entry point.** They
+usually match, but lattice's own bundled set is the counter-example: `sql` rides
+`tree-sitter-sequel`, which exports `tree_sitter_sequel`. Without the split, a
+plugin shipping such a grammar would have to name its language after the
+grammar's upstream project rather than after the filetype users type.
 
 **The name is NOT namespaced, unlike a `help` topic.** A help topic is
 auto-prefixed with the plugin id so a guest cannot squat `:help buffers`.
@@ -150,7 +146,7 @@ a node tagged both tints and folds. Markdown declares its `(fenced_code_block)`
 `(dynamic_block)` the same way, reusing the `syntax.code_block` element with
 zero host edits. Other capture names in the folds query are free-form
 (tree-sitter accepts any name); only `@fold` and `@codeblock` carry host
-meaning today. A theme author styles the fill by setting the
+meaning. A theme author styles the fill by setting the
 `syntax.code_block` element's background — see the theme-authoring guide
 (`theme-authoring.md`).
 
@@ -165,17 +161,11 @@ valid and the new arm is one fallthrough per exhaustive site.
 
 Keeping the variants is deliberate, not conservatism. `comment_syntax`,
 `major_mode_id_for_lang` and `FormatSpec::for_lang` get compiler-checked
-coverage of every bundled language today; collapsing `Lang` to a bare
-newtype over a name would remove all five matches at the cost of letting
-a newly-bundled language silently miss its formatter. The enum earns its
-keep.
+coverage of every bundled language; collapsing `Lang` to a bare newtype over a
+name would remove all five matches at the cost of letting a newly-bundled
+language silently miss its formatter. The enum earns its keep.
 
-**Size, measured (2026-08-23, LG.2).** An early draft said "sixteen sites
-across four files", counting mentions of `Lang::Lua` — one language,
-which was the wrong measurement. A later pass gave "4 in `lattice-syntax`
-alone" and flagged itself as a lower bound, because cargo stops at the
-first failing crate. Fixing the layers one at a time, which is what LG.2
-did, gives the **true total: 5 exhaustive matches across 3 files.**
+The exhaustive-match surface is **5 matches across 3 files**:
 
 | Site | What the plugin arm does |
 |---|---|
@@ -191,21 +181,20 @@ syntax for toggling comments (`gc`) comes from the separate `comment` plugin
 (`comment.wit`), which keeps its own leader table keyed on file extension; the
 language seam never supplies it.
 
-Nothing else in the workspace needed an arm. `indent.rs` and the host's
+Nothing else in the workspace needs an arm. `indent.rs` and the host's
 call sites resolve by name through the registry rather than matching, so
-they were already provenance-agnostic.
+they are provenance-agnostic.
 
 #### Why the payload is a name, not an index
 
-The design originally specified `LanguageId` as a `Copy` newtype over an
-**intern index**. LG.2 changed it to a `Copy` newtype over an interned
-`&'static str`, and the reason is a measurement rather than a taste:
+`LanguageName` is a `Copy` newtype over an interned `&'static str`, not over an
+intern index, and the reason is the call rate rather than taste:
 
 `Lang::name()` **is the registry lookup key**, called six times per
 highlight invocation (`registry.highlights_query(self.lang.name())`) plus
 once each on the folds and indents paths. An index would have put a
 process-global table read inside a function that is `&'static str`-pure
-today — paramount goal #1, for no gain. And `LangRegistry` is *already*
+— paramount goal #1, for no gain. And `LangRegistry` is *already*
 `HashMap<&'static str, LangConfig>`, so a name-keyed plugin language
 joins the map bundled languages live in instead of needing a parallel
 index space.
@@ -239,17 +228,13 @@ The registry is consulted **only after every native arm**, so a plugin
 cannot shadow a bundled language by accident — a plugin claiming `rs`
 simply never wins. Registering a bundled *name* is refused outright
 (`ShadowsBuiltin`), since that would collide in the config map. Whether
-deliberate override should be possible is a DB.8-shaped question,
+deliberate override should be possible is an open question,
 deferred until someone asks.
 
 An empty registry costs one relaxed atomic load and never touches the
 `ArcSwap` — `detect_from_path` runs per hunk in magit's diff
-highlighting, so the no-plugins case had to be free rather than merely
+highlighting, so the no-plugins case has to be free rather than merely
 cheap. Measured in [`benchmarks.md`](../operations/benchmarks.md).
-
-The encouraging half, confirmed: most of the ~150 `Lang::` occurrences
-across the tree are *constructions* or `matches!` guards, not exhaustive
-matches, so the arm-adding was far narrower than the raw grep suggested.
 
 ### 2.4 The registry is live, not a second map
 
@@ -260,7 +245,7 @@ queries — and the obvious place to put one is a second map consulted when
 and four more), which is exactly what the "no kind-specific logic" rule
 forbids for buffers and forbids here for the same reason.
 
-So LG.3a made `LangRegistry` itself the RCU value:
+So `LangRegistry` itself is the RCU value:
 
 - `configs` holds `Arc<LangConfig>`, which makes `LangRegistry: Clone`
   cheap — one refcount bump per language plus a small map. Compiling the
@@ -275,8 +260,7 @@ So LG.3a made `LangRegistry` itself the RCU value:
   plugin language exactly as it finds `rust`, with no call-site change
   anywhere in the tree.
 
-A snapshot is still immutable under its holder; what changed is that
-*which* snapshot you get can differ between calls. A registration mid-read
+A snapshot is still immutable under its holder; *which* snapshot you get can differ between calls. A registration mid-read
 affects the next lookup, not half of this one — the coherence property
 [`contributable-registries.md`](contributable-registries.md) §2 names.
 
@@ -359,49 +343,40 @@ the problem, not the reassurance:
 - **Binary size.** Two full Cranelift copies.
 - **Divergence.** The two versions drift on their own schedules.
 
-**This is a gate, not a footnote.** LG.0 exists to answer it before
-anything is built on top. Building the seam first and discovering this
-later would be the expensive order.
+**This is a gate, not a footnote:** the question has to be answered before
+anything is built on top, and the answer is below.
 
-### 3.1 Outcome (LG.0, 2026-08-22): they coexist
+### 3.1 The two runtimes coexist
 
-**Answered: the two runtimes coexist.** `crates/lattice-plugin-host/tests/two_wasmtime_runtimes.rs`
-— unconditional as of LG.3b, so it guards the default CI path.
+`crates/lattice-plugin-host/tests/two_wasmtime_runtimes.rs`, which runs on
+the default CI path, establishes:
 
-- Both link. `wasmtime 46` and `wasmtime-c-api 36` (with its own
-  Cranelift) compile into one test binary.
-- **A real guest trap is still caught with tree-sitter's runtime live.**
-  The `grammar-guest` fixture's `traps` motion executes `unreachable`;
-  the host still classifies it, trips the quarantine, and returns
-  `CommandError::Plugin` rather than aborting the process.
-- **Both initialisation orders.** Signal-handler registration is
-  order-dependent, so it is tested tree-sitter-first AND host-first —
-  the two ways a real session can bring them up (a plugin loading before
-  any file is opened, or after).
+- Both link. `wasmtime 46` and `wasmtime-c-api 36` (with its own Cranelift)
+  compile into one binary.
+- **A real guest trap is still caught with tree-sitter's runtime live.** The
+  `grammar-guest` fixture's `traps` motion executes `unreachable`; the host
+  still classifies it, trips the quarantine, and returns `CommandError::Plugin`
+  rather than aborting the process.
+- **Both initialisation orders work.** Signal-handler registration is
+  order-dependent, so it is tested tree-sitter-first AND host-first, the two
+  ways a real session can bring them up (a plugin loading before any file is
+  opened, or after).
 
-The tests stay. A wasmtime bump on either side re-opens the question,
-and this is what re-answers it.
+The tests stay: a wasmtime bump on either side re-opens the question, and this is
+what re-answers it. They establish stability only; parse correctness and cost are
+§4.1.
 
-**What LG.0 did NOT answer**, and is honest to name: no wasm *grammar*
-had been parsed at that point, so "the runtimes coexist" was settled
-while "a wasm grammar parses correctly and fast enough" was not. That
-was LG.1's job, and §4.1 closes it — a wasm grammar loads, parses
-identically to the native one, and costs 2.0× cold / 1.25×
-incremental. (The belief that building one needs the tree-sitter CLI
-toolchain was also wrong; see §4.2.)
+### 3.2 The cost, and the gating decision
 
-### 3.2 The cost, measured — and the gating decision (LG.3b, 2026-08-23)
-
-"Two Cranelift copies" sounded like it might be disqualifying. Measured on
-the same release binary with one added live reference to `WasmStore` (so
-the linker could not strip it), thin LTO, `codegen-units = 1`,
-`strip = "symbols"`:
+"Two Cranelift copies" sounded like it might be disqualifying. Measured on the
+same release binary with one added live reference to `WasmStore` (so the linker
+could not strip it), thin LTO, `codegen-units = 1`, `strip = "symbols"`:
 
 **+5.7 MiB** (19.2 → 24.9 MiB).
 
-And **zero runtime cost when unused**: tree-sitter creates no `Engine`
-until a language plugin actually loads, so a session with none installs no
-second set of signal handlers and pays nothing but disk.
+And **zero runtime cost when unused**: tree-sitter creates no `Engine` until a
+language plugin actually loads, so a session with none installs no second set of
+signal handlers and pays nothing but disk.
 
 **Decision: `tree-sitter/wasm` is ON unconditionally, not behind a cargo
 feature.** Gating it the way the GPUI peer is gated looked like the
@@ -433,16 +408,15 @@ hit the keystroke→glyph ratchet directly. But it is not free:
 - the incremental reparse budget in `benchmarks.md` is a recorded number
   and this would move it for plugin languages.
 
-So LG.1 lands a bench comparing native vs wasm parse on the same
-grammar, and the number goes in `benchmarks.md` **before** the seam is
-declared usable. If wasm parsing turns out to be materially worse than
-the ecosystem figure, that is a finding, and §6's alternative exists.
+So a bench compares native vs wasm parse on the same grammar and the number
+goes in `benchmarks.md`. If wasm parsing were materially worse than the
+ecosystem figure, §6's alternative would apply.
 
-### 4.1 Outcome (LG.1, 2026-08-23): 2.0× cold, 1.25× incremental
+### 4.1 Parse cost: 2.0× cold, 1.25× incremental
 
-**Answered, and at the good end of the expected band.** The same
-`tree-sitter-md` grammar, loaded natively and from wasm, over the same
-input (`crates/lattice-syntax/benches/wasm_vs_native_parse.rs`):
+At the good end of the expected band. The same `tree-sitter-md` grammar, loaded
+natively and from wasm, over the same input
+(`crates/lattice-syntax/benches/wasm_vs_native_parse.rs`):
 
 | Corpus | Cold | Incremental reparse |
 |---|---|---|
@@ -461,23 +435,21 @@ region runs guest code. The reparse is the path a user waits behind
 repeatedly; the 2× is paid once, on open, where the UX contract already
 permits "highlighting catches up".
 
-**The residual risk named in §3.1 is therefore closed.** Nothing now
-sends this track to §6. What remains open is ordinary implementation:
-LG.2's `Lang::Plugin` migration and LG.3's seam.
+A wasm grammar loads and parses identically to the native one, so nothing sends
+this design to §6.
 
 **Honest scope.** These are parse numbers on one grammar. Parsing is off
 the keystroke path, so none of it touches the keystroke→glyph ratchet.
 A grammar with a much heavier external scanner would shift the guest/host
 mix, in either direction.
 
-### 4.2 The toolchain question, dissolved
+### 4.2 The toolchain question
 
-The build step was expected to be the awkward part: `tree-sitter build
+The build step looks like it should be awkward: `tree-sitter build
 --wasm` needs emscripten (~1 GB) or a docker daemon, which would make one
 of them a prerequisite for contributors, or push grammar-building onto
-plugin authors' machines only. It turns out **neither is needed**, and
-the reason is worth recording because it is not obvious from
-tree-sitter's own documentation.
+plugin authors' machines only. **Neither is needed**, and
+the reason is not obvious from tree-sitter's own documentation.
 
 Reading `tree-sitter/src/wasm_store.c`, a grammar module must be a plain
 **wasm side module** — a `dylink.0` custom section, which `wasm-ld
@@ -494,8 +466,7 @@ every rustup toolchain already ships, and which dispatches to its wasm
 driver when invoked as `wasm-ld`. **The prerequisite is clang + rustup**,
 both of which a contributor building this repo already has.
 
-One flag is worth naming because it cost a debugging cycle:
-`--Bsymbolic`. Without it the external-scanner entry points stay
+One flag is load-bearing: `--Bsymbolic`. Without it the external-scanner entry points stay
 preemptible, so LLD emits `GOT.func.tree_sitter_<name>_external_scanner_*`
 imports — and the store resolves only its builtins and its libc, so
 instantiation fails with `invalid import`. The symbols are defined *in
@@ -503,7 +474,7 @@ the module*; the failure is purely about symbol binding, and the error
 message points nowhere near the cause.
 
 This does not preclude plugin authors using `tree-sitter build --wasm`;
-that stays the documented route for them (LG.6). It means **the repo's
+that stays the documented route for them. It means **the repo's
 own bench and tests do not depend on it**, and that a plugin author
 without emscripten has a supported path.
 
@@ -547,7 +518,7 @@ already owns the domain, which is the test.
   sandbox that is the whole basis of the plugin model (capabilities,
   fuel, crash isolation). A plugin that can `dlopen` is not sandboxed.
 - **Grammar by URL, fetched at install.** Orthogonal — the plugin
-  manager already resolves and builds sources (PM.5–PM.8), so a grammar
+  manager already resolves and builds sources, so a grammar
   is just another build artefact. Worth doing later; not part of the
   seam.
 
@@ -573,12 +544,10 @@ Org exercises the seam properly rather than thinly, which is what
   `#eq?` text predicates — and **no query in the tree used one**, so the
   seam's first consumer also proved predicate support.
 
-  **Answered (LG.4): predicates work, with no host change.**
-  tree-sitter's `QueryMatches::advance` filters on text predicates as it
-  iterates, so the pipeline inherits it for free through the
-  `cursor.matches(...)` it already calls. The fallback §7 reserved —
-  computing the level host-side from the stars text, a host-side language
-  special case — is not needed and is withdrawn.
+  **Predicates work with no host change.** tree-sitter's `QueryMatches::advance`
+  filters on text predicates as it iterates, so the pipeline inherits it through
+  the `cursor.matches(...)` it already calls. Computing the level host-side from
+  the stars text would be a host-side language special case, and is not needed.
 
   Upstream's own query cycles three levels with `#match?` regexes
   (`^(\*{3})*\*$` matches 1, 4 and 7 stars); the reference plugin wants
@@ -590,7 +559,7 @@ Org exercises the seam properly rather than thinly, which is what
   rendering — base-size stars, scaled title, one baseline — with **zero
   renderer changes**.
 
-  **Pinned (LG.4)**, since it was a paragraph making a claim:
+  **Pinned:**
   `cells_paint::tests::org_headlines_scale_without_any_renderer_change`
   drives an org-shaped `[stars][title]` line through the real split and
   asserts both the base-size prefix width and that the level ramp holds.
@@ -612,7 +581,7 @@ maintained outside crates.io, which is §1's argument for the seam in the
 first place: such a grammar is the *plugin's* build artefact, not the
 editor's. Bundling it would have meant every workspace build either
 carrying that weight or reaching the network. In normal use the plugin
-manager clones and builds it from git on boot (PM.5–PM.8) and caches the
+manager clones and builds it from git on boot and caches the
 result under `~/.config/lattice/plugins/`.
 
 The seam itself is under test in

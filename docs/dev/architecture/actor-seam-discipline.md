@@ -2,8 +2,10 @@
 
 How `App`-side code decides between **published RenderState reads**
 and **actor-mailbox RPC** (`App::{read,mutate,mutate_with}_editor`).
-Established by the slice arc `3c.atomic` → `3c.final.E.swap` →
-B-extension → `3c.extension.fold-rs` → `3c.final.X.cleanup`.
+
+> **Status:** built. Sequencing and history: the 3c series in the
+> [implementation ledger](../operations/implementation.md); no standalone slice
+> plan exists, so the one dated audit is kept in the History section at the end.
 
 ## The rule
 
@@ -102,32 +104,15 @@ These freely route through `read_editor` / `mutate_editor` /
 against the actual work (LSP roundtrip ~10-1000ms; file I/O
 ~1-100ms; picker fuzzy-match ~100µs-10ms).
 
-**Audit baseline (2026-05-21)** — ~50 `read_editor` sites remain
-across:
-
-| File | Sites | Cold-path category |
-|------|------:|--------------------|
-| `app/lsp.rs` | 16 | LSP request handlers |
-| `app/lifecycle.rs` | 6 | startup / file ops |
-| `app/completion.rs` | 5 | completion flow |
-| `app/file_tree.rs` | 4 | tree refresh |
-| `app/options.rs` | 3 | `:customize-edit` / typed-options resolve |
-| `app/motions.rs` | 3 | active_text/cursor/buffer_id helpers (search.rs caller) |
-| `app/oil.rs` | 2 | oil-buffer refresh |
-| `app/popup.rs` | 2 | popup_help + snapshot_current_popup |
-| `app/help.rs` | 2 | customize-edit lookup |
-| single-digit elsewhere | … | one-shot ex-command bodies |
-
-If any of these surface in a flamegraph during typing or paint,
-they're miscategorised — promote to keystroke or paint path and
-RS-lift.
+If any cold-path site surfaces in a flamegraph during typing or paint, it is
+miscategorised: promote it to the keystroke or paint path and RS-lift it.
 
 ## The `cfg(test)` escape hatch
 
 Migrating App-side accessors from `read_editor` → published RS
 reads breaks tests that mutate `editor.X = Y` directly without
-calling `publish_render_state()`. The prior `read_editor` path
-read the live `&self.editor.X` field under `cfg(test)`, so
+calling `publish_render_state()`. A `read_editor` path
+reads the live `&self.editor.X` field under `cfg(test)`, so
 "direct field mutation is immediately visible" was a load-bearing
 test convention across hundreds of tests.
 
@@ -153,8 +138,7 @@ mutation idiom. The two paths are semantically equivalent (the
 RS sub-state mirrors the editor field every dispatch publish);
 the divergence is purely about test ergonomics.
 
-Migrated accessors that follow this pattern (slice
-`3c.final.X.cleanup`):
+Accessors that follow this pattern:
 
 - `App::cursor()`, `App::document_buffer_id()`,
   `App::command_line()`
@@ -178,5 +162,24 @@ pattern in full; the others link back via `// see App::cursor()`.
 If the answer is "I'm not sure", treat it as paint path. The
 worst case of over-caution is a slightly slower cold-path call
 (invisible); the worst case of under-caution is a per-frame RPC
-that turns a 90µs paint into a 43ms paint (slice
-`3c.extension.fold-rs` was exactly this scenario).
+that turns a 90µs paint into a 43ms paint (a per-line fold lookup via
+`read_editor` did exactly that).
+
+## History
+
+Reference only; skip if reading for the rules.
+
+Audit baseline (2026-05-21): ~50 `read_editor` sites remained across:
+
+| File | Sites | Cold-path category |
+|------|------:|--------------------|
+| `app/lsp.rs` | 16 | LSP request handlers |
+| `app/lifecycle.rs` | 6 | startup / file ops |
+| `app/completion.rs` | 5 | completion flow |
+| `app/file_tree.rs` | 4 | tree refresh |
+| `app/options.rs` | 3 | `:customize-edit` / typed-options resolve |
+| `app/motions.rs` | 3 | active_text/cursor/buffer_id helpers (search.rs caller) |
+| `app/oil.rs` | 2 | oil-buffer refresh |
+| `app/popup.rs` | 2 | popup_help + snapshot_current_popup |
+| `app/help.rs` | 2 | customize-edit lookup |
+| single-digit elsewhere | … | one-shot ex-command bodies |

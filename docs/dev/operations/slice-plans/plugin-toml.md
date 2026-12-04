@@ -180,3 +180,45 @@ As built:
 - The CHANGELOG entry landed with PT.3 and grew with PT.4 and PT.5.
 
 `scripts/docs-check.sh` (help anchors, site build) is the test.
+
+## History from the design doc
+
+**The ask** (as `plugin-toml.md` recorded it):
+
+> We can add plugin configuration in lattice.toml, however we still need
+> init.rs to register plugins, which requires rust toolchain. I want to
+> explore if we could potentially support adding plugins (only release spec)
+> via lattice.toml. This wouldn't change what init.rs can do, just add an
+> option to allow users to be lean and not require a rust toolchain to still
+> be able to refer plugins. — Dhruva
+
+**Wording amendment.** CLAUDE.md said "TOML covers static option overrides
+only"; it was amended to "static option overrides and release-plugin
+declarations" (PT.0), and `plugin-manager.md` §3 / §11 / §12 and
+`config-and-init.md` §5 point at the design. Before the feature `lattice.toml`
+was inert; afterwards it fetches and runs third-party code at boot, which drove
+the three trust rules (no project-config declarations, strict key validation,
+documented `sha256` pin).
+
+**Options tournament, as it stood.** Options A and C were each mapped against the
+paramount goals and heuristics:
+
+- **(A) `[[plugins]]` array** — rejected. *UX:* neutral; same eventual
+  consistency as `init.rs`. *Goals:* protects #2 and #1, sacrifices none.
+  *Heuristic #1:* the weaker fit — duplicate `name`s are silent so uniqueness is
+  hand-written, and the id is a value where it is the key elsewhere.
+  *Heuristic #6:* no new crate. *Mode ownership:* no chord/command touched.
+- **(B) `[plugins.<id>]` keyed tables with a `repo[@tag]` shorthand** — chosen.
+  A duplicate id is a TOML parse error by construction; `lattice-config` parses
+  into a neutral `PluginDeclaration` (it already depends on `toml`; the loader
+  does not) and `lattice-plugin-loader` lowers it, the same mirror-not-share
+  pattern as `to_required_spec`.
+- **(C) a separate `plugins.toml`** — rejected. *UX:* neutral to slightly better
+  on trust, worse on discoverability. *Heuristic #1:* cleaner on trust and
+  lockfile placement, but the argument is trust, not a paramount goal.
+  *Heuristic #2:* not anchored on a paramount goal. Rejected because the ask names
+  `lattice.toml`, the project-config refusal answers the trust argument, and the
+  lowering is identical.
+
+`toml` 0.8 without `preserve_order` iterates a table alphabetically; harmless,
+installs are independent.

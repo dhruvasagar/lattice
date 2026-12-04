@@ -1,10 +1,8 @@
 # Plugin inline decorations
 
-Status: design only — not built.
+> **Status:** design only — not built. No slice plan exists yet.
 
-> Design fragment. The "what" and "why" of letting a WASM plugin style a
-> **range of buffer text**. Slice sequencing lives in
-> `../operations/slice-plans/plugin-inline-decorations.md` once carved.
+The "what" and "why" of letting a WASM plugin style a **range of buffer text**.
 
 ## Problem
 
@@ -33,15 +31,15 @@ This fragment is deliberately small because almost everything it needs exists
 and is load-bearing for something else already. What is missing is the
 plugin-facing door, not the machinery behind it.
 
-| Piece | Where | Status |
+| Piece | Where | Built |
 |---|---|---|
-| a per-line byte range carrying a style | `lattice_cells::StyledSpan` | shipped |
-| a style that names a **registered theme element** rather than a closed enum variant | `lattice_cells::Style::Element(ElementId)` | shipped (DL.1) |
-| a plugin registering a theme element, including a literal colour | `wit/theme.wit` — `register-element`, `color-ref::literal-rgb` | shipped |
-| extra spans merged over grammar spans, with precedence | `cells_worker::merge_extra_spans` | shipped |
-| those spans folded into the matrix cache version | `cells_worker::extra_spans_version` | shipped |
-| a per-buffer store for them | the `ExtraHighlights` buffer-local | shipped (help links, PU.1b-2a) |
-| an async producer + per-buffer cache + a renderer that reads only the cache | `wasm_decorations.rs`, `decoration_{host,source,task}.rs` | shipped, for gutters |
+| a per-line byte range carrying a style | `lattice_cells::StyledSpan` | yes |
+| a style that names a **registered theme element** rather than a closed enum variant | `lattice_cells::Style::Element(ElementId)` | yes |
+| a plugin registering a theme element, including a literal colour | `wit/theme.wit` — `register-element`, `color-ref::literal-rgb` | yes |
+| extra spans merged over grammar spans, with precedence | `cells_worker::merge_extra_spans` | yes |
+| those spans folded into the matrix cache version | `cells_worker::extra_spans_version` | yes |
+| a per-buffer store for them | the `ExtraHighlights` buffer-local | yes (help links) |
+| an async producer + per-buffer cache + a renderer that reads only the cache | `wasm_decorations.rs`, `decoration_{host,source,task}.rs` | yes, for gutters |
 
 `Style::Element` says outright why it exists:
 
@@ -50,7 +48,7 @@ plugin-facing door, not the machinery behind it.
 > by editing core, which makes it impossible for plugins by construction
 > (paramount goal #2).
 
-The variant landed; the seam that would let a plugin *use* it never did. This
+The variant exists; what is missing is the seam that lets a plugin *use* it. This
 fragment is that seam.
 
 ## Paramount-goal alignment
@@ -77,9 +75,9 @@ change, and nothing the user did not edit may change pixel. Colour arriving a
 frame or two late is an acceptable eventual-consistency compromise — that is
 the same trade syntax highlighting already takes. Content *losing* its colour
 for those frames is not, and `incremental-highlight.md` records that exact
-regression: the stale path rendered the viewport as plain spans between the
-keystroke and the worker republishing, and styled content visibly dropped to
-plain and snapped back on every keystroke. **A plugin span must degrade to its
+regression: a stale path that renders the viewport as plain spans between the
+keystroke and the worker republishing makes styled content visibly drop to
+plain and snap back on every keystroke. **A plugin span must degrade to its
 previous value, never to nothing.**
 
 ## Contract

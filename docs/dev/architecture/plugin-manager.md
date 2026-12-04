@@ -1,28 +1,32 @@
 # Plugin manager — declarative sources, build-on-boot, use-package for WASM
 
 > **Design fragment.** Contracts, data model, rationale, rejected alternatives,
-> paramount-goal alignment. Slice sequencing lives in the slice plan
-> ([`../operations/slice-plans/archive/plugin-loader.md`](../operations/slice-plans/archive/plugin-loader.md)).
-> Sibling fragments: [`plugin-host.md`](plugin-host.md) (the seam host + capability
-> model), [`config-and-init.md`](config-and-init.md) (init.rs lifecycle + the
-> `on-plugin-loaded` deferred-config pattern the enablement reuses),
-> [`plugin-auto-pair.md`](plugin-auto-pair.md) (the first consumer).
+> paramount-goal alignment. Sibling fragments: [`plugin-host.md`](plugin-host.md)
+> (the seam host + capability model), [`config-and-init.md`](config-and-init.md)
+> (init.rs lifecycle + the `on-plugin-loaded` deferred-config pattern the
+> enablement reuses), [`plugin-auto-pair.md`](plugin-auto-pair.md) (the first
+> consumer).
 >
-> **Status: ✅ built** (PM.1–PM.9; slice plan archived). Release installs —
-> `require-release`, a downloaded component instead of a build — are
-> [`plugin-distribution.md`](plugin-distribution.md). Originally a redesign of the existing loader
-> (`lattice-plugin-loader`) + `:plugins` view (`lattice-plugin-manager`) to add
-> what they lack: **where a plugin comes from** (a git/local *source*) and **how a
-> missing artifact is produced** (*build-on-boot*). The load / unload / reload /
-> discovery machinery and the interactive `:plugins` view are unchanged — this
-> adds a resolve→build→cache layer *in front of* them, plus a `require`
-> declaration API (use-package for WASM).
+> **Status:** built, except the boot scan's staleness check (§5b — designed, not
+> built; see [its slice plan](../operations/slice-plans/scan-staleness.md)).
+> Sequencing and history:
+> [slice plan](../operations/slice-plans/archive/plugin-loader.md) and
+> [bulk verbs](../operations/slice-plans/archive/plugin-bulk-verbs.md). Release
+> installs (`require-release`, a downloaded component instead of a build) are
+> [`plugin-distribution.md`](plugin-distribution.md).
+>
+> The manager is a resolve→build→cache layer *in front of* the loader
+> (`lattice-plugin-loader`) and the interactive `:plugins` view
+> (`lattice-plugin-manager`), plus a `require` declaration API (use-package for
+> WASM). It adds **where a plugin comes from** (a git/local *source*) and **how a
+> missing artifact is produced** (*build-on-boot*); load / unload / reload /
+> discovery are the loader's.
 
 ## 1. Why
 
-Today a plugin must already exist as a built `.wasm` under
-`~/.config/lattice/plugins/<name>/`, placed there by hand. There is no notion of
-*where it came from* or *how to (re)produce it*. The user wants the emacs
+A plugin that exists only as a built `.wasm` under
+`~/.config/lattice/plugins/<name>/` has no notion of *where it came from* or
+*how to (re)produce it*. The model wanted is the emacs
 `use-package` / `lazy.nvim` model: **declare a plugin and its source (a git repo
 or a local directory); the editor builds it on first boot if the compiled
 artifact is missing, and just loads it when it's present.** Plugins ship and
@@ -33,17 +37,18 @@ the lattice binary couples plugin releases to editor releases and bloats the
 binary — plugins ship separately (§11). The artifact cache is the filesystem
 (`~/.config/lattice/plugins/<name>/<name>.wasm`), not the binary.
 
-## 2. What exists vs. what's new
+## 2. Loader vs. manager layer
 
-**Reused, unchanged** (`lattice-plugin-loader`): `discover` (scan the plugins
+**The loader** (`lattice-plugin-loader`): `discover` (scan the plugins
 tree), `discover_one` (read one dir's sole `.wasm` and its manifest — the section
 embedded in the component, else a `plugin.toml` beside it),
 `load_discovered` / `load_path` (compile + instantiate the seams), `unload`,
 `reload`, the health/quarantine plumbing, and the whole `:plugins` interactive
 view (`lattice-plugin-manager`: reload/unload/describe chords). These operate on a
-*resolved directory containing a built `.wasm`* — that contract is preserved.
+*resolved directory containing a built `.wasm`* — that contract is the seam the
+manager layer targets.
 
-**New — the manager layer that produces that directory:**
+**The manager layer, which produces that directory:**
 
 1. A **plugin source** — `Local(path)` or `Git{url, rev}` (or `Prebuilt{url}`,
    §7) — resolved to a source directory on disk.
@@ -61,13 +66,12 @@ declare(name, source)  →  resolve source dir  →  build if <name>.wasm missin
                           →  [existing]  discover_one(cache dir)  →  load_discovered  →  enable?
 ```
 
-## 3. Where the declaration lives — init.rs `require` (recommended)
+## 3. Where the declaration lives — init.rs `require`
 
-**Recommendation: programmatic, in init.rs**, via an imported host function —
+**Programmatic, in init.rs**, via an imported host function —
 use-package is programmatic (conditional loading, per-plugin config), and it fits
 the standing principle *logic stays code; static settings stay declarative* (the
-user's `init.rs`-is-config model). The bootstrapping subtlety (§6) is real but
-resolvable.
+user's `init.rs`-is-config model). The bootstrapping subtlety is resolved in §6.
 
 The seam is the `plugin-manager` interface in
 [`crates/lattice-wit/wit/plugin-manager.wit`](../../../crates/lattice-wit/wit/plugin-manager.wit),
@@ -107,15 +111,12 @@ eventual-consistency the UX contract already permits for plugin cold-start.
 > declares with a source; a fresh editor with no user init.rs still gets its core
 > plugins.
 
-> **Rejected: a TOML plugin list.** `[[plugin]] name=… source=…` is simpler (no
-> bootstrapping) but not programmable — no `when(cfg)`, no per-plugin setup. It
-> loses the use-package expressiveness the user asked for. A TOML list *may* land
-> later as declarative sugar over the same `require` for the trivial case, but the
-> `require` API is canonical.
->
-> **Landed as that sugar, for release sources only:** `[plugins.<id>]` in
-> `lattice.toml` lowers to the same `RequiredSpec`, with `init.rs` winning on a
-> shared id ([`plugin-toml.md`](plugin-toml.md)).
+> **Rejected as the canonical surface: a TOML plugin list.** `[[plugin]]
+> name=… source=…` is simpler (no bootstrapping) but not programmable — no
+> `when(cfg)`, no per-plugin setup — and loses the use-package expressiveness.
+> It exists only as declarative sugar over the same `require`, for release
+> sources: `[plugins.<id>]` in `lattice.toml` lowers to the same `RequiredSpec`,
+> with `init.rs` winning on a shared id ([`plugin-toml.md`](plugin-toml.md)).
 
 ## 4. The source model + cache layout
 
@@ -145,13 +146,11 @@ pin (the user edited `init.rs`) still fetches and moves under either.
 editor owns and never a tree the user edits: the tracked head is simply what it
 should contain, and a merge could conflict with nobody there to resolve it.
 
-> **Corrected 2026-09-14.** Every re-resolve used to `fetch` an unpinned
-> checkout and then stop — the checkout step ran only under a pin — so the
-> objects arrived and local `HEAD` never moved. An unpinned plugin was frozen
-> at the commit it was first cloned at for the life of the checkout, while
-> paying a network round trip on every boot to stay that way. Both halves are
-> wrong and they are each other's fix: `UseCache` drops the pointless fetch,
-> `Update` follows its fetch with the move that makes it mean something.
+This pairing is load-bearing: `UseCache` drops the pointless fetch, and `Update`
+follows its fetch with the move that makes it mean something. A fetch with no
+checkout would leave an unpinned plugin frozen at its first-cloned commit while
+paying a network round trip on every boot to stay there.
+
 - **`Prebuilt{url}`** — download the `.wasm` straight into the cache; **no build,
   no toolchain** (§7).
 
@@ -197,134 +196,97 @@ loads exactly as today — the manager layer is additive.
   new revision doesn't take the plugin down).
 - **The toolchain is a requirement of the *build*, not of the editor — and it
   is stated before it is tripped over.** A release archive runs on a machine
-  with no Rust; `init.rs` and source plugins do not build there. "No toolchain"
-  was originally just one more logged skip, which is correct for boot and
-  useless to the person it happens to: the message was `failed to run cargo: No
-  such file or directory`, in a buffer a new user has not learned to open. So
+  with no Rust; `init.rs` and source plugins do not build there. A bare `failed
+  to run cargo: No such file or directory` in a buffer a new user has not learned
+  to open is correct for boot and useless to the person it happens to. So
   `build::Toolchain::probe` names the two things a component build needs
   (`cargo`, the `wasm32-wasip2` standard library) and `ToolchainProblem` carries
   the remedy. Two callers: the builder's **failure path** (a failed build says
-  whether the toolchain is at fault, instead of guessing "is the target
-  installed?" at every compile error), and `lattice --scaffold-init` /
-  `--scaffold-plugin`, which probe *before* the user has started the editor and
-  add the target themselves when `rustup` is there to do it. Installing Rust
-  itself is printed, never run — that is someone else's `curl | sh`. The probe
-  is three process spawns and is never on the success path.
+  whether the toolchain is at fault, instead of guessing at every compile
+  error), and `lattice --scaffold-init` / `--scaffold-plugin`, which probe
+  *before* the user has started the editor and add the target themselves when
+  `rustup` is there to do it. Installing Rust itself is printed, never run —
+  that is someone else's `curl | sh`. The probe is three process spawns and is
+  never on the success path.
 
-## 5b. The gap: the on-disk scan never asks whether its artifact is current
+## 5b. The boot scan checks staleness (designed, not built)
 
-**Status:** designed, unbuilt. Slice plan:
-[`../operations/slice-plans/scan-staleness.md`](../operations/slice-plans/scan-staleness.md).
-
-§5's staleness check is real, but only two callers reach it: `init.rs`
-(`build_init_if_needed`) and the plugins init.rs `require`s (`install_all`).
-The **third** load path — the boot scan of `~/.config/lattice/plugins/`
-(`discover_and_load(dir, UserInstalled)`) — loads whatever `<name>.wasm` is
-staged beside the manifest and never consults the stamp. Core plugins skip the
-check too, but correctly: they ship prebuilt and `SourceRecord::Bundled` reports
-`is_buildable() == false`, so there is nothing to build from.
+§5's staleness check reaches two load paths today: `init.rs`
+(`build_init_if_needed`) and the plugins init.rs `require`s (`install_all`). The
+**third** — the boot scan of `~/.config/lattice/plugins/`
+(`discover_and_load(dir, UserInstalled)`) — loads whatever `<name>.wasm` is staged
+beside the manifest and never consults the stamp, except for the in-place
+projects of §8.4. Core plugins skip the check correctly: they ship prebuilt and
+`SourceRecord::Bundled` reports `is_buildable() == false`.
 
 Who lands in the gap: a plugin installed by an earlier boot's `require` and since
 dropped from the require list; one placed by hand; and — the case that matters —
-**every plugin on disk when `init.rs` itself fails to load.** `require` never
-runs then, so nothing is checked, and the scan loads each stale artifact in turn.
+**every plugin on disk when `init.rs` itself fails to load**, because `require`
+never runs then and the scan loads each stale artifact in turn. With a stamp
+check a plugin rebuilds against the current ABI on the next boot even with a dead
+`init.wasm`, with no `lattice --wit-sync`.
 
-That is exactly the reported failure's shape. Had the scan checked stamps, org
-would have rebuilt itself against the current ABI on the next boot *even with a
-dead `init.wasm`*, and the whole knot would have untied without
-`lattice --wit-sync`. WT.3 already put the ABI fingerprint in the stamp; this
-section is about a third caller learning to read it.
+**The decision: check the stamp against the source already on disk and build
+without resolving.** Read the `.source` marker and `.build-stamp` beside the
+staged artifact; if the recorded source is buildable **and its directory is
+present locally**, compare `Stamp::current(source_dir)` and call `build_plugin`
+directly on a mismatch. No resolver, no network, no clone. When the source is
+*not* local (a cleaned git cache), report it, load what is there, build nothing.
+The ABI fingerprint is part of the stamp, so an ABI bump alone triggers the
+rebuild.
 
-### The constraint that shapes the answer
+The constraint that shapes it: `resolve_git` reaches the network unless a rev is
+pinned and already checked out, so an unpinned Git plugin fetches on every
+`install_all`. That is defensible for plugins the user *declared*; paying it for
+every directory that happens to be on disk would make a pure-load boot
+network-dependent. **Any option that re-resolves sources at scan time is
+disqualified by that alone.**
 
-`resolve_git` reaches the network unless a rev is **pinned and already
-checked out** (`resolve.rs:183`) — an unpinned Git plugin fetches on every
-`install_all`. That cost is defensible for plugins the user *declared*; paying it
-for every directory that happens to be on disk would turn a pure-load boot into a
-network-dependent one, and an offline boot into a slow one. **Any option that
-re-resolves sources at scan time is disqualified by that alone.**
+- **Paramount goals.** Protects #2 (a plugin that should be here is here, and
+  current). #1 untouched — two small file reads per plugin on a task already off
+  the boot thread; the build it may trigger is §5's `spawn_blocking` one.
+- **Why this is the better long-term design.** It separates *resolving* a source
+  (network, declared intent) from *building* one (local, mechanical); only the
+  second answers "is this artifact current", and doing only that keeps boot
+  offline-clean.
+- **No new crate:** `lattice-plugin-loader` already owns the scan, the stamp and
+  the build service.
 
-### (a) Run the full resolve+build pipeline from the scan
+**Rejected:**
 
-> **UX (higher court):** offline or slow-network boots get slower, and a plugin
-> the user never declared can now trigger a fetch. That is a visible regression
-> on the common path to fix an uncommon one.
-> **Paramount goals:** protects #2; sacrifices #1 in the sense that matters here
-> — not per-keystroke, but boot-to-usable under a bad network.
-> **Heuristic #1:** rejected on merit, not size: it makes boot depend on the
-> network for plugins that today need nothing.
+- *Run the full resolve+build pipeline from the scan* — offline and slow-network
+  boots get slower, and a plugin the user never declared can trigger a fetch.
+- *Extend `install_all`'s spec list with the on-disk plugins* — the same network
+  cost, and it makes `RequiredSpec` ("init.rs asked for this") lie about
+  directories nobody declared.
+- *Report only (`stale` in `:plugins`, never build)* — keeps loading code the
+  stamp says is wrong. Retained as this design's fallback for the no-local-source
+  case, insufficient as the whole answer.
 
-### (b) Extend `install_all`'s spec list with the on-disk plugins
-
-> Same network cost as (a), by the same code path, plus it conflates *declared*
-> with *found* — `RequiredSpec` means "init.rs asked for this", and manufacturing
-> specs for directories nobody declared makes that type lie.
-> **Heuristic #1:** reuse for its own sake, buying the disqualifying cost.
-
-### (c) Check the stamp against the source already on disk; build without resolving ✅
-
-Read the `.source` marker and `.build-stamp` beside the staged artifact; if the
-recorded source is buildable **and its directory is present locally**, compare
-`Stamp::current(source_dir)` and call `build_plugin` directly on a mismatch. No
-resolver, no network, no clone. When the source is *not* local (a cleaned git
-cache), fall through to (d): report it, load what is there, build nothing.
-
-> **UX (higher court):** the silent-stale case disappears for every plugin whose
-> source is on the machine, including when `init.rs` is dead — the case that cost
-> a debugging session. No new boot-time network, so nothing regresses for users
-> who have no stale plugins, which is nearly everyone nearly always.
-> **Paramount goals:** protects #2 (a plugin that should be here is here, and
-> current). #1 untouched — the check is two small file reads per plugin on a
-> task that is already off the boot thread, and the build it may trigger is the
-> `spawn_blocking` one §5 already describes.
-> **Heuristic #1 (long-term fit):** the genuinely-better design because it
-> separates two things (a) and (b) conflate — *resolving* a source (network,
-> declared intent) and *building* one (local, mechanical). Only the second is
-> needed to answer "is this artifact current", and doing only that is what keeps
-> boot offline-clean.
-> **Heuristic #2:** anchored on #2 and on the reported failure, not on how
-> another editor refreshes extensions.
-> **Heuristic #3:** (d) is the honest floor and is retained as this option's
-> fallback rather than as a rival.
-> **Heuristic #6:** no new crate — `lattice-plugin-loader` already owns the
-> scan, the stamp and the build service.
-
-### (d) Report only — mark it stale, never build
-
-> **UX:** the user sees `stale` in `:plugins` and presses `b`. Better than
-> silence, worse than working. Keeps loading code the stamp says is wrong.
-> **Heuristic #1:** correct as (c)'s fallback for the no-local-source case,
-> insufficient as the whole answer — "we told you" is not the bar the reported
-> failure sets.
-
-### Costs and open questions, stated rather than discovered later
-
-- **A boot may now build where it previously just loaded.** Off-thread, and
-  `:plugins` already shows `building…` (PM.8b) — but the plugin's contributions
-  land seconds-to-minutes later than they used to on the boot after a source
-  edit or an editor upgrade. That is the intended trade and should be said out
-  loud in the release notes.
-- **Pinning has no expression here.** `pinned` is a `RequiredSpec` field, and a
-  scanned plugin has no spec. Either a marker file beside the artifact carries it
-  or pinning stays a `require`-only feature. **Undecided; the slice must pick
-  one before it ships**, because "the editor rebuilt the artifact I deliberately
-  froze" is a worse failure than the one being fixed.
-- **Interaction with `--wit-sync` is additive, not redundant.** (c) repairs a
-  plugin whose *source* is present. `--wit-sync` repairs the `wit/` inside that
-  source. A dead `init.wasm` with no source directory still needs the command.
+**Costs.** A boot may build where it previously just loaded: off-thread, with
+`:plugins` showing `building…`, but a plugin's contributions land seconds to
+minutes later on the boot after a source edit or editor upgrade. This is
+`--wit-sync`-additive, not redundant: the check repairs a plugin whose *source*
+is present; `--wit-sync` repairs the `wit/` inside that source; a dead
+`init.wasm` with no source directory still needs the command. **Open:** pinning
+has no expression for a scanned plugin (`pinned` lives on `RequiredSpec`) — a
+marker file beside the artifact, or pinning stays `require`-only. It must be
+decided before this ships, because "the editor rebuilt the artifact I
+deliberately froze" is a worse failure than the one being fixed.
 
 ## 6. Bootstrapping — init.rs is built by the same service
 
-init.rs is itself a `wasm32-wasip2` component. Today it must be pre-built. Under
-this design the **same build service** builds init.rs first (its source dir is
+init.rs is itself a `wasm32-wasip2` component. The **same build service**
+builds init.rs first (its source dir is
 `~/.config/lattice/init/`, a cargo project), then loads it, then drains its
 `require` specs. One build primitive, two callers (init + every plugin). This
 removes the "user must run cargo by hand" step for init.rs too — the editor
-rebuilds init.rs on change (the PL8.D.4 init-watcher already re-loads a rebuilt
-`init.wasm`; here the rebuild becomes the editor's job).
+rebuilds init.rs on change (the init-watcher re-loads a rebuilt `init.wasm`, and
+the rebuild is the editor's job).
 
-**Boot order** (extends config-and-init.md §3; the canonical statement, in
-`crates/lattice-plugin-loader/src/install.rs`), all off the boot thread:
+**Boot order** (extends [`config-and-init.md`](config-and-init.md) §3; the
+canonical statement is in `crates/lattice-plugin-loader/src/install.rs`),
+all off the boot thread:
 
 1. `lattice.toml`'s `[plugins]` entries are lowered to the same queue of
    specs `require` fills ([`plugin-toml.md`](plugin-toml.md)).
@@ -383,22 +345,22 @@ points the search path at the workspace's built artifacts. So a core plugin is a
 file that ships beside the binary — never `include_bytes!`, never built on the
 user's first boot.
 
-**Enablement — a per-plugin config gate (decision (i), 2026-07-20).** A discovered
-core plugin's minor mode does not self-activate (the CI.3 available-but-off rule
+**Enablement — a per-plugin config gate.** A discovered
+core plugin's minor mode does not self-activate (the available-but-off rule
 stands — a mode never forces itself on). Instead the plugin **declares its
 default mode in its manifest** (`default_mode = "auto-pair-mode"`; the plural
 `default_modes = [...]` is accepted too), and the
 manager auto-registers a bool option **`<plugin-id>.enabled`** (default `true`)
 that gates it: on load (and on any change to the option) the manager enables /
-disables the declared mode via the CI.4 `ModeEnablementRequested` path. So a fresh
+disables the declared mode via the `ModeEnablementRequested` path. So a fresh
 editor auto-pairs out of the box, `:set auto-pair.enabled=false` turns it off, and
 the **host never learns a mode-id statically** — the plugin's manifest names it
 (the mode-ownership rule holds). This is the general mechanism for *any* plugin
 (core or user) that declares a default mode; the init.rs `on-plugin-loaded →
-enable-mode` handler (CI.5) remains for programmatic / conditional enablement of
+enable-mode` handler remains for programmatic / conditional enablement of
 modes a plugin did not declare as default.
 
-**A feature inside a plugin gets a second switch (OB.3b, 2026-11-22).** One gate
+**A feature inside a plugin gets a second switch.** One gate
 per plugin is right while a plugin is one feature. Org is several, and one of
 them — babel — runs programs: a user must be able to keep org and turn babel
 off. The manifest says which default mode is separable and which option turns
@@ -512,24 +474,18 @@ name regardless.
 
 ### 8.4 A failure is shown where the verdict is, in full
 
-The view said `build-failed` and the reason lived in `*messages*`. That is
-two buffers for one question, and at boot — where nobody is watching the log
-— it was worse than two: `build_init_if_needed` logged the error and
-discarded it, so a config that had never built was not in `:plugins` at all
-(a directory with no component in it "is not a plugin", so it was not a
-failed one either), and one that had fallen back to its previous artifact
-read `cached`. The failure a new user is most likely to hit was the one the
-view could not show.
-
-Three rules now hold:
+The view shows a build failure with its reason, not just `build-failed` with the
+reason in `*messages*` — two buffers for one question, and at boot nobody is
+watching the log. Three rules hold:
 
 - **Every build failure reaches the loader's state.** `BuildActivity::Failed`
   carries the diagnostics, and `PluginStatus::build_error` exposes them. The
-  boot build of `init.rs`, `:reload-config`, and a `require`d plugin that is
-  skipped or falls back all record — previously only the view's own `b` did.
-  A build that leaves *nothing* loaded also records a `FailedLoad`, with the
-  build's diagnostics as the reason rather than the "no component here" the
-  load attempt would report.
+  boot build of `init.rs`, `:reload-config`, a `require`d plugin that is skipped
+  or falls back, and the view's own `b` all record. A build that leaves
+  *nothing* loaded also records a `FailedLoad`, with the build's diagnostics as
+  the reason rather than the "no component here" the load attempt would report.
+  A config that never built is therefore in `:plugins`, and one that fell back
+  to its previous artifact does not read `cached`.
 - **The report is kept from the top.** `build::diagnostics` drops cargo's
   progress lines and keeps the first eighty lines, not the last twenty: rustc
   reports in source order and ends with a summary, so the tail of a long log
@@ -544,11 +500,10 @@ Three rules now hold:
   reaches the screen without a keypress.
 
 Rendering is one function, `mode::rerender`, producing text and spans from a
-single snapshot. The chord handlers used to rewrite the text alone, leaving
-the previous render's spans over new lines; with a compiler report in the
-view, whose length changes on every build, that painted one line's colours
-on another. The bulk-run progress note moved into view state for the same
-reason — any re-render has to produce the same title.
+single snapshot, so a chord handler can never leave the previous render's spans
+over new lines (a compiler report's length changes on every build). The
+bulk-run progress note lives in view state so any re-render produces the same
+title.
 
 The report is highlighted by `lattice_compilation::DiagnosticHighlighter`,
 which lives there because that crate owns how compiler output is read (it
@@ -559,62 +514,54 @@ of which arrive coloured, and the same string is logged. `*compilation*`
 reads plain output through the same classifier (compilation-mode.md §8c),
 so a report looks the same in both views.
 
-**None of this is specific to `init`.** It was at first — `init.rs` was the
-only source the editor built in place, so it was the only one whose boot
-build could fail — and that was the wrong boundary. A plugin project under
-`plugins/` whose cargo project sits beside its manifest is the same shape
-(`discovery::is_in_place_project`; it is what `--scaffold-plugin` writes) and
-was the one kind of plugin the editor would not build at all: the scan loaded
-whatever component was there, and a directory with none was a `warn!` about a
-"malformed plugin dir". So the in-place build is now one primitive
-(`install::build_in_place`) with `init` as one caller, and
-`discover_and_load` runs it over every in-place project before loading,
-then records every manifest-bearing directory it still cannot load — with the
-build error as the reason when there is one. `rebuild` (`b`) and
-`:plugin-load` route in-place projects the same way. This is §5b's option (c)
-for the case where the source *is* the plugin directory: no resolver, no
-network, stamp-checked. Sources recorded elsewhere via `.source` remain
-SS.2–SS.4.
+**None of this is specific to `init`.** A plugin project under `plugins/` whose
+cargo project sits beside its manifest is the same shape as `init`
+(`discovery::is_in_place_project`; it is what `--scaffold-plugin` writes), so
+the in-place build is one primitive (`install::build_in_place`) with `init` as
+one caller. `discover_and_load` runs it over every in-place project before
+loading, then records every manifest-bearing directory it still cannot load —
+with the build error as the reason when there is one. `rebuild` (`b`) and
+`:plugin-load` route in-place projects the same way. This is §5b's decision for
+the case where the source *is* the plugin directory: no resolver, no network,
+stamp-checked. Sources recorded elsewhere via `.source` remain §5b's unbuilt
+part.
 
-Making the editor build those projects surfaced two defects that had been
-latent while only hand-run cargo built them:
+Two invariants make the in-place build converge:
 
-- **The source stamp counted the build's own output.** Built in place, the
-  component is staged beside the source, cargo writes `Cargo.lock` there, and
-  the host keeps per-plugin state under `data/`. All three were fingerprinted,
-  so the stamp taken before a build never matched the directory after it and
-  every boot rebuilt — for `init` too, since it shipped. `source_stamp` now
-  skips those three at the top level of the source directory.
-- **The scaffold kept its world in `wit/plugin.wit`**, a name the canonical
-  package also uses, so the pre-build API refresh replaced it. The scaffold
-  writes `wit/user-plugin.wit`, and the refresh moves a pre-0.9.4 world out
-  of the way first rather than overwriting an author's file.
+- **The source stamp excludes the build's own output.** Built in place, the
+  component is staged beside the source, cargo writes `Cargo.lock` there, and the
+  host keeps per-plugin state under `data/`. `source_stamp` skips those three at
+  the top level of the source directory; counting them would make the stamp
+  taken before a build never match the directory after it, and every boot would
+  rebuild.
+- **The scaffold's world is `wit/user-plugin.wit`**, not `wit/plugin.wit` (a
+  name the canonical package also uses, which the pre-build API refresh would
+  replace). The refresh moves a pre-0.9.4 world out of the way rather than
+  overwriting an author's file.
 
 The buffer turns indent guides off (`display.indent-guides`, as help-mode
 does): its leading whitespace is layout, and a guide through each column of
-a rustc gutter made the report unreadable.
+a rustc gutter makes the report unreadable.
 
-## 9. auto-pair as the first consumer (AP.4, reframed)
+## 9. auto-pair as the first consumer
 
-AP.4 stops being "compile auto-pair into the binary" and becomes "**auto-pair is
-the first *core plugin*** (§7)." It ships as a **prebuilt** `.wasm` in the runtime
-root (staged there by the `xtask`/release plugin build), is **discovered** at boot
-at the `Bundled` tier, and its embedded manifest declares `default_mode =
-"auto-pair-mode"`. The manager auto-registers `auto-pair.enabled` (default
-`true`), so a fresh editor auto-pairs out of the box with **no user init.rs, no
-toolchain, no network**. No `require` is involved — auto-pair is core.
+auto-pair is the first *core plugin* (§7). It ships as a **prebuilt** `.wasm` in
+the runtime root (staged there by the `xtask`/release plugin build), is
+**discovered** at boot at the `Bundled` tier, and its embedded manifest declares
+`default_mode = "auto-pair-mode"`. The manager auto-registers `auto-pair.enabled`
+(default `true`), so a fresh editor auto-pairs out of the box with **no user
+init.rs, no toolchain, no network**. No `require` is involved — auto-pair is core.
 
-Exit (updated from the AP.4 sketch): a fresh editor auto-pairs out of the box;
-`:plugins` lists auto-pair with `source = bundled`, `build = cached`; `:set
-auto-pair.enabled=false` turns it off (its mode deactivates, the plugin stays
-loaded); `:set auto-pair.style=manual` flips the style live. The `require`+build
-path (§2–§5) is proven separately by a *user* plugin from a `Local`/`Git` source.
+Exit: a fresh editor auto-pairs out of the box; `:plugins` lists auto-pair with
+`source = bundled`, `build = cached`; `:set auto-pair.enabled=false` turns it off
+(its mode deactivates, the plugin stays loaded); `:set auto-pair.style=manual`
+flips the style live. The `require`+build path (§2–§5) is proven separately by a
+*user* plugin from a `Local`/`Git` source.
 
-Because auto-pair is a discovered core plugin, the **default-init-delivery question
-disappears for AP.4** — no default init.rs is needed to enable it (that was the (i)
-vs (ii) choice; (i) won). A shipped default init.rs remains a separate, optional
-config-and-init.md concern for *other* defaults, not a dependency of core-plugin
-enablement.
+Because auto-pair is a discovered core plugin, no default init.rs is needed to
+enable it. A shipped default init.rs remains a separate, optional
+[`config-and-init.md`](config-and-init.md) concern for *other* defaults, not a
+dependency of core-plugin enablement.
 
 ## 10. Paramount-goal alignment
 
@@ -648,8 +595,8 @@ enablement.
 - **Build on the boot/actor thread.** Rejected: a cold build is seconds-to-minutes;
   it must be `spawn_blocking`, boot loads what's already cached and picks up the
   fresh build when it lands.
-- **`require`-driven core plugins with a `Bundled` source (option (ii)).** Rejected
-  in favour of discovery + a `<plugin>.enabled` gate (option (i), §7): it dragged
+- **`require`-driven core plugins with a `Bundled` source.** Rejected
+  in favour of discovery + a `<plugin>.enabled` gate (§7): it dragged
   in the default-init-delivery question and put shipped config in the loop for
   something the editor already knows shipped. Core = discovered; `require` = user.
 
@@ -666,36 +613,3 @@ enablement.
    option (default true). (§7, §9)
 4. **auto-pair** — the first core plugin: `Local` in-repo build for dev → the
    runtime root for shipping; `auto-pair.enabled` gates `auto-pair-mode`. (§9)
-
-## 13. Slices
-
-See the slice plan
-([`../operations/slice-plans/archive/plugin-loader.md`](../operations/slice-plans/archive/plugin-loader.md))
-once sequenced. Two tracks — the **core-plugin track ships auto-pair out of the
-box first** (no build service needed), then the **user require+build track**:
-
-*Core track (delivers AP.4):*
-- **PM.1** runtime-root search path (`$LATTICE_RUNTIME` → prefix → exe-relative →
-  workspace) + boot discovery of `<runtime>/plugins/` at `Bundled` tier.
-- **PM.2** the `xtask build-core-plugins` staging step (dev + release) that
-  produces the prebuilt core `.wasm` into the runtime root.
-- **PM.3** manifest `default_mode` + auto-registered `<plugin>.enabled` gate →
-  enable/disable the declared mode via `ModeEnablementRequested`.
-- **PM.4** auto-pair as the first core plugin (AP.4): manifest `default_mode`,
-  `auto-pair.enabled` default true, discovered + enabled out of the box.
-
-*User track (use-package):*
-- **PM.5** build service (source dir → cached wasm, `.build-stamp`, `spawn_blocking`,
-  graceful) → **PM.6** source resolver (`Local` → `Git` → `Prebuilt`) → **PM.7** the
-  `require` seam + init.rs `require`-drain + init.rs-built-by-the-service
-  bootstrapping → **PM.8** the `:plugins` source/build columns + rebuild chord.
-
-*Bulk track (PM.9, 2026-09-14) — scope for verbs that only ever had one row:*
-see [`../operations/slice-plans/archive/plugin-bulk-verbs.md`](../operations/slice-plans/archive/plugin-bulk-verbs.md).
-- **PM.9a** `RefreshPolicy` — an unpinned git checkout is fetched AND moved, or
-  not touched at all (§4).
-- **PM.9b** `update` + `:plugin-update <name>` — the arm table by source kind.
-- **PM.9c** the bulk engine + `clean` (§8.2, §8.3).
-- **PM.9d** the view's scope chords `R` / `B` / `u` / `U` / `X` + per-leg
-  progress (§8.1).
-- **PM.9e** docs. **PM.9f** the slice plan + workspace verification.

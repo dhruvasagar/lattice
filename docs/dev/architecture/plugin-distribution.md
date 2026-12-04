@@ -1,12 +1,11 @@
 # Plugin distribution — installing a plugin without a toolchain
 
-Status: design fragment (2026-10-16). Slice plan:
-[`../operations/slice-plans/plugin-distribution.md`](../operations/slice-plans/plugin-distribution.md).
-
-> **Amended 2026-10-17** by [`plugin-manifest.md`](plugin-manifest.md): a
-> component now carries its own manifest, so a release asset is the component
-> alone, and filesystem grants follow the plugin's own options instead of a
-> `grants` field. §2, §3 and §5 below are revised to match; the rest stands.
+> **Status:** built, except signed packages and a plugin index (both deferred —
+> see the [slice plan](../operations/slice-plans/plugin-distribution.md), which
+> also holds the sequencing and the history of the archive and `grants`
+> designs this one replaced). A component carries its own manifest
+> ([`plugin-manifest.md`](plugin-manifest.md)), so a release asset is the
+> component alone, and filesystem grants follow the plugin's own options.
 
 Anchors: [`plugin-manager.md`](plugin-manager.md) §4 (the source model this
 adds a kind to), §7 (the no-toolchain promise this keeps), §8 (`:plugins`);
@@ -14,22 +13,20 @@ adds a kind to), §7 (the no-toolchain promise this keeps), §8 (`:plugins`);
 core-plugin job is the build recipe reused here);
 [`wit-ownership.md`](wit-ownership.md) (ABI skew); paramount goal #2.
 
-Every user plugin today is built on the user's machine. `require` with a `Git`
-or `Local` source runs `cargo build --release --target wasm32-wasip2`, so a
+A `Git` or `Local` plugin is built on the user's machine. `require` with such a source runs `cargo build --release --target wasm32-wasip2`, so a
 user needs rustup, the `wasm32-wasip2` target and — for a plugin that compiles
 a tree-sitter grammar, as org does — clang and network access during the
 build. That is right for someone developing a plugin and a wall for someone
 who wants to use one.
 
 This fragment adds a way to install a plugin its author has already built. It
-**adds** a path; it changes none. `Local`, `Git`, build-on-boot, the
-`.build-stamp` staleness rule and the bundled core plugins work exactly as
-they do.
+**adds** a path and changes none. `Local`, `Git`, build-on-boot, the
+`.build-stamp` staleness rule and the bundled core plugins are unaffected.
 
 ## 1. Why `Prebuilt{url}` is not the answer
 
-`PluginSource::Prebuilt { url }` is the bare-URL path, and it is built as far
-as a URL can go: `resolve_prebuilt` downloads through the same hardened core
+`PluginSource::Prebuilt { url }` is the bare-URL path, and it goes as far
+as a URL can: `resolve_prebuilt` downloads through the same hardened core
 the release installer uses (`HttpFetcher` calls `download_to_file`: connect,
 response and body timeouts, a byte ceiling, the file renamed into place only
 once complete), and it is cache-aware, so a warm boot with the component
@@ -71,11 +68,6 @@ refuse — *before* downloading (§4), and lets one release carry builds for two
 API generations across a host bump. Major.minor is the whole compatibility
 key: `releasing.md` holds `lattice-wit`'s major.minor equal to the WIT
 package's, and a patch never changes the ABI.
-
-**Superseded:** this section first specified a `.tar.gz` holding
-`plugin.toml` + the component. An archive was needed only because the
-manifest was a second file; with it embedded, the archive, its extractor and
-its entry-validation rules are unnecessary.
 
 ## 3. The source kind: `Release`
 
@@ -156,12 +148,12 @@ has neither.
 
 ## 5. Capabilities: the user's configuration decides
 
-Superseded by [`plugin-manifest.md`](plugin-manifest.md) §2. This section
-first proposed a `grants` list on `release-spec` replacing the manifest's
-capabilities. Instead, a filesystem grant names one of the plugin's own
+See [`plugin-manifest.md`](plugin-manifest.md) §2. A filesystem grant names one of the plugin's own
 options with a default — `fs:write:{org.directory|~/org}` — so the path comes
 from the user's configuration for every source kind, release installs
-included, and no user path ships in any plugin.
+included, and no user path ships in any plugin. Rejected: a `grants` list on
+`release-spec` replacing the manifest's capabilities — it makes the user state
+a path twice and ships a second grant surface.
 
 ## 6. On disk, and when the network is touched
 
@@ -187,10 +179,10 @@ release forever.
 | `update`, unpinned spec | one API call; a download only if a newer compatible release exists |
 | `update`, pinned spec | none — it declines, naming the pin, as a pinned git rev does |
 
-This is `RefreshPolicy` (plugin-manager.md §4) applied as written — the rule
-`Git` already follows.
+This is `RefreshPolicy` ([`plugin-manager.md`](plugin-manager.md) §4) applied as
+written — the rule `Git` follows.
 
-**Not a second downloader.** Lighthouse's LH.0 already built this, hardened,
+**Not a second downloader.** The lighthouse download core is hardened and lives
 in `lattice-plugin-host`: `download_host` (connect / response / body timeouts,
 a byte ceiling, sha256 verified before the file is kept). Its core,
 `download_to_file`, is a plain function that both the guest-facing,

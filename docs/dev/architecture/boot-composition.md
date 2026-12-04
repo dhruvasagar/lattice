@@ -1,15 +1,17 @@
 # Boot composition — generic-primitives-first + per-subsystem `install`
 
-`Editor::boot` in `editor_boot.rs` is a function of well over two thousand lines that accumulates per-subsystem wiring.
-Every async subsystem (LSP, multibuffer, emacs-keys, diff, terminal, the Claude
+> **Status:** built. Sequencing and history:
+> [slice plan](../operations/slice-plans/archive/boot-composition.md).
+
+Left as a single function, `Editor::boot` in `editor_boot.rs` would accumulate
+per-subsystem wiring. Every async subsystem (LSP, multibuffer, emacs-keys, diff, terminal, the Claude
 Code IDE peer) hand-wires the **same six things**: mode registration, command
 registration, service registration, an `async_landed` wake, a per-tick drain,
 and a deferred install for handles that don't exist yet when the subsystem's own
 handle is created. This is a maintainability + *correctness-by-discipline* smell.
 It is **not** a runtime-UX cost (boot runs once; the per-tick drain aggregate is
-sub-µs, see `benchmarks.md` I1.1) — but it makes good UX a less *reliable*
-outcome and the host harder to evolve. This fragment specifies the restructure.
-Sequencing: `docs/dev/operations/slice-plans/archive/boot-composition.md`.
+sub-µs, see `benchmarks.md`) — but it makes good UX a less *reliable*
+outcome and the host harder to evolve. This fragment specifies the structure.
 
 ## 1. The two concrete pains
 
@@ -25,12 +27,11 @@ Sequencing: `docs/dev/operations/slice-plans/archive/boot-composition.md`.
 
 - **Wake-robustness is by-discipline.** Off-keystroke async work only reaches the
   screen if something calls `async_landed.notify_one()` so the actor runs
-  `run_tick_pending` (the §12 / B-series event-driven wake). Today each subsystem
-  must *remember* to wire that — `lsp_diagnostics.set_wake(...)`, the
-  `MultibufferExcerptsReady` forwarder task, the L1c LSP-refresh forwarders. The
-  `editor_boot.rs` L1c comment documents the bug class verbatim: forget it and a
-  refresh "only reaches the screen on the next keypress." Paramount goal #4 wants
-  async-correctness *architectural, not by discipline* — this is by discipline.
+  `run_tick_pending` (the event-driven wake). Hand-wired, each subsystem
+  must *remember* to wire that (a diagnostics `set_wake`, a
+  `MultibufferExcerptsReady` forwarder task, LSP-refresh forwarders). Forget it
+  and a refresh "only reaches the screen on the next keypress." Paramount goal #4
+  wants async-correctness *architectural, not by discipline*.
 
 ## 2. Move 1 — generic primitives first, then subsystems
 
@@ -40,10 +41,9 @@ Restructure boot into two ordered phases:
   front: the event bus, the mode / command / service registries, the
   tick-callback registry, the buffer-store handle, the diagnostics-query handle,
   the published render-state cell, the `async_landed` wake handle, the runtime
-  handle. Handles that currently depend on renderer state are created as
-  **forwardable cells** (`Arc<ArcSwap<…>>` / `Arc::default()`) in Phase A and
-  *seated* when the renderer wiring runs — so the *handle* exists early even
-  though the *content* goes live later. (This is the trickiest part; see §5.)
+  handle. None of these depends on renderer-created state (§5), so hoisting them
+  is a reorder, and the *handle* exists early even where the *content* goes live
+  later.
 
 - **Phase B — subsystem install.** Each subsystem self-installs through **one**
   crate-owned entry point, `Subsystem::install(boot: &mut BootContext)`, which
@@ -54,9 +54,8 @@ Restructure boot into two ordered phases:
 (2) register the host-native **builtins** (the vim grammar, ex-commands, the
 foundation / language / oil / file-tree / snippet / tutor / buffer-kind modes,
 host actions — via the `*_mut` registry seams), then (3) the Phase-B
-`subsystem.install(boot)` list. The BC.final review (2026-06-25) corrected an
-earlier "two lists, `*_mut` removed" framing: the builtins are host-native, not
-subsystems, so they register inline by design and the `*_mut` seam is permanent.
+`subsystem.install(boot)` list. The builtins are host-native, not subsystems, so
+they register inline by design and the `*_mut` seam is permanent.
 The acid test (below) governs part 3.
 
 ## 3. Move 2 — a `BootContext` that hands over primitives *and* bakes in robustness
@@ -69,11 +68,11 @@ that cannot be wired without their safety property*:
   Creates a channel whose **`send` wakes `async_landed`** (the wake is inside the
   sender — structurally impossible to forget) and whose items are drained
   per-tick via the tick-callback registry, each run through `handler`
-  (validate → map to existing `Effect` → resolve oneshot). This generalizes
-  LSP's hand-rolled inbound buses *and* the Claude Code peer's `ClaudeCodeInbound`
-  into one primitive.
-- `inbound_raw::<T>() -> (Sender<T>, Receiver<T>)` — the **host-drained** variant
-  (BC.8d/e). It is inherent on `BootContext`, not on the `SubsystemBoot` trait: only
+  (validate → map to existing `Effect` → resolve oneshot). It replaces
+  per-subsystem hand-rolled inbound buses (LSP's, the Claude Code peer's) with one
+  primitive.
+- `inbound_raw::<T>() -> (Sender<T>, Receiver<T>)` — the **host-drained** variant.
+  It is inherent on `BootContext`, not on the `SubsystemBoot` trait: only
   host-side wiring uses it, so subsystem crates cannot reach it. Same wake-baked sender, but returns the raw receiver instead of a
   handler-drain closure: for server-initiated work whose apply is irreducibly
   `&mut Editor` and carries types that can't cross the `Effect` boundary (LSP
@@ -82,7 +81,7 @@ that cannot be wired without their safety property*:
   while `send` still wakes off-keystroke. Keeps the irreducible apply host-side
   without an internal-pump `Effect`.
 - `wake_on_event::<E>()` — subscribe a typed event and wake `async_landed`;
-  generalizes the `MultibufferExcerptsReady` / L1c forwarder tasks.
+  generalizes hand-rolled forwarder tasks.
 - `tick_callback(closure)` — register a per-tick drain (the I1 registry).
   **Not the default choice.** A bare tick callback has no wake of its own, so
   its results sit until something *else* fires `async_landed` — in practice the
@@ -112,7 +111,7 @@ moment the producer did not choose — after two git calls, an LSP round-trip, a
 file walk. Any effect whose meaning depends on *which buffer is in front of the
 user* therefore needs to name its buffer, because focus may have moved since the
 work started. `Effect::ApplyEdit` carries `target` for this reason;
-`Effect::CursorMoveIn { target, position }` (MG.18d) is the cursor peer, applied
+`Effect::CursorMoveIn { target, position }` is the cursor peer, applied
 only while `target` is focused and dropped otherwise. Returning a bare
 `Effect::CursorMove` from an inbound handler is the bug: it lands the caret at a
 position computed in one buffer, in whichever buffer the user moved to.
@@ -136,10 +135,10 @@ never leaks to subsystems. The one LSP-specific handle a read-tool subsystem
 needs — `DiagnosticsQueryHandle` — is reached via the generic `service::<T>()`
 (the host registers it as a Phase-A service), so the trait names no `lattice-lsp`
 type. Rejected alternative: *move `BootContext` down to `lattice-mode`* — viable
-(post-`diagnostics`-drop it holds no host-only types), but the trait keeps the
+(it holds no host-only types), but the trait keeps the
 concrete bundle in the host where its host-specific extras live and lets
-subsystems depend on the *capability*, not the host (decided with Dhruva,
-2026-06-23, weighing low churn + clean API for a mode count in the hundreds).
+subsystems depend on the *capability*, not the host, with low churn and a clean
+API for a mode count in the hundreds.
 
 ### The plugin host is installed outside the Phase-B list
 
@@ -172,28 +171,23 @@ which order, is in [`plugin-manager.md`](plugin-manager.md) and
 ## 5. Risks / hard parts
 
 - **Cross-cutting.** Touches LSP, multibuffer, emacs-keys, diff, terminal,
-  claude-code. Each migrates one slice at a time, behaviour-pinned first (§ slice
-  plan BC.2).
-- **Phase-A hoisting — re-assessed (the "forwardable cell" worry was wrong).**
-  An earlier draft of this fragment expected `render_state_arc` and the
-  renderer's `BufferStore` to be "created during renderer wiring", requiring
-  *forwardable cells* seated later. Reading the code (2026-06-23, BC.3 planning)
-  corrected that: `editor_boot.rs` is renderer-agnostic; `render_state_arc` is
-  `Arc::new(ArcSwap::from_pointee(RenderState::default()))` — a default-init cell
-  populated at runtime by `publish_render_state` — and the `BufferRegistry` is
-  created + immediately seeded with the initial document and shared by `Arc`
-  clone. Neither depends on anything created before it, so Phase-A hoisting is a
-  mechanical `let`-binding reorder, **not** a seat-content-later refactor. The
-  actual hazard is narrower: **preserve the "same Arc identity" invariants** —
+  claude-code. Each migrates one slice at a time, behaviour-pinned first.
+- **Phase-A hoisting is a mechanical reorder.** `editor_boot.rs` is
+  renderer-agnostic: `render_state_arc` is a default-init cell populated at
+  runtime by `publish_render_state`, and the `BufferRegistry` is created and
+  immediately seeded with the initial document and shared by `Arc` clone.
+  Neither depends on anything created before it, so hoisting is a `let`-binding
+  reorder, not a seat-content-later ("forwardable cell") refactor. The actual
+  hazard is narrower: **preserve the "same Arc identity" invariants** —
   `render_state_arc`, `async_landed`, and the overlay/cells worker cells are
   shared by Arc identity across worker spawns, Editor fields, and service
   registrations; reconstruct one instead of moving it and the worker's writes
   stop being observable through `RenderState::load_full`. The genuinely
   structural facts are that `ServiceRegistry` is created *and* populated late
   (it reads mid-boot values) and `CommandRegistry` freezes mid-boot before its
-  `Arc` is consumed — both handled by sequencing, not forwardable cells.
+  `Arc` is consumed — both handled by sequencing.
 - **Boot is load-bearing.** A behaviour change here ripples everywhere; the
-  regression-pin tests (BC.2) are mandatory *before* each migration, not after.
+  regression-pin tests are mandatory *before* each migration, not after.
 
 ## 6. Rejected alternatives
 
@@ -206,10 +200,8 @@ which order, is in [`plugin-manager.md`](plugin-manager.md) and
   bundle* handed to compile-time-known subsystems, not a runtime registry of
   everything.
 
-## 7. Relationship to the IDE-protocol work
+## 7. The Claude Code peer as the reference consumer
 
-The Claude Code peer (I-series) is the immediate motivator and the **first
-migration target** (newest + smallest surface). I3 (write tools) lands on the
-*current* two-phase wiring but bakes the `async_landed` wake into
-`ClaudeCodeInboundBus::send` already — so the I-series rebases onto the
-`BootContext` `inbound::<T>` primitive cleanly at BC.3 with no behaviour change.
+The Claude Code peer bakes the `async_landed` wake into
+`ClaudeCodeInboundBus::send`, and is the reference for a subsystem built on the
+`BootContext` `inbound::<T>` primitive.

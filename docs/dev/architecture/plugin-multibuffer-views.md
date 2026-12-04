@@ -1,27 +1,26 @@
 # Plugin-owned multibuffer views
 
-**Status:** design. Slice plan: [`slice-plans/archive/plugin-multibuffer-views.md`](../operations/slice-plans/archive/plugin-multibuffer-views.md).
+> **Status:** built. Sequencing and history: [slice plan](../operations/slice-plans/archive/plugin-multibuffer-views.md); the [org-agenda slice plan](../operations/slice-plans/archive/org-agenda.md) carries the agenda-side history of §8-§10.
 
-A plugin can put rows into the one multibuffer the host built for it. It cannot
-build one. This fragment closes that gap and, in doing so, stops the agenda from
-being a special case.
+A plugin owns a multibuffer view end to end: it declares the view, supplies its
+excerpts, and owns its interactions. The agenda is an ordinary consumer, not a
+special case.
 
-## 1. What a plugin owns today, and what it does not
+## 1. What a plugin owns, and what the seam adds
 
-Two things are already the guest's, and they are the reason this is a gap rather
-than a rewrite:
+Two things are the guest's independent of the seam:
 
 - **The view's interactions.** `scanned-excerpt-source` exports
   `view-mode: func() -> option<string>`; the host activates that minor on the
   view it creates. `org-agenda-mode`'s chords *and their handler bodies* live in
-  org, which is what satisfies the mode-ownership rule today.
+  org, which is what satisfies the mode-ownership rule.
 - **Opening a view.** `app-effect::open-provider-view(provider, args)` lets a
   guest open any registered provider by name, ungated — deliberately, on the
   `open-picker` / `open-transient` precedent.
 
-Everything else is host-locked:
+Everything else would be host-locked without the seam:
 
-| capability | today | why it is locked |
+| capability | without the seam | why it is locked |
 |---|---|---|
 | register a view | native only | `ProviderViewOpener` is `Arc<dyn Fn(&mut dyn ModeActivator, &Args)>` — a Rust closure. There is no WIT path to the registry. |
 | name the view / reuse policy | `*agenda*`, host constant | baked into `providers/agenda.rs` |
@@ -30,7 +29,7 @@ Everything else is host-locked:
 | headerline | host | the walk writes its own progress |
 | refresh | host | `gr` re-runs the host's scan |
 
-The consequence is concrete: **org cannot have a second multibuffer view.**
+Without the seam, **org cannot have a second multibuffer view.**
 Backlinks, a tags view, "notes touched this week" — each would need a new native
 provider in `lattice-multibuffer`. That fails the acid test
 `multibuffer-views.md` already sets for provider crates ("a new provider should
@@ -150,25 +149,24 @@ genuinely requires reading every candidate file's contents.
 
 ## 4. How the agenda re-expresses
 
-`providers/agenda.rs` stops being a provider and becomes the **scan input
-strategy** the generic provider uses. What moves and what stays:
+`providers/agenda.rs` is the **scan input strategy** the generic provider uses,
+not a provider of its own. What belongs to the plugin and what to the host:
 
-**Moves to org's `multibuffer-view-spec`:** the provider name, `*agenda*`, the reuse policy,
-`org-agenda-mode`. All four are today host constants describing org's feature.
+**Belongs to org's `multibuffer-view-spec`:** the provider name, `*agenda*`, the reuse policy,
+`org-agenda-mode`. All four describe org's feature, not the host's.
 
-**Stays host-side, unchanged:** the bounded `fs:read`-gated walk, the batched
+**Stays host-side:** the bounded `fs:read`-gated walk, the batched
 `spawn_blocking` reads, the read-and-parse-once handoff, the stable sort on
 `sort-key`, the group-run computation, and the progress headerline during the
 walk. None of it is org-specific and all of it is measured.
 
-**Stays exactly as-is:** the whole-scan-before-append rule. The agenda's order is
+**Invariant:** the whole-scan-before-append rule. The agenda's order is
 global — a row from the last file scanned may belong at the top — so appending
 per file and re-sorting per batch would rewrite every row on each batch, a
 whole-viewport restyle the UX rules veto outright.
 
-The net effect is that the agenda becomes an ordinary consumer. Nothing about it
-is special-cased in the host except the scan strategy it shares with any other
-`scan` view.
+Nothing about the agenda is special-cased in the host except the scan strategy it
+shares with any other `scan` view.
 
 ## 5. Rejected alternatives
 
@@ -188,7 +186,7 @@ one and should not learn the host's identity space; a path is the stable name
 both sides already share (`WriteToFile` resolves paths to buffers for the same
 reason).
 
-**Keep the bespoke agenda provider and add a second bespoke one for backlinks.**
+**Keep a bespoke provider per view (agenda, then backlinks).**
 The N+1th view costs a host crate change forever, which is the restriction being
 removed.
 
@@ -196,9 +194,9 @@ removed.
 
 - **#2 Extensibility.** The point of the fragment. A plugin gains the last piece
   of a view it could otherwise only half-own: it already owned the interactions
-  and the trigger; now it owns the view's identity, contents, order and status.
+  and the trigger; the seam adds the view's identity, contents, order and status.
 - **#1 Performance.** No new work on the keystroke path — `build` and `scan` are
-  both off-thread producers, as today. The scan path's measured advantages are
+  both off-thread producers. The scan path's measured advantages are
   preserved deliberately rather than traded away for uniformity (§3).
 - **#4 Asynchronicity.** `build` is a guest call on the plugin's actor;
   completion reaches the screen through `MultibufferExcerptsReady`, which has a
@@ -222,42 +220,34 @@ removed.
 - A guest that traps during `build` is quarantined by the existing actor
   machinery; the view shows the decline.
 
-## 8. `refresh-view` — acting on a view from outside a trigger (OA.15a)
+## 8. `refresh-view` — acting on a view from outside a trigger
 
 `app-effect::open-provider-view` already says "open my view", and every trigger
 that RETURNS an effect keeps using it: an action handler, an ex-command, a
-transient row. §2's seam gave a plugin the view; that effect gave it the
+transient row. §2's seam gives a plugin the view; that effect gives it the
 trigger.
 
 What neither covers is a producer that returns nothing at all. `on-event` is
 `func(handler: u32, ev: event)` **by construction** — the event seam is
 observation-shaped (§5.10) — and `on-wake` is the same. So a guest handler
-could reindex a store, emit an event or push a modeline segment, but could not
-touch a view it owns.
+can reindex a store, emit an event or push a modeline segment, but cannot
+touch a view it owns without `refresh-view`.
 
-### What made the gap visible: a guest mode cannot be a switch
+### Why: a guest mode must be able to be a switch
 
-A guest minor mode. The host already delivers `minor-activated` /
-`minor-deactivated` to plugins, so a guest can *see* its mode go on and off.
-What it cannot do is answer.
+The host delivers `minor-activated` / `minor-deactivated` to plugins, so a guest
+can *see* its minor mode go on and off; it needs a way to answer. A native mode
+such as `scan-view-clockreport-mode` registers its virtual-row provider in
+`on_activate` and drops it via the guard's `Drop`, which makes the *mode* the
+single switch rather than a label sitting beside one. A plugin mode has no such
+body: `mode-declaration` is DATA, and the host builds it into a `PluginMode`
+whose `on_activate` is a no-op (`plugin_host/mode_host.rs`). A guest mode that
+toggled and changed nothing would be a "registered a chord that silently does
+nothing" path.
 
-The asymmetry is with native modes, and it is worth naming precisely because
-it looks like a parity bug and is not. `scan-view-clockreport-mode` (`cr`, the
-clock report) registers its virtual-row provider in `on_activate` and drops it
-via the guard's `Drop` — that body is what makes the *mode* the single switch
-rather than a label sitting beside one, which is the property OA.16 chose the
-shape for. A plugin mode has no such body: `mode-declaration` is DATA, and the
-host builds it into a `PluginMode` whose `on_activate` is a no-op
-(`plugin_host/mode_host.rs`).
-
-So `org-agenda-log-mode` could be toggled and change nothing. Declaring it
-anyway would have put a live `:org-agenda-log-mode` / `ToggleMode` path in the
-tree that flips a mode changing nothing — the "registered a chord that silently
-does nothing" class this codebase keeps paying for.
-
-`refresh-view` is the body the host cannot supply: the guest's
-`minor-activated` handler re-opens its own view with the mode's argument set,
-and the mode becomes the switch it claimed to be.
+`refresh-view` is the body the host cannot supply: the guest's `minor-activated`
+handler re-opens its own view with the mode's argument set, and the mode becomes
+the switch it claims to be.
 
 ### Contract
 
@@ -290,8 +280,8 @@ Three decisions worth having written down:
   screen and re-scans in place.
 - **Requests de-duplicate by (provider, args) within a tick**, since a mode
   toggled twice before a tick lands would otherwise re-scan identically twice
-  and the scan is the expensive thing at the end of this path (org-agenda
-  OA.0's measurements). Distinct args are *not* collapsed: two arguments are
+  and the scan is the expensive thing at the end of this path (the agenda's scan
+  measurements). Distinct args are *not* collapsed: two arguments are
   two questions.
 
 ### Failure behaviour
@@ -314,21 +304,21 @@ Three decisions worth having written down:
 The four-artefact rule asks for one; this seam has no hot path to measure. The
 drain is a `try_recv` loop that is empty on virtually every tick, and the work
 it can trigger — a provider re-scan — is already covered by the agenda's own
-scan measurements (`org-agenda.md` phase 0), which is where a regression would
+scan measurements (`org-agenda.md`), which is where a regression would
 show. A bench of the empty drain would measure the tick loop, not this.
 
-### The import's world, and the OC.2 scar
+### The import's world
 
 `events-plugin` gains `import multibuffer-view-registry`. That is safe only
 because the seam is already wired into **both** linkers — the async one and the
 sync grammar one (`PluginHost::new`). An import absent from a linker a
 component is instantiated against fails the WHOLE component, silently, not just
-the one seam; one `logging::log` call once took org down entirely. An import is
+the one seam; one missing `logging::log` import takes a whole plugin down. An import is
 added to a world only once its seam is known to resolve everywhere.
 
-## 9. `view-args` — reading what a view is showing (OA.28)
+## 9. `view-args` — reading what a view is showing
 
-§8 gave a guest a way to *change* its view from outside a trigger. This is the
+§8 gives a guest a way to *change* its view from outside a trigger. This is the
 other half: a way to *read* what the view is currently showing.
 
 ```wit
@@ -356,12 +346,9 @@ lifecycle handler runs on the events seam. A `thread_local` holding "the current
 view" is therefore three unrelated variables that never see each other's writes.
 
 **The failure is silent and looks like partial success.** Every chord that only
-*writes* an argument works — setting a span works, adding a filter works — while
-every chord that must *read* one starts from a default view. Org shipped exactly
-this: `f` stepped one day forward from today no matter which span or day was on
-screen, and did it again on every press; `|` dropped the filter *and* the span.
-Each key looked correct in isolation, which is why it survived review, a slice
-plan, and a suite of tests that pressed one key at a time.
+*writes* an argument works, while every chord that must *read* one starts from a
+default view. Each key looks correct in isolation, so it survives review and
+tests that press one key at a time.
 
 `host-services` already documents this drift for its store functions. This seam
 removes the need to work around it for the one thing a view provider always
@@ -402,9 +389,9 @@ One host call per chord — a `HashMap` lookup and a `Vec<String>` clone behind 
 per-call WASM overhead budget (`typed call < 500ns p99`) already covers the
 crossing, and there is no per-frame or per-keystroke-burst path here to measure.
 
-## 10. `refresh-decorations` — a guest's own state reaching the gutter (OA.30)
+## 10. `refresh-decorations` — a guest's own state reaching the gutter
 
-§9 let a guest READ what its view is showing. This is the third piece: letting a
+§9 lets a guest READ what its view is showing. This is the third piece: letting a
 guest say that what it would DRAW has changed.
 
 ```wit
@@ -423,7 +410,7 @@ read-only buffer whose text never moves, in an editor where nothing is loading.
 So the producer is asked once, its first answer is cached forever, and every
 later toggle paints nothing — with no error on any path.
 
-That is the same shape `refresh-view` (OA.15a) closed one level up: a guest could
+That is the same shape `refresh-view` closes one level up: a guest could
 compute a new answer and had no way to say so. This is the gutter's version.
 
 ### Shape

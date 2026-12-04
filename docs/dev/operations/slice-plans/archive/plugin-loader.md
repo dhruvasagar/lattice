@@ -1132,3 +1132,69 @@ plugin (PM.5's `StaleKept` keeps the artifact and the reload comes from it).
 auto-pair out of the box with no build service. Then **PM.5 → PM.6 → PM.7 → PM.8**
 (user track) layers the use-package `require`+build surface on top. PM.3 is the one
 shared piece the user track also uses (a user plugin declaring `default_mode`).
+
+## History from the design doc
+
+Narrative that `plugin-manager.md` carried before it was rewritten as a
+present-tense design. The contracts stayed in the design; the story is here.
+
+**What the manager layer was originally framed as.** A redesign of the existing
+loader (`lattice-plugin-loader`) and `:plugins` view (`lattice-plugin-manager`),
+adding what they lacked: where a plugin comes from and how a missing artifact is
+produced. Before PM.x, a plugin had to already exist as a built `.wasm` under
+`~/.config/lattice/plugins/<name>/`, placed by hand, with no record of its
+source. init.rs had to be pre-built by hand too; PM.7b made the same build
+service build it (the PL8.D.4 init-watcher already re-loaded a rebuilt
+`init.wasm`).
+
+**Toolchain probe (PM.5 follow-up).** "No toolchain" was originally just one more
+logged skip, which is right for boot and useless to the person it happens to:
+the message was `failed to run cargo: No such file or directory`, in a buffer a
+new user has not learned to open. `build::Toolchain::probe` / `ToolchainProblem`
+were added to name the remedy, and `--scaffold-init` / `--scaffold-plugin` probe
+before the editor starts.
+
+**Core-plugin enablement decisions.** Decision (i), 2026-07-20: a discovered core
+plugin's mode is enabled by a manifest `default_mode` plus an auto-registered
+`<plugin-id>.enabled` option, over the CI.3 available-but-off rule and the CI.4
+`ModeEnablementRequested` path; the init.rs `on-plugin-loaded -> enable-mode`
+handler (CI.5) stays for programmatic enablement. Option (ii), `require`-driven
+core plugins with a `Bundled` source, was rejected because it dragged in the
+default-init-delivery question. `mode_gates` (OB.3b, 2026-11-22) added the
+per-feature second switch for org's babel; see `org-babel.md`.
+
+**AP.4 reframed.** AP.4 stopped being "compile auto-pair into the binary" and
+became "auto-pair is the first core plugin": prebuilt `.wasm` in the runtime
+root, discovered at `Bundled` tier, `default_mode = "auto-pair-mode"`,
+`auto-pair.enabled` default true. With discovery, the default-init-delivery
+question (the (i) vs (ii) choice) disappeared for AP.4.
+
+**`:plugins` build-failure report (2026-10-09).** The view said `build-failed`
+and the reason lived in `*messages*`; at boot `build_init_if_needed` logged the
+error and discarded it, so a config that never built was not in `:plugins` at
+all (a directory with no component "is not a plugin"), and one that had fallen
+back to its previous artifact read `cached`. Fixes: `BuildActivity::Failed`
+carries diagnostics, `PluginStatus::build_error`, `PluginStatusChanged`, the
+single `mode::rerender` (chord handlers had rewritten the text alone, leaving
+stale spans over new lines). The fix was first scoped to `init` (the only source
+built in place), which was the wrong boundary: a plugin project beside its
+manifest was the one kind the editor would not build, and a directory with none
+was a `warn!` about a "malformed plugin dir". Hence `install::build_in_place`
+shared by `init` and `discover_and_load`. This is `scan-staleness.md`'s option
+(c) for the in-place case; sources recorded via `.source` remain SS.2-SS.4.
+Two latent defects surfaced: the source stamp counted the build's own output
+(`Cargo.lock`, the staged component, `data/`), so every boot rebuilt, `init`
+included, since it shipped; and the scaffold kept its world in `wit/plugin.wit`,
+which the pre-build API refresh overwrote (now `wit/user-plugin.wit`).
+
+**RefreshPolicy correction (2026-09-14).** See `plugin-bulk-verbs.md` (PM.9a).
+
+**Slice list as the design doc carried it (§13).** Core track delivering AP.4:
+PM.1 runtime-root search path + boot discovery at `Bundled`; PM.2 `xtask
+build-core-plugins`; PM.3 manifest `default_mode` + `<plugin>.enabled` gate;
+PM.4 auto-pair as first core plugin. User track: PM.5 build service, PM.6 source
+resolver (`Local` -> `Git` -> `Prebuilt`), PM.7 the `require` seam + init.rs
+built by the service, PM.8 `:plugins` source/build columns + rebuild chord. Bulk
+track (PM.9, 2026-09-14), in `plugin-bulk-verbs.md`: PM.9a `RefreshPolicy`, PM.9b
+`update`, PM.9c bulk engine + `clean`, PM.9d scope chords, PM.9e docs, PM.9f slice
+plan + verification.

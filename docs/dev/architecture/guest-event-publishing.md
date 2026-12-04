@@ -1,6 +1,6 @@
 # A guest publishing events — built-in and custom
 
-**Status:** design agreed, not built. No slice IDs yet.
+> **Status:** design only — not built. No slice plan yet.
 
 ## What a guest can publish today, and what it cannot
 

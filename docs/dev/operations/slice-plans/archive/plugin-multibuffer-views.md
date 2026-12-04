@@ -254,3 +254,12 @@ up looking like the only shape available.
    a pull-shaped question walks the project to re-derive what an index holds;
    choosing pull for a scan-shaped one costs the guest a capability and 200× the
    boundary traffic.
+
+## History from the design doc
+
+The design's §8-§10 extensions were sequenced in the org-agenda slice plan (`org-agenda.md`): `refresh-view` is OA.15a, `view-args` is OA.28, `refresh-decorations` is OA.30 (the one named `refresh-decorations`; a second slice also carries the OA.30 ID).
+
+- **`refresh-view` rationale (OA.15a, OA.16).** `org-agenda-log-mode` could be toggled and change nothing, because a plugin mode's `on_activate` is a no-op (`mode_host.rs`); declaring it anyway would have put a live toggle path in the tree that flips a mode changing nothing. OA.16 chose the shape where the mode is the single switch. Requests de-duplicate by (provider, args) within a tick because a re-scan is the expensive thing at the end of the path (org-agenda OA.0 measurements).
+- **The import's world, and the OC.2 scar.** `events-plugin` gained `import multibuffer-view-registry`. An import absent from a linker a component is instantiated against fails the whole component silently; one `logging::log` call once took org down entirely (OC.2). Hence an import is added to a world only once its seam resolves in both the async and the sync grammar linker.
+- **`view-args` incident (OA.28).** Org shipped with a `thread_local` holding "the current view", which is three unrelated variables across the three seams' separate stores: `f` stepped one day forward from today no matter which span or day was on screen, and did it again on every press; `|` dropped the filter and the span. Each key looked correct in isolation, which is why it survived review, a slice plan, and a suite that pressed one key at a time.
+- **`refresh-decorations` incident (OA.30).** The agenda's bulk marks were the case that found it: a mark is guest state over a read-only buffer whose text never moves, so the producer was asked once and its first answer cached forever, and every later toggle painted nothing, with no error on any path.

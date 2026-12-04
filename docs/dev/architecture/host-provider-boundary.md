@@ -8,16 +8,11 @@
 > the type system where it cheaply can, and stops where it would cost real
 > flexibility, performance, or UX.
 
-> **Status.** The core-vs-feature boundary (§1) is the standing decision. The
-> dependency inversion (§2) is **deferred, not built**. Oil and file-tree have since
-> merged into one crate, `lattice-listing` (`oil` and `file_tree` modules, one
-> install entry), and `lattice-host` still depends on it and still owns
-> `Editor::run_oil_invocation` / `run_file_tree_invocation` (registered in
-> `editor_boot.rs`). What did move: the modes carry their chord bodies through
-> `action_handlers()` in `lattice-listing`. What did not: the host-side invocation
-> runners and the dependency edge, so the §2 invariant does not hold today.
+> **Status:** built in part. The core-vs-feature boundary (§1) is the standing
+> decision; the dependency inversion (§2) is deferred and its invariant does not
+> hold yet. Sequencing and history:
+> [slice plan](../operations/slice-plans/host-provider-inversion.md).
 
-Sequencing + status: [`../operations/slice-plans/host-provider-inversion.md`](../operations/slice-plans/host-provider-inversion.md).
 Motivation: the recurring-drift cost analysed in [`comparison-zed.md`](comparison-zed.md) §5.
 
 ## 1. The boundary
@@ -27,7 +22,7 @@ Motivation: the recurring-drift cost analysed in [`comparison-zed.md`](compariso
 | | Why core |
 |---|---|
 | text / grammar / rendering substrate, the registries | the editor *is* these |
-| **LSP** | UX-critical language intelligence; the `Editor` legitimately holds its state (624 refs); native like the grammar — the plugin *seam* lets others add intelligence, the built-in stays native |
+| **LSP** | UX-critical language intelligence; the `Editor` legitimately holds its state; native like the grammar — the plugin *seam* lets others add intelligence, the built-in stays native |
 | **diff** | a committed UX; the diff subsystem is core editing |
 | **terminal** | an integrated dev-editor concern; the `SyntheticDoc` seam is core (terminal-as-Document) |
 | **snippet** | the `Editor` holds `snippet_registry` / activation policy / completion-meta; woven into the core completion pipeline; the completion-*source* seam already lets plugins add sources |
@@ -54,26 +49,23 @@ by demoting every built-in to a plugin.
 
 ## 2. The enforcement mechanism — dependency inversion
 
-`lattice-host` would drop its `lattice-listing` dependency (formerly the two crates
-`lattice-oil` and `lattice-file-tree`). The
+`lattice-host` drops its `lattice-listing` dependency (the crate holding the `oil`
+and `file_tree` modules). The
 `do_oil_*` / `do_file_tree_*` / `run_*_invocation` bodies move into their crates
 as `ActionHandler` closures registered by `OilMode` / `FileTreeMode`, reaching
 the editor through the **`ActionContext`** generic-primitive surface (§3). After
 this, `Editor::do_oil_*` is a **compile error** — the types are not in scope.
 
-**Invariant (target, not yet true):** `lattice-host/Cargo.toml` does not list
+**Invariant (the target):** `lattice-host/Cargo.toml` does not list
 `lattice-listing`. Checkable in CI; ultimately a fact of the build graph.
 
-> **A "sealed constructors" mechanism was considered and dropped (2026-06-17)
-> — it did not survive the code.** Type-sealing the drift classes sounded
-> complementary, but each sub-idea collapsed on inspection: keymap-at-Builtin is
-> *already* sealed (`keymap_entry!` carries no layer; `PushLayerKind` has no
-> `Builtin` variant; modes hold no `KeymapHandle`); the one renderer
-> `match buffer_kind` (`render.rs:2064`) is the *permitted* aligned-by-fallback
-> form, not a violation; and **sealing the `Document` trait would be
-> anti-extensibility** — providers and future plugins MUST implement it for
-> their buffer kinds. So dependency inversion is the one genuine
-> type-enforcement win. Full analysis in the slice plan.
+**Rejected: sealing the drift classes in the type system.** Keymap-at-Builtin is
+already sealed (`keymap_entry!` carries no layer; `PushLayerKind` has no
+`Builtin` variant; modes hold no `KeymapHandle`); the renderer's one
+`match buffer_kind` is the permitted aligned-by-fallback form; and sealing the
+`Document` trait would be anti-extensibility, since providers and plugins must
+implement it for their buffer kinds. Dependency inversion is the one genuine
+type-enforcement win.
 
 ## 3. The `ActionContext` primitive surface — the load-bearing piece
 
@@ -83,8 +75,7 @@ generic editor primitives they call (pane open, directory navigate,
 **`ActionContext`** / host-service traits in `lattice-mode`. This surface is not
 incidental: **it is the WASM host API in embryo.** What a feature-buffer needs
 from the core is what a plugin needs — so designing it cleanly here is the
-plugin dividend, paid early. If the surface turns out large, that slice (HPI.3)
-splits rather than bolting primitives on ad hoc.
+plugin dividend, paid early. If the surface turns out large, it is split rather than bolted on ad hoc.
 
 ## 4. What is NOT in scope (deliberately)
 

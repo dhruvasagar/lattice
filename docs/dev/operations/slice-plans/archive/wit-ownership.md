@@ -266,3 +266,22 @@ actually produced.
 - **Publishing to crates.io.** `lattice-wit` is a path dependency while the
   editor is unreleased. Publishing is what makes an out-of-tree plugin able to
   pin it, and it waits for the same 1.0 gate.
+
+## History from the design doc
+
+- The design doc's first recommendation was a `lattice-wit` build-dependency as
+  the mechanism (option (a)); it changed during the build to the build-service
+  refresh (WT.2b) once `build_plugin` was seen to be the single compiler
+  invocation path. The design now records the decision and one line per
+  alternative.
+- The §4 table was once written as a proposal long after it was built; a reader
+  (2026-09-22) planning a post-release ABI break took the old "Today" column at
+  face value, concluded every user's `init.rs` would silently break, and
+  recommended machinery that already existed. The design now states what ships.
+- The pinned-artifact row was drafted as *refuse* and corrected to load-and-warn
+  (WT.3, above).
+- `plugin-host.md` §3 once proposed a `wit_revision` in the AOT cache key before
+  wasmtime's built-in cache superseded it; the ABI fingerprint is where that
+  idea landed.
+- WT.4's failure message is the one that would have saved the session that
+  produced the design, so it is not the tail of the list by importance.

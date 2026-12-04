@@ -113,3 +113,49 @@ broken case" is how the network dependency arrives anyway.
   in `:plugins`, both of which do go through the resolver because the user asked.
 - **Core plugins.** They ship prebuilt and `Bundled` is not buildable; there is
   nothing to check.
+
+## History from the design doc
+
+The options tournament that `plugin-manager.md` §5b used to carry. The design
+doc now keeps the decision (c), the one-line rejections, and the costs; the
+per-option mapping against the paramount goals lives here.
+
+**(a) Run the full resolve+build pipeline from the scan.**
+*UX (higher court):* offline or slow-network boots get slower, and a plugin the
+user never declared can now trigger a fetch — a visible regression on the common
+path to fix an uncommon one. *Paramount goals:* protects #2; sacrifices #1 in the
+sense that matters here — not per-keystroke, but boot-to-usable under a bad
+network. *Heuristic #1:* rejected on merit, not size — it makes boot depend on
+the network for plugins that today need nothing.
+
+**(b) Extend `install_all`'s spec list with the on-disk plugins.** Same network
+cost as (a), by the same code path, plus it conflates *declared* with *found*:
+`RequiredSpec` means "init.rs asked for this", and manufacturing specs for
+directories nobody declared makes that type lie. *Heuristic #1:* reuse for its
+own sake, buying the disqualifying cost.
+
+**(c) Check the stamp against the source already on disk; build without
+resolving (chosen).** *UX:* the silent-stale case disappears for every plugin
+whose source is on the machine, including when `init.rs` is dead — the case that
+cost a debugging session. No new boot-time network, so nothing regresses for
+users with no stale plugins. *Paramount goals:* protects #2; #1 untouched — two
+small file reads per plugin on a task already off the boot thread, and the build
+it may trigger is the `spawn_blocking` one. *Heuristic #1:* it separates
+*resolving* (network, declared intent) from *building* (local, mechanical).
+*Heuristic #2:* anchored on #2 and the reported failure, not on how another
+editor refreshes extensions. *Heuristic #3:* (d) is retained as its fallback
+rather than as a rival. *Heuristic #6:* no new crate; `lattice-plugin-loader`
+already owns the scan, the stamp and the build service.
+
+**(d) Report only — mark it stale, never build.** *UX:* the user sees `stale`
+in `:plugins` and presses `b`; better than silence, worse than working, and it
+keeps loading code the stamp says is wrong. Correct as (c)'s fallback for the
+no-local-source case, insufficient as the whole answer: "we told you" is not the
+bar the reported failure sets.
+
+**The reported failure.** A dead `init.wasm` took org down with it, and org's own
+artifact was never reconsidered. Had the scan checked stamps, org would have
+rebuilt against the current ABI on the next boot with no `lattice --wit-sync`
+(WT.3 had already put the ABI fingerprint in the stamp). Related costs stated at
+design time: a boot may build where it previously just loaded (say so in the
+release notes); `--wit-sync` is additive, not redundant.

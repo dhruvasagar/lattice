@@ -54,7 +54,7 @@ changing it.
 | [lsp-architecture.md](dev/architecture/lsp-architecture.md)      | LSP supervisor / actor / client, attach lifecycle, capability gating.                          |
 | [insert-completion.md](dev/architecture/insert-completion.md)    | Insert-mode completion: sources, ranking, popup, ghost text.                                   |
 | [plugin-host.md](dev/architecture/plugin-host.md)                | Plugin host design fragment: the exercised-trait → WIT-mirror spine, capability/security model, per-seam rationale. |
-| [plugin-observability.md](dev/architecture/plugin-observability.md) | Plugin boundary-trace observability (PO.1–5): the tracer, the gated hot-path grammar seam, the `*plugin-trace*` views, `plugin.trace-level`, `wasi:logging`. |
+| [plugin-observability.md](dev/architecture/plugin-observability.md) | Plugin boundary-trace observability: the tracer, the gated hot-path grammar seam, the `*plugin-trace*` views, `plugin.trace-level`, `wasi:logging`. |
 | [plugin-treesitter-seam.md](dev/architecture/plugin-treesitter-seam.md) | **v1 foundational** plugin↔tree-sitter query seam: point-in-time snapshot, node/cursor resources, host-side queries. Unlocks structural plugins (motions/text-objects/folds). |
 | [plugin-auto-pair.md](dev/architecture/plugin-auto-pair.md)      | The first bundled 8b plugin: `auto` + `manual` pairing (the `vim-pairify` backward-stack close), its host prerequisites. |
 | [lighthouse.md](dev/architecture/lighthouse.md)                  | The LSP server manager bundled plugin + the four host-services seams it forces (net/proc/task/register-server). |

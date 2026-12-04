@@ -1,5 +1,5 @@
 {
-  "package": "lattice:plugin-host@0.7.0",
+  "package": "lattice:plugin-host@0.8.0",
   "interfaces": [
     {
       "name": "buffer",
@@ -6968,10 +6968,29 @@
           "examples": []
         },
         {
+          "name": "prompt-completion",
+          "kind": "record",
+          "doc": "What a prompt's `<Tab>` completes from. Sent once, with the prompt:\nthe host matches the word at the cursor against `values` itself, so\nneither `<Tab>` nor typing calls back into the plugin.",
+          "definition": "record prompt-completion {\n    values: list<string>,\n    separators: string,\n}",
+          "members": [
+            {
+              "name": "values",
+              "type": "list<string>",
+              "doc": "The candidates. The host ranks them against what is typed, so\ntheir order here is not the order they are listed in."
+            },
+            {
+              "name": "separators",
+              "type": "string",
+              "doc": "Characters that end one word and start the next, so a prompt\ntaking several (`:work:health:` with `\":\"`) completes only the\nword at the cursor. Empty: the whole text before the cursor is the\nword."
+            }
+          ],
+          "examples": []
+        },
+        {
           "name": "open-prompt-payload",
           "kind": "record",
           "doc": null,
-          "definition": "record open-prompt-payload {\n    prompt: string,\n    initial: string,\n    on-submit-action: string,\n    buffer-name: option<string>,\n}",
+          "definition": "record open-prompt-payload {\n    prompt: string,\n    initial: string,\n    on-submit-action: string,\n    buffer-name: option<string>,\n    completion: option<prompt-completion>,\n}",
           "members": [
             {
               "name": "prompt",
@@ -6992,6 +7011,11 @@
               "name": "buffer-name",
               "type": "option<string>",
               "doc": "Optional synthetic name for the prompt buffer. Callers that\nneed to smuggle state through a multi-step flow encode it\nhere; `none` gets the default name."
+            },
+            {
+              "name": "completion",
+              "type": "option<prompt-completion>",
+              "doc": "The words `<Tab>` completes from; `none` for a free-text prompt,\nwhere `<Tab>` does nothing."
             }
           ],
           "examples": []

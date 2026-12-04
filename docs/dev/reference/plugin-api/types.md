@@ -22,7 +22,7 @@ command mirror (§4.1) and cross as a typed error until then.
 
 _(none — a shared type interface)_
 
-## Types (169)
+## Types (170)
 
 ### variant `arg-value`
 
@@ -926,6 +926,28 @@ TR.3a: what `effect::open-transient` carries.
 - `args`: [`args`](#variant-args) — Arguments for this open, handed to the builder as
   `transient-context.args`. `args::none` for a plain open.
 
+### record `prompt-completion`
+
+```wit
+record prompt-completion {
+    values: list<string>,
+    separators: string,
+}
+```
+
+What a prompt's `<Tab>` completes from. Sent once, with the prompt:
+the host matches the word at the cursor against `values` itself, so
+neither `<Tab>` nor typing calls back into the plugin.
+
+**Fields**
+
+- `values`: `list<string>` — The candidates. The host ranks them against what is typed, so
+  their order here is not the order they are listed in.
+- `separators`: `string` — Characters that end one word and start the next, so a prompt
+  taking several (`:work:health:` with `":"`) completes only the
+  word at the cursor. Empty: the whole text before the cursor is the
+  word.
+
 ### record `open-prompt-payload`
 
 ```wit
@@ -934,6 +956,7 @@ record open-prompt-payload {
     initial: string,
     on-submit-action: string,
     buffer-name: option<string>,
+    completion: option<prompt-completion>,
 }
 ```
 
@@ -946,6 +969,8 @@ record open-prompt-payload {
 - `buffer-name`: `option<string>` — Optional synthetic name for the prompt buffer. Callers that
   need to smuggle state through a multi-step flow encode it
   here; `none` gets the default name.
+- `completion`: `option<prompt-completion>` — The words `<Tab>` completes from; `none` for a free-text prompt,
+  where `<Tab>` does nothing.
 
 ### variant `file-anchor`
 

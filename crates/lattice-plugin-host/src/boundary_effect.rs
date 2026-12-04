@@ -30,7 +30,8 @@ use crate::lattice::plugin_host::types::{
     OpenPromptPayload as WitOpenPromptPayload,
     OpenSyntheticBufferPayload as WitOpenSyntheticBufferPayload,
     OpenTransientPayload as WitOpenTransientPayload, PopupFocus as WitPopupFocus,
-    PopupPlacement as WitPopupPlacement, Position as WitPosition, QuitPayload as WitQuitPayload,
+    PopupPlacement as WitPopupPlacement, Position as WitPosition,
+    PromptCompletion as WitPromptCompletion, QuitPayload as WitQuitPayload,
     QuitScope as WitQuitScope, Range as WitRange, Register as WitRegister,
     SearchDirection as WitSearchDirection, Selection as WitSelection,
     SelectionSet as WitSelectionSet, SetLspLogLevelPayload as WitSetLspLogLevelPayload,
@@ -48,8 +49,9 @@ use lattice_grammar::app_effect::AppEffect as NativeAppEffect;
 use lattice_grammar::args::Args as NativeArgs;
 use lattice_grammar::effect::{
     EchoLevel as NativeEchoLevel, Effect as NativeEffect, LspRequest as NativeLspRequest,
-    QuitScope as NativeQuitScope, SubstituteScope as NativeSubstituteScope,
-    Utf16Pos as NativeUtf16Pos, YankKind as NativeYankKind,
+    PromptCompletion as NativePromptCompletion, QuitScope as NativeQuitScope,
+    SubstituteScope as NativeSubstituteScope, Utf16Pos as NativeUtf16Pos,
+    YankKind as NativeYankKind,
 };
 use lattice_grammar::modal::{
     ModalState as NativeModalState, SearchDirection as NativeSearchDirection,
@@ -992,12 +994,16 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
             initial,
             on_submit_action,
             buffer_name,
-            completion: _,
+            completion,
         } => WitEffect::OpenPrompt(WitOpenPromptPayload {
             prompt: prompt.clone(),
             initial: initial.clone(),
             on_submit_action: on_submit_action.clone(),
             buffer_name: buffer_name.clone(),
+            completion: completion.as_deref().map(|c| WitPromptCompletion {
+                values: c.values.clone(),
+                separators: c.separators.clone(),
+            }),
         }),
         NativeEffect::OpenTransient { source, args } => {
             WitEffect::OpenTransient(WitOpenTransientPayload {
@@ -1230,7 +1236,12 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
             initial: p.initial,
             on_submit_action: p.on_submit_action,
             buffer_name: p.buffer_name,
-            completion: None,
+            completion: p.completion.map(|c| {
+                Box::new(NativePromptCompletion {
+                    values: c.values,
+                    separators: c.separators,
+                })
+            }),
         },
         WitEffect::Yank(p) => NativeEffect::Yank {
             register: NativeRegister::from_wit(p.register)?,
@@ -1727,6 +1738,30 @@ mod tests {
             }
             other => panic!("expected InvokeCommand, got {other:?}"),
         }
+    }
+
+    /// A prompt's completion list crosses both ways, and a prompt without
+    /// one stays without one: `none` must not become an empty list, which
+    /// would make `<Tab>` show an empty candidate list on a free-text prompt.
+    #[test]
+    fn open_prompt_round_trips_with_and_without_completion() {
+        let prompt = |completion| NativeEffect::OpenPrompt {
+            prompt: "Tags: ".to_string(),
+            initial: ":work:".to_string(),
+            on_submit_action: "org-set-tags-submit".to_string(),
+            buffer_name: Some("org-tags:7".to_string()),
+            completion,
+        };
+        let listed = prompt(Some(Box::new(NativePromptCompletion {
+            values: vec!["work".to_string(), "health".to_string()],
+            separators: ": ".to_string(),
+        })));
+        let back = effect_from_wit(effect_to_wit(&listed).unwrap()).unwrap();
+        assert_eq!(format!("{back:?}"), format!("{listed:?}"));
+
+        let free = prompt(None);
+        let back = effect_from_wit(effect_to_wit(&free).unwrap()).unwrap();
+        assert_eq!(format!("{back:?}"), format!("{free:?}"));
     }
 
     #[test]

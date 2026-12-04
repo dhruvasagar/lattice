@@ -298,7 +298,8 @@ on_submit_action, buffer_name }`:
 - `Effect::OpenPrompt` crosses WIT as `effect::open-prompt`, so a plugin
   opens a prompt as a native caller does, and a plugin action can be its
   `on_submit_action` (the typed text arrives as the first argument, the
-  smuggled `buffer_name` as the second). The key effects —
+  smuggled `buffer_name` as the second). The completion list (§6.1) crosses
+  as `open-prompt-payload.completion`. The key effects —
   `AppEffect::PromptLineSubmit` / `PromptLineCancel` / `PromptLineComplete`
   / `PromptLineCompletePrev` — stay host-internal, the carve-out every
   `*Line*` `AppEffect` gets in `lattice-plugin-host/src/boundary_app_effect.rs`:

@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.7.0;
+package lattice:plugin-host@0.8.0;
 
 /// Shared boundary records/variants — the owned, WIT-serializable mirrors of
 /// the native grammar + picker/completion types (plugin-host.md §4). Every
@@ -506,6 +506,23 @@ interface types {
         /// need to smuggle state through a multi-step flow encode it
         /// here; `none` gets the default name.
         buffer-name: option<string>,
+        /// The words `<Tab>` completes from; `none` for a free-text prompt,
+        /// where `<Tab>` does nothing.
+        completion: option<prompt-completion>,
+    }
+
+    /// What a prompt's `<Tab>` completes from. Sent once, with the prompt:
+    /// the host matches the word at the cursor against `values` itself, so
+    /// neither `<Tab>` nor typing calls back into the plugin.
+    record prompt-completion {
+        /// The candidates. The host ranks them against what is typed, so
+        /// their order here is not the order they are listed in.
+        values: list<string>,
+        /// Characters that end one word and start the next, so a prompt
+        /// taking several (`:work:health:` with `":"`) completes only the
+        /// word at the cursor. Empty: the whole text before the cursor is the
+        /// word.
+        separators: string,
     }
 
     /// XF.4: where in a target file a `write-to-file` lands.

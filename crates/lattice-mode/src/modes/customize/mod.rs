@@ -4,8 +4,9 @@
 //! `toml-mode`, because TOML is what it holds; `customize-mode` is the minor
 //! that makes it a view: it owns `:customize`, the picker over views, the
 //! refresh that re-reads the values, `:w`'s apply (see [`apply`]),
-//! `:customize-reset`, the rows beside the text (see [`rows`]) and one fold
-//! per option.
+//! `:customize-reset`, the rows beside the text (see [`rows`]), one fold
+//! per option, and completing a value from the values its option allows
+//! (see [`complete`]).
 //! Design: `docs/dev/architecture/customize.md`.
 //!
 //! Both entry points funnel into one action, [`OPEN_ACTION`]: `:customize`
@@ -14,6 +15,7 @@
 //! services it is handed; an ex-command's own body cannot reach them.
 
 pub mod apply;
+pub mod complete;
 pub mod picker;
 pub mod rows;
 pub mod view;
@@ -98,12 +100,21 @@ fn install_marks(marks: &Marks, id: lattice_core::BufferId) -> Arc<ViewMarks> {
 #[derive(Default)]
 pub struct CustomizeMode {
     marks: Marks,
+    config: Option<Arc<ConfigRegistry>>,
 }
 
 impl CustomizeMode {
-    /// A mode with no open views.
+    /// A mode with no open views, completing no values.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A mode whose views complete values from the options in `config`.
+    pub fn with_config(config: Arc<ConfigRegistry>) -> Self {
+        Self {
+            config: Some(config),
+            ..Self::default()
+        }
     }
 
     /// `"customize-mode"`.
@@ -248,6 +259,32 @@ impl Mode for CustomizeMode {
     /// A bare `:w` applies the text to the options it shows.
     fn write_action(&self) -> Option<&'static str> {
         Some(APPLY_ACTION)
+    }
+
+    /// The view is text the user types values into, so Insert-mode
+    /// completion is on in it, offering this mode's values.
+    fn implies(&self) -> &[ModeId] {
+        static IMPLIED: std::sync::OnceLock<Vec<ModeId>> = std::sync::OnceLock::new();
+        IMPLIED.get_or_init(|| vec![crate::CompletionMode::mode_id()])
+    }
+
+    /// The values the option on the cursor's line allows, with their docs.
+    fn completion_sources(&self) -> Vec<lattice_completion::CompletionSourceContribution> {
+        let Some(config) = &self.config else {
+            return Vec::new();
+        };
+        vec![lattice_completion::CompletionSourceContribution {
+            id: lattice_completion::SourceId::new(complete::SOURCE_ID),
+            default_priority: complete::DEFAULT_PRIORITY,
+            auto_trigger: true,
+            // Typing the opening quote of a value offers them all.
+            trigger_chars: vec!['"'],
+            popup_filter_chord: None,
+            accepts_non_word_query: false,
+            kind: lattice_completion::CompletionSourceKind::Sync(Arc::new(
+                complete::ValueSource::new(Arc::clone(config)),
+            )),
+        }]
     }
 
     /// `<Tab>` folds the option at the cursor: its doc, leaving its value.
@@ -807,8 +844,12 @@ fn register_reset_command(registry: &mut CommandRegistry) {
 /// An option change reaches the views through the inbound primitive, so the
 /// view shows it without waiting for a keypress.
 pub fn install(boot: &mut impl SubsystemBoot) {
+    let mode = match boot.service::<Arc<ConfigRegistry>>() {
+        Some(config) => CustomizeMode::with_config(Arc::clone(&config)),
+        None => CustomizeMode::new(),
+    };
     boot.modes_mut()
-        .register(CustomizeMode::new())
+        .register(mode)
         .expect("customize-mode registers without conflict");
     register_customize_commands(boot.commands_mut());
 

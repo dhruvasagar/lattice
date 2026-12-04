@@ -36602,9 +36602,19 @@ impl Editor {
         let cursor_byte = self.cursor.byte as usize;
         let path_id = lattice_completion::SourceId::new(lattice_completion::PATH_SOURCE_ID);
         let language = self.active_language_id();
-        let path_source_enabled = self
-            .effective_completion_for(&language)
-            .source_enabled(&path_id);
+        // Inside a string only paths are offered, so filenames are not
+        // drowned out there; that only holds in a buffer that has the path
+        // source. Without it, the rule would silence every other source and
+        // offer nothing at all.
+        let path_source_active = self
+            .buffer_locals
+            .get(&self.document_buffer_id)
+            .and_then(|locals| locals.get::<lattice_mode::ActiveCompletionSources>())
+            .is_some_and(|active| active.0.iter().any(|c| c.id == path_id));
+        let path_source_enabled = path_source_active
+            && self
+                .effective_completion_for(&language)
+                .source_enabled(&path_id);
         let path_context = path_source_enabled
             && match buffer.position_to_byte(self.cursor) {
                 Ok(abs) => self

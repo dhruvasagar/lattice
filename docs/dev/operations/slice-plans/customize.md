@@ -11,7 +11,7 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.3b | One fold per option, so `<Tab>` collapses an option's doc block                                                                                                                                       | ✅     |
 | CU.4  | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere                     | ✅     |
 | CU.5a | Live checking: an error sign on each line `:w` would refuse, the problem in the headerline                                                                                                            | ✅     |
-| CU.5b | Value completion: enum values with their docs, `true` / `false`, paths                                                                                                                                | 📝     |
+| CU.5b | Value completion: enum values with their docs, `true` / `false`                                                                                                                                       | ✅     |
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | 📝     |
 | CU.7  | Field decorations: the mode publishes typed value spans; GPUI paints checkbox / chip / field in the same cells; a click in either peer is a text edit; paint bench                                    | 📝     |
 | CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
@@ -123,6 +123,16 @@ built-in `diagnostic.error` sign. The headerline names the first problem.
 No new host seam: the mode instance holds the marks the gutter reads. Test:
 `a_value_w_would_refuse_is_marked_in_the_gutter_without_moving_the_text`
 (sign on the line, headline, row count unchanged, cleared once fixed).
+
+CU.5b: `customize/complete.rs`, a sync completion source over the option on
+the cursor's line (`enumerate_values_with_docs`, or `true` / `false`); the
+mode implies `completion-mode`, which a synthetic buffer does not get by
+itself. Paths dropped from the slice: a path option has no fixed set to
+offer, and path completion is its own mode. Found while testing, fixed
+here: the host's "inside a string only paths complete" rule fired in buffers
+without the path source and silenced every source there; it now requires the
+buffer to have the path source. Test: `a_value_completes_from_what_its_option_allows`
+(quoted and bare enum values, a bool, the doc carried).
 
 Live checking runs off the keystroke path; the test asserts the diagnostic
 appears without another key, the way async results are tested. It marks a line

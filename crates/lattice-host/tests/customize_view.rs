@@ -651,3 +651,168 @@ fn a_value_w_would_refuse_is_marked_in_the_gutter_without_moving_the_text() {
     assert!(signs(&editor).is_empty(), "a fixed value is not marked");
     assert_eq!(headline(&editor).trim(), "1 changed · :w applies");
 }
+
+/// Open the Insert-mode completion popup with the cursor at the end of the
+/// line that starts with `starts`, and return what it offers from the view's
+/// own source: `(value, inserted text, doc)`.
+fn complete_at_end_of(editor: &mut Editor, starts: &str) -> Vec<(String, String, String)> {
+    let line = line_of(editor, starts);
+    let len = text(editor).lines().nth(line as usize).map_or(0, str::len) as u32;
+    editor.cursor = lattice_protocol::position::Position::new(line, len);
+    editor.modal = lattice_grammar::ModalState::Insert;
+    editor.do_completion_trigger();
+    let Some(state) = editor.insert_completion.as_ref() else {
+        return Vec::new();
+    };
+    state
+        .rendered
+        .iter()
+        .filter(|c| {
+            c.raw.source.as_ref().map(|s| s.as_str())
+                == Some(lattice_mode::modes::customize::complete::SOURCE_ID)
+        })
+        .map(|c| {
+            let doc = match &c.raw.data {
+                lattice_completion::CandidateData::OptionValue { doc, .. } => doc.clone(),
+                _ => String::new(),
+            };
+            let inserted = c
+                .raw
+                .insert_text
+                .clone()
+                .unwrap_or_else(|| c.raw.text.clone());
+            (c.raw.display.clone(), inserted, doc)
+        })
+        .collect()
+}
+
+/// A value completes from what its option allows. Inside the quotes the
+/// candidate is the bare word; typed bare, an enum's value comes with its
+/// quotes, so accepting leaves valid TOML. A bool completes `true` /
+/// `false`; each enum value carries its doc.
+#[test]
+fn a_value_completes_from_what_its_option_allows() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+
+    let _ = ex(
+        &mut editor,
+        r#"%s/ui.window.decorations = "full"/ui.window.decorations = "n/"#,
+    );
+    let offered = complete_at_end_of(&mut editor, "ui.window.decorations = ");
+    let none = offered
+        .iter()
+        .find(|(value, ..)| value == "none")
+        .unwrap_or_else(|| panic!("`none` is offered: {offered:?}"));
+    assert_eq!(none.1, "none", "inside the quotes, the bare word");
+    assert!(!none.2.is_empty(), "the value carries its doc");
+    assert!(
+        offered.iter().all(|(value, ..)| value != "full"),
+        "the popup narrows to what was typed: {offered:?}"
+    );
+    editor.do_completion_accept();
+    let line = line_of(&editor, "ui.window.decorations = ");
+    assert_eq!(
+        text(&editor).lines().nth(line as usize),
+        Some(r#"ui.window.decorations = "none"#)
+    );
+
+    let _ = ex(
+        &mut editor,
+        "%s/ui.window.decorations = .*/ui.window.decorations = t/",
+    );
+    let offered = complete_at_end_of(&mut editor, "ui.window.decorations = ");
+    assert!(
+        offered
+            .iter()
+            .any(|(value, inserted, _)| value == "transparent" && inserted == "\"transparent\""),
+        "typed bare, an enum's value comes with its quotes: {offered:?}"
+    );
+
+    let _ = ex(
+        &mut editor,
+        "%s/ui.window.start-maximized = false/ui.window.start-maximized = t/",
+    );
+    let offered = complete_at_end_of(&mut editor, "ui.window.start-maximized = ");
+    assert_eq!(
+        offered
+            .iter()
+            .map(|(value, inserted, _)| (value.as_str(), inserted.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("true", "true")]
+    );
+}
+
+/// A value with a `-` in it completes after the `-`, where the word the
+/// popup replaces starts, without repeating what was typed before it. After
+/// the value's closing quote there is nothing to complete.
+#[test]
+fn a_hyphenated_value_completes_and_a_closed_one_does_not() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize diagnostics");
+    let _ = ex(
+        &mut editor,
+        r#"%s/ui.diagnostics.inline = .*/ui.diagnostics.inline = "cursor-/"#,
+    );
+    let offered = complete_at_end_of(&mut editor, "ui.diagnostics.inline = ");
+    assert!(
+        offered
+            .iter()
+            .any(|(value, inserted, _)| value == "cursor-line" && inserted == "line"),
+        "{offered:?}"
+    );
+    assert!(
+        offered
+            .iter()
+            .all(|(value, ..)| value.starts_with("cursor-")),
+        "{offered:?}"
+    );
+    editor.do_completion_accept();
+    let line = line_of(&editor, "ui.diagnostics.inline = ");
+    assert_eq!(
+        text(&editor).lines().nth(line as usize),
+        Some(r#"ui.diagnostics.inline = "cursor-line"#)
+    );
+
+    let _ = ex(
+        &mut editor,
+        r#"%s/ui.diagnostics.inline = .*/ui.diagnostics.inline = "all"/"#,
+    );
+    assert!(complete_at_end_of(&mut editor, "ui.diagnostics.inline = ").is_empty());
+}
+
+/// With completion opening as you type, typing a value's opening quote
+/// offers every value its option allows.
+#[test]
+fn typing_a_values_opening_quote_offers_them_all() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "set completion.auto_trigger=true");
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        r#"%s/ui.window.decorations = "full"/ui.window.decorations = /"#,
+    );
+    let line = line_of(&editor, "ui.window.decorations = ");
+    let len = text(&editor).lines().nth(line as usize).map_or(0, str::len) as u32;
+    editor.cursor = lattice_protocol::position::Position::new(line, len);
+    editor.modal = lattice_grammar::ModalState::Insert;
+    let mut partial = Vec::new();
+    let _ = editor.dispatch_chord(lattice_protocol::chord::KeyChord::char('"'), &mut partial);
+    let mut offered: Vec<String> = editor
+        .insert_completion
+        .as_ref()
+        .map(|state| {
+            state
+                .rendered
+                .iter()
+                .filter(|c| {
+                    c.raw.source.as_ref().map(|s| s.as_str())
+                        == Some(lattice_mode::modes::customize::complete::SOURCE_ID)
+                })
+                .map(|c| c.raw.text.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    offered.sort();
+    assert_eq!(offered, vec!["full", "none", "transparent"]);
+}

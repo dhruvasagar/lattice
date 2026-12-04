@@ -216,6 +216,20 @@ pub fn line_of_key(text: &str, name: &str) -> Option<u32> {
         .and_then(|i| u32::try_from(i).ok())
 }
 
+/// The byte offset of the `=` that ends a line's key: the first one outside
+/// a quoted key segment.
+pub fn assignment(line: &str) -> Option<usize> {
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '=' if !quoted => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The option name a `key = value` line sets, with its quotes removed; `None`
 /// for a comment, a blank line or a line with no `=`.
 pub fn key_of_line(line: &str) -> Option<String> {
@@ -223,7 +237,7 @@ pub fn key_of_line(line: &str) -> Option<String> {
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
         return None;
     }
-    let (key, _) = trimmed.split_once('=')?;
+    let key = &trimmed[..assignment(trimmed)?];
     Some(
         key.split('.')
             .map(|segment| segment.trim().trim_matches('"'))
@@ -253,6 +267,7 @@ mod tests {
         );
         assert_eq!(key_of_line("# ui.window.decorations = x"), None);
         assert_eq!(key_of_line("[ui.window]"), None);
+        assert_eq!(key_of_line("\"a=b\" = 1").as_deref(), Some("a=b"));
         assert_eq!(key_of_line(""), None);
     }
 

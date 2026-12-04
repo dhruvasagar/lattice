@@ -151,7 +151,11 @@ read only at startup says, after `:w`, that it waits for a restart.
 The headerline above the view counts the values you have changed and
 not yet applied. A value `:w` would refuse is marked as you type: an
 error sign in the gutter on its line, and the headerline names the
-problem. `gr`, or opening the view again, reads the values
+problem.
+
+In Insert mode, `<C-Space>` after a value's `=` offers the values its
+option allows, each with its doc; with `completion.auto_trigger` on,
+typing a value's opening quote offers them too. Accepting one typed without quotes adds them. `gr`, or opening the view again, reads the values
 again, except in a view holding changes `:w` has not applied, which
 keeps them. A value changed elsewhere (`:set`, a plugin) shows in an
 open view without your pressing a key.

@@ -134,9 +134,15 @@ left out.
 
 Editing text means knowing the values. The mode supplies what a form would:
 
-- **Completion** at a value position: an enum's values with their docs, `true` /
-  `false`, a path for a path option — the mode's completion source, so `<Tab>`
-  and the popup work as in any buffer.
+- **Completion** at a value position: an enum's values with their docs, and
+  `true` / `false` — the mode's completion source, so `<C-Space>` and the popup
+  work as in any buffer. With `completion.auto_trigger` on, typing a value's
+  opening quote offers them all. A
+  value typed bare is completed with its quotes, so accepting always leaves
+  valid TOML. The mode implies `completion-mode`, which a view's buffer would
+  not otherwise get, and its source ranks above buffer words, which would
+  offer every other option's value beside the right ones. Options with no
+  fixed set of values (numbers, strings, paths, lists) are not completed.
 - **Live checking.** The text is checked as you type, off the keystroke path,
   by the same check `:w` runs: a line `:w` would refuse gets an error sign in
   the gutter, and the headerline names the first problem. Eventual by a frame

@@ -44,6 +44,11 @@ const ALLOWED: &[&str] = &[
     "crates/lattice-snippet/src/modes.rs",
     "crates/lattice-host/src/command_line_mode.rs",
     "crates/lattice-host/src/command_line_expand_mode.rs",
+    // A prompt's `<Tab>` completes the word at the cursor from the words the
+    // prompt offers, as the command line's does. It is bound in the Prompt
+    // binding mode, which only a prompt buffer is in, so it never reaches a
+    // Normal-mode view.
+    "crates/lattice-host/src/prompt_line_mode.rs",
     // TB.1 — `table-mode`, and the ONLY entry here that is a Normal-mode
     // `<Tab>` outside the shared minor. It is allowed because it is not a
     // fold: inside a pipe table `<Tab>` advances a cell, which is a different

@@ -117,9 +117,6 @@ impl GrammarCallbacks for Component {
             }
         }
 
-        // `leader-space` is read per invocation rather than cached: a plugin
-        // that snapshots an option at load answers from the value the user had
-        // when the editor started, forever.
         // Read per invocation, not cached: a plugin that snapshots an option
         // at load answers from the value the user had when the editor started,
         // forever. `auto-pair::is_manual` reads its own option the same way.
@@ -137,10 +134,9 @@ impl GrammarCallbacks for Component {
             // stays off the undo stack.
             let Some(next) = next else { continue };
             edits.push(Effect::ApplyEdit(ApplyEditPayload {
-                // CM.3: the buffer the operator ran over. A guest holds a
-                // read-only handle, so it asks the host to apply rather than
-                // mutating — which is why `operator-context` had to carry an
-                // id at all.
+                // The buffer the operator ran over. A guest holds a read-only
+                // handle, so it asks the host to apply rather than mutating,
+                // which is why `operator-context` carries a buffer id.
                 target: ctx.buffer_id,
                 edit: Edit {
                     range: Range {
@@ -221,7 +217,7 @@ impl Guest for Component {
                 // `toggle::tests::a_mixed_block_must_be_decided_as_one_range`.
                 blockwise_per_row: false,
                 post_motion_char: false,
-                // CM.2: the chord travels with the operator. `doubled` is the
+                // The chord travels with the operator. `doubled` is the
                 // TRAILING key, so this is `gcc` — the spelling commentary and
                 // Neovim use — rather than `gcgc`.
                 chord: Some("gc".to_string()),
@@ -249,7 +245,7 @@ impl Guest for Component {
             // its buffers behave.
             options: Vec::new(),
             // No keymap here. The operator's chord is bound by the host into
-            // the operator-pending layer (CM.2) — a plain binding could not
+            // the operator-pending layer — a plain binding could not
             // give `gc` a motion, and would kill `gcc` besides.
             keymap: Vec::new(),
         });

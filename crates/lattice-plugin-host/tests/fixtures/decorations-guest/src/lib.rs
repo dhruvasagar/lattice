@@ -49,7 +49,7 @@ impl Guest for Component {
                 line: ctx.line_count - 1,
                 kind: GutterDiffKind::Add,
             }),
-            // SG.3b: a sign placement, by NAME. The host interns the name to a
+            // A sign placement, by NAME. The host interns the name to a
             // `SignId` at the boundary — a guest has no id to carry, which is
             // exactly what lets the native placement stay `Copy`.
             GutterDecoration::Sign(GutterSign {

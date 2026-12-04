@@ -134,9 +134,9 @@ rather than duplicating.
 **Example — Register a right-zone modeline segment (namespaced to `multiseam.clock`) from an async seam** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
 
 ```rust
-// OC.3 / ML.6: register a modeline element and push content, from an
-// ASYNC seam's registration export. Short id — the host auto-namespaces
-// it to `multiseam.clock`, the same way it namespaces the option above.
+// Register a modeline element from an ASYNC seam's registration
+// export. Short id — the host auto-namespaces it to
+// `multiseam.clock`, the same way it namespaces the option above.
 ui::register_segment("clock", UiZone::Right, 7);
 ```
 

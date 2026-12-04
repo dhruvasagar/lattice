@@ -53,7 +53,7 @@ impl Guest for Component {
         // @end-example
 
         // @example plugin-manager.require-release: Install a plugin from its GitHub release, pinned to a tag and its bytes, without building it
-        // PRL.5: a released component — downloaded, never built, so the user
+        // A released component — downloaded, never built, so the user
         // needs no Rust toolchain.
         let ok = plugin_manager::require_release(&ReleaseSpec {
             name: "release-demo".to_string(),

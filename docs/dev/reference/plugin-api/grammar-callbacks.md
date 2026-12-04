@@ -50,7 +50,7 @@ fn apply_action(
     doc: &Document,
     tree: Option<&TreeSnapshot>,
 ) -> Result<Vec<Effect>, String> {
-    // AP.3: in `manual` style the pair keys (1..=9) self-insert — the action
+    // In `manual` style the pair keys (1..=9) self-insert — the action
     // DECLINES so the typed char lands via the builtin, and only the close key
     // + backspace act. In `auto` style the close key declines instead.
     let manual = is_manual();
@@ -99,11 +99,11 @@ fn apply_ex_command(
     tree: Option<&TreeSnapshot>,
 ) -> Result<Vec<Effect>, String> {
     if c == 31 {
-        // Everything here was unreachable before OC.10: `ctx.cursor` says
-        // which line, `ctx.buffer_id` names the target, `doc` proves the
-        // buffer is readable, and `tree` proves the parse crossed too. The
-        // echo reports the last two so a regression to the old context fails
-        // loudly rather than editing the right line for the wrong reason.
+        // `ctx.cursor` says which line, `ctx.buffer_id` names the target,
+        // `doc` proves the buffer is readable, and `tree` proves the parse
+        // crossed too. The echo reports the last two so a regression in the
+        // context fails loudly rather than editing the right line for the
+        // wrong reason.
         let had_line = doc.line(ctx.cursor.line).is_some();
         let kind = tree.map(|t| t.root().kind()).unwrap_or_else(|| "none".into());
         let old = doc.line(ctx.cursor.line).unwrap_or_default();
@@ -169,7 +169,7 @@ fn apply_motion(
     tree: Option<&TreeSnapshot>,
 ) -> Result<MotionResult, String> {
     match c {
-        // OT.1: target the end of the parse tree's own span. Unanswerable
+        // Target the end of the parse tree's own span. Unanswerable
         // without the tree, so `none` surfaces as a guest err rather than a
         // wrong-but-believable line.
         20 => {
@@ -248,9 +248,6 @@ fn apply_operator(
         }
     }
 
-    // `leader-space` is read per invocation rather than cached: a plugin
-    // that snapshots an option at load answers from the value the user had
-    // when the editor started, forever.
     // Read per invocation, not cached: a plugin that snapshots an option
     // at load answers from the value the user had when the editor started,
     // forever. `auto-pair::is_manual` reads its own option the same way.
@@ -268,10 +265,9 @@ fn apply_operator(
         // stays off the undo stack.
         let Some(next) = next else { continue };
         edits.push(Effect::ApplyEdit(ApplyEditPayload {
-            // CM.3: the buffer the operator ran over. A guest holds a
-            // read-only handle, so it asks the host to apply rather than
-            // mutating — which is why `operator-context` had to carry an
-            // id at all.
+            // The buffer the operator ran over. A guest holds a read-only
+            // handle, so it asks the host to apply rather than mutating,
+            // which is why `operator-context` carries a buffer id.
             target: ctx.buffer_id,
             edit: Edit {
                 range: Range {

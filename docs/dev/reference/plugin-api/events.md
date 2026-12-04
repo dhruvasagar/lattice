@@ -153,7 +153,7 @@ degradation is honest and visible in the log, and a guest that treats a
 **Example — Arm a periodic wake at registration and keep its id for `cancel-wake`** · [`crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs)
 
 ```rust
-// OC.2: arm a periodic wake from registration. 50 ms is the seam's
+// Arm a periodic wake from registration. 50 ms is the seam's
 // floor — fast enough that a test does not sit on a real clock, and the
 // guest cancels itself after a few fires so it cannot run away.
 wake_state::TICKER.with(|t| t.set(events::wake_every(50)));

@@ -180,7 +180,7 @@ grammar::register_operator(
         // `toggle::tests::a_mixed_block_must_be_decided_as_one_range`.
         blockwise_per_row: false,
         post_motion_char: false,
-        // CM.2: the chord travels with the operator. `doubled` is the
+        // The chord travels with the operator. `doubled` is the
         // TRAILING key, so this is `gcc` — the spelling commentary and
         // Neovim use — rather than `gcgc`.
         chord: Some("gc".to_string()),

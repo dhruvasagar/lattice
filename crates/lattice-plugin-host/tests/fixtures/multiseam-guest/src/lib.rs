@@ -364,9 +364,9 @@ impl Guest for Component {
             "spike option proving the config seam co-registers from one component",
         );
         // @example ui.register-segment: Register a right-zone modeline segment (namespaced to `multiseam.clock`) from an async seam
-        // OC.3 / ML.6: register a modeline element and push content, from an
-        // ASYNC seam's registration export. Short id — the host auto-namespaces
-        // it to `multiseam.clock`, the same way it namespaces the option above.
+        // Register a modeline element from an ASYNC seam's registration
+        // export. Short id — the host auto-namespaces it to
+        // `multiseam.clock`, the same way it namespaces the option above.
         ui::register_segment("clock", UiZone::Right, 7);
         // @end-example
         // @example ui.emit-segment: Push new text into a modeline segment the plugin registered
@@ -740,7 +740,7 @@ impl GrammarCallbacks for Component {
         tree: Option<&TreeSnapshot>,
     ) -> Result<MotionResult, String> {
         match c {
-            // OT.1: target the end of the parse tree's own span. Unanswerable
+            // Target the end of the parse tree's own span. Unanswerable
             // without the tree, so `none` surfaces as a guest err rather than a
             // wrong-but-believable line.
             20 => {
@@ -781,7 +781,7 @@ impl GrammarCallbacks for Component {
         tree: Option<&TreeSnapshot>,
     ) -> Result<Range, String> {
         match c {
-            // OT.1: the structural peer — org's `ir` / `ar` resolve a subtree,
+            // The structural peer — org's `ir` / `ar` resolve a subtree,
             // which IS a tree node rather than a star count.
             21 => {
                 let tree = tree.ok_or_else(|| "multiseam: text object got no tree".to_string())?;
@@ -802,11 +802,11 @@ impl GrammarCallbacks for Component {
         tree: Option<&TreeSnapshot>,
     ) -> Result<Vec<Effect>, String> {
         if c == 31 {
-            // Everything here was unreachable before OC.10: `ctx.cursor` says
-            // which line, `ctx.buffer_id` names the target, `doc` proves the
-            // buffer is readable, and `tree` proves the parse crossed too. The
-            // echo reports the last two so a regression to the old context fails
-            // loudly rather than editing the right line for the wrong reason.
+            // `ctx.cursor` says which line, `ctx.buffer_id` names the target,
+            // `doc` proves the buffer is readable, and `tree` proves the parse
+            // crossed too. The echo reports the last two so a regression in the
+            // context fails loudly rather than editing the right line for the
+            // wrong reason.
             let had_line = doc.line(ctx.cursor.line).is_some();
             let kind = tree.map(|t| t.root().kind()).unwrap_or_else(|| "none".into());
             let old = doc.line(ctx.cursor.line).unwrap_or_default();

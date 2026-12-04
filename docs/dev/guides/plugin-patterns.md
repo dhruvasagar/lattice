@@ -51,13 +51,13 @@ the host's target or lints:
 
 <!-- include: plugins/comment/Cargo.toml -->
 ```toml
-# CM.3 — the `comment` bundled plugin. `gc{motion}` / `gcc` / Visual `gc`,
+# The `comment` bundled plugin. `gc{motion}` / `gcc` / Visual `gc`,
 # contributed from WASM.
 #
-# Chosen as the first new plugin for what it proves rather than what it does:
-# paramount goal #3 says adding operators is first-class, and nothing
-# demonstrates that like an OPERATOR crossing the boundary and composing with
-# every motion and text object without a line in `lattice-grammar`.
+# It exists for what it proves rather than what it does: paramount goal #3
+# says adding operators is first-class, and nothing demonstrates that like an
+# OPERATOR crossing the boundary and composing with every motion and text
+# object without a line in `lattice-grammar`.
 #
 # Standalone workspace (`[workspace]` below): targets wasm32-wasip2, must not
 # inherit the host toolchain's lints/target, and must not be built by a plain
@@ -73,7 +73,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen = "0.58"
-# PMF.11: for `manifest!` only. Nothing of the SDK (or its serde / rmp-serde)
+# For `manifest!` only. Nothing of the SDK (or its serde / rmp-serde)
 # is reachable at run time; linking the crate still costs ~1.9 KB of code
 # without LTO and ~0.1 KB with it (measured on `project`).
 lattice-plugin-sdk = { path = "../../crates/lattice-plugin-sdk" }
@@ -107,7 +107,7 @@ grammar::register_operator(
         // `toggle::tests::a_mixed_block_must_be_decided_as_one_range`.
         blockwise_per_row: false,
         post_motion_char: false,
-        // CM.2: the chord travels with the operator. `doubled` is the
+        // The chord travels with the operator. `doubled` is the
         // TRAILING key, so this is `gcc` — the spelling commentary and
         // Neovim use — rather than `gcgc`.
         chord: Some("gc".to_string()),
@@ -169,9 +169,6 @@ fn apply_operator(
         }
     }
 
-    // `leader-space` is read per invocation rather than cached: a plugin
-    // that snapshots an option at load answers from the value the user had
-    // when the editor started, forever.
     // Read per invocation, not cached: a plugin that snapshots an option
     // at load answers from the value the user had when the editor started,
     // forever. `auto-pair::is_manual` reads its own option the same way.
@@ -189,10 +186,9 @@ fn apply_operator(
         // stays off the undo stack.
         let Some(next) = next else { continue };
         edits.push(Effect::ApplyEdit(ApplyEditPayload {
-            // CM.3: the buffer the operator ran over. A guest holds a
-            // read-only handle, so it asks the host to apply rather than
-            // mutating — which is why `operator-context` had to carry an
-            // id at all.
+            // The buffer the operator ran over. A guest holds a read-only
+            // handle, so it asks the host to apply rather than mutating,
+            // which is why `operator-context` carries a buffer id.
             target: ctx.buffer_id,
             edit: Edit {
                 range: Range {
@@ -271,7 +267,7 @@ fn apply_action(
     doc: &Document,
     tree: Option<&TreeSnapshot>,
 ) -> Result<Vec<Effect>, String> {
-    // AP.3: in `manual` style the pair keys (1..=9) self-insert — the action
+    // In `manual` style the pair keys (1..=9) self-insert — the action
     // DECLINES so the typed char lands via the builtin, and only the close key
     // + backspace act. In `auto` style the close key declines instead.
     let manual = is_manual();
@@ -327,7 +323,7 @@ fn apply_motion(
     tree: Option<&TreeSnapshot>,
 ) -> Result<MotionResult, String> {
     match c {
-        // OT.1: target the end of the parse tree's own span. Unanswerable
+        // Target the end of the parse tree's own span. Unanswerable
         // without the tree, so `none` surfaces as a guest err rather than a
         // wrong-but-believable line.
         20 => {
@@ -423,11 +419,11 @@ fn apply_ex_command(
     tree: Option<&TreeSnapshot>,
 ) -> Result<Vec<Effect>, String> {
     if c == 31 {
-        // Everything here was unreachable before OC.10: `ctx.cursor` says
-        // which line, `ctx.buffer_id` names the target, `doc` proves the
-        // buffer is readable, and `tree` proves the parse crossed too. The
-        // echo reports the last two so a regression to the old context fails
-        // loudly rather than editing the right line for the wrong reason.
+        // `ctx.cursor` says which line, `ctx.buffer_id` names the target,
+        // `doc` proves the buffer is readable, and `tree` proves the parse
+        // crossed too. The echo reports the last two so a regression in the
+        // context fails loudly rather than editing the right line for the
+        // wrong reason.
         let had_line = doc.line(ctx.cursor.line).is_some();
         let kind = tree.map(|t| t.root().kind()).unwrap_or_else(|| "none".into());
         let old = doc.line(ctx.cursor.line).unwrap_or_default();
@@ -475,7 +471,7 @@ modes::register_mode(&ModeDeclaration {
     // its buffers behave.
     options: Vec::new(),
     // No keymap here. The operator's chord is bound by the host into
-    // the operator-pending layer (CM.2) — a plain binding could not
+    // the operator-pending layer — a plain binding could not
     // give `gc` a motion, and would kill `gcc` besides.
     keymap: Vec::new(),
 });
@@ -503,7 +499,7 @@ caches it answers from the value the user had when the editor started:
 
 <!-- example: auto-pair:config.get-option -->
 ```rust
-/// Read the live style option (AP.3). `auto` (default) or `manual`. The plugin
+/// Read the live style option. `auto` (default) or `manual`. The plugin
 /// uses the SHORT name `style`; the host auto-namespaces it to `auto-pair.style`
 /// (the name a user sets). The grammar guest reads the SHARED editor config
 /// registry (wired at instantiate time), so `:set auto-pair.style=manual` flips
@@ -617,27 +613,25 @@ In `register-picker-sources`, declare each source with
 fn register_picker_sources() {
     register_picker_source(&PickerSourceSpec {
         id: FIXTURE.to_string(),
-        doc: "PH7.4c.1b fixture picker source".to_string(),
+        doc: "A fixture picker source".to_string(),
         args_schema: Vec::new(),
         args_hint: "[fail]".to_string(),
         live: false,
-        // OR.5: the source declares that it can create what the query
+        // The source declares that it can create what the query
         // names. `%s` is replaced by the query when the row renders.
         create_label: Some("Create fixture: %s".to_string()),
-        // PP.2: `true` on purpose. The field's failure mode is a boundary
+        // `true` on purpose. The field's failure mode is a boundary
         // arm that writes the default, which a fixture declaring `false`
-        // cannot tell apart from one that carries the value — the hole
-        // PC.11's `fill-action` shipped through.
+        // cannot tell apart from one that carries the value.
         rooted: true,
-        // PD.1, same reasoning as `rooted` above and the same hole it
-        // guards: a boundary arm writing `None` is indistinguishable from
-        // one that carried a `None`, so this source names a command and
-        // its sibling names none.
+        // Same reasoning as `rooted` above: a boundary arm writing `None`
+        // is indistinguishable from one that carried a `None`, so this
+        // source names a command and its sibling names none.
         delete_command: Some("fixture-forget".to_string()),
     });
     register_picker_source(&PickerSourceSpec {
         id: SECOND.to_string(),
-        doc: "OR.5b: a SECOND source from the same component".to_string(),
+        doc: "A second source from the same component".to_string(),
         args_schema: Vec::new(),
         args_hint: String::new(),
         live: false,
@@ -665,8 +659,8 @@ fn init(
 ) -> Result<Vec<CandidatePair>, String> {
     let pairs = match source.as_str() {
         picker::PROJECTS_PICKER => picker::init(load())?,
-        // PB.1: the root rides the CONTEXT, not the args — PC.1's rule,
-        // and the same reason: `:project-buffers` opened from the
+        // The root rides the CONTEXT, not the args, for the same reason
+        // as the transient menu below: `:project-buffers` opened from the
         // switch-commands menu names a project other than the one the
         // buffer is in, and `Effect::OpenPicker { root }` is the seam that
         // carries it. Reading `args[0]` would work for this source and
@@ -696,16 +690,16 @@ fn accept(
     _ctx: PickerContext,
     routing: RoutingPayload,
 ) -> Result<PickerAcceptOutcome, String> {
-    // OR.5b: the second source's accept is distinguishable too — otherwise a
-    // test could not tell "routed to the right source" from "there is only
-    // one body".
+    // The second source's accept is distinguishable too — otherwise a test
+    // could not tell "routed to the right source" from "there is only one
+    // body".
     if source == SECOND {
         return Ok(PickerAcceptOutcome::OpenFile("/second/accepted".to_string()));
     }
     match routing {
         RoutingPayload::OpenFile(p) => Ok(PickerAcceptOutcome::OpenFile(p)),
         RoutingPayload::Buffer(id) => Ok(PickerAcceptOutcome::SwitchBuffer(id)),
-        // OR.5: the create row. The query crosses VERBATIM — the host must
+        // The create row. The query crosses VERBATIM — the host must
         // not have trimmed, lowercased or otherwise had an opinion about a
         // namespace it does not own — so the fixture echoes it back inside
         // a path the test can compare exactly.
@@ -783,7 +777,7 @@ For periodic work, arm a wake and keep its id; cancel it when done:
 
 <!-- example: events-guest:events.wake-every -->
 ```rust
-// OC.2: arm a periodic wake from registration. 50 ms is the seam's
+// Arm a periodic wake from registration. 50 ms is the seam's
 // floor — fast enough that a test does not sit on a real clock, and the
 // guest cancels itself after a few fires so it cannot run away.
 wake_state::TICKER.with(|t| t.set(events::wake_every(50)));

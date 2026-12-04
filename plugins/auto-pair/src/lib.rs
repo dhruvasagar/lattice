@@ -249,7 +249,7 @@ fn find_pair(text: &str) -> Option<String> {
 }
 
 // @example config.get-option: Read the plugin's own option on every call, so `:set` takes effect without re-registering
-/// Read the live style option (AP.3). `auto` (default) or `manual`. The plugin
+/// Read the live style option. `auto` (default) or `manual`. The plugin
 /// uses the SHORT name `style`; the host auto-namespaces it to `auto-pair.style`
 /// (the name a user sets). The grammar guest reads the SHARED editor config
 /// registry (wired at instantiate time), so `:set auto-pair.style=manual` flips
@@ -298,7 +298,7 @@ fn scope_kinds() -> Vec<String> {
 }
 
 // @example tree-sitter.tree-snapshot.enclosing: Bound a backward text scan by the enclosing block node, with a line-capped fallback when there is no tree
-/// The scope text from the enclosing lexical scope's start up to the caret (§7).
+/// The scope text from the enclosing lexical scope's start up to the caret.
 /// Uses the tree-sitter seam's `enclosing` to bound the scan; with no parse tree
 /// (or no enclosing scope), degrades to a line-capped cursor-backward slice —
 /// never a whole-buffer materialization.
@@ -470,7 +470,7 @@ impl GrammarCallbacks for Component {
         doc: &Document,
         tree: Option<&TreeSnapshot>,
     ) -> Result<Vec<Effect>, String> {
-        // AP.3: in `manual` style the pair keys (1..=9) self-insert — the action
+        // In `manual` style the pair keys (1..=9) self-insert — the action
         // DECLINES so the typed char lands via the builtin, and only the close key
         // + backspace act. In `auto` style the close key declines instead.
         let manual = is_manual();

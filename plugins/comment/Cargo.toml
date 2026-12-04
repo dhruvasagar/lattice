@@ -1,10 +1,10 @@
-# CM.3 — the `comment` bundled plugin. `gc{motion}` / `gcc` / Visual `gc`,
+# The `comment` bundled plugin. `gc{motion}` / `gcc` / Visual `gc`,
 # contributed from WASM.
 #
-# Chosen as the first new plugin for what it proves rather than what it does:
-# paramount goal #3 says adding operators is first-class, and nothing
-# demonstrates that like an OPERATOR crossing the boundary and composing with
-# every motion and text object without a line in `lattice-grammar`.
+# It exists for what it proves rather than what it does: paramount goal #3
+# says adding operators is first-class, and nothing demonstrates that like an
+# OPERATOR crossing the boundary and composing with every motion and text
+# object without a line in `lattice-grammar`.
 #
 # Standalone workspace (`[workspace]` below): targets wasm32-wasip2, must not
 # inherit the host toolchain's lints/target, and must not be built by a plain
@@ -20,7 +20,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wit-bindgen = "0.58"
-# PMF.11: for `manifest!` only. Nothing of the SDK (or its serde / rmp-serde)
+# For `manifest!` only. Nothing of the SDK (or its serde / rmp-serde)
 # is reachable at run time; linking the crate still costs ~1.9 KB of code
 # without LTO and ~0.1 KB with it (measured on `project`).
 lattice-plugin-sdk = { path = "../../crates/lattice-plugin-sdk" }

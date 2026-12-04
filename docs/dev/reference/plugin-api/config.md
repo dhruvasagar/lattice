@@ -88,7 +88,7 @@ still read a core option (`tabstop`) that isn't in its namespace.
 **Example — Read the plugin's own option on every call, so `:set` takes effect without re-registering** · [`plugins/auto-pair/src/lib.rs`](../../../../plugins/auto-pair/src/lib.rs)
 
 ```rust
-/// Read the live style option (AP.3). `auto` (default) or `manual`. The plugin
+/// Read the live style option. `auto` (default) or `manual`. The plugin
 /// uses the SHORT name `style`; the host auto-namespaces it to `auto-pair.style`
 /// (the name a user sets). The grammar guest reads the SHARED editor config
 /// registry (wired at instantiate time), so `:set auto-pair.style=manual` flips

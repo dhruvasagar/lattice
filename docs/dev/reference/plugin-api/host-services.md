@@ -263,7 +263,7 @@ the bus is observation-only (§5.10), so there is no reply. Subscribers
 **Example — Emit a typed plugin event on save, its payload MessagePack-encoded by the SDK derive** · [`crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs)
 
 ```rust
-// PH7.8b.2/3: on a save, EMIT a plugin-defined event. The SDK derive
+// On a save, EMIT a plugin-defined event. The SDK derive
 // MessagePack-encodes a typed struct (`SavedEcho`) into the opaque
 // payload; it crosses to the bus verbatim and a consumer sharing the type
 // decodes it (the e2e test). The host never parses the bytes.
@@ -753,7 +753,7 @@ by name: a re-register refreshes the doc (a plugin reload).
 **Example — Declare a plugin-defined event, taking its name and doc from the SDK's `PluginEvent` derive** · [`crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs)
 
 ```rust
-// PH7.8b.2/3: declare a plugin-defined event via the `register-event`
+// Declare a plugin-defined event via the `register-event`
 // host-service, using the SDK-derived `NAME` + `DOC` (the doc-comment).
 // It self-registers into the host's runtime event registry under this
 // plugin's provenance; `on-event` handler 1 emits it on save.

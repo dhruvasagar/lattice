@@ -104,7 +104,7 @@ modes::register_mode(&ModeDeclaration {
     // its buffers behave.
     options: Vec::new(),
     // No keymap here. The operator's chord is bound by the host into
-    // the operator-pending layer (CM.2) — a plain binding could not
+    // the operator-pending layer — a plain binding could not
     // give `gc` a motion, and would kill `gcc` besides.
     keymap: Vec::new(),
 });

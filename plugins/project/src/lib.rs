@@ -1000,8 +1000,8 @@ impl PickerSource for Component {
     ) -> Result<Vec<CandidatePair>, String> {
         let pairs = match source.as_str() {
             picker::PROJECTS_PICKER => picker::init(load())?,
-            // PB.1: the root rides the CONTEXT, not the args — PC.1's rule,
-            // and the same reason: `:project-buffers` opened from the
+            // The root rides the CONTEXT, not the args, for the same reason
+            // as the transient menu below: `:project-buffers` opened from the
             // switch-commands menu names a project other than the one the
             // buffer is in, and `Effect::OpenPicker { root }` is the seam that
             // carries it. Reading `args[0]` would work for this source and
@@ -1043,8 +1043,8 @@ impl TransientSource for Component {
     // @example transient-source.build: Build a transient menu from config, with its subject passed in `ctx.args`
     /// One row per configured command, each carrying the chosen root.
     ///
-    /// The root rides `ctx.args` (TR.3a) rather than guest memory, and that is
-    /// the whole reason TR.3a exists: guest state is never cleared by `<Esc>`,
+    /// The root rides `ctx.args` rather than guest memory, and that is the
+    /// whole reason `ctx.args` exists: guest state is never cleared by `<Esc>`,
     /// so a remembered subject would leak into the next open — the menu would
     /// act on the project you looked at last rather than the one in front of
     /// you.

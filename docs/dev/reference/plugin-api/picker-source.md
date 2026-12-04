@@ -40,16 +40,16 @@ fn accept(
     _ctx: PickerContext,
     routing: RoutingPayload,
 ) -> Result<PickerAcceptOutcome, String> {
-    // OR.5b: the second source's accept is distinguishable too — otherwise a
-    // test could not tell "routed to the right source" from "there is only
-    // one body".
+    // The second source's accept is distinguishable too — otherwise a test
+    // could not tell "routed to the right source" from "there is only one
+    // body".
     if source == SECOND {
         return Ok(PickerAcceptOutcome::OpenFile("/second/accepted".to_string()));
     }
     match routing {
         RoutingPayload::OpenFile(p) => Ok(PickerAcceptOutcome::OpenFile(p)),
         RoutingPayload::Buffer(id) => Ok(PickerAcceptOutcome::SwitchBuffer(id)),
-        // OR.5: the create row. The query crosses VERBATIM — the host must
+        // The create row. The query crosses VERBATIM — the host must
         // not have trimmed, lowercased or otherwise had an opinion about a
         // namespace it does not own — so the fixture echoes it back inside
         // a path the test can compare exactly.
@@ -97,8 +97,8 @@ fn init(
 ) -> Result<Vec<CandidatePair>, String> {
     let pairs = match source.as_str() {
         picker::PROJECTS_PICKER => picker::init(load())?,
-        // PB.1: the root rides the CONTEXT, not the args — PC.1's rule,
-        // and the same reason: `:project-buffers` opened from the
+        // The root rides the CONTEXT, not the args, for the same reason
+        // as the transient menu below: `:project-buffers` opened from the
         // switch-commands menu names a project other than the one the
         // buffer is in, and `Effect::OpenPicker { root }` is the seam that
         // carries it. Reading `args[0]` would work for this source and

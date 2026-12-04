@@ -59,8 +59,8 @@ opens empty is worse than one that says why it did not.
 ```rust
 /// One row per configured command, each carrying the chosen root.
 ///
-/// The root rides `ctx.args` (TR.3a) rather than guest memory, and that is
-/// the whole reason TR.3a exists: guest state is never cleared by `<Esc>`,
+/// The root rides `ctx.args` rather than guest memory, and that is the
+/// whole reason `ctx.args` exists: guest state is never cleared by `<Esc>`,
 /// so a remembered subject would leak into the next open — the menu would
 /// act on the project you looked at last rather than the one in front of
 /// you.

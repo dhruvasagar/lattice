@@ -139,7 +139,7 @@ parse.
 **Example — Bound a backward text scan by the enclosing block node, with a line-capped fallback when there is no tree** · [`plugins/auto-pair/src/lib.rs`](../../../../plugins/auto-pair/src/lib.rs)
 
 ```rust
-/// The scope text from the enclosing lexical scope's start up to the caret (§7).
+/// The scope text from the enclosing lexical scope's start up to the caret.
 /// Uses the tree-sitter seam's `enclosing` to bound the scan; with no parse tree
 /// (or no enclosing scope), degrades to a line-capped cursor-backward slice —
 /// never a whole-buffer materialization.
@@ -359,7 +359,7 @@ fn apply_text_object(
     tree: Option<&TreeSnapshot>,
 ) -> Result<Range, String> {
     match c {
-        // OT.1: the structural peer — org's `ir` / `ar` resolve a subtree,
+        // The structural peer — org's `ir` / `ar` resolve a subtree,
         // which IS a tree node rather than a star count.
         21 => {
             let tree = tree.ok_or_else(|| "multiseam: text object got no tree".to_string())?;
@@ -405,7 +405,7 @@ The node's grammar kind (e.g. `"function_item"`).
 **Example — Report the root node's kind when a scan is handed a parse tree beside the text** · [`crates/lattice-plugin-host/tests/fixtures/agenda-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/agenda-guest/src/lib.rs)
 
 ```rust
-// OT.3: text is always here; the tree comes beside it when the file's
+// Text is always here; the tree comes beside it when the file's
 // extension resolves to a registered language. This fixture reports the
 // ROOT KIND when it got a tree — something no text scan could produce —
 // so the host test can tell the two apart.

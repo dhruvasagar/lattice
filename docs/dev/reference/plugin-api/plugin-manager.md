@@ -92,7 +92,7 @@ guest that does not import it untouched.
 **Example — Install a plugin from its GitHub release, pinned to a tag and its bytes, without building it** · [`crates/lattice-plugin-host/tests/fixtures/plugin-manager-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/plugin-manager-guest/src/lib.rs)
 
 ```rust
-// PRL.5: a released component — downloaded, never built, so the user
+// A released component — downloaded, never built, so the user
 // needs no Rust toolchain.
 let ok = plugin_manager::require_release(&ReleaseSpec {
     name: "release-demo".to_string(),

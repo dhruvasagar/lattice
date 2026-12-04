@@ -187,7 +187,7 @@ impl Guest for Component {
         // kind so the existing delivery assertions are untouched.
         events::subscribe(&kind_filter(EventKind::DocumentOpened), 5);
         // @example host-services.register-event: Declare a plugin-defined event, taking its name and doc from the SDK's `PluginEvent` derive
-        // PH7.8b.2/3: declare a plugin-defined event via the `register-event`
+        // Declare a plugin-defined event via the `register-event`
         // host-service, using the SDK-derived `NAME` + `DOC` (the doc-comment).
         // It self-registers into the host's runtime event registry under this
         // plugin's provenance; `on-event` handler 1 emits it on save.
@@ -214,7 +214,7 @@ impl Guest for Component {
             host_services::emit_event("fixture/post", b"1");
         }
         // @example events.wake-every: Arm a periodic wake at registration and keep its id for `cancel-wake`
-        // OC.2: arm a periodic wake from registration. 50 ms is the seam's
+        // Arm a periodic wake from registration. 50 ms is the seam's
         // floor — fast enough that a test does not sit on a real clock, and the
         // guest cancels itself after a few fires so it cannot run away.
         wake_state::TICKER.with(|t| t.set(events::wake_every(50)));
@@ -581,7 +581,7 @@ impl Guest for Component {
         }
         record(&format!("{handler}:{}", label(&ev)));
         // @example host-services.emit-event: Emit a typed plugin event on save, its payload MessagePack-encoded by the SDK derive
-        // PH7.8b.2/3: on a save, EMIT a plugin-defined event. The SDK derive
+        // On a save, EMIT a plugin-defined event. The SDK derive
         // MessagePack-encodes a typed struct (`SavedEcho`) into the opaque
         // payload; it crosses to the bus verbatim and a consumer sharing the type
         // decodes it (the e2e test). The host never parses the bytes.

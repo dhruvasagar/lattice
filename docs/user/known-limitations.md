@@ -58,8 +58,8 @@ here.
 - A substitute with a range other than `%` has no live preview.
 - Completion inside `:s/.../.../`.
 - `:autocmd` / `:add-hook`.
-- `:customize` shows a group's options as `lattice.toml` but cannot change
-  them yet: use `:set`, and copy a line into `lattice.toml` to keep it.
+- `:customize` applies a change for the session only; there is no
+  `:customize-save` yet, so copy a line into `lattice.toml` to keep it.
 - `:history-*` (the dashed spelling) does not exist; use `:history
   [commands|searches|pane-buffers]` instead — it ships today with all three
   kinds.

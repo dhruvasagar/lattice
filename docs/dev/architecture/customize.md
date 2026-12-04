@@ -64,6 +64,20 @@ applies until **`:w`**, which:
    option, so every option's change cascade runs as it does for `:set`), and
    re-renders the buffer from the registry.
 
+Applying through `:set` means writing each value as `:set` text. The text is
+chosen by asking the option what each spelling would parse to
+(`ErasedOption::check`, `parse_and_set` without the store) and keeping the one
+that parses to exactly the line's value — the plain spelling users type, else
+TOML for a composite. A value no spelling reproduces (a string with spaces at
+its ends, which `:set` trims) is refused rather than applied approximately.
+The type is checked against the schema first, as the `lattice.toml` loader
+checks it, so `start-maximized = "yes"` is named a wrong type, not a bad
+spelling.
+
+After the `:set`s, the re-render checks that each option holds what was
+applied and says so; a `:set` that failed after the check passed is reported,
+not covered by a success message.
+
 This is oil's model — the text is the edit, `:w` commits it — chosen so that the
 vim grammar edits configuration like anything else (paramount #3), and so that
 lists and records need no special editor: they are TOML values, the format the
@@ -119,7 +133,14 @@ Editing text means knowing the values. The mode supplies what a form would:
   off the keystroke path; a bad value gets a diagnostic before `:w` would refuse
   it. Eventual by a frame or two, as syntax colour is.
 - **The headerline** carries the state: "2 changed · :w applies ·
-  :customize-save saves", or "1 not applied: see diagnostics".
+  :customize-save saves", or "1 not applied, marked under its line". It is
+  always shown, and only its words change, so typing never adds or removes a
+  row above the text.
+- **Refusals do not move the text while you type.** A row under a line that
+  appeared and vanished with each keystroke would move every line below it,
+  and only the edited line may change on a keystroke. So a refusal from `:w`
+  stays under its key until the next `:w`, and live checking marks a line
+  without adding rows (a sign, or text at the line's end).
 
 ## 5. Richer in the window peer, the same buffer
 

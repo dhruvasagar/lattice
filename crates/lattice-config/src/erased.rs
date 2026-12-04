@@ -41,6 +41,13 @@ pub trait ErasedOption: Send + Sync {
     /// concatenated error if either stage fails.
     fn parse_and_set(&self, value: &str) -> Result<(), String>;
 
+    /// What [`Self::parse_and_set`] would store for `value`, as a tree,
+    /// without storing it: the same parse, schema check and validator, in
+    /// the same order, so a caller can check a whole set of `:set` values
+    /// before committing any of them. The error is the one `parse_and_set`
+    /// would return.
+    fn check(&self, value: &str) -> Result<crate::ConfigValue, String>;
+
     /// Parse `value` against the option's [`OptionType`] and run the
     /// validator, but **do not write to the option's storage**. Returns
     /// the typed value erased as `Arc<dyn Any + Send + Sync>`. Used by
@@ -145,24 +152,10 @@ pub trait ErasedOption: Send + Sync {
     fn set_value(&self, value: &crate::ConfigValue) -> Result<(), String>;
 }
 
-impl<T: OptionType> ErasedOption for Option<T> {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        self.aliases
-    }
-
-    fn doc(&self) -> &str {
-        &self.doc
-    }
-
-    fn type_label(&self) -> &'static str {
-        T::type_label()
-    }
-
-    fn parse_and_set(&self, value: &str) -> Result<(), String> {
+impl<T: OptionType> Option<T> {
+    /// `parse_and_set` up to the store: `value` parsed, a composite checked
+    /// against its declared schema, and the validator run.
+    fn parse_checked(&self, value: &str) -> Result<T, String> {
         match T::parse(value) {
             Ok(parsed) => {
                 // TC.7 fix: a COMPOSITE is checked against its declared schema
@@ -193,7 +186,7 @@ impl<T: OptionType> ErasedOption for Option<T> {
                     crate::schema::validate(&schema, &parsed.to_value())
                         .map_err(|e| format!("{}: {e}", self.name))?;
                 }
-                self.set(parsed)
+                self.validated(parsed)
             }
             // TC.7: a `list<string>` option typed at the command line.
             //
@@ -227,7 +220,10 @@ impl<T: OptionType> ErasedOption for Option<T> {
                         .filter(|s| !s.is_empty())
                         .map(|s| crate::ConfigValue::Str(s.to_string()))
                         .collect();
-                    self.set_value(&crate::ConfigValue::List(items))
+                    let list = crate::ConfigValue::List(items);
+                    crate::schema::validate(&self.declared_schema(), &list)
+                        .map_err(|e| e.to_string())?;
+                    self.validated(T::from_value(&list)?)
                 }
                 // A composite's parse error is `expected TOML: … line 1,
                 // column 11` — a spot in text the user cannot see, with no
@@ -238,6 +234,41 @@ impl<T: OptionType> ErasedOption for Option<T> {
                 _ => Err(err),
             },
         }
+    }
+
+    /// `parsed`, once the option's validator accepts it.
+    fn validated(&self, parsed: T) -> Result<T, String> {
+        if let Some(validate) = self.validate {
+            validate(&parsed)?;
+        }
+        Ok(parsed)
+    }
+}
+
+impl<T: OptionType> ErasedOption for Option<T> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        self.aliases
+    }
+
+    fn doc(&self) -> &str {
+        &self.doc
+    }
+
+    fn type_label(&self) -> &'static str {
+        T::type_label()
+    }
+
+    fn parse_and_set(&self, value: &str) -> Result<(), String> {
+        let parsed = self.parse_checked(value)?;
+        self.set(parsed)
+    }
+
+    fn check(&self, value: &str) -> Result<crate::ConfigValue, String> {
+        self.parse_checked(value).map(|parsed| parsed.to_value())
     }
 
     fn parse_to_erased(&self, value: &str) -> Result<Arc<dyn Any + Send + Sync>, String> {

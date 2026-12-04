@@ -10,7 +10,6 @@
 
 use lattice_core::Document as CoreDocument;
 use lattice_grammar::Args;
-use lattice_host::chord::KeyChord;
 use lattice_host::dispatch::DispatchOutcome;
 use lattice_host::editor::Editor;
 use lattice_mode::modes::customize::{CustomizeMode, OPEN_ACTION, PICKER_SOURCE, view};
@@ -20,17 +19,16 @@ fn boot() -> Editor {
     Editor::boot(CoreDocument::from_text("scratch\n"))
 }
 
+/// Run an ex line, then the actions it queued, as the runtime does after a
+/// command (an edit an action returns is one of them).
 fn ex(editor: &mut Editor, line: &str) -> DispatchOutcome {
     let mut out = DispatchOutcome::default();
     editor.execute_ex_line(line, &mut out);
-    out
-}
-
-fn press(editor: &mut Editor, keys: &str) {
-    let mut partial = Vec::new();
-    for c in keys.chars() {
-        let _ = editor.dispatch_chord(KeyChord::char(c), &mut partial);
+    let mut queued: std::collections::VecDeque<_> = out.next_actions.drain(..).collect();
+    while let Some(action) = queued.pop_front() {
+        queued.extend(editor.dispatch(action).next_actions);
     }
+    out
 }
 
 fn text(editor: &Editor) -> String {
@@ -47,6 +45,59 @@ fn echo(editor: &Editor) -> String {
 
 fn active_name(editor: &Editor) -> Option<String> {
     editor.buffers.name_of(editor.active_pane_buffer_id())
+}
+
+/// The text of the buffer named `name`, open or not.
+fn text_of(editor: &Editor, name: &str) -> String {
+    let id = editor.buffers.by_name(name).expect("the view is open");
+    editor
+        .buffers
+        .document_handle(id)
+        .expect("the view is a document")
+        .snapshot()
+        .buffer
+        .as_string()
+}
+
+fn dirty(editor: &Editor) -> bool {
+    editor.document.dirty()
+}
+
+fn option(editor: &Editor, name: &str) -> String {
+    editor.config.lookup(name).unwrap().get_formatted()
+}
+
+/// The rows beside the active view: its headerline first, then the
+/// refusals under their lines, as `(anchor line, text)`.
+fn rows(editor: &Editor) -> Vec<(u32, String)> {
+    editor
+        .virtual_row_providers
+        .snapshot(editor.active_pane_buffer_id())
+        .iter()
+        .flat_map(|p| p.collect())
+        .map(|row| {
+            let text = row
+                .cells
+                .iter()
+                .filter_map(|c| char::from_u32(c.codepoint))
+                .collect::<String>();
+            (row.anchor_line, text)
+        })
+        .collect()
+}
+
+fn headline(editor: &Editor) -> String {
+    rows(editor)
+        .first()
+        .map(|(_, t)| t.clone())
+        .unwrap_or_default()
+}
+
+fn line_of(editor: &Editor, starts: &str) -> u32 {
+    text(editor)
+        .lines()
+        .position(|l| l.starts_with(starts))
+        .unwrap_or_else(|| panic!("no line starts with {starts:?}")) as u32
 }
 
 fn modes_here(editor: &Editor) -> (Option<String>, Vec<String>) {
@@ -126,25 +177,6 @@ fn opening_a_view_again_shows_the_values_as_they_are_now() {
         body.contains("# default false · set this session"),
         "{body}"
     );
-}
-
-/// The view is not editable until `:w` applies what is typed in it: `x` and
-/// `dd` leave the text as it was, and `x` says why.
-#[test]
-fn a_view_refuses_edits_it_could_not_apply() {
-    let mut editor = boot();
-    let _ = ex(&mut editor, "customize window");
-    let before = text(&editor);
-    editor.last_message = None;
-    press(&mut editor, "x");
-    assert_eq!(text(&editor), before);
-    assert!(
-        echo(&editor).contains("read-only"),
-        "the user is told why `x` did nothing: {:?}",
-        echo(&editor)
-    );
-    press(&mut editor, "dd");
-    assert_eq!(text(&editor), before);
 }
 
 /// A name that is no group, namespace or mode opens nothing and says so.
@@ -283,4 +315,246 @@ fn a_plugins_customize_effect_opens_the_same_view() {
     });
     assert_eq!(active_name(&editor).as_deref(), Some("*customize:window*"));
     assert_eq!(text(&editor), by_action);
+}
+
+/// `:w` applies every value the text changes, through `:set`, and reads the
+/// values back: the option holds the new value, the buffer is clean, and the
+/// echo names what was applied.
+#[test]
+fn w_applies_the_values_the_text_changes() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    assert_eq!(headline(&editor).trim(), "no changes");
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = true/",
+    );
+    assert!(dirty(&editor), "an edit waits for :w");
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "false");
+    assert_eq!(headline(&editor).trim(), "1 changed · :w applies");
+
+    let _ = ex(&mut editor, "w");
+
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "true");
+    assert!(!dirty(&editor), "applied text is the view's baseline");
+    assert!(
+        text(&editor).contains("# default false · set this session"),
+        "read back after applying: {}",
+        text(&editor)
+    );
+    assert_eq!(
+        echo(&editor),
+        "customize: applied ui.window.start-maximized"
+    );
+    assert_eq!(headline(&editor).trim(), "no changes");
+}
+
+/// One value its option refuses means nothing applies, the good change
+/// included; the refused line is marked, and the buffer keeps the edits.
+#[test]
+fn one_refused_value_applies_none() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = true/",
+    );
+    let _ = ex(
+        &mut editor,
+        "%s/decorations = \"full\"/decorations = \"nonee\"/",
+    );
+
+    let _ = ex(&mut editor, "w");
+
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "false");
+    assert_eq!(option(&editor, "ui.window.decorations"), "full");
+    assert!(dirty(&editor), "refused text stays as it was typed");
+    assert!(
+        echo(&editor).starts_with("customize: nothing applied: ui.window.decorations: "),
+        "{}",
+        echo(&editor)
+    );
+    let line = line_of(&editor, "ui.window.decorations = ");
+    let rows = rows(&editor);
+    assert!(
+        rows.iter()
+            .any(|(at, text)| *at == line && text.contains("✗ not applied: ")),
+        "the refusal is under its line: {rows:?}"
+    );
+    assert!(rows[0].1.contains("1 not applied"), "{rows:?}");
+}
+
+/// Text that is not TOML applies nothing and says so.
+#[test]
+fn text_that_is_not_toml_applies_none() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = tru/",
+    );
+    let _ = ex(&mut editor, "w");
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "false");
+    assert!(echo(&editor).contains("not TOML"), "{}", echo(&editor));
+    assert!(dirty(&editor));
+}
+
+/// A key that is not one of the view's options is refused, not applied
+/// somewhere else.
+#[test]
+fn a_key_the_view_does_not_show_is_refused() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let before = option(&editor, "tabstop");
+    let _ = ex(
+        &mut editor,
+        "%s/ui.window.start-maximized = false/tabstop = 2/",
+    );
+    let _ = ex(&mut editor, "w");
+    assert_eq!(option(&editor, "tabstop"), before);
+    assert!(
+        echo(&editor).contains("`tabstop` is not an option of this view"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+/// A deleted line asks for nothing: the option keeps its value, and the
+/// view, read back, shows the line again.
+#[test]
+fn a_deleted_line_changes_nothing() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(&mut editor, "g/^ui.window.start-maximized/d");
+    let _ = ex(&mut editor, "w");
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "true");
+    assert_eq!(echo(&editor), "customize: nothing to apply");
+    assert!(text(&editor).contains("\nui.window.start-maximized = true\n"));
+}
+
+/// An option read only at startup says, after `:w`, that it waits for a
+/// restart — the same notice `:set` gives.
+#[test]
+fn a_startup_only_option_says_it_needs_a_restart() {
+    let mut editor = boot();
+    // The window peer marks it when it reads it; a bare editor has no window.
+    editor.config.mark_startup_only("ui.window.decorations");
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        "%s/decorations = \"full\"/decorations = \"none\"/",
+    );
+    let _ = ex(&mut editor, "w");
+    assert_eq!(option(&editor, "ui.window.decorations"), "none");
+    assert!(
+        echo(&editor).contains("ui.window.decorations needs a restart"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+/// `:customize-reset` puts the option's default on the cursor's line, as an
+/// edit `:w` applies.
+#[test]
+fn customize_reset_writes_the_default_for_w_to_apply() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    let _ = ex(&mut editor, "customize window");
+    editor.cursor =
+        lattice_protocol::position::Position::new(line_of(&editor, "ui.window.start-maximized"), 0);
+    let _ = ex(&mut editor, "customize-reset");
+    assert!(
+        text(&editor).contains("\nui.window.start-maximized = false\n"),
+        "{}",
+        text(&editor)
+    );
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "true");
+    let _ = ex(&mut editor, "w");
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "false");
+
+    editor.cursor = lattice_protocol::position::Position::new(0, 0);
+    let _ = ex(&mut editor, "customize-reset");
+    assert!(
+        echo(&editor).contains("not on an option's line"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+/// `gr` on a view with edits `:w` has not applied keeps them.
+#[test]
+fn reading_the_values_again_keeps_unapplied_edits() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = true/",
+    );
+    let edited = text(&editor);
+    let _ = editor.invoke_command_named(lattice_mode::modes::customize::REFRESH_ACTION, Args::None);
+    assert_eq!(text(&editor), edited);
+}
+
+async fn quiesce(editor: &Editor) {
+    while tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        editor.async_landed.notified(),
+    )
+    .await
+    .is_ok()
+    {}
+}
+
+/// An option changed somewhere else shows in an open view of it, without a
+/// keypress: the change wakes the editor, and the view is read again.
+#[tokio::test]
+async fn an_option_changed_elsewhere_shows_in_the_view_without_a_keypress() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(&mut editor, "b 1");
+    quiesce(&editor).await;
+
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            editor.async_landed.notified()
+        )
+        .await
+        .is_ok(),
+        "the change must wake the editor"
+    );
+    editor.run_tick_pending();
+
+    assert!(
+        text_of(&editor, "*customize:window*").contains("\nui.window.start-maximized = true\n"),
+        "{}",
+        text_of(&editor, "*customize:window*")
+    );
+}
+
+/// Text typed and then put back by hand is the view's baseline again: `:w`
+/// finds nothing to apply and leaves the view clean, so later reads of the
+/// values reach it.
+#[test]
+fn text_put_back_by_hand_is_clean_after_w() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = true/",
+    );
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = true/start-maximized = false/",
+    );
+    assert!(dirty(&editor));
+    let _ = ex(&mut editor, "w");
+    assert_eq!(echo(&editor), "customize: nothing to apply");
+    assert!(!dirty(&editor));
+
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    let _ = editor.invoke_command_named(lattice_mode::modes::customize::REFRESH_ACTION, Args::None);
+    assert!(text(&editor).contains("\nui.window.start-maximized = true\n"));
 }

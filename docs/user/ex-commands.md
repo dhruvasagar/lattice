@@ -104,6 +104,7 @@ the keymap equivalents.
 | `:customize`                       | Pick a group or mode to customize                 |
 | `:customize <group>`               | Show a group's options as `lattice.toml`          |
 | `:customize <mode-name>`           | Show the options a mode sets, as `lattice.toml`   |
+| `:customize-reset`                 | In a customize view, write the default on the cursor's line |
 
 ### Modes
 

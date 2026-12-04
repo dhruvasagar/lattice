@@ -3,7 +3,8 @@
 //! The view's text is `lattice.toml` (see [`view`]). The buffer's major is
 //! `toml-mode`, because TOML is what it holds; `customize-mode` is the minor
 //! that makes it a view: it owns `:customize`, the picker over views, the
-//! refresh that re-reads the values, and (as later slices land) `:w`'s apply.
+//! refresh that re-reads the values, `:w`'s apply (see [`apply`]),
+//! `:customize-reset`, and the rows beside the text (see [`rows`]).
 //! Design: `docs/dev/architecture/customize.md`.
 //!
 //! Both entry points funnel into one action, [`OPEN_ACTION`]: `:customize`
@@ -11,31 +12,52 @@
 //! The action is the mode's, so its body reads the registries from the
 //! services it is handed; an ex-command's own body cannot reach them.
 
+pub mod apply;
 pub mod picker;
+pub mod rows;
 pub mod view;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use lattice_config::ConfigRegistry;
+use lattice_config::{ConfigRegistry, ConfigValue};
 use lattice_grammar::args::{ArgDefault, ArgKind, ArgSpec, Args};
 use lattice_grammar::command::LatencyClass;
 use lattice_grammar::effect::{EchoLevel, Effect};
 use lattice_grammar::registry::{ActionSpec, CommandRegistry, ExCommandSpec, SurfaceForm};
 use lattice_protocol::edit::Edit;
+use lattice_protocol::event::{Event, EventKind};
 use lattice_protocol::position::{Position, Range};
+use lattice_runtime::{EventFilter, SubscriptionTarget};
+use lattice_theme::ThemeRegistryHandle;
 
 use crate::registry::ModeRegistryHandle;
 use crate::subsystem_boot::SubsystemBoot;
 use crate::{
     ActionContext, ActionHandlerContribution, ActivationPolicy, BufferStoreHandle, CapabilitySet,
-    LifecycleFuture, Mode, ModeContext, ModeId, ModeKind,
+    LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, VirtualRowRegistrar,
 };
+use rows::{PROVIDER_ID, ViewMarks, ViewRows};
 
 /// Open a view by name, or the picker over views with no name.
 pub const OPEN_ACTION: &str = "action:customize-open";
 
 /// Read the view's values again (`gr`, and every re-open).
 pub const REFRESH_ACTION: &str = "action:customize-refresh";
+
+/// Apply the view's text: a bare `:w` in the view.
+pub const APPLY_ACTION: &str = "action:customize-apply";
+
+/// Show an option's new value in each open view of it, after it changed
+/// somewhere else.
+pub const SYNC_ACTION: &str = "action:customize-sync";
+
+/// Put the default back on the cursor's line (`:customize-reset`).
+pub const RESET_ACTION: &str = "action:customize-reset";
+
+/// The argument `:w` gives the refresh it queues after its `:set`s, which is
+/// the one refresh that reports what was applied.
+const AFTER_APPLY: &str = "after-apply";
 
 /// The id of the picker over views.
 pub const PICKER_SOURCE: &str = "customize";
@@ -46,18 +68,77 @@ pub const NAME_GENERATOR: &str = "gen:customize";
 /// The view's major: its text is TOML.
 const TOML_MODE: &str = "toml-mode";
 
+/// The refusals of each open view's last `:w`, by buffer. An entry lives
+/// while `customize-mode` is active on its buffer.
+type Marks = Arc<Mutex<HashMap<lattice_core::BufferId, Arc<ViewMarks>>>>;
+
+/// The marks of the view in `id`. Only activation adds an entry; a handler
+/// running in a buffer the mode has left gets marks that go nowhere.
+fn marks_for(marks: &Marks, id: lattice_core::BufferId) -> Arc<ViewMarks> {
+    marks
+        .lock()
+        .ok()
+        .and_then(|all| all.get(&id).cloned())
+        .unwrap_or_default()
+}
+
+/// Fresh marks for a view the mode is activating on, replacing any an
+/// earlier activation left, so that activation's guard cannot remove them.
+fn install_marks(marks: &Marks, id: lattice_core::BufferId) -> Arc<ViewMarks> {
+    let fresh = Arc::new(ViewMarks::default());
+    if let Ok(mut all) = marks.lock() {
+        all.insert(id, Arc::clone(&fresh));
+    }
+    fresh
+}
+
 /// `customize-mode`. A minor on a `toml-mode` buffer.
-pub struct CustomizeMode;
+#[derive(Default)]
+pub struct CustomizeMode {
+    marks: Marks,
+}
 
 impl CustomizeMode {
+    /// A mode with no open views.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// `"customize-mode"`.
     pub fn mode_id() -> ModeId {
         ModeId::new("customize-mode")
     }
 }
 
+/// Removes a view's rows, and its refusals, when the mode leaves the buffer.
+///
+/// Only its own: if the mode was activated on the buffer again before this
+/// guard dropped, the newer activation's marks replaced these, and its rows
+/// are left in place.
+pub struct RowsRegistration {
+    registrar: Arc<dyn VirtualRowRegistrar>,
+    buffer: lattice_core::BufferId,
+    marks: Marks,
+    own: Arc<ViewMarks>,
+}
+
+impl Drop for RowsRegistration {
+    fn drop(&mut self) {
+        let Ok(mut all) = self.marks.lock() else {
+            return;
+        };
+        if all
+            .get(&self.buffer)
+            .is_some_and(|held| Arc::ptr_eq(held, &self.own))
+        {
+            all.remove(&self.buffer);
+            self.registrar.unregister(self.buffer, PROVIDER_ID);
+        }
+    }
+}
+
 impl Mode for CustomizeMode {
-    type Guard = ();
+    type Guard = Option<RowsRegistration>;
 
     fn id(&self) -> ModeId {
         Self::mode_id()
@@ -75,19 +156,16 @@ impl Mode for CustomizeMode {
         CapabilitySet::empty()
     }
 
-    /// Not editable until `:w` applies what is typed here: an edit that
-    /// nothing would apply is worse than none. Both declarations, because
-    /// `ReadOnly` stops typing and `read-only-mode` stops operators.
+    /// The view is edited like any text and has no file: `:w` applies it.
     fn options(&self) -> lattice_config::OptionOverrideSet {
         lattice_config::overrides! {
-            lattice_config::ReadOnly = true,
             lattice_config::NoFile = true,
         }
     }
 
-    fn implies(&self) -> &[ModeId] {
-        static IMPLIED: std::sync::OnceLock<Vec<ModeId>> = std::sync::OnceLock::new();
-        IMPLIED.get_or_init(|| vec![crate::modes::ReadOnlyMode::mode_id()])
+    /// A bare `:w` applies the text to the options it shows.
+    fn write_action(&self) -> Option<&'static str> {
+        Some(APPLY_ACTION)
     }
 
     /// `gr` reads the values again.
@@ -102,6 +180,11 @@ impl Mode for CustomizeMode {
     }
 
     fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
+        let (for_refresh, for_apply, for_sync) = (
+            Arc::clone(&self.marks),
+            Arc::clone(&self.marks),
+            Arc::clone(&self.marks),
+        );
         vec![
             ActionHandlerContribution {
                 action_name: OPEN_ACTION,
@@ -109,14 +192,56 @@ impl Mode for CustomizeMode {
             },
             ActionHandlerContribution {
                 action_name: REFRESH_ACTION,
-                handler: Arc::new(refresh),
+                handler: Arc::new(move |ctx| refresh(ctx, &for_refresh)),
+            },
+            ActionHandlerContribution {
+                action_name: APPLY_ACTION,
+                handler: Arc::new(move |ctx| apply(ctx, &for_apply)),
+            },
+            ActionHandlerContribution {
+                action_name: SYNC_ACTION,
+                handler: Arc::new(move |ctx| sync(ctx, &for_sync)),
+            },
+            ActionHandlerContribution {
+                action_name: RESET_ACTION,
+                handler: Arc::new(reset),
             },
         ]
     }
 
-    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
-        Box::pin(async { Ok(()) })
+    /// Put the view's rows beside it. Synchronous, so the headerline is
+    /// there from the first frame.
+    fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
+        let registration = register_rows(&ctx, &self.marks);
+        Box::pin(async move { Ok(registration) })
     }
+}
+
+/// Register the rows of the view `ctx` activates on. `None` in a harness with
+/// no buffer store, registries or row registrar.
+fn register_rows(ctx: &ModeContext, marks: &Marks) -> Option<RowsRegistration> {
+    let id = lattice_core::BufferId(ctx.buffer_id().0 as u32);
+    let store = ctx.service::<BufferStoreHandle>()?;
+    let view_name = view::view_of_buffer(&store.name_for(id)?)?.to_string();
+    let document = store.handle_for(id)?;
+    let config = Arc::clone(&*ctx.service::<Arc<ConfigRegistry>>()?);
+    let modes = Arc::clone(&*ctx.service::<ModeRegistryHandle>()?);
+    let registrar: Arc<dyn VirtualRowRegistrar> =
+        Arc::clone(&*ctx.service::<Arc<dyn VirtualRowRegistrar>>()?);
+    let theme = ctx
+        .service::<ThemeRegistryHandle>()
+        .map(|t| Arc::clone(&*t));
+    let own = install_marks(marks, id);
+    let rows = ViewRows::new(view_name, document, config, modes, Arc::clone(&own), theme);
+    // `register` keeps a live id, so clear what an earlier activation left.
+    registrar.unregister(id, PROVIDER_ID);
+    registrar.register(id, Arc::new(rows));
+    Some(RowsRegistration {
+        registrar,
+        buffer: id,
+        marks: Arc::clone(marks),
+        own,
+    })
 }
 
 fn error(text: String) -> Effect {
@@ -124,6 +249,34 @@ fn error(text: String) -> Effect {
         level: EchoLevel::Error,
         text,
     }
+}
+
+fn echo(level: EchoLevel, text: String) -> Effect {
+    Effect::Echo { level, text }
+}
+
+/// The view the action's buffer shows: its buffer id, the store, and the
+/// view resolved against the registries as they are now.
+struct ViewHere {
+    id: lattice_core::BufferId,
+    store: Arc<BufferStoreHandle>,
+    config: Arc<ConfigRegistry>,
+    view: view::View,
+}
+
+fn view_here(ctx: &ActionContext<'_>) -> Option<Result<ViewHere, String>> {
+    let store = ctx.services.get::<BufferStoreHandle>()?;
+    let id = lattice_core::BufferId(ctx.buffer_id.0 as u32);
+    let view_name = view::view_of_buffer(&store.name_for(id)?)?.to_string();
+    let (config, modes) = registries(ctx)?;
+    Some(
+        view::resolve(&view_name, &config, &modes.load()).map(|view| ViewHere {
+            id,
+            store,
+            config,
+            view,
+        }),
+    )
 }
 
 /// The two registries a view is read from.
@@ -190,6 +343,10 @@ fn write_text(store: &BufferStoreHandle, id: lattice_core::BufferId, text: &str)
     };
     let snapshot = handle.snapshot();
     if snapshot.buffer.as_string() == text {
+        // Typed and then undone by hand: the text is the baseline again.
+        if snapshot.dirty {
+            let _ = lattice_runtime::block_on(handle.mark_clean());
+        }
         return;
     }
     let last = snapshot.buffer.rope_line_count().saturating_sub(1);
@@ -203,20 +360,240 @@ fn write_text(store: &BufferStoreHandle, id: lattice_core::BufferId, text: &str)
 }
 
 /// [`REFRESH_ACTION`]'s body: render the view this buffer shows and write it
-/// in. Self-contained, as a body `refresh_on_open` runs must be: it returns
-/// nothing for the host to apply, except an error to echo.
-fn refresh(ctx: &ActionContext<'_>) -> Option<Effect> {
-    let store = ctx.services.get::<BufferStoreHandle>()?;
-    let id = lattice_core::BufferId(ctx.buffer_id.0 as u32);
-    let name = store.name_for(id)?;
-    let view_name = view::view_of_buffer(&name)?;
-    let (config, modes) = registries(ctx)?;
-    let view = match view::resolve(view_name, &config, &modes.load()) {
-        Ok(view) => view,
+/// in, unless the text holds edits `:w` has not applied, which a re-read
+/// would throw away. Self-contained, as a body `refresh_on_open` runs must
+/// be; the one effect it returns is the report of a `:w` it completes.
+fn refresh(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
+    let here = match view_here(ctx)? {
+        Ok(here) => here,
         Err(e) => return Some(error(e)),
     };
-    write_text(&store, id, &view::render(&view, &config));
+    let rendered = view::render(&here.view, &here.config);
+    // Only the refresh a `:w` queues reports what it applied; `gr` and a
+    // re-open never read a `:w`'s values, whatever is left in the marks.
+    let after_apply = matches!(&ctx.args, Args::String(a) if a == AFTER_APPLY);
+    let applied = after_apply
+        .then(|| marks_for(marks, here.id).take_applied())
+        .flatten();
+    if !after_apply && holds_unapplied(&here.store, here.id, &rendered) {
+        return None;
+    }
+    write_text(&here.store, here.id, &rendered);
+    applied.map(|applied| report_applied(&here.config, &applied))
+}
+
+/// Whether the view in `id` holds text that differs from `rendered`, the
+/// values as they are now: edits `:w` has not applied, which a re-read would
+/// throw away. Text typed and then undone by hand is not that.
+fn holds_unapplied(store: &BufferStoreHandle, id: lattice_core::BufferId, rendered: &str) -> bool {
+    store.handle_for(id).is_some_and(|h| {
+        let snapshot = h.snapshot();
+        snapshot.dirty && snapshot.buffer.as_string() != rendered
+    })
+}
+
+/// What a `:w` did, said once its `:set`s have run: each change is checked
+/// against what the option holds now, so a `:set` that failed after the
+/// check passed is reported rather than covered by a success message.
+fn report_applied(config: &ConfigRegistry, applied: &[(String, ConfigValue)]) -> Effect {
+    let missed: Vec<&str> = applied
+        .iter()
+        .filter(|(name, want)| {
+            config
+                .lookup(name)
+                .is_none_or(|option| option.get_value() != *want)
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    if !missed.is_empty() {
+        return error(format!(
+            "customize: {} did not take the new value; the view shows what it holds \
+             (see :messages)",
+            missed.join(", ")
+        ));
+    }
+    let names: Vec<&str> = applied.iter().map(|(n, _)| n.as_str()).collect();
+    let restarts: Vec<String> = names
+        .iter()
+        .filter_map(|name| config.pending_restart(name))
+        .map(|p| {
+            if p.kept {
+                format!("{} applies after a restart", p.name)
+            } else {
+                format!("{} needs a restart, and lattice.toml to keep it", p.name)
+            }
+        })
+        .collect();
+    if restarts.is_empty() {
+        echo(
+            EchoLevel::Info,
+            format!("customize: applied {}", names.join(", ")),
+        )
+    } else {
+        echo(
+            EchoLevel::Warn,
+            format!(
+                "customize: applied {}; {}",
+                names.join(", "),
+                restarts.join("; ")
+            ),
+        )
+    }
+}
+
+/// [`APPLY_ACTION`]'s body, a bare `:w`: read the text back, and either
+/// refuse it whole, marking each line that cannot apply, or apply every
+/// change through `:set` and read the values back into the view.
+fn apply(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
+    let here = match view_here(ctx)? {
+        Ok(here) => here,
+        Err(e) => return Some(error(e)),
+    };
+    let handle = here.store.handle_for(here.id)?;
+    let text = handle.snapshot().buffer.as_string();
+    let report = apply::check(&text, &here.view);
+    let view_marks = marks_for(marks, here.id);
+    if let Some(first) = report.failures.first() {
+        let count = report.failures.len();
+        let what = first
+            .key
+            .as_deref()
+            .map_or_else(String::new, |key| format!("{key}: "));
+        let others = match count {
+            1 => String::new(),
+            n => format!(" (and {} more, each marked under its line)", n - 1),
+        };
+        let text = format!(
+            "customize: nothing applied: {what}{}{others}",
+            first.message
+        );
+        view_marks.set_failures(report.failures);
+        return Some(error(text));
+    }
+    view_marks.set_failures(Vec::new());
+    if report.changes.is_empty() {
+        write_text(
+            &here.store,
+            here.id,
+            &view::render(&here.view, &here.config),
+        );
+        return Some(echo(
+            EchoLevel::Info,
+            "customize: nothing to apply".to_string(),
+        ));
+    }
+    // The text is accepted whole, so it is no longer an unapplied edit; the
+    // refresh that follows the `:set`s writes what the options then hold.
+    let expected: Vec<(String, ConfigValue)> = report
+        .changes
+        .iter()
+        .filter_map(|change| {
+            let option = here.config.lookup(&change.name)?;
+            let (_, value) = change.spec.split_once('=')?;
+            option.check(value).ok().map(|v| (change.name.clone(), v))
+        })
+        .collect();
+    view_marks.set_applied(expected);
+    let _ = lattice_runtime::block_on(handle.mark_clean());
+    let mut effects: Vec<Effect> = report
+        .changes
+        .into_iter()
+        .map(|change| Effect::SetOption { spec: change.spec })
+        .collect();
+    effects.push(Effect::InvokeCommand {
+        id: REFRESH_ACTION.to_string(),
+        args: Args::String(AFTER_APPLY.to_string()),
+    });
+    Some(Effect::Many(effects))
+}
+
+/// [`SYNC_ACTION`]'s body: the option named in the arguments changed, so
+/// each open view that shows it is read again. A view holding edits `:w` has
+/// not applied keeps them; its headerline is asked to count again.
+fn sync(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
+    let Args::String(option) = &ctx.args else {
+        return None;
+    };
+    let open: Vec<(lattice_core::BufferId, Arc<ViewMarks>)> = marks
+        .lock()
+        .ok()?
+        .iter()
+        .map(|(id, m)| (*id, Arc::clone(m)))
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let store = ctx.services.get::<BufferStoreHandle>()?;
+    let (config, modes) = registries(ctx)?;
+    let modes = modes.load();
+    for (id, view_marks) in open {
+        let Some(view) = store
+            .name_for(id)
+            .and_then(|name| view::view_of_buffer(&name).map(str::to_string))
+            .and_then(|name| view::resolve(&name, &config, &modes).ok())
+        else {
+            continue;
+        };
+        if !view.options.iter().any(|o| o.option.name() == option) {
+            continue;
+        }
+        let rendered = view::render(&view, &config);
+        if holds_unapplied(&store, id, &rendered) {
+            view_marks.touch();
+        } else {
+            write_text(&store, id, &rendered);
+        }
+    }
     None
+}
+
+/// [`RESET_ACTION`]'s body, `:customize-reset`: write the default of the
+/// option on the cursor's line into the text. Like any edit, `:w` applies it.
+fn reset(ctx: &ActionContext<'_>) -> Option<Effect> {
+    let here = match view_here(ctx)? {
+        Ok(here) => here,
+        Err(e) => return Some(error(e)),
+    };
+    let snapshot = here.store.handle_for(here.id)?.snapshot();
+    let line = ctx.cursor.line;
+    let text = snapshot.buffer.line(line).unwrap_or_default();
+    let text = text.trim_end_matches(['\n', '\r']);
+    let Some(entry) = apply::key_of_line(text)
+        .and_then(|key| here.view.options.iter().find(|o| o.option.name() == key))
+    else {
+        return Some(error(
+            "customize-reset: the cursor is not on an option's line".to_string(),
+        ));
+    };
+    let option = &entry.option;
+    let default = match option.check(option.default_formatted()) {
+        Ok(value) => lattice_config::schema::config_value_to_toml(&value).to_string(),
+        Err(e) => {
+            return Some(error(format!(
+                "customize-reset: {} has no default this view can write: {e}",
+                option.name()
+            )));
+        }
+    };
+    let key = text.split_once('=').map_or(text, |(key, _)| key).trim_end();
+    let range = Range::new(
+        Position::new(line, 0),
+        Position::new(line, snapshot.buffer.line_byte_len(line)),
+    );
+    Some(Effect::Many(vec![
+        Effect::ApplyEdit {
+            target: here.id,
+            edit: Edit::replace(range, format!("{key} = {default}")),
+            cursor: None,
+        },
+        echo(
+            EchoLevel::Info,
+            format!(
+                "{} is back to its default here; :w applies it",
+                option.name()
+            ),
+        ),
+    ]))
 }
 
 /// Parse `:customize`'s argument: nothing, or one name.
@@ -241,6 +618,18 @@ pub fn register_customize_commands(registry: &mut CommandRegistry) {
             "customize: open a view by name, or the picker over views with no name.",
         ),
         (REFRESH_ACTION, "customize: read the view's values again."),
+        (
+            APPLY_ACTION,
+            "customize: apply the view's text to its options, all or none (`:w`).",
+        ),
+        (
+            SYNC_ACTION,
+            "customize: show an option's new value in each open view of it.",
+        ),
+        (
+            RESET_ACTION,
+            "customize: put the default back on the cursor's line.",
+        ),
     ] {
         registry.register_action(
             name,
@@ -282,14 +671,67 @@ pub fn register_customize_commands(registry: &mut CommandRegistry) {
             surface_form: SurfaceForm::Keyword,
         },
     );
+    register_reset_command(registry);
 }
 
-/// Register `customize-mode` and its commands.
+/// `:customize-reset`, registered beside `:customize` by
+/// [`register_customize_commands`].
+fn register_reset_command(registry: &mut CommandRegistry) {
+    registry.register_ex_command(
+        "customize-reset",
+        "In a `:customize` view, put the default value of the option on the \
+         cursor's line back into the text. `:w` applies it, as it applies any \
+         edit there.",
+        ExCommandSpec {
+            latency_class: LatencyClass::Display,
+            accepts_bang: false,
+            accepts_range: false,
+            parse_args: Arc::new(|_, _| Ok(Args::None)),
+            apply: Arc::new(|_| {
+                Ok(Effect::InvokeCommand {
+                    id: RESET_ACTION.to_string(),
+                    args: Args::None,
+                })
+            }),
+            args_schema: vec![],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
+}
+
+/// Register `customize-mode` and its commands, and keep open views in step
+/// with options changed elsewhere (`:set`, a plugin, `:reload-config`).
+///
+/// An option change reaches the views through the inbound primitive, so the
+/// view shows it without waiting for a keypress.
 pub fn install(boot: &mut impl SubsystemBoot) {
     boot.modes_mut()
-        .register(CustomizeMode)
+        .register(CustomizeMode::new())
         .expect("customize-mode registers without conflict");
     register_customize_commands(boot.commands_mut());
+
+    let changed = boot.inbound::<String, _>(|option| {
+        vec![Effect::InvokeCommand {
+            id: SYNC_ACTION.to_string(),
+            args: Args::String(option),
+        }]
+    });
+    // The bus delivers to unbounded channels only. What arrives is one name
+    // per option change, drained as fast as it comes, so it does not grow.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    boot.event_bus().subscribe(
+        EventFilter::kind(EventKind::OptionChanged),
+        SubscriptionTarget::Channel(tx),
+    );
+    boot.runtime_handle().spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if let Event::OptionChanged { name, .. } = event
+                && changed.send(name).is_err()
+            {
+                break;
+            }
+        }
+    });
 }
 
 #[cfg(test)]

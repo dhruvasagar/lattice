@@ -132,9 +132,23 @@ every group and mode with options to show.
 ui.window.decorations = "full"
 ```
 
-Any line can be copied into `lattice.toml` as it is. The view is
-read-only for now: change a value with `:set NAME=VALUE`, and `gr` (or
-opening the view again) shows the values as they are now.
+Any line can be copied into `lattice.toml` as it is.
+
+**Changing values.** Edit the values as you edit any text (`ci"`, `cw`,
+`.`, `:s`), then `:w` to apply them for this session. `:w` applies all
+of them or none: if one value is one its option refuses, a key is not
+an option of the view, or the text is not TOML, nothing changes, the
+echo says why, and each refused line gets a `✗ not applied: …` row
+under it until the next `:w`. A deleted line changes nothing; to put an
+option back to its default, write the default the comment names, or put
+the cursor on its line and run `:customize-reset`, then `:w`. An option
+read only at startup says, after `:w`, that it waits for a restart.
+
+The headerline above the view counts the values you have changed and
+not yet applied. `gr`, or opening the view again, reads the values
+again, except in a view holding changes `:w` has not applied, which
+keeps them. A value changed elsewhere (`:set`, a plugin) shows in an
+open view without your pressing a key.
 
 An option that another option's name extends is written as one quoted
 key, `"display.indent-guides" = true`, because TOML cannot hold a value

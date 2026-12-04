@@ -2,18 +2,18 @@
 
 Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 
-| Slice | What | Status |
-|---|---|---|
-| CU.0 | Design fragment and this plan; §5.12.7 and §6.7 point to it | ✅ |
-| CU.1 | A startup-only option says its change needs a restart: `pending_restart`, the `:set` / `:setglobal` warning, `:describe-option`, `:reload-config` | ✅ |
-| CU.2 | Oil's `:w` moves onto `Mode::write_action()` (the seam already existed, for the LLM system-prompt buffer); the `BufferKind::Oil` branch in `do_write` goes; the write action gets the buffer's locals | ✅ |
-| CU.3 | `customize-mode` renders a group or mode view as TOML (design §2); `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire | ✅ |
-| CU.3b | One fold per option, so `<Tab>` collapses an option's doc block | 📝 |
-| CU.4 | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere | 📝 |
-| CU.5 | Help while editing: value completion (enum values with docs, bools, paths), live per-line checking | 📝 |
-| CU.6 | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns | 📝 |
-| CU.7 | Field decorations: the mode publishes typed value spans; GPUI paints checkbox / chip / field in the same cells; a click in either peer is a text edit; paint bench | 📝 |
-| CU.8 | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed | 📝 |
+| Slice | What                                                                                                                                                                                                  | Status |
+|-------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
+| CU.0  | Design fragment and this plan; §5.12.7 and §6.7 point to it                                                                                                                                           | ✅     |
+| CU.1  | A startup-only option says its change needs a restart: `pending_restart`, the `:set` / `:setglobal` warning, `:describe-option`, `:reload-config`                                                     | ✅     |
+| CU.2  | Oil's `:w` moves onto `Mode::write_action()` (the seam already existed, for the LLM system-prompt buffer); the `BufferKind::Oil` branch in `do_write` goes; the write action gets the buffer's locals | ✅     |
+| CU.3  | `customize-mode` renders a group or mode view as TOML (design §2); `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire                    | ✅     |
+| CU.3b | One fold per option, so `<Tab>` collapses an option's doc block                                                                                                                                       | 📝     |
+| CU.4  | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere                     | ✅     |
+| CU.5  | Help while editing: value completion (enum values with docs, bools, paths), live per-line checking                                                                                                    | 📝     |
+| CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | 📝     |
+| CU.7  | Field decorations: the mode publishes typed value spans; GPUI paints checkbox / chip / field in the same cells; a click in either peer is a text edit; paint bench                                    | 📝     |
+| CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
 
 Each slice adds its own CHANGELOG entry when a user sees the change.
 
@@ -75,10 +75,34 @@ changes nothing; an unknown key is refused; a startup-only option written here
 gives CU.1's warning; an option `:set` elsewhere while the view is open shows
 in it without a keypress.
 
+Landed as: `ErasedOption::check` in lattice-config (`parse_and_set` split at
+the store, so the check and the set cannot disagree); `customize/apply.rs`
+(read the text back: changes, refusals, the `:set` spelling of each value);
+`customize/rows.rs` (the headerline and the refusal rows, one virtual-row
+provider per open view, on the rows worker); the sync from `OptionChanged`
+through the inbound primitive, so a value changed elsewhere shows without a
+keypress. The view lost its read-only declarations.
+
+The headerline's change count is live already, computed off-thread from the
+snapshot, because the headerline is always shown and only its words change.
+Refusal rows are from the last `:w` only: CU.5's live checking must mark lines
+without adding rows (design §4).
+
+`gr` and re-open keep a view's unapplied edits rather than re-reading over
+them; a sync for a view with edits only recounts its headerline.
+
+Tests (`customize_view.rs`): apply; one refused value applies none, marked
+under its line; not-TOML applies none; an unknown key is refused; a deleted
+line changes nothing; a startup-only option says it needs a restart;
+`:customize-reset` then `:w`; `gr` keeps unapplied edits; an option changed
+elsewhere shows without a keypress (asserts the wake, then one tick).
+
 ## CU.5
 
 Live checking runs off the keystroke path; the test asserts the diagnostic
-appears without another key, the way async results are tested.
+appears without another key, the way async results are tested. It marks a line
+without adding a row (a sign, or end-of-line text): a row that came and went
+per keystroke would move the text below it.
 
 ## CU.6
 

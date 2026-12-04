@@ -324,7 +324,7 @@ pub fn render(view: &View, config: &ConfigRegistry) -> String {
     let mut out = String::new();
     out.push_str(&format!("# customize :: {} — {}\n", view.name, view.doc));
     out.push_str(
-        "# The values in effect now. `:set NAME=VALUE` changes one; `gr` shows the latest.\n",
+        "# Edit a value, then :w to apply them all for this session. `gr` reads the values again.\n",
     );
     if view.options.is_empty() {
         out.push_str("#\n# (nothing here to customize)\n");

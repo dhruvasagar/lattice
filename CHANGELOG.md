@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.10 — 2026-12-04
 
 ### Added
 - **Plugin API 0.8.0 — breaking.** The crates (`lattice-wit`, `lattice-plugin-sdk`, `lattice-plugin-sdk-derive`) and the WIT package (`lattice:plugin-host@0.8.0`) carry `open-prompt-payload.completion`: a plugin opening a prompt can pass the words `<Tab>` completes from, and the editor matches them itself, with no call back to the plugin on each key. The new field changes a type plugins send, so a plugin built for 0.7 does not load: move its pin to `lattice-wit = "0.8"` and rebuild, passing `completion: None` where it opens a prompt. Your `init.rs` needs the same, and its `wit/init.wit` package line moved to `@0.8.0` by hand.

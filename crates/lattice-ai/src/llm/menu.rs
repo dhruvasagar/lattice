@@ -440,6 +440,7 @@ fn edit_handler(chats: LlmChatsHandle) -> ActionHandler {
             initial: initial_text(&chats, buffer, key),
             on_submit_action: ACTION_APPLY.to_string(),
             buffer_name: Some(prompt_name(buffer, key)),
+            completion: None,
         })
     })
 }

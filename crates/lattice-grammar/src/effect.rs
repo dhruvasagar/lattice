@@ -278,6 +278,24 @@ pub struct CommandRef {
     pub args: crate::Args,
 }
 
+/// The words an [`Effect::OpenPrompt`] completes from, on `<Tab>`.
+///
+/// A list the caller hands over with the prompt, rather than a named source,
+/// because the words belong to the moment the prompt opens: a file's tag
+/// vocabulary, the properties an entry already has. The host matches it
+/// natively, as the `:` line matches a plugin's published value list, so
+/// `<Tab>` never calls back into whoever opened the prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptCompletion {
+    /// The candidates, in the order to offer them.
+    pub values: Vec<String>,
+    /// Characters that end one word and start the next, so a prompt that
+    /// takes several (`:work:health:`, `a b c`) completes the word at the
+    /// cursor rather than the whole line. Empty: the whole text before the
+    /// cursor is the word.
+    pub separators: String,
+}
+
 /// The kind families a code-action request can be narrowed to
 /// ([`LspRequest::CodeActions`]). Each maps to an LSP `CodeActionKind`
 /// prefix: a server's `refactor.extract.function` is an
@@ -2168,7 +2186,8 @@ pub enum Effect {
     /// to stash context for the submit handler to read back (mirrors
     /// how magit's blame/rebase/revision modes encode their target in
     /// the buffer name); `None` uses a default unnamed prompt buffer.
-    /// `<Esc>` cancels without firing anything.
+    /// `<Esc>` cancels without firing anything. `completion`, when set, is
+    /// what `<Tab>` completes the word at the cursor from.
     OpenPrompt {
         /// Label shown for the prompt.
         prompt: String,
@@ -2179,6 +2198,10 @@ pub enum Effect {
         /// Name for the prompt buffer (context for the submit handler);
         /// `None` = default.
         buffer_name: Option<String>,
+        /// The words `<Tab>` completes from; `None` for a free-text prompt.
+        /// Boxed so the variant does not grow every `Effect`: most prompts
+        /// carry none.
+        completion: Option<Box<PromptCompletion>>,
     },
 
     /// Several effects, applied **in order** (the host flattens nested

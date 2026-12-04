@@ -176,6 +176,7 @@ impl Mode for MagitSubmoduleMode {
                         initial: String::new(),
                         on_submit_action: "action:magit-submodule-add-path".to_string(),
                         buffer_name: None,
+                        completion: None,
                     })
                 }),
             },
@@ -193,6 +194,7 @@ impl Mode for MagitSubmoduleMode {
                         initial: default_path_for(&url),
                         on_submit_action: "action:magit-submodule-add-finish".to_string(),
                         buffer_name: Some(add_prompt_buffer_name(&url)),
+                        completion: None,
                     })
                 }),
             },

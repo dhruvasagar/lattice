@@ -3425,6 +3425,8 @@ pub(crate) fn handle_action(editor: &mut Editor, action: Action, _out: &mut Disp
         Action::SearchLineBackspace => editor.do_search_line_backspace(),
         Action::PromptLineSubmit => editor.do_prompt_line_submit(_out),
         Action::PromptLineCancel => editor.do_prompt_line_cancel(),
+        Action::PromptLineComplete => editor.do_prompt_line_complete(),
+        Action::PromptLineCompletePrev => editor.do_command_line_complete_prev(),
         Action::SearchLineHistoryPrev => editor.do_search_history_step(true),
         Action::SearchLineHistoryNext => editor.do_search_history_step(false),
         Action::SearchLineToggleExpand => {
@@ -10563,7 +10565,9 @@ impl Editor {
     /// `on_submit_action` for `do_prompt_line_submit`, and show
     /// `prompt` as an info echo (there is no dedicated prompt-glyph
     /// rendering path — the echo area carries the label, same surface
-    /// `Effect::Echo` already uses). Mirrors
+    /// `Effect::Echo` already uses). `completion` is what `<Tab>` completes
+    /// from ([`Self::do_prompt_line_complete`]); `None` for a free-text
+    /// prompt. Mirrors
     /// [`Self::open_command_line`]/[`Self::open_search_line`]'s shape.
     pub fn open_prompt_line(
         &mut self,
@@ -10571,6 +10575,7 @@ impl Editor {
         initial: String,
         on_submit_action: String,
         buffer_name: Option<String>,
+        completion: Option<lattice_grammar::PromptCompletion>,
     ) -> Vec<RendererSignal> {
         // The caller's own name, if it supplied one — kept separate from the
         // default so the submit can tell "smuggled state" from "no state".
@@ -10593,6 +10598,8 @@ impl Editor {
         // OC.3a: held for the submit, which hands it back to a plugin action
         // that cannot read it off the buffer itself.
         self.pending_prompt_buffer_name = buffer_name_for_submit;
+        self.prompt_completion = completion;
+        self.completion_state = None;
         self.set_prompt_line_text(&initial);
         self.set_message(EchoLevel::Info, prompt);
         Vec::new()
@@ -10668,6 +10675,18 @@ impl Editor {
         if !matches!(self.modal, ModalState::Prompt) {
             return;
         }
+        // `<CR>` with candidates showing takes the selected one, as on the `:`
+        // line; the next `<CR>` submits.
+        if self
+            .completion_state
+            .as_ref()
+            .is_some_and(|s| !s.candidates.is_empty())
+        {
+            self.do_prompt_line_accept_completion();
+            return;
+        }
+        self.completion_state = None;
+        self.prompt_completion = None;
         let text = self
             .document
             .snapshot()
@@ -10770,12 +10789,182 @@ impl Editor {
         }
     }
 
+    /// The word a prompt completes: the text from the last separator before
+    /// the cursor up to the cursor, as `(start, cursor)` byte offsets.
+    fn prompt_completion_word(line: &str, cursor: usize, separators: &str) -> (usize, usize) {
+        let mut cursor = cursor.min(line.len());
+        while !line.is_char_boundary(cursor) {
+            cursor -= 1;
+        }
+        let start = line[..cursor]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| separators.contains(*c))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        (start, cursor)
+    }
+
+    /// The candidates for the word ending at `cursor` (a byte offset in the
+    /// prompt's text), from the list the prompt was opened with. Matched by
+    /// the same pipeline the `:` line uses for a plugin's published values,
+    /// natively, with no call back to whoever opened the prompt.
+    pub fn compute_prompt_completion_state(
+        &self,
+        cursor: usize,
+    ) -> Result<CompletionState, CompletionComputeError> {
+        let Some(completion) = self.prompt_completion.as_ref() else {
+            return Err(CompletionComputeError::NoCompletionAtCursor);
+        };
+        let line = self.prompt_line_text();
+        let (start, cursor) = Self::prompt_completion_word(&line, cursor, &completion.separators);
+        let prefix = line[start..cursor].to_string();
+        let values: std::sync::Arc<[String]> = completion.values.clone().into();
+        let Some(pipeline) =
+            lattice_completion::CompletionPipeline::for_values(&self.completion_registry, values)
+        else {
+            return Err(CompletionComputeError::PipelineUnconfigured);
+        };
+        let reg = self.registry.load();
+        let snap = self.document.snapshot();
+        let ctx = lattice_completion::GenerateContext {
+            prefix: &prefix,
+            buffer: &snap.buffer,
+            registry: &reg,
+            case_sensitive: false,
+        };
+        let candidates = pipeline.run(&ctx, &prefix, &self.completion_registry.cache);
+        if candidates.is_empty() {
+            return Err(CompletionComputeError::NoMatches { prefix });
+        }
+        Ok(CompletionState {
+            candidates,
+            selected: 0,
+            replace_start: start,
+            original_cursor: cursor,
+            original_line: line,
+        })
+    }
+
+    /// Replace `start..end` of the prompt's text with `text`, leaving the
+    /// cursor after it and the rest of the line as it was.
+    fn splice_prompt_word(&mut self, start: usize, end: usize, text: &str) {
+        let line = self.prompt_line_text();
+        let end = end.min(line.len()).max(start);
+        let spliced = format!("{}{text}{}", &line[..start], &line[end..]);
+        self.set_prompt_line_text(&spliced);
+        self.cursor.byte = (start + text.len()) as u32;
+    }
+
+    /// `<Tab>` on a prompt: complete the word at the cursor, or select the
+    /// next candidate once they are showing.
+    ///
+    /// The `:` line's behaviour, so the two minibuffers answer `<Tab>` the
+    /// same way: one candidate is inserted outright (with
+    /// `completion.auto_insert_single`), several first extend the word to
+    /// what they all share. Every word a prompt completes is from a closed
+    /// list, so the shared part is taken over the candidates that START with
+    /// what was typed, as the `:` line does for command names: one value that
+    /// merely contains the letters must not stop the word extending. A prompt
+    /// opened with no list ignores `<Tab>`.
+    pub fn do_prompt_line_complete(&mut self) {
+        if !matches!(self.modal, ModalState::Prompt) || self.prompt_completion.is_none() {
+            return;
+        }
+        if let Some(state) = self.completion_state.as_mut() {
+            if !state.candidates.is_empty() {
+                state.selected = (state.selected + 1) % state.candidates.len();
+            }
+            return;
+        }
+        let state = match self.compute_prompt_completion_state(self.cursor.byte as usize) {
+            Ok(state) => state,
+            Err(err) => {
+                let (level, msg) = err.echo();
+                self.set_message(level, msg);
+                return;
+            }
+        };
+        let typed = state.original_line[state.replace_start..state.original_cursor].to_string();
+        let prefixed: Vec<&str> = state
+            .candidates
+            .iter()
+            .map(|c| c.raw.text.as_str())
+            .filter(|t| t.starts_with(&typed))
+            .collect();
+        let single = match (state.candidates.len(), prefixed.as_slice()) {
+            (1, _) => Some(state.candidates[0].raw.text.clone()),
+            (_, [only]) if !typed.is_empty() => Some((*only).to_string()),
+            _ => None,
+        };
+        if let Some(text) = single
+            && self.completion_auto_insert_single()
+        {
+            self.splice_prompt_word(state.replace_start, state.original_cursor, &text);
+            return;
+        }
+        if state.candidates.len() >= 2 {
+            let lcp = if prefixed.len() >= 2 {
+                longest_common_prefix_of(prefixed.into_iter())
+            } else {
+                longest_common_text_prefix(&state.candidates)
+            };
+            if lcp.len() > typed.len() && lcp.starts_with(&typed) {
+                // `original_line` keeps what was typed, so `<Esc>` puts it
+                // back rather than the extension.
+                self.splice_prompt_word(state.replace_start, state.original_cursor, &lcp);
+            }
+        }
+        self.completion_state = Some(state);
+    }
+
+    /// Re-match the showing candidates against the word ending at `cursor`.
+    /// No matches keeps the list open and empty, as on the `:` line, so
+    /// deleting back to a matching word brings the candidates back.
+    fn refresh_prompt_completion(&mut self, cursor: usize) {
+        match self.compute_prompt_completion_state(cursor) {
+            Ok(state) => self.completion_state = Some(state),
+            Err(CompletionComputeError::NoMatches { .. }) => {
+                let line = self.prompt_line_text();
+                let cursor = cursor.min(line.len());
+                if let Some(state) = self.completion_state.as_mut() {
+                    state.candidates.clear();
+                    state.selected = 0;
+                    state.original_line = line;
+                    state.original_cursor = cursor;
+                }
+            }
+            Err(_) => self.completion_state = None,
+        }
+    }
+
+    /// Put the selected candidate in place of the word being completed.
+    fn do_prompt_line_accept_completion(&mut self) {
+        let Some(state) = self.completion_state.take() else {
+            return;
+        };
+        let Some(chosen) = state.candidates.get(state.selected) else {
+            return;
+        };
+        let text = chosen.raw.text.clone();
+        self.splice_prompt_word(state.replace_start, self.cursor.byte as usize, &text);
+    }
+
     /// `<Esc>` / `<C-c>` on a generic prompt — cancel without firing
     /// anything, restore the prior editing buffer.
     pub fn do_prompt_line_cancel(&mut self) {
         if !matches!(self.modal, ModalState::Prompt) {
             return;
         }
+        // The first `<Esc>` with candidates showing closes them and puts back
+        // what was typed before `<Tab>`; the next one cancels the prompt.
+        if let Some(state) = self.completion_state.take() {
+            if state.original_line != self.prompt_line_text() {
+                self.set_prompt_line_text(&state.original_line);
+                self.cursor.byte = state.original_cursor.min(state.original_line.len()) as u32;
+            }
+            return;
+        }
+        self.prompt_completion = None;
         self.pending_prompt_submit_action = None;
         self.pending_prompt_buffer_name = None;
         self.change_prompt_open = None;
@@ -12164,6 +12353,10 @@ impl Editor {
             }
             AppEffect::PromptLineSubmit => out.next_actions.push(Action::PromptLineSubmit),
             AppEffect::PromptLineCancel => out.next_actions.push(Action::PromptLineCancel),
+            AppEffect::PromptLineComplete => out.next_actions.push(Action::PromptLineComplete),
+            AppEffect::PromptLineCompletePrev => {
+                out.next_actions.push(Action::PromptLineCompletePrev)
+            }
             AppEffect::CommandLineHistoryPrev => {
                 out.next_actions.push(Action::CommandLineHistoryPrev)
             }
@@ -13609,6 +13802,7 @@ impl Editor {
             candidates,
             selected: 0,
             replace_start,
+            original_cursor: cursor,
             original_line: line,
         })
     }
@@ -14044,6 +14238,7 @@ impl Editor {
                 initial,
                 on_submit_action,
                 buffer_name,
+                completion,
             } => {
                 let replay = self
                     .last_change_prompt
@@ -14062,6 +14257,7 @@ impl Editor {
                     },
                     on_submit_action,
                     buffer_name,
+                    completion,
                 }
             }
             other => {
@@ -23940,6 +24136,14 @@ impl Editor {
                 }
                 self.refresh_substitute_preview();
                 self.refresh_command_line_decorations();
+            }
+            // The prompt line's peer: typing with candidates showing narrows
+            // them. Its own rewrites (a common prefix, an accepted candidate)
+            // happen with no candidates held, so they do not land here. The
+            // word ends where this edit did: the caller moves the cursor only
+            // after this returns.
+            if matches!(self.modal, ModalState::Prompt) && self.completion_state.is_some() {
+                self.refresh_prompt_completion(applied.inserted_range.end.byte as usize);
             }
             // MB.5a: while the `/`·`?` search line is open, refresh the
             // live match preview on every edit (mirrors the command-line
@@ -35478,6 +35682,7 @@ impl Editor {
                     initial,
                     on_submit_action,
                     buffer_name,
+                    None,
                 ));
             }
             PasteRegister { name } => {
@@ -39690,8 +39895,13 @@ impl Editor {
                     // parked transient itself. Naming an action here would
                     // be a lie — there is no handler to fire.
                     None => {
-                        let signals =
-                            self.open_prompt_line(prompt.clone(), seeded, String::new(), None);
+                        let signals = self.open_prompt_line(
+                            prompt.clone(),
+                            seeded,
+                            String::new(),
+                            None,
+                            None,
+                        );
                         out.renderer_signals.extend(signals);
                     }
                 }

@@ -105,6 +105,7 @@ fn a_prompt_superseding_a_prompt_replaces_its_frame() {
         String::new(),
         "noop-action".to_string(),
         None,
+        None,
     );
     assert_eq!(editor.focus_stack.len(), 1);
 
@@ -113,6 +114,7 @@ fn a_prompt_superseding_a_prompt_replaces_its_frame() {
         "Second: ".to_string(),
         String::new(),
         "noop-action".to_string(),
+        None,
         None,
     );
     assert_eq!(

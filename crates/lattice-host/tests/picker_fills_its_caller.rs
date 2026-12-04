@@ -86,7 +86,13 @@ fn a_prompt_target_does_not_leak_into_the_document() {
 
     // The prompt is open, so it is the focused buffer, and its id is what
     // gets captured.
-    let _ = editor.open_prompt_line("Name: ".to_string(), String::new(), String::new(), None);
+    let _ = editor.open_prompt_line(
+        "Name: ".to_string(),
+        String::new(),
+        String::new(),
+        None,
+        None,
+    );
     let prompt_buffer = editor.document_buffer_id;
     editor.picker_fill_target = Some(FillTarget::Prompt {
         buffer: prompt_buffer.0,

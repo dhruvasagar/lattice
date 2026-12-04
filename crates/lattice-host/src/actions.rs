@@ -141,6 +141,10 @@ pub struct ActionIds {
     /// `action:prompt-line-cancel` — `<Esc>` / `<C-c>` on a generic
     /// `Effect::OpenPrompt` prompt.
     pub prompt_line_cancel: CommandId,
+    /// `action:prompt-line-complete` — `<Tab>` on a prompt that completes.
+    pub prompt_line_complete: CommandId,
+    /// `action:prompt-line-complete-prev` — `<S-Tab>` on such a prompt.
+    pub prompt_line_complete_prev: CommandId,
     pub reselect_last_visual: CommandId,
     pub paste_after: CommandId,
     pub paste_before: CommandId,
@@ -817,6 +821,19 @@ pub fn populate(registry: &mut CommandRegistry, builtins: &Builtins) -> ActionId
             "action:prompt-line-cancel",
             "Cancel a generic `Effect::OpenPrompt` prompt.",
             AppEffect::PromptLineCancel,
+        ),
+        prompt_line_complete: register_simple(
+            registry,
+            "action:prompt-line-complete",
+            "Complete the word at the cursor on a prompt that offers completion, \
+             or select the next candidate.",
+            AppEffect::PromptLineComplete,
+        ),
+        prompt_line_complete_prev: register_simple(
+            registry,
+            "action:prompt-line-complete-prev",
+            "Select the previous completion candidate on a prompt.",
+            AppEffect::PromptLineCompletePrev,
         ),
         reselect_last_visual: register_simple(
             registry,
@@ -2018,6 +2035,11 @@ mod tests {
             ),
             (ids.prompt_line_submit, "action:prompt-line-submit"),
             (ids.prompt_line_cancel, "action:prompt-line-cancel"),
+            (ids.prompt_line_complete, "action:prompt-line-complete"),
+            (
+                ids.prompt_line_complete_prev,
+                "action:prompt-line-complete-prev",
+            ),
             (ids.reselect_last_visual, "action:reselect-last-visual"),
             (ids.goto_file, "action:goto-file"),
             (ids.goto_file_at_line, "action:goto-file-at-line"),

@@ -607,6 +607,10 @@ pub struct Editor {
     /// So the host carries it back in the fired invocation's args instead —
     /// same channel, reachable from both sides.
     pub pending_prompt_buffer_name: Option<String>,
+    /// The words `<Tab>` completes from on the open prompt, as its
+    /// `Effect::OpenPrompt` handed them over; `None` for a free-text prompt.
+    /// Set by `open_prompt_line`, cleared when the prompt closes.
+    pub prompt_completion: Option<lattice_grammar::PromptCompletion>,
 
     /// MG.17b: the transient a prompt was opened *from*, held across
     /// the surface switch.

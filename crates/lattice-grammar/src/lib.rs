@@ -135,7 +135,7 @@ pub use crate::dispatcher::{
 };
 pub use crate::effect::{
     CodeActionKindFilter, CommandRef, DisplaySource, EchoLevel, Effect, FileAnchor, LspRequest,
-    QuitScope, SubstituteScope, Utf16Pos, YankKind,
+    PromptCompletion, QuitScope, SubstituteScope, Utf16Pos, YankKind,
 };
 pub use crate::error::{CommandError, GrammarResult};
 pub use crate::introspect::{

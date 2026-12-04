@@ -1843,6 +1843,7 @@ mod tests {
                     initial: String::new(),
                     on_submit_action: command.into(),
                     buffer_name: None,
+                    completion: None,
                 },
                 NativeEffect::OpenPicker {
                     source: "files".into(),

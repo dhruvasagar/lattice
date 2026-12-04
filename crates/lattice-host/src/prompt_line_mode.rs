@@ -7,9 +7,11 @@
 //! but is generic rather than tied to one purpose: the caller
 //! supplies the prompt label, initial text, and which `action:*`
 //! handler fires on submit (`Effect::OpenPrompt`'s fields), so this
-//! mode's own keymap only needs submit/cancel — no history, no
-//! completion, no purpose-specific logic. See
-//! `Editor::open_prompt_line` / `do_prompt_line_submit`.
+//! mode's own keymap is submit, cancel and completion — no history, no
+//! purpose-specific logic. Completion is `<Tab>` / `<S-Tab>` over the
+//! words the caller handed over with the prompt, if it handed any. See
+//! `Editor::open_prompt_line` / `do_prompt_line_submit` /
+//! `do_prompt_line_complete`.
 
 use lattice_core::BufferKind;
 use lattice_mode::{Keymap, KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind};
@@ -20,6 +22,8 @@ pub const PROMPT_LINE_BUFFER_NAME_DEFAULT: &str = "*prompt*";
 
 pub const PROMPT_LINE_SUBMIT: &str = "action:prompt-line-submit";
 pub const PROMPT_LINE_CANCEL: &str = "action:prompt-line-cancel";
+pub const PROMPT_LINE_COMPLETE: &str = "action:prompt-line-complete";
+pub const PROMPT_LINE_COMPLETE_PREV: &str = "action:prompt-line-complete-prev";
 
 pub struct PromptLineMode;
 
@@ -71,6 +75,8 @@ fn prompt_line_entries() -> &'static [KeymapEntry] {
             lattice_mode::keymap_entry! { mode: Prompt, chord: "<CR>", doc: "Submit the prompt", cmd: "action:prompt-line-submit" },
             lattice_mode::keymap_entry! { mode: Prompt, chord: "<Esc>", doc: "Cancel the prompt", cmd: "action:prompt-line-cancel" },
             lattice_mode::keymap_entry! { mode: Prompt, chord: "<C-c>", doc: "Cancel the prompt", cmd: "action:prompt-line-cancel" },
+            lattice_mode::keymap_entry! { mode: Prompt, chord: "<Tab>", doc: "Complete the word at the cursor / next candidate", cmd: "action:prompt-line-complete" },
+            lattice_mode::keymap_entry! { mode: Prompt, chord: "<S-Tab>", doc: "Previous completion candidate", cmd: "action:prompt-line-complete-prev" },
         ]
     })
 }

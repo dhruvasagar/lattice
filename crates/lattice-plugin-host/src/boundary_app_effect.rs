@@ -265,7 +265,9 @@ impl WitBoundary for NativeAppEffect {
             | NativeAppEffect::SearchLineHistoryNext
             | NativeAppEffect::SearchLineToggleExpand
             | NativeAppEffect::PromptLineSubmit
-            | NativeAppEffect::PromptLineCancel => {
+            | NativeAppEffect::PromptLineCancel
+            | NativeAppEffect::PromptLineComplete
+            | NativeAppEffect::PromptLineCompletePrev => {
                 return Err(
                     "AppEffect::*Line* are host-internal minibuffer-prompt effects \
                      (rich-minibuffer MB.1–MB.5); no plugin (WIT) surface"

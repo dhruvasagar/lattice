@@ -191,6 +191,7 @@ fn instruction_prompt(token: u64, lines: &str) -> Effect {
         initial: String::new(),
         on_submit_action: ACTION_ASK_SEND.to_string(),
         buffer_name: Some(prompt_buffer_name(token)),
+        completion: None,
     }
 }
 

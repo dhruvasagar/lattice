@@ -992,6 +992,7 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
             initial,
             on_submit_action,
             buffer_name,
+            completion: _,
         } => WitEffect::OpenPrompt(WitOpenPromptPayload {
             prompt: prompt.clone(),
             initial: initial.clone(),
@@ -1229,6 +1230,7 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
             initial: p.initial,
             on_submit_action: p.on_submit_action,
             buffer_name: p.buffer_name,
+            completion: None,
         },
         WitEffect::Yank(p) => NativeEffect::Yank {
             register: NativeRegister::from_wit(p.register)?,

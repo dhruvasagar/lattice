@@ -4489,7 +4489,24 @@ fn draw_command_or_echo(frame: &mut Frame, area: Rect, app: &App) {
             .unwrap_or_default();
         let typed = app.modeline().prompt_text.to_string();
         let caret_byte = (app.ad().cursor.byte as usize).min(typed.len());
-        let para = Paragraph::new(Line::from(format!("{label}{typed}")));
+        let mut spans = vec![Span::raw(format!("{label}{typed}"))];
+        // A prompt that completes shows the `:` line's `(n/m)`.
+        let completion = app.completion();
+        for hint in lattice_host::cmdline_row::trailing_hints(
+            false,
+            false,
+            completion
+                .state
+                .as_deref()
+                .map(|s| (s.selected, s.candidates.len())),
+            None,
+        ) {
+            spans.push(Span::styled(
+                hint.text,
+                TuiStyle::default().fg(Color::DarkGray),
+            ));
+        }
+        let para = Paragraph::new(Line::from(spans));
         frame.render_widget(para, area);
         // Columns, not bytes: the label is user-facing text and may hold
         // multi-byte characters.
@@ -9728,6 +9745,7 @@ mod tests {
                 "feature/x".to_string(),
                 "action:magit-global-branch-checkout".to_string(),
                 None,
+                None,
             );
             e.publish_render_state();
         });
@@ -9756,6 +9774,55 @@ mod tests {
             out.contains("feature/x"),
             "the TYPED TEXT must show — this is the bug: the label \
              rendered and the input did not; got:\n{out}"
+        );
+    }
+
+    /// A prompt that completes draws its candidates and the `:` line's
+    /// `(n/m)` count, from the same published completion state the `:` line
+    /// uses — no prompt-specific drawing beyond the count on its row.
+    #[test]
+    fn a_completing_prompt_shows_its_candidates_and_count() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = app_with("x\n", 10);
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+
+        app.mutate_editor(|e| {
+            e.open_prompt_line(
+                "Tags: ".to_string(),
+                String::new(),
+                "action:test-submit".to_string(),
+                None,
+                Some(lattice_grammar::PromptCompletion {
+                    values: vec!["health".to_string(), "work".to_string()],
+                    separators: ":".to_string(),
+                }),
+            );
+            e.do_prompt_line_complete();
+            e.publish_render_state();
+        });
+
+        let snap = app.ad().snapshot.clone();
+        terminal
+            .draw(|f| {
+                let _ = draw_frame(f, &app, &snap);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let out: String = (0..12u16)
+            .map(|y| {
+                (0..60u16)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(out.contains("health"), "a candidate is drawn; got:\n{out}");
+        assert!(out.contains("work"), "and the other; got:\n{out}");
+        assert!(
+            out.contains("(1/2)"),
+            "the prompt row counts them; got:\n{out}"
         );
     }
 

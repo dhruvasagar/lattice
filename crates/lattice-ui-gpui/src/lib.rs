@@ -1913,9 +1913,16 @@ impl GpuiApp {
                 initial,
                 on_submit_action,
                 buffer_name,
+                completion,
             } => {
                 let signals = self.mutate_editor_with(move |e| {
-                    e.open_prompt_line(prompt, initial, on_submit_action, buffer_name)
+                    e.open_prompt_line(
+                        prompt,
+                        initial,
+                        on_submit_action,
+                        buffer_name,
+                        completion.map(|c| *c),
+                    )
                 });
                 for s in signals {
                     self.handle_renderer_signal(s);

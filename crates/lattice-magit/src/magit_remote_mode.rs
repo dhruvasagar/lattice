@@ -173,6 +173,7 @@ impl Mode for MagitRemoteMode {
                         initial: String::new(),
                         on_submit_action: "action:magit-remote-add-url".to_string(),
                         buffer_name: None,
+                        completion: None,
                     })
                 }),
             },
@@ -190,6 +191,7 @@ impl Mode for MagitRemoteMode {
                         initial: String::new(),
                         on_submit_action: "action:magit-remote-add-finish".to_string(),
                         buffer_name: Some(add_prompt_buffer_name(&name)),
+                        completion: None,
                     })
                 }),
             },
@@ -217,6 +219,7 @@ impl Mode for MagitRemoteMode {
                         initial: entry.name.clone(),
                         on_submit_action: "action:magit-remote-rename-finish".to_string(),
                         buffer_name: Some(rename_prompt_buffer_name(&entry.name)),
+                        completion: None,
                     })
                 }),
             },
@@ -247,6 +250,7 @@ impl Mode for MagitRemoteMode {
                         initial: entry.fetch_url.clone(),
                         on_submit_action: "action:magit-remote-set-url-finish".to_string(),
                         buffer_name: Some(set_url_prompt_buffer_name(&entry.name)),
+                        completion: None,
                     })
                 }),
             },

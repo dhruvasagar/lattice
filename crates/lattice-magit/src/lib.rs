@@ -1363,6 +1363,7 @@ fn register_ex_commands(
                                     initial: String::new(),
                                     on_submit_action: prompt_action.to_string(),
                                     buffer_name: None,
+                                    completion: None,
                                 },
                             })
                         }),

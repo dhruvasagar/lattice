@@ -511,6 +511,11 @@ pub enum Action {
     /// `<Esc>` / `<C-c>` in `prompt-line-mode` — cancel, restore the
     /// prior editing buffer.
     PromptLineCancel,
+    /// `<Tab>` in `prompt-line-mode` — complete the word at the cursor, or
+    /// select the next candidate.
+    PromptLineComplete,
+    /// `<S-Tab>` in `prompt-line-mode` — select the previous candidate.
+    PromptLineCompletePrev,
     /// Replace the echo area with a typed message.
     Echo(EchoMessage),
 

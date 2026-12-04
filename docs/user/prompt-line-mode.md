@@ -15,6 +15,21 @@ you type it in.
 |---|---|
 | `<CR>` | Submit |
 | `<Esc>` or `<C-c>` | Cancel |
+| `<Tab>` | Complete the word at the cursor, then the next candidate |
+| `<S-Tab>` | The previous candidate |
+
+## Completion
+
+A prompt can come with the words it expects, such as a file's tags. Then
+`<Tab>` completes the word you are on, as on the `:` line: one match is
+put in outright, and several extend the word as far as they agree and
+show the rest, with `(n/m)` on the prompt. `<Tab>` and `<S-Tab>` move
+through them, `<CR>` takes one (a second `<CR>` submits) and `<Esc>`
+puts back what you typed. Keep typing to narrow the list. A prompt that
+takes several words, like `:work:health:`, completes only the one at
+the cursor.
+
+A prompt with no words to offer leaves `<Tab>` alone.
 
 ## Generic on purpose
 

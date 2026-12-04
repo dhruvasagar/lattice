@@ -576,8 +576,15 @@ fn apply_peer_effects(editor: &mut Editor, out: DispatchOutcome) {
                 initial,
                 on_submit_action,
                 buffer_name,
+                completion,
             } => {
-                let _ = editor.open_prompt_line(prompt, initial, on_submit_action, buffer_name);
+                let _ = editor.open_prompt_line(
+                    prompt,
+                    initial,
+                    on_submit_action,
+                    buffer_name,
+                    completion.map(|c| *c),
+                );
             }
             _ => {}
         }

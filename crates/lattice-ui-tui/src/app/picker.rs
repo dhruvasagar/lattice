@@ -203,9 +203,10 @@ impl App {
         initial: String,
         on_submit_action: String,
         buffer_name: Option<String>,
+        completion: Option<lattice_grammar::PromptCompletion>,
     ) {
         let signals = self.mutate_editor_with(move |e| {
-            e.open_prompt_line(prompt, initial, on_submit_action, buffer_name)
+            e.open_prompt_line(prompt, initial, on_submit_action, buffer_name, completion)
         });
         for s in signals {
             self.handle_renderer_signal(s);

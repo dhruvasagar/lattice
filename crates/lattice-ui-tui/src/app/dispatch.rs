@@ -549,6 +549,8 @@ impl App {
             | Action::SearchLineToggleExpand
             | Action::PromptLineSubmit
             | Action::PromptLineCancel
+            | Action::PromptLineComplete
+            | Action::PromptLineCompletePrev
             // 5.5.G.11: picker append/backspace/select + close-hover.
             | Action::PickerAppend(_)
             | Action::PickerBackspace
@@ -1269,7 +1271,14 @@ impl App {
                 initial,
                 on_submit_action,
                 buffer_name,
-            } => self.do_open_prompt(prompt, initial, on_submit_action, buffer_name),
+                completion,
+            } => self.do_open_prompt(
+                prompt,
+                initial,
+                on_submit_action,
+                buffer_name,
+                completion.map(|c| *c),
+            ),
             // 5.5.F.4.4: `BufferDelete` migrated to
             // `Editor::handle_effect`; emits `BufferActivated` for the
             // post-activation tail. Routed through the grouped no-op
@@ -2990,6 +2999,7 @@ mod tests {
     fn entering_command_line_dismisses_open_completion() {
         let mut a = app_with("xx", 10);
         a.editor.completion_state = Some(CompletionState {
+            original_cursor: 0,
             candidates: Vec::new(),
             selected: 0,
             replace_start: 0,

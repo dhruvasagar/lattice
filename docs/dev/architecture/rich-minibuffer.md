@@ -261,8 +261,9 @@ on_submit_action, buffer_name }`:
   `focus_editing_buffer`/`restore_editing_buffer` shape as
   `command-line-mode`/`search-line-mode`; new `ModalState::Prompt`.
   `<CR>` → `action:prompt-line-submit`, `<Esc>`/`<C-c>` →
-  `action:prompt-line-cancel` — no history ring, no completion, no
-  purpose-specific logic (unlike tier 1's `:`/`/`, which own those).
+  `action:prompt-line-cancel`, `<Tab>`/`<S-Tab>` → completion over a list
+  the caller supplies (below) — no history ring and no purpose-specific
+  logic (unlike tier 1's `:`/`/`, which own those).
 - **Closure-free by design, matching `Effect::Confirm`'s convention**:
   `on_submit_action` names a registered `action:*` handler (resolved via
   `CommandRegistryHandle::id_by_name` + `ActionHandlerRegistry::lookup`),
@@ -294,13 +295,61 @@ on_submit_action, buffer_name }`:
   `BranchPickBaseSource` (`magit.md` §12.9) is the first consumer:
   pick a base branch via a real picker, then this prompt asks for the
   new branch's name.
-- Host-internal: `Effect::OpenPrompt` and `AppEffect::PromptLineSubmit`/
-  `PromptLineCancel` are not mirrored over WIT (same "host-internal
-  minibuffer-prompt effect" carve-out as every `*Line*` `AppEffect`
-  already gets in `lattice-plugin-host/src/boundary_app_effect.rs`) —
-  plugins don't get this for free yet, unlike the paramount-#2 framing
-  in §7 below, which describes the STEADY-STATE substrate shape, not
-  today's plugin-visibility boundary.
+- `Effect::OpenPrompt` crosses WIT as `effect::open-prompt`, so a plugin
+  opens a prompt as a native caller does, and a plugin action can be its
+  `on_submit_action` (the typed text arrives as the first argument, the
+  smuggled `buffer_name` as the second). The key effects —
+  `AppEffect::PromptLineSubmit` / `PromptLineCancel` / `PromptLineComplete`
+  / `PromptLineCompletePrev` — stay host-internal, the carve-out every
+  `*Line*` `AppEffect` gets in `lattice-plugin-host/src/boundary_app_effect.rs`:
+  a plugin opens prompts, it does not drive their keys.
+
+### 6.1 Prompt completion
+
+`Effect::OpenPrompt { …, completion: Option<PromptCompletion> }` carries
+the words `<Tab>` completes from: `values`, and `separators` — the
+characters that end one word and start the next, so a prompt that takes
+several (`:work:health:`) completes the word at the cursor, not the line.
+Empty separators make the whole text before the cursor the word.
+
+- **A list on the prompt, not a named source.** The words belong to the
+  moment the prompt opens: a file's `#+TAGS:` vocabulary, the tags the
+  buffer already uses, an entry's properties. A source registered once
+  per load (`grammar.register-completion-values`, which serves the `:`
+  line's arguments) cannot follow that, and a named source called on each
+  `<Tab>` would put a guest call on the key. The list crosses once, with
+  the prompt, and the host matches it natively through the same
+  `CompletionPipeline::for_values` the `:` line uses for published value
+  lists — so `<Tab>` and every narrowing keystroke stay in the host.
+- **The `:` line's keys and display, not new ones.** The candidates live
+  in the editor's one `completion_state`, which both renderers already
+  draw for the `:` line whatever line is open; the prompt row adds only
+  the `(n/m)` count, from the shared `cmdline_row::trailing_hints`.
+  `<Tab>` inserts a single match outright (`completion.auto_insert_single`)
+  or extends the word to what the candidates share; `<Tab>` / `<S-Tab>`
+  move the selection; `<CR>` takes it and a second `<CR>` submits; `<Esc>`
+  restores the typed text and cursor, and a second `<Esc>` cancels.
+  Muscle memory from the `:` line carries over unchanged.
+- **The shared part is taken over the candidates that start with the
+  word.** Matching is fuzzy, so `the-end` matches `he`; it is shown, but
+  it must not drag the extension of `he` → `heal` back to nothing. Every
+  word a prompt completes is from a closed list, which is the same
+  argument that made the `:` line take command names' shared part over
+  the prefix pool.
+- **The cursor can be anywhere.** Unlike the `:` line, which completes at
+  its end, a prompt completes the word ending at the cursor and leaves the
+  text after it in place; the candidates record the cursor at open so
+  `<Esc>` puts it back. Narrowing is driven from `apply_edit_blocking`,
+  the one chokepoint every prompt edit passes, at the edit's end
+  position — the caller moves the cursor only after the edit returns.
+- **A prompt without a list ignores `<Tab>`**, rather than inserting a
+  literal tab into a one-line answer.
+
+Rejected: **a WIT completion-source call per `<Tab>`.** It would let a list
+change while the prompt is open, which no caller needs, at the cost of a
+guest call on a key and a second source registry. **Matching in the
+guest** was rejected for the same reason the picker does not: a WASM
+crossing per narrowing keystroke (paramount #1).
 
 ## 7. Paramount-goal alignment
 

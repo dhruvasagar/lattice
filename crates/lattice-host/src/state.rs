@@ -308,6 +308,10 @@ pub struct CompletionState {
     pub replace_start: usize,
     /// Snapshot of the command line at popup-open time.
     pub original_line: String,
+    /// The cursor's byte offset in `original_line`, so dismissing the
+    /// candidates puts it back as well as the text. The end of the line on
+    /// the `:` line, which completes only there; anywhere on a prompt.
+    pub original_cursor: usize,
 }
 /// Most-recently-completed visual selection. Used by `gv` to
 /// reselect.

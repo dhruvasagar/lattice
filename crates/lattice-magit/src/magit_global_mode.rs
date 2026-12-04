@@ -586,6 +586,7 @@ fn global_action_handler_contributions() -> Vec<ActionHandlerContribution> {
                 initial: String::new(),
                 on_submit_action: "action:magit-global-bisect-start-finish".to_string(),
                 buffer_name: Some(bisect_start_buffer_name(&bad)),
+                completion: None,
             })
         }),
     });
@@ -739,6 +740,7 @@ fn global_action_handler_contributions() -> Vec<ActionHandlerContribution> {
                 // the prompt buffer is the active one, so nothing else
                 // still knows which file this was.
                 buffer_name: Some(format!("*magit:rename:{from}*")),
+                completion: None,
             })
         }),
     });
@@ -1827,6 +1829,7 @@ fn global_action_handler_contributions() -> Vec<ActionHandlerContribution> {
                         initial: $initial.to_string(),
                         on_submit_action: $finish.to_string(),
                         buffer_name: Some($buffer.to_string()),
+                        completion: None,
                     })
                 }),
             });
@@ -1857,6 +1860,7 @@ fn global_action_handler_contributions() -> Vec<ActionHandlerContribution> {
                     // one finish handler for all five, rather than five
                     // near-identical ones.
                     buffer_name: Some(format!("*magit:subtree:{}*", op.sub)),
+                    completion: None,
                 })
             }),
         });
@@ -2128,6 +2132,7 @@ fn global_action_handler_contributions() -> Vec<ActionHandlerContribution> {
                 initial: String::new(),
                 on_submit_action: "action:magit-global-clone-dest".to_string(),
                 buffer_name: Some("*magit:clone*".to_string()),
+                completion: None,
             })
         }),
     });
@@ -2153,6 +2158,7 @@ fn global_action_handler_contributions() -> Vec<ActionHandlerContribution> {
                 // way the branch-create wizard carries its base, and
                 // magit's blame / rebase / revision modes carry theirs.
                 buffer_name: Some(format!("*magit:clone-from:{url}*")),
+                completion: None,
             })
         }),
     });
@@ -3462,6 +3468,7 @@ fn prompt_seeded(prompt: &str, finish_action: &str, initial: String) -> Effect {
         initial,
         on_submit_action: finish_action.to_string(),
         buffer_name: None,
+        completion: None,
     }
 }
 

@@ -5929,7 +5929,21 @@ impl Render for EditorView {
                     let typed = modeline.prompt_text.to_string();
                     let caret =
                         lattice_host::cmdline_row::caret_byte(&typed, ad_row.cursor.byte as usize);
-                    typed_row(label, vec![(typed, None)], Some(caret), caret_color)
+                    let mut row = typed_row(label, vec![(typed, None)], Some(caret), caret_color);
+                    // A prompt that completes shows the `:` line's `(n/m)`.
+                    let completion = self.app.render_state.load().completion.clone();
+                    for hint in lattice_host::cmdline_row::trailing_hints(
+                        false,
+                        false,
+                        completion
+                            .state
+                            .as_deref()
+                            .map(|s| (s.selected, s.candidates.len())),
+                        None,
+                    ) {
+                        row = row.child(div().text_color(rgb(dim_fg)).child(hint.text));
+                    }
+                    row
                 } else {
                     div().child(bottom_row)
                 };

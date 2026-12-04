@@ -47,6 +47,7 @@ fn prompt() -> Effect {
         initial: String::new(),
         on_submit_action: "org-capture-answer".to_string(),
         buffer_name: None,
+        completion: None,
     }
 }
 

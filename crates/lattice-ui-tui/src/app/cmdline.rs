@@ -1616,6 +1616,7 @@ mod prompt_line {
             String::new(),
             "action:no-such-action".to_string(),
             Some("*magit:test-prompt*".to_string()),
+            None,
         );
         // `press` dispatches against the PUBLISHED snapshot, exactly as
         // the real input loop does. Without this the keys would be
@@ -1705,6 +1706,7 @@ mod prompt_line {
             String::new(),
             "action:no-such-action".to_string(),
             Some("*magit:clone*".to_string()),
+            None,
         );
         a.editor.publish_render_state();
         a.editor.do_paste_text("https://github.com/owner/repo.git");
@@ -1724,6 +1726,7 @@ mod prompt_line {
             "Clone into: ".to_string(),
             "/tmp/".to_string(),
             "action:no-such-action".to_string(),
+            None,
             None,
         );
         a.editor.publish_render_state();
@@ -1746,6 +1749,7 @@ mod prompt_line {
             "Clone repository: ".to_string(),
             String::new(),
             "action:no-such-action".to_string(),
+            None,
             None,
         );
         a.editor.publish_render_state();
@@ -1802,6 +1806,7 @@ mod prompt_line {
             "P: ".to_string(),
             String::new(),
             "action:no-such-action".to_string(),
+            None,
             None,
         );
         c.editor.publish_render_state();
@@ -1879,6 +1884,7 @@ mod prompt_line {
             String::new(),
             "action:no-such-action".to_string(),
             None,
+            None,
         );
         a.editor.publish_render_state();
         a.editor.do_paste_from_clipboard();
@@ -1926,6 +1932,7 @@ mod prompt_line {
             "Clone into: ".to_string(),
             "/tmp/repo".to_string(),
             "action:no-such-action".to_string(),
+            None,
             None,
         );
         a.editor.publish_render_state();

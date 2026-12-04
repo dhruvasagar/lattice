@@ -67,6 +67,7 @@ fn a_prompt_submit_fires_a_plugin_grammar_action() {
         "call the bank".to_string(),
         "org-capture-submit".to_string(),
         None,
+        None,
     );
     submit(&mut editor);
 
@@ -100,6 +101,7 @@ fn the_smuggled_buffer_name_comes_back_with_the_submit() {
         "call the bank".to_string(),
         "org-capture-submit".to_string(),
         Some("*org-capture:t*".to_string()),
+        None,
     );
     submit(&mut editor);
 
@@ -146,6 +148,7 @@ fn a_native_action_handler_still_takes_precedence() {
         "typed".to_string(),
         "both-registered".to_string(),
         None,
+        None,
     );
     submit(&mut editor);
 
@@ -168,6 +171,7 @@ fn an_unknown_submit_action_echoes() {
         "p: ".to_string(),
         "typed".to_string(),
         "no-such-action".to_string(),
+        None,
         None,
     );
     submit(&mut editor);

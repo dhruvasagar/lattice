@@ -5,8 +5,8 @@
 //!     `SourceLayer::Plugin` provenance,
 //!   - `auto-pair-mode` registers into the mode registry and OWNS its
 //!     insert-mode keymap (bindings resolve only when the mode is active),
-//!   - the `auto-pair.style` / `auto-pair.close-key` **options** register into
-//!     the shared config registry.
+//!   - the `auto-pair.style` **option** registers into the shared config
+//!     registry; the manual close key is a binding, not an option.
 //!
 //! This is the AP.1.0 spike made real through the production loader path: the
 //! same `.wasm` is instantiated once per seam (grammar sync / modes+config
@@ -189,13 +189,27 @@ async fn bundled_auto_pair_registers_grammar_modes_and_config_through_the_loader
         "`\"` binds to the plugin's quote action when auto-pair-mode is active"
     );
 
-    // 3. CONFIG — the options registered (async drain).
-    for option in ["auto-pair.style", "auto-pair.close-key"] {
-        assert!(
-            config_registry.lookup(option).is_some(),
-            "the option `{option}` registered from the plugin"
-        );
-    }
+    // 3. CONFIG — the option registered (async drain).
+    assert!(
+        config_registry.lookup("auto-pair.style").is_some(),
+        "the option `auto-pair.style` registered from the plugin"
+    );
+    // The close key is chosen in the keymap: `<C-j>` is bound in the mode's
+    // layer, and there is no option claiming to choose it. One that was
+    // registered but never read let a user set it and see nothing change; with
+    // none, a stale setting is reported as unclaimed instead.
+    let close_key = lattice_protocol::parse_chord_sequence("<C-j>").expect("<C-j> parses");
+    assert!(
+        matches!(
+            keymap.lookup_with_context(BindingMode::Insert, &close_key, &[mode]),
+            LookupResult::Bound { .. }
+        ),
+        "`<C-j>` binds to the manual close action when auto-pair-mode is active"
+    );
+    assert!(
+        config_registry.lookup("auto-pair.close-key").is_none(),
+        "no option claims to choose the close key"
+    );
 
     // Provenance recorded for `:list-plugins`.
     {

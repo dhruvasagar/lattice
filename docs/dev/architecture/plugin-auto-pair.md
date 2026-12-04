@@ -41,8 +41,9 @@ It ships **two styles**, gated by config:
 A typed option `auto-pair.style` = `auto` | `manual`, default `auto`, registered
 via the **config** seam. The plugin reads it and registers the matching insert-mode
 keymap; on an `OptionChanged` for it (via the **events** seam), it re-registers —
-so the style flips live. Two more options: `auto-pair.close-key` (default
-`<C-j>`, the manual close key) and the pairs table (§4), modifiable at runtime.
+so the style flips live. The manual close key is `<C-j>`, bound in
+`auto-pair-mode`'s keymap. It is not an option: a user who wants another key binds
+it to `auto-pair-close-manual`, the way every other key is chosen.
 
 | Style | Openers `( [ { < " ' \`` | Closers | Close key |
 |---|---|---|---|

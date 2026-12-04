@@ -13,7 +13,6 @@ deletes both. The full set is `() [] {}` and `"" '' \`\``.
 |---|---|---|---|
 | `auto-pair.enabled` | bool | `true` | Enable/disable `auto-pair-mode`. |
 | `auto-pair.style` | `auto` \| `manual` | `auto` | `auto` completes pairs on the opening key; `manual` self-inserts and closes on the close key. |
-| `auto-pair.close-key` | key | `<C-j>` | The manual-style close key. |
 
 **The `manual` style.** With `auto-pair.style=manual`, the pair keys just insert
 themselves; a single key (`<C-j>`) closes the nearest *unmatched* opener above the
@@ -25,6 +24,14 @@ model.
 ```toml
 # lattice.toml — manual pairing
 auto-pair.style = "manual"
+```
+
+The close key is a binding, so another key is chosen the way any key is — bind it
+to `auto-pair-close-manual` in insert mode, from `init.rs`'s `register_keymap`
+(`:help init`):
+
+```rust
+keymap::register_binding(BindingMode::Insert, "<C-l>", "auto-pair-close-manual");
 ```
 
 **Testing it.** Open any file, enter insert mode, and:

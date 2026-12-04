@@ -9,7 +9,7 @@
 //!     insert-mode keymap. Declared the plugin's `default_mode` (AP.4/PM.3), so the
 //!     loader's `auto-pair.enabled` gate (default true) enables it out of the box;
 //!     `:set auto-pair.enabled=false` turns it off. No init.rs needed.
-//!   - **config** — `auto-pair.style` (`auto` | `manual`) + `auto-pair.close-key`.
+//!   - **config** — `auto-pair.style` (`auto` | `manual`).
 //!
 //! **The `auto` style** for the bracket pairs `() [] {}` and the quote pairs
 //! `"" '' `` `` (all share three primitives):
@@ -416,10 +416,13 @@ impl Guest for Component {
                 bind("\"", "auto-pair-quote-double"),
                 bind("'", "auto-pair-quote-single"),
                 bind("`", "auto-pair-quote-backtick"),
-                // AP.3: the manual close key (default `<C-j>`) and backspace. Both
-                // read state at dispatch and DECLINE when they have nothing to do,
-                // so they compose with the rest of the keymap (the close key only
-                // acts in `manual` style; backspace only on an empty pair).
+                // The manual close key and backspace. Both read state at dispatch
+                // and DECLINE when they have nothing to do, so they compose with
+                // the rest of the keymap (the close key only acts in `manual`
+                // style; backspace only on an empty pair). The close key is a
+                // binding, not an option: a user who wants another key binds it
+                // to `auto-pair-close-manual` in their keymap, which is the one
+                // mechanism every other key is chosen by.
                 bind("<C-j>", "auto-pair-close-manual"),
                 bind("<BS>", "auto-pair-backspace"),
             ],
@@ -448,19 +451,13 @@ impl Guest for Component {
     }
 
     fn register_options() {
-        // Short names — the host auto-namespaces them by plugin id, so these
-        // register as `auto-pair.style` / `auto-pair.close-key`.
+        // A short name — the host namespaces it by plugin id, so this registers
+        // as `auto-pair.style`.
         config::register_option(
             "style",
             OptionType::String,
             "auto",
             "auto = complete pairs on the opening key; manual = the close key emits the pair",
-        );
-        config::register_option(
-            "close-key",
-            OptionType::String,
-            "<C-j>",
-            "insert-mode key that closes the nearest unmatched pair (manual style)",
         );
     }
 }

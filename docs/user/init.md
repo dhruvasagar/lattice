@@ -314,8 +314,13 @@ fn setup() {
 
     // …or keep it on and switch to the manual close-key style:
     config::set_option("auto-pair.style", "manual");
-    config::set_option("auto-pair.close-key", "<C-l>");
 }
+
+// The manual close key is `<C-j>`. It is a binding, not an option: to close
+// with another key, bind it like any other — in your `register_keymap`
+// (see "Keybindings" below), insert mode, to the plugin's action:
+//
+//     keymap::register_binding(BindingMode::Insert, "<C-l>", "auto-pair-close-manual");
 ```
 
 You can equally set these in `lattice.toml` (`auto-pair.enabled = false`) or live

@@ -13,7 +13,9 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.5a | Live checking: an error sign on each line `:w` would refuse, the problem in the headerline                                                                                                            | ✅     |
 | CU.5b | Value completion: enum values with their docs, `true` / `false`                                                                                                                                       | ✅     |
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | ✅     |
-| CU.7  | Field decorations: the mode publishes typed value spans; GPUI paints checkbox / chip / field in the same cells; a click in either peer is a text edit; paint bench                                    | 📝     |
+| CU.7a | Field spans on the display row: `lattice_core::fields` (`FieldSource`, `FieldSources`), `DisplayLine::fields` built by the cells worker, customize-mode's source                                      | ✅     |
+| CU.7b | A click on a field is a text edit, resolved once in the host for both peers: a toggle writes the other value, a choice opens the value completion at the span                                         | 📝     |
+| CU.7c | The paint: GPUI draws checkbox / chip / field over exactly the value's cells, the TUI styles the value by kind; paint bench                                                                            | 📝     |
 | CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
 
 Each slice adds its own CHANGELOG entry when a user sees the change.
@@ -168,3 +170,18 @@ Both peers in lock step: the field decorations are host-side content and only
 the paint differs. Tests: the click-to-edit path as a peer-conformance scenario
 run by both peers; the widgets occupy the value's cells exactly. Bench: the
 per-frame field paint for a full view.
+
+Decided 2026-12-05 (Dhruva): fields live on the display row, built by the cells
+worker, rather than coming from a per-frame `Mode` method; a choice opens the
+value completion at the span (design §5). Split in three so each lands green.
+
+### CU.7a
+
+The stamp of a buffer's source is added into the matrix's syntax axis rather
+than a new `MatrixVersion` axis: fields are rebuild-class, as the static spans
+and diff refinement already added there are, and a new axis would touch every
+literal that builds one. Tests: `fields.rs` (registry stamps, the click lookup)
+in lattice-core; the value extent in customize's `fields.rs`; in
+`customize_view.rs`, each value a field of its option's kind, a field following
+its text through an edit and a line added above, the source removed with the
+view.

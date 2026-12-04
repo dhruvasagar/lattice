@@ -98,6 +98,7 @@ pub mod buffers;
 pub mod clipboard;
 pub mod document;
 pub mod error;
+pub mod fields;
 pub mod folding;
 // RF.0: the `format.{indent,reflow,reformat}` provider vocabulary. Here
 // for the same reason `indent` is — the resolver lives in the host but
@@ -138,6 +139,7 @@ pub use crate::buffers::{BufferFlags, BufferId, BufferKind};
 pub use crate::clipboard::{Clipboard, ClipboardHandle, ClipboardRead, FakeClipboard};
 pub use crate::document::{Document, DocumentBuilder};
 pub use crate::error::{CoreError, CoreResult};
+pub use crate::fields::{FieldKind, FieldSource, FieldSources, FieldSourcesHandle, FieldSpan};
 pub use crate::folding::{
     Fold, FoldMethod, FoldOverlayService, FoldOverlayServiceHandle, FoldSource, ProviderId,
     ProviderKind,

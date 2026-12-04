@@ -201,6 +201,29 @@ Field decorations are a general primitive — a typed, clickable span — not a
 customize feature. Magit's transient toggles and the dashboard are the next
 likely users.
 
+**Where they live: on the display row.** A mode sets a `FieldSource` for its
+buffer (`lattice_core::fields`), and the cells worker asks it for each line it
+builds and stores the answer on the line's `DisplayLine`, beside its conceals,
+in source bytes. A source answers from the line's text alone, so the worker's
+incremental reuse and row shift keep a field right through an edit with no
+extra work: an unchanged line's row, fields included, is reused or moved, and
+only the edited line's field is recomputed. The source's stamp joins the
+matrix's syntax axis — fields change no character, so a renderer keeps
+painting while rows rebuild with them.
+
+The rejected alternative was a `Mode` method the renderers call per frame,
+like `gutter_decorations`. Smaller, but the spans it returns are computed for
+some text version, and after an edit that adds or removes a line they sit on
+the wrong rows, or are withheld, for a frame or two — a widget moving on a
+line the user did not edit, which the keystroke contract forbids.
+
+**A choice opens the value completion at the span.** Clicking a choice puts
+the cursor on the value and opens the same popup `<C-Space>` does there (§4),
+anchored at the value, each value with its doc; accepting replaces the value
+and returns to Normal mode. Both peers already draw that popup in place. A
+centred picker was rejected for opening away from the value, and a dropdown
+widget of its own for being the window peer's alone.
+
 ## 6. `:w` belongs to the mode
 
 A mode claims a bare `:w` by naming one of its actions:

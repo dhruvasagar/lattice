@@ -105,11 +105,23 @@ pub struct DisplayLine {
     /// width is derivable from the range and a second encoding of
     /// it could only ever disagree with the first.
     pub conceals: Arc<[lattice_cells::ConcealRange]>,
+    /// The typed values on this line the buffer's mode marked as fields
+    /// ([`lattice_core::fields`]), in source bytes like [`Self::conceals`].
+    /// A source answers from the line's text alone, so a row reused or
+    /// shifted after an edit keeps fields that are still right. Empty for
+    /// every buffer without a field source.
+    pub fields: Arc<[lattice_core::FieldSpan]>,
     /// Display width in columns (char count of `text`). Soft-wrap
     /// geometry reads this via [`DisplayMatrix::segment_count`].
     pub col_count: u32,
     /// `Some` when this line heads a closed fold.
     pub fold: Option<FoldHead>,
+}
+
+/// The fields of a line that has none, which is every line of a buffer
+/// without a field source.
+pub fn no_fields() -> Arc<[lattice_core::FieldSpan]> {
+    Arc::from([] as [lattice_core::FieldSpan; 0])
 }
 
 impl DisplayLine {
@@ -123,6 +135,7 @@ impl DisplayLine {
             runs: self.runs.clone(),
             col_map: self.col_map.clone(),
             conceals: self.conceals.clone(),
+            fields: self.fields.clone(),
             col_count: self.col_count,
             fold: self.fold,
         }
@@ -456,6 +469,7 @@ mod tests {
             ),
             col_map: Arc::from([] as [(u32, u32); 0]),
             conceals: Arc::from([] as [lattice_cells::ConcealRange; 0]),
+            fields: no_fields(),
             col_count,
             fold: None,
         }

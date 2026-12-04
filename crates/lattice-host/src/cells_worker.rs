@@ -528,6 +528,7 @@ fn publish_sticky_context(
             runs: Arc::from(runs.into_boxed_slice()),
             col_map: Arc::from(col_map.into_boxed_slice()),
             conceals: Arc::from(conceals.into_boxed_slice()),
+            fields: crate::display_matrix::no_fields(),
             col_count,
             fold: None,
         };
@@ -854,6 +855,7 @@ pub fn recompute_pane(
                     scroll: pane.scroll,
                     version: pane.version,
                     reveal_line: pane.conceal_reveal_line,
+                    field_source: pane.field_source.as_deref(),
                 },
                 ct,
                 whitespace,
@@ -1138,6 +1140,7 @@ fn try_incremental_build(
                 conceal_rules: &[],
                 excerpt_conceal: &[],
                 semantic_tokens: &[],
+                field_source: None,
             };
             let rows = build_chunk_rows(&inputs, 0, new_line_count);
             let chunk = Arc::new(CellChunk::new(0, rows, new_version));
@@ -1182,6 +1185,7 @@ fn try_incremental_build(
             excerpt_conceal: &[], // legacy cell path; build_chunk_rows ignores these
             conceal_reveal_line: None,
             semantic_tokens: &[],
+            field_source: None,
         };
         rows.extend(build_chunk_rows(&inputs, edit_lo, affected_hi));
         // Suffix: lines past the edit — reuse with shifted source line.
@@ -1281,6 +1285,7 @@ fn try_incremental_build(
         excerpt_conceal: &[],
         conceal_reveal_line: None,
         semantic_tokens: &[],
+        field_source: None,
     };
     let mut cur = rebuild_lo;
     while cur < rebuild_hi {
@@ -1404,6 +1409,7 @@ fn build_matrix(
                 excerpt_conceal: &[], // legacy cell path; build_chunk_rows ignores these
                 conceal_reveal_line: None,
                 semantic_tokens: &[],
+                field_source: None,
             };
             let rows = build_chunk_rows(&inputs, 0, line_count);
             let chunk = Arc::new(CellChunk::new(0, rows, version));
@@ -1442,6 +1448,7 @@ fn build_matrix(
                 excerpt_conceal: &[], // legacy cell path; build_chunk_rows ignores these
                 conceal_reveal_line: None,
                 semantic_tokens: &[],
+                field_source: None,
             };
             let mut chunks: Vec<Arc<CellChunk>> =
                 Vec::with_capacity(((win_hi - win_lo) / chunk_size + 1) as usize);
@@ -1736,6 +1743,9 @@ struct ChunkInputs<'a> {
     /// lines, so no window base to keep in step. Empty for a buffer
     /// with none, and for an edit that moved lines under stale tokens.
     semantic_tokens: &'a [lattice_lsp::cache::DecodedSemanticToken],
+    /// The buffer's field source, asked for each row built; `None` for
+    /// every buffer whose mode marks no fields.
+    field_source: Option<&'a dyn lattice_core::FieldSource>,
 }
 
 /// Build the row vector for one chunk covering source lines
@@ -2327,6 +2337,15 @@ fn build_display_rows(
         } else {
             crate::semantic_spans::modifier_spans_for_line(inputs.semantic_tokens, line_idx, &text)
         };
+        // From the source text, before it is expanded for display: fields are
+        // in source bytes, like conceals.
+        let fields = match inputs.field_source {
+            Some(source) => {
+                let line = text.trim_end_matches(['\n', '\r']);
+                Arc::from(source.fields(line).into_boxed_slice())
+            }
+            None => crate::display_matrix::no_fields(),
+        };
         let (text, runs, col_map, conceals, col_count) = build_display_row_with_mods(
             &text,
             line_spans,
@@ -2358,6 +2377,7 @@ fn build_display_rows(
             runs: Arc::from(runs.into_boxed_slice()),
             col_map: Arc::from(col_map.into_boxed_slice()),
             conceals: Arc::from(conceals.into_boxed_slice()),
+            fields,
             col_count,
             // Fold-head metadata is wired when the renderers consume
             // `DisplayMatrix` (B2); the cell path carried no fold info
@@ -2548,6 +2568,8 @@ struct DisplayMatrixInputs<'a> {
     version: MatrixVersion,
     // CL.1: the one line whose conceals are suppressed.
     reveal_line: Option<u32>,
+    // The buffer's field source; `None` for a buffer with no fields.
+    field_source: Option<&'a dyn lattice_core::FieldSource>,
 }
 
 fn build_display_matrix(
@@ -2570,6 +2592,7 @@ fn build_display_matrix(
         scroll,
         version,
         reveal_line,
+        field_source,
     } = inputs;
     // CV.2: the row range, in **content** space. This is where the
     // phantom trailing row was born: ropey's raw `line_count()` counts
@@ -2664,6 +2687,7 @@ fn build_display_matrix(
                 excerpt_conceal: &excerpt_conceal,
                 conceal_reveal_line: reveal_line,
                 semantic_tokens,
+                field_source,
             };
             let rows = build_display_rows(&inputs, 0, line_count);
             let chunk = Arc::new(DisplayChunk::new(0, rows, version));
@@ -2694,6 +2718,7 @@ fn build_display_matrix(
                 excerpt_conceal: &excerpt_conceal,
                 conceal_reveal_line: reveal_line,
                 semantic_tokens,
+                field_source,
             };
             let mut chunks: Vec<Arc<DisplayChunk>> =
                 Vec::with_capacity(((win_hi - win_lo) / chunk_size + 1) as usize);
@@ -2804,6 +2829,7 @@ fn try_incremental_reveal_build(
                 runs: Arc::from(runs.into_boxed_slice()),
                 col_map: Arc::from(col_map.into_boxed_slice()),
                 conceals: Arc::from(conceals.into_boxed_slice()),
+                fields: row.fields.clone(),
                 col_count,
                 fold: row.fold,
             };
@@ -3029,6 +3055,7 @@ fn try_incremental_display_build(
                 excerpt_conceal: &excerpt_conceal,
                 conceal_reveal_line: pane.conceal_reveal_line,
                 semantic_tokens: mod_tokens,
+                field_source: pane.field_source.as_deref(),
             };
             let rows = build_display_rows(&inputs, 0, new_line_count);
             let chunk = Arc::new(DisplayChunk::new(0, rows, new_version));
@@ -3066,6 +3093,7 @@ fn try_incremental_display_build(
             // CL.1: a sticky-context header is never the cursor line.
             conceal_reveal_line: None,
             semantic_tokens: mod_tokens,
+            field_source: pane.field_source.as_deref(),
         };
         rows.extend(build_display_rows(&inputs, edit_lo, affected_hi));
         rows.extend(
@@ -3177,6 +3205,7 @@ fn try_incremental_display_build(
         conceal_rules: &conceal_rules,
         excerpt_conceal: &excerpt_conceal,
         semantic_tokens: mod_tokens,
+        field_source: pane.field_source.as_deref(),
     };
 
     // Assemble the zone rows in source-line order:
@@ -3714,6 +3743,7 @@ mod tests {
         let display_cell = display_cell_for(&matrix_cell);
         let pane_entry = crate::render_state::PaneCellsInputs {
             conceal_reveal_line: None,
+            field_source: None,
             pane_id: lattice_core::ui::pane::PaneId::default(),
             buffer_id: lattice_core::BufferId::default(),
             matrix: matrix_cell.clone(),
@@ -5284,6 +5314,7 @@ mod tests {
             runs: Arc::from([] as [crate::display_matrix::DisplayRun; 0]),
             col_map: Arc::from(col_map.into_boxed_slice()),
             conceals: Arc::from(conceals.into_boxed_slice()),
+            fields: crate::display_matrix::no_fields(),
             col_count,
             fold: None,
         };
@@ -5431,6 +5462,7 @@ mod tests {
                 scroll: 0,
                 version: v(1),
                 reveal_line: None,
+                field_source: None,
             },
             ct,
             &ws,
@@ -5772,6 +5804,7 @@ mod tests {
                 scroll: 0,
                 version: v(1),
                 reveal_line: None,
+                field_source: None,
             },
             ct,
             &ws,
@@ -7505,6 +7538,7 @@ mod tests {
                 };
                 let inputs = crate::render_state::PaneCellsInputs {
                     conceal_reveal_line: None,
+                    field_source: None,
                     // IG.2: default guide inputs — enabled with the default indent
                     // unit, which is the shape a test pane has unless it is
                     // exercising guides specifically.
@@ -7672,6 +7706,7 @@ mod tests {
             };
             let inputs = crate::render_state::PaneCellsInputs {
                 conceal_reveal_line: None,
+                field_source: None,
                 // IG.2: default guide inputs — enabled with the default indent
                 // unit, which is the shape a test pane has unless it is
                 // exercising guides specifically.
@@ -7778,6 +7813,7 @@ mod tests {
     ) -> crate::render_state::PaneCellsInputs {
         crate::render_state::PaneCellsInputs {
             conceal_reveal_line: None,
+            field_source: None,
             // IG.2: default guide inputs — enabled with the default indent
             // unit, which is the shape a test pane has unless it is
             // exercising guides specifically.

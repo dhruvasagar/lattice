@@ -1521,6 +1521,10 @@ pub struct PaneCellsInputs {
     /// other row is `Arc`-reused, so a cursor move costs two rows instead of a
     /// window.
     pub conceal_reveal_line: Option<u32>,
+    /// The source marking this buffer's fields, asked for each row the
+    /// worker builds ([`lattice_core::fields`]). `None` for a buffer whose
+    /// mode marks none, which costs the row build nothing.
+    pub field_source: Option<Arc<dyn lattice_core::FieldSource>>,
     /// IG.2: this buffer's resolved indent level. Guides are spaced by
     /// `shiftwidth` (one level of indent), not by `tabstop` (the width
     /// of a tab byte); `tabstop` is here too because measuring a

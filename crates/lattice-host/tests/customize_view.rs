@@ -992,3 +992,171 @@ fn customize_save_refuses_a_relative_file() {
         echo(&editor)
     );
 }
+
+/// The fields the cells worker built for the active view, as the text each
+/// one covers and its kind, by line.
+fn fields(editor: &mut Editor) -> Vec<(u32, String, lattice_core::FieldKind)> {
+    let rs = editor.build_render_state();
+    editor.render_state.store(std::sync::Arc::new(rs));
+    lattice_host::cells_worker::recompute(&editor.render_state);
+    let buffer = editor.active_pane_buffer_id();
+    let cells = editor.render_state.load().cells.load();
+    let pane = cells
+        .panes
+        .iter()
+        .find(|p| p.buffer_id == buffer)
+        .expect("a pane shows the view");
+    let matrix = pane.display_matrix.load();
+    let source = text(editor);
+    let lines: Vec<&str> = source.lines().collect();
+    matrix
+        .chunks
+        .iter()
+        .flat_map(|chunk| chunk.rows.iter())
+        .flat_map(|row| {
+            let line = lines[row.source_line as usize];
+            row.fields
+                .iter()
+                .map(|f| {
+                    (
+                        row.source_line,
+                        line[f.start as usize..f.end as usize].to_string(),
+                        f.kind,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Each value in a view is a field the window peer can draw a widget over,
+/// typed by its option: a switch a toggle, an enum a choice, a number text.
+/// Comments are not fields.
+#[test]
+fn each_value_is_a_field_typed_by_its_option() {
+    use lattice_core::FieldKind;
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let found = fields(&mut editor);
+    assert_eq!(
+        found,
+        vec![
+            (
+                line_of(&editor, "ui.window.decorations"),
+                "\"full\"".to_string(),
+                FieldKind::Choice
+            ),
+            (
+                line_of(&editor, "ui.window.start-maximized"),
+                "false".to_string(),
+                FieldKind::Toggle { on: false }
+            ),
+        ]
+    );
+
+    let _ = ex(&mut editor, "customize completion");
+    let found = fields(&mut editor);
+    let min_chars = line_of(&editor, "completion.min_chars");
+    assert!(
+        found
+            .iter()
+            .any(|(line, _, kind)| *line == min_chars && *kind == FieldKind::Text),
+        "{found:?}"
+    );
+}
+
+/// A field follows its text: editing a value retypes its field, and a line
+/// added above moves the fields below it with their lines.
+#[test]
+fn a_field_follows_its_text_through_an_edit() {
+    use lattice_core::FieldKind;
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = fields(&mut editor);
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = true/",
+    );
+    // Built once per edit, as the editor publishes after each: every edit's
+    // delta reaches the worker.
+    let _ = fields(&mut editor);
+    lattice_runtime::block_on(
+        editor
+            .document
+            .apply_edit(lattice_protocol::edit::Edit::insert(
+                lattice_protocol::position::Position::new(0, 0),
+                "# added\n",
+            )),
+    )
+    .expect("the edit applies");
+    // What the editor records for an edit it applies, so the worker takes
+    // its incremental path: reuse the rows below the edit, shifted down.
+    editor.last_edit_for_cells = Some(lattice_cells::EditDelta {
+        start_line: 0,
+        lines_removed: 0,
+        lines_added: 1,
+        old_end_at_bol: true,
+        ..Default::default()
+    });
+
+    let found = fields(&mut editor);
+
+    assert_eq!(
+        found,
+        vec![
+            (
+                line_of(&editor, "ui.window.decorations"),
+                "\"full\"".to_string(),
+                FieldKind::Choice
+            ),
+            (
+                line_of(&editor, "ui.window.start-maximized"),
+                "true".to_string(),
+                FieldKind::Toggle { on: true }
+            ),
+        ]
+    );
+}
+
+/// A buffer whose mode marks no fields has none, and a view's source goes
+/// when the view does.
+#[test]
+fn only_a_view_has_fields_and_only_while_it_is_open() {
+    let mut editor = boot();
+    assert!(
+        fields(&mut editor).is_empty(),
+        "the scratch buffer has none"
+    );
+    let _ = ex(&mut editor, "customize window");
+    assert!(!fields(&mut editor).is_empty());
+    let view = editor.active_pane_buffer_id();
+    let sources = editor
+        .services
+        .get::<lattice_core::FieldSourcesHandle>()
+        .expect("the host registers the field sources");
+    assert!(sources.get(view).is_some());
+
+    let _ = ex(&mut editor, "bd!");
+
+    assert!(sources.get(view).is_none(), "the view's source is removed");
+}
+
+/// Rows built with a source are rebuilt when it goes or comes back: its stamp
+/// is part of the matrix's version, so the cache cannot keep stale fields.
+#[test]
+fn setting_or_removing_a_source_rebuilds_the_rows() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    assert!(!fields(&mut editor).is_empty());
+    let view = editor.active_pane_buffer_id();
+    let sources = editor
+        .services
+        .get::<lattice_core::FieldSourcesHandle>()
+        .expect("the host registers the field sources");
+    let (stamp, source) = sources.get(view).expect("the view has a source");
+
+    sources.remove(view, stamp);
+    assert!(fields(&mut editor).is_empty(), "rebuilt without the source");
+    let _ = sources.set(view, source);
+    assert!(!fields(&mut editor).is_empty(), "rebuilt with it again");
+}

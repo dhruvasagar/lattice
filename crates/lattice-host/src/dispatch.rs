@@ -19783,6 +19783,15 @@ impl Editor {
         let conceal_reveal_line =
             (is_active_buffer && self.conceal_reveal()).then_some(self.cursor.line);
 
+        // The source a mode set for this buffer's fields. Its stamp joins the
+        // syntax axis below: fields change no character, so a renderer keeps
+        // painting while the rows rebuild with them.
+        let (field_stamp, field_source) = self
+            .services
+            .get::<lattice_core::FieldSourcesHandle>()
+            .and_then(|sources| sources.get(buffer_id))
+            .map_or((0, None), |(stamp, source)| (stamp, Some(source)));
+
         // IG.2: guides are buffer-local, so they resolve per pane rather
         // than from the publish-wide option cache.
         let guides = self.indent_guide_inputs(buffer_id);
@@ -19828,6 +19837,8 @@ impl Editor {
                     // A diff pane's refinement moves with its hunks, which
                     // can recompute after the text settled. 0 otherwise.
                     .wrapping_add(refine_ver)
+                    // A field source set or removed. 0 for a buffer with none.
+                    .wrapping_add(field_stamp)
             },
             inlay_hints: inlay_version,
             folds: if foldenable { folds_hash } else { !folds_hash },
@@ -19864,6 +19875,7 @@ impl Editor {
 
         PaneCellsInputs {
             conceal_reveal_line,
+            field_source,
             pane_id,
             buffer_id,
             matrix: self.cells_matrix_for(buffer_id),
@@ -55275,6 +55287,7 @@ mod tests {
             ),
             col_map: std::sync::Arc::from([] as [(u32, u32); 0]),
             conceals: std::sync::Arc::from([] as [lattice_cells::ConcealRange; 0]),
+            fields: crate::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
         };
@@ -60409,6 +60422,7 @@ mod tests {
             runs: std::sync::Arc::from([] as [DisplayRun; 0]),
             col_map: std::sync::Arc::from([] as [(u32, u32); 0]),
             conceals: std::sync::Arc::from(conceals),
+            fields: crate::display_matrix::no_fields(),
             col_count: 5,
             fold: None,
         };

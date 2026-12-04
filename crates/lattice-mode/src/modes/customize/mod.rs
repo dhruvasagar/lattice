@@ -5,8 +5,9 @@
 //! that makes it a view: it owns `:customize`, the picker over views, the
 //! refresh that re-reads the values, `:w`'s apply (see [`apply`]),
 //! `:customize-reset`, `:customize-save` (see [`save`]), the rows beside the
-//! text (see [`rows`]), one fold per option, and completing a value from the
-//! values its option allows (see [`complete`]).
+//! text (see [`rows`]), one fold per option, each value marked as a field the
+//! window peer draws a widget over (see [`fields`]), and completing a value
+//! from the values its option allows (see [`complete`]).
 //! Design: `docs/dev/architecture/customize.md`.
 //!
 //! Both entry points funnel into one action, [`OPEN_ACTION`]: `:customize`
@@ -16,6 +17,7 @@
 
 pub mod apply;
 pub mod complete;
+pub mod fields;
 pub mod picker;
 pub mod rows;
 pub mod save;
@@ -182,8 +184,8 @@ impl lattice_core::FoldSource for OptionFolds {
     }
 }
 
-/// Removes what the mode put beside a view, its rows, its refusals and its
-/// folds, when the mode leaves the buffer.
+/// Removes what the mode put beside a view, its rows, its refusals, its folds
+/// and its fields, when the mode leaves the buffer.
 ///
 /// Only its own: if the mode was activated on the buffer again before this
 /// guard dropped, the newer activation's marks replaced these, and its rows
@@ -191,6 +193,7 @@ impl lattice_core::FoldSource for OptionFolds {
 pub struct ViewRegistration {
     registrar: Arc<dyn VirtualRowRegistrar>,
     folds: Option<(FoldOverlayServiceHandle, lattice_core::ProviderId)>,
+    fields: Option<(lattice_core::FieldSourcesHandle, u64)>,
     buffer: lattice_core::BufferId,
     marks: Marks,
     own: Arc<ViewMarks>,
@@ -198,6 +201,10 @@ pub struct ViewRegistration {
 
 impl Drop for ViewRegistration {
     fn drop(&mut self) {
+        // The stamp is this activation's own, so a later one's source stays.
+        if let Some((sources, stamp)) = &self.fields {
+            sources.remove(self.buffer, *stamp);
+        }
         let Ok(mut all) = self.marks.lock() else {
             return;
         };
@@ -386,6 +393,14 @@ fn register_rows(ctx: &ModeContext, marks: &Marks) -> Option<ViewRegistration> {
             let id = service.add_source(Arc::new(source), id);
             (service, id)
         });
+    let fields = ctx
+        .service::<lattice_core::FieldSourcesHandle>()
+        .map(|outer| (*outer).clone())
+        .map(|sources| {
+            let source = fields::ValueFields::new(Arc::clone(&config));
+            let stamp = sources.set(id, Arc::new(source));
+            (sources, stamp)
+        });
     let rows = ViewRows::new(view_name, document, config, modes, Arc::clone(&own), theme);
     // `register` keeps a live id, so clear what an earlier activation left.
     registrar.unregister(id, PROVIDER_ID);
@@ -393,6 +408,7 @@ fn register_rows(ctx: &ModeContext, marks: &Marks) -> Option<ViewRegistration> {
     Some(ViewRegistration {
         registrar,
         folds,
+        fields,
         buffer: id,
         marks: Arc::clone(marks),
         own,

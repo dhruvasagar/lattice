@@ -2228,6 +2228,9 @@ impl Editor {
             crate::fold_provider::FoldOverlayServiceImpl::new(fold_registry.clone()),
         );
         boot.register_service::<lattice_core::FoldOverlayServiceHandle>(fold_svc);
+        // The buffers whose modes mark typed values as fields: a mode sets its
+        // source on activation, the cells worker reads it for each row.
+        boot.register_service::<lattice_core::FieldSourcesHandle>(Arc::default());
         // DX.3-C7 (2026-06-24): publish the diff subsystem so
         // `DiffMode::on_activate` can look up a buffer's session and
         // register its `HunkFoldSource` via the fold service above

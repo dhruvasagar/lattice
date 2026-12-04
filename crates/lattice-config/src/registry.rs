@@ -128,9 +128,9 @@ struct Inner {
     /// name, formatted as the option held it right after — see
     /// [`ConfigRegistry::record_file_applied`].
     file_applied: HashMap<String, String>,
-    /// Options read once at startup — see
-    /// [`ConfigRegistry::mark_startup_only`].
-    startup_only: std::collections::BTreeSet<String>,
+    /// Options read once at startup, by canonical name, each with the value
+    /// its owner read (formatted) — see [`ConfigRegistry::mark_startup_only`].
+    startup_only: std::collections::BTreeMap<String, String>,
     /// Values plugins contributed to other plugins' options, by canonical
     /// option name, in the order each contributor first contributed — see
     /// [`ConfigRegistry::contribute`].
@@ -158,6 +158,22 @@ pub struct OptionContribution {
     pub contributor: String,
     /// The contributed value, already validated against the option's schema.
     pub value: crate::ConfigValue,
+}
+
+/// A startup-only option whose value has changed since its owner read it, so
+/// the change waits for a restart — see [`ConfigRegistry::pending_restart`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRestart {
+    /// The option's canonical name.
+    pub name: String,
+    /// The value in effect: the one the owner read at startup.
+    pub in_effect: String,
+    /// The value the option holds now, which the next start reads.
+    pub now: String,
+    /// Whether a config file sets the option to `now`, so the next start
+    /// reads it. When it does not, the change lasts only this session: the
+    /// next start reads the config files again.
+    pub kept: bool,
 }
 
 /// A value held for an option that does not exist yet, kept in the shape the
@@ -614,17 +630,24 @@ impl ConfigRegistry {
     ///
     /// The owner marks it, because only the owner knows: the GUI reads the
     /// window's decorations before the window opens, the terminal peer asks
-    /// the terminal for key reporting once. A reload that changes a marked
-    /// option says so instead of appearing to have applied it.
+    /// the terminal for key reporting once. A change to a marked option says
+    /// so instead of appearing to have applied it (see
+    /// [`Self::pending_restart`]).
+    ///
+    /// Mark it right after the owner reads it: the value it holds then is
+    /// recorded as the one in effect until the next start. Marking it again
+    /// keeps the first record, because the owner does not read it again.
     pub fn mark_startup_only(&self, name: &str) {
-        let canonical = self
-            .lookup(name)
-            .map_or_else(|| name.to_string(), |o| o.name().to_string());
+        let (canonical, value) = match self.lookup(name) {
+            Some(o) => (o.name().to_string(), o.get_formatted()),
+            None => (name.to_string(), String::new()),
+        };
         self.inner
             .lock()
             .expect("ConfigRegistry poisoned")
             .startup_only
-            .insert(canonical);
+            .entry(canonical)
+            .or_insert(value);
     }
 
     /// The options marked with [`Self::mark_startup_only`], in name order.
@@ -633,9 +656,43 @@ impl ConfigRegistry {
             .lock()
             .expect("ConfigRegistry poisoned")
             .startup_only
-            .iter()
+            .keys()
             .cloned()
             .collect()
+    }
+
+    /// The value of a startup-only option that is in effect: the one its
+    /// owner read at startup. `None` when `name` is not marked.
+    pub fn startup_value(&self, name: &str) -> std::option::Option<String> {
+        let canonical = self
+            .lookup(name)
+            .map_or_else(|| name.to_string(), |o| o.name().to_string());
+        self.inner
+            .lock()
+            .expect("ConfigRegistry poisoned")
+            .startup_only
+            .get(&canonical)
+            .cloned()
+    }
+
+    /// A change to startup-only `name` that is waiting for a restart: the
+    /// option holds a value other than the one its owner read at startup.
+    ///
+    /// `None` when `name` is not startup-only, or holds the value in effect.
+    pub fn pending_restart(&self, name: &str) -> std::option::Option<PendingRestart> {
+        let opt = self.lookup(name)?;
+        let in_effect = self.startup_value(opt.name())?;
+        let now = opt.get_formatted();
+        if now == in_effect {
+            return None;
+        }
+        let kept = self.file_applied(opt.name()).as_deref() == Some(now.as_str());
+        Some(PendingRestart {
+            name: opt.name().to_string(),
+            in_effect,
+            now,
+            kept,
+        })
     }
 
     /// Note that a config file just set `name`, recording the value the option

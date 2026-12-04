@@ -46,9 +46,9 @@ that have no mode of their own (`tabstop`, `scrolloff`, `scroll`, `startofline`,
 | `gj` / `gk`                      | —       | Move **one display row** (wraps count); `j`/`k` always logical line |
 | `g0` / `g$`                      | —       | Jump to start / end of the current display row (under wrap)    |
 | `:set ui.ligatures` / `:set ui.ligatures=off` | on | Enable / disable OpenType ligatures (GPUI only) |
-| `:set ui.window.decorations=none` | `full` | Borderless GPUI window — no titlebar/controls; on macOS it's non-resizable (Raycast/yabai can't move it either), opens pre-sized (GPUI only, next launch) |
-| `:set ui.window.decorations=transparent` | `full` | Frameless-looking but **resizable** (Raycast/yabai work); keeps corners/shadow (GPUI only, next launch) |
-| `:set ui.window.start-maximized` | off | Open maximized — resizable windows fill the work area; a borderless (`none`) window fills the whole display (GPUI only) |
+| `:set ui.window.decorations=none` | `full` | Borderless GPUI window — no titlebar/controls; on macOS it's non-resizable (Raycast/yabai can't move it either), opens pre-sized (GPUI only; set it in `lattice.toml`, it applies at the next launch) |
+| `:set ui.window.decorations=transparent` | `full` | Frameless-looking but **resizable** (Raycast/yabai work); keeps corners/shadow (GPUI only; set it in `lattice.toml`, it applies at the next launch) |
+| `:set ui.window.start-maximized` | off | Open maximized — resizable windows fill the work area; a borderless (`none`) window fills the whole display (GPUI only; set it in `lattice.toml`, it applies at the next launch) |
 | `:set tabstop=N`  (`:set ts=N`)  | `4`     | Columns a hard tab occupies                                    |
 | `:set scrolloff=N` (`:set so=N`) | `0`     | Minimum lines kept above/below the cursor                      |
 | `:set scroll=N` (`:set scr=N`) | `0`       | Lines `<C-d>` / `<C-u>` move (`0` = half the window, recomputed as it resizes) |
@@ -288,9 +288,12 @@ vs `none`: the rounded corners and shadow remain (it is not truly
 borderless). On Linux/Windows `none` is already resizable, so
 `transparent` is mainly useful on macOS.
 
-`ui.window.decorations` is applied when the window is created, so
-changing it (via `:set` or TOML) takes effect on the **next launch**,
-not live in the current session.
+Both are read once, when the window is created, so set them in
+`lattice.toml`: a change takes effect at the **next launch**. `:set`
+lasts only the current session, and the next launch reads `lattice.toml`
+again, so a value set only with `:set` never shows. Lattice warns when
+you `:set` one of them, and `:describe-option` shows the value in effect
+beside the one the next launch reads.
 
 **`ui.window.start-maximized`** = `true` | `false` (default `false`).
 When `true`, the window opens maximized. A `full`/`transparent` window

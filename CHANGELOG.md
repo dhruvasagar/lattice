@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Changing an option that is read only at startup now says it needs a restart.** `:set ui.window.decorations=none` used to echo the new value as if it had applied, while the window kept its frame. It now warns that the change applies after a restart, and that `:set` lasts only this session, so the value must be in `lattice.toml` to survive the restart. It names the value still in effect. Setting it back to that value is an ordinary `:set`. `:describe-option` marks these options and shows both values while a change is waiting. The same applies to `ui.window.start-maximized` in the GUI and `ui.keyboard_enhancement` in the terminal. `:reload-config` no longer reports a restart when the files put back the value already in effect.
+
 ## 0.10.10 — 2026-12-04
 
 ### Added

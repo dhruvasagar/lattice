@@ -361,9 +361,13 @@ pub fn load_paths(
         out.extend(load_project_file(registry, proj, structural_prefixes));
     }
     out.reverted = revert_unmentioned(registry, previous, &out.messages);
+    // Named when this reading changed it AND it now differs from the value in
+    // effect: a reading that puts back the value the owner read leaves nothing
+    // waiting for a restart.
     out.startup_only_changed = startup_only
         .into_iter()
         .filter(|(name, was)| registry.lookup(name).map(|o| o.get_formatted()) != *was)
+        .filter(|(name, _)| registry.pending_restart(name).is_some())
         .map(|(name, _)| name)
         .collect();
     // Recorded from the messages rather than at each push site: the loader
@@ -1247,10 +1251,56 @@ mod tests {
         // Read again unchanged: nothing to name.
         let out = reload(&r, &file, None);
         assert!(out.startup_only_changed.is_empty());
-        // Its line goes: the revert is a change too.
+        // Its line goes: the option reverts to the value in effect since
+        // startup, so nothing waits for a restart.
         std::fs::write(&file, "tabstop = 2\n").unwrap();
         let out = reload(&r, &file, None);
+        assert!(out.startup_only_changed.is_empty());
+        // And set away from it again, it is named again.
+        std::fs::write(&file, "number = false\n").unwrap();
+        let out = reload(&r, &file, None);
         assert_eq!(out.startup_only_changed, vec!["number".to_string()]);
+    }
+
+    #[test]
+    fn a_startup_only_change_waits_for_a_restart_and_says_if_it_is_kept() {
+        let r = registry_with_options();
+        r.mark_startup_only("number");
+        assert_eq!(r.startup_value("number").as_deref(), Some("true"));
+        assert_eq!(
+            r.pending_restart("number"),
+            None,
+            "unchanged: nothing waits"
+        );
+
+        // A session-only change waits for a restart the config files undo.
+        r.parse_and_set_command("nonumber").unwrap();
+        let pending = r.pending_restart("number").expect("changed since startup");
+        assert_eq!(
+            (
+                pending.in_effect.as_str(),
+                pending.now.as_str(),
+                pending.kept
+            ),
+            ("true", "false", false)
+        );
+
+        // Marking again does not move the value in effect: the owner read it once.
+        r.mark_startup_only("number");
+        assert_eq!(r.startup_value("number").as_deref(), Some("true"));
+
+        // Once a config file sets the same value, the next start reads it.
+        let file = write_temp("startup-only-kept", "number = false\n");
+        let _ = reload(&r, &file, None);
+        assert!(r.pending_restart("number").expect("still pending").kept);
+
+        // Back to the value in effect: nothing waits.
+        r.parse_and_set_command("number").unwrap();
+        assert_eq!(r.pending_restart("number"), None);
+
+        // An option nobody marked never waits.
+        r.parse_and_set_command("tabstop=3").unwrap();
+        assert_eq!(r.pending_restart("tabstop"), None);
     }
 
     #[test]

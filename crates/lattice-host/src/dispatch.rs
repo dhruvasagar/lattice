@@ -42530,8 +42530,43 @@ impl Editor {
         // originate outside the keystroke path (plugin tasks, future
         // LSP-driven config writes).
         let signals = self.drain_option_changes();
-        self.set_message(EchoLevel::Info, echo);
+        match self.startup_only_notice(option) {
+            Some(notice) => self.set_message(EchoLevel::Warn, notice),
+            None => self.set_message(EchoLevel::Info, echo),
+        }
         signals
+    }
+
+    /// What to tell the user when `:set` changed an option its owner reads
+    /// only at startup (`ui.window.decorations`), so the change waits for a
+    /// restart rather than showing now.
+    ///
+    /// Says whether the restart will pick it up: `:set` lasts the session,
+    /// and the next start reads the config files again, so a value they do
+    /// not hold is lost. `None` for any other option, for a query, and for a
+    /// write that put back the value in effect.
+    fn startup_only_notice(&self, option: &str) -> Option<String> {
+        use lattice_config::{ParsedSet, parse_set};
+        let name = match parse_set(option).ok()? {
+            ParsedSet::Assign { name, .. }
+            | ParsedSet::Negate(name)
+            | ParsedSet::NameOnly(name)
+            | ParsedSet::Reset(name) => name,
+            ParsedSet::Query(_) => return None,
+        };
+        let p = self.config.pending_restart(&name)?;
+        Some(if p.kept {
+            format!(
+                "{}={} applies after a restart: it is read once, at startup (in effect now: {})",
+                p.name, p.now, p.in_effect
+            )
+        } else {
+            format!(
+                "{}={} needs a restart, and lattice.toml to keep it: it is read once, at \
+                 startup, and :set lasts this session (in effect now: {})",
+                p.name, p.now, p.in_effect
+            )
+        })
     }
 
     /// `:setlocal` write path (BL.1). Parses `option` and writes the
@@ -44467,6 +44502,14 @@ impl Editor {
         lines.push(format!("type:    {}", spec.type_label()));
         lines.push(format!("default: {}", spec.default_formatted()));
         lines.push(format!("current: {}", spec.get_formatted()));
+        // A startup-only option's current value is the one the next start
+        // reads; the one on screen is what the owner read at startup.
+        if let Some(in_effect) = self.config.startup_value(spec.name()) {
+            if in_effect != spec.get_formatted() {
+                lines.push(format!("in effect: {in_effect}, until a restart"));
+            }
+            lines.push("read once, at startup: a change applies after a restart".to_string());
+        }
         if let Some(values) = spec.enumerate_values() {
             lines.push(format!("values:  {}", values.join(", ")));
         }

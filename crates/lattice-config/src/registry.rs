@@ -540,6 +540,23 @@ impl ConfigRegistry {
         ))
     }
 
+    /// Whether `source` holds a value for `name`: for [`HeldSource::Init`],
+    /// whether the user's `init.rs` sets it, which it does after
+    /// `lattice.toml` at every start.
+    pub fn held_by(&self, name: &str, source: HeldSource) -> bool {
+        let canonical = self.lookup(name).map(|o| o.name().to_string());
+        let inner = self.inner.lock().expect("ConfigRegistry poisoned");
+        [Some(name), canonical.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|key| {
+                inner
+                    .held
+                    .get(key)
+                    .is_some_and(|by_source| by_source.contains_key(&source))
+            })
+    }
+
     /// PMF.16: the value the user's configuration holds for `name`, highest
     /// precedence first — what the option will be once it registers. For a
     /// caller that must decide before then (a plugin's file grant). Text only:

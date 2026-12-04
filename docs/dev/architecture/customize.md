@@ -111,20 +111,37 @@ user already writes in `lattice.toml`.
 
 `:w` applies for the session. `:customize-save` writes to the **user's**
 `lattice.toml` (never the project's `.lattice/config.toml`) every option in the
-view whose value differs from what that file sets. It edits the file in place
-through `toml_edit`, keeping comments, order and the user's choice of dotted
-keys or tables, and adds a key that is not there at the end. The echo names the
-options it wrote.
+view whose value differs from what that file sets; an option at its default
+that the file does not mention is left out, since the file already means it.
+`:customize-save <file>` names another file, which the user chose.
+
+It edits the file in place through `toml_edit`, keeping comments, order and
+the user's choice of dotted keys or tables. The file is read as the loader
+reads it — a quoted whole name, then the dotted path in any spelling — and a
+key it sets is changed in that form, where it is. A key it lacks is added as a
+dotted key in the top section: appended at the end of the file it would land
+inside whatever `[table]` the file ends with and name a different option. The
+echo names what it wrote.
+
+The file is read off the editor thread and merged when the read lands, through
+the inbound primitive; the write is `Effect::WriteToFile` with `save`, so a
+`lattice.toml` open in a buffer sees it and `u` covers it, and the report
+follows the write in one batch, so a write that fails is never reported as
+saved. The mode reads and the host writes, so both must name the same file:
+a relative `<file>` is refused, because the host resolves it against the
+directory `:cd` set and the mode cannot see it. A file open with unsaved
+changes is refused too; the whole-file write would bury them in its undo.
 
 Two things it must say rather than hide:
 
 - **`init.rs` sets it too.** `init.rs` runs after `lattice.toml` at every start,
   so a value it sets wins over the saved one. The registry records which options
-  `init.rs` set; saving one warns that `init.rs` will override it, and the line's
-  comment says so before you try.
-- **Startup-only options.** After a save, the line reads "applies after a
-  restart" rather than "needs `lattice.toml` to keep it" — the same
-  `ConfigRegistry::pending_restart` that `:set` reports from.
+  `init.rs` set (`ConfigRegistry::held_by`, from the values it holds for
+  `init.rs`); saving one warns that `init.rs` will override it, and the
+  line's comment says so before you try.
+- **Startup-only options.** The line already reads "stays in effect until a
+  restart" from `ConfigRegistry::pending_restart`, the same answer `:set`
+  reports from, so a save leaves it as it is.
 
 `:customize-save` on a buffer with unapplied edits refuses and says `:w` first:
 saving writes what the options hold, so text not yet applied would be silently

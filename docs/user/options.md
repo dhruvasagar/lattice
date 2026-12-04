@@ -160,6 +160,19 @@ again, except in a view holding changes `:w` has not applied, which
 keeps them. A value changed elsewhere (`:set`, a plugin) shows in an
 open view without your pressing a key.
 
+**Keeping values.** `:w` lasts for this session. `:customize-save` keeps
+the view's values in your `lattice.toml`: it writes each value the file
+does not already hold, and leaves out an option at its default that the
+file does not mention. A key the file sets is changed where it is, in
+the form the file wrote it (a dotted key, a `[table]`, a quoted name);
+a key it lacks is added above its first `[table]`. Comments and layout
+stay. `:customize-save <file>` writes another file, given as an
+absolute path or under `~/`. It refuses while the view holds edits `:w`
+has not applied (save what the options hold, so `:w` first, or `gr` to
+drop them), and while the file is open with unsaved changes. Your
+`init.rs` runs after `lattice.toml` at every start, so an option it
+sets says so in the view, and saving one warns that `init.rs` wins.
+
 An option that another option's name extends is written as one quoted
 key, `"display.indent-guides" = true`, because TOML cannot hold a value
 at `display.indent-guides` and a table there for

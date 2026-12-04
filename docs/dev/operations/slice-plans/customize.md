@@ -12,7 +12,7 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.4  | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere                     | ✅     |
 | CU.5a | Live checking: an error sign on each line `:w` would refuse, the problem in the headerline                                                                                                            | ✅     |
 | CU.5b | Value completion: enum values with their docs, `true` / `false`                                                                                                                                       | ✅     |
-| CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | 📝     |
+| CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | ✅     |
 | CU.7  | Field decorations: the mode publishes typed value spans; GPUI paints checkbox / chip / field in the same cells; a click in either peer is a text edit; paint bench                                    | 📝     |
 | CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
 
@@ -141,9 +141,26 @@ per keystroke would move the text below it.
 
 ## CU.6
 
-Tests on a temporary config home: comments, order and tables survive a save; a
-dotted key the file lacks is added; the project file is never written; a save
-with unapplied edits is refused; an option `init.rs` set warns.
+The plan had tests run on a temporary config home. They name the file instead,
+through `:customize-save <file>`: the config home is read from the environment,
+which a test cannot set safely beside others running in the same process, and
+writing another file is worth having on its own. The registry already held what
+`init.rs` sets (`HeldSource::Init`, for options a plugin registers later), so
+recording it meant a query, `ConfigRegistry::held_by`, not new state.
+
+The review found the mode read the file at the raw path while the host wrote
+the path resolved against `:cd`'s directory, so `~/x.toml` read nothing and
+then replaced the file with only the changed values. The path is now resolved
+once, and a relative one is refused. It also found the merge read only one key
+form; it now reads as the loader does and writes back in the file's form.
+
+Tests: `save.rs` unit tests (comments kept, a key added above the tables, what
+the file already means not written, a default the file overrides written back,
+a whole-name key, each key form, a `[table]` / `[[array]]` value, a value the
+loader rejects, the report following the write, the `init.rs` warning); in
+`customize_view.rs`, a save to disk and a second save writing nothing, the
+refusals (unapplied edits, a file open with unsaved changes, a relative path),
+and the `init.rs` line and warning.
 
 ## CU.7
 

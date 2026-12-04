@@ -240,7 +240,7 @@ fn first_line(doc: &str) -> String {
 /// Every name that is a strict dotted prefix of a registered option's name:
 /// `display.indent-guides` is one, because `display.indent-guides.char` is an
 /// option too.
-fn extended_names(config: &ConfigRegistry) -> HashSet<String> {
+pub(crate) fn extended_names(config: &ConfigRegistry) -> HashSet<String> {
     let mut out = HashSet::new();
     for option in config.iter() {
         let name = option.name();
@@ -320,6 +320,9 @@ fn facts(config: &ConfigRegistry, entry: &ViewOption) -> Vec<String> {
             "while the mode is active it sets {sets}, over the value here"
         ));
     }
+    if config.held_by(name, lattice_config::HeldSource::Init) {
+        out.push("init.rs sets this too, after lattice.toml, at every start".to_string());
+    }
     out
 }
 
@@ -331,6 +334,7 @@ pub fn render(view: &View, config: &ConfigRegistry) -> String {
     out.push_str(
         "# Edit a value, then :w to apply them all for this session. `gr` reads the values again.\n",
     );
+    out.push_str("# :customize-save keeps the values in your lattice.toml.\n");
     if view.options.is_empty() {
         out.push_str("#\n# (nothing here to customize)\n");
         return out;

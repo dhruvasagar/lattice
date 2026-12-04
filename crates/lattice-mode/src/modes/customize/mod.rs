@@ -4,9 +4,9 @@
 //! `toml-mode`, because TOML is what it holds; `customize-mode` is the minor
 //! that makes it a view: it owns `:customize`, the picker over views, the
 //! refresh that re-reads the values, `:w`'s apply (see [`apply`]),
-//! `:customize-reset`, the rows beside the text (see [`rows`]), one fold
-//! per option, and completing a value from the values its option allows
-//! (see [`complete`]).
+//! `:customize-reset`, `:customize-save` (see [`save`]), the rows beside the
+//! text (see [`rows`]), one fold per option, and completing a value from the
+//! values its option allows (see [`complete`]).
 //! Design: `docs/dev/architecture/customize.md`.
 //!
 //! Both entry points funnel into one action, [`OPEN_ACTION`]: `:customize`
@@ -18,6 +18,7 @@ pub mod apply;
 pub mod complete;
 pub mod picker;
 pub mod rows;
+pub mod save;
 pub mod view;
 
 use std::collections::HashMap;
@@ -58,6 +59,9 @@ pub const SYNC_ACTION: &str = "action:customize-sync";
 
 /// Put the default back on the cursor's line (`:customize-reset`).
 pub const RESET_ACTION: &str = "action:customize-reset";
+
+/// Write the view's values to `lattice.toml` (`:customize-save`).
+pub const SAVE_ACTION: &str = "action:customize-save";
 
 /// The argument `:w` gives the refresh it queues after its `:set`s, which is
 /// the one refresh that reports what was applied.
@@ -101,6 +105,7 @@ fn install_marks(marks: &Marks, id: lattice_core::BufferId) -> Arc<ViewMarks> {
 pub struct CustomizeMode {
     marks: Marks,
     config: Option<Arc<ConfigRegistry>>,
+    saver: Option<save::Saver>,
 }
 
 impl CustomizeMode {
@@ -115,6 +120,12 @@ impl CustomizeMode {
             config: Some(config),
             ..Self::default()
         }
+    }
+
+    /// The mode reading `lattice.toml` for `:customize-save` with `saver`.
+    fn saving_with(mut self, saver: save::Saver) -> Self {
+        self.saver = Some(saver);
+        self
     }
 
     /// `"customize-mode"`.
@@ -309,6 +320,7 @@ impl Mode for CustomizeMode {
             Arc::clone(&self.marks),
             Arc::clone(&self.marks),
         );
+        let saver = self.saver.clone();
         vec![
             ActionHandlerContribution {
                 action_name: OPEN_ACTION,
@@ -329,6 +341,10 @@ impl Mode for CustomizeMode {
             ActionHandlerContribution {
                 action_name: RESET_ACTION,
                 handler: Arc::new(reset),
+            },
+            ActionHandlerContribution {
+                action_name: SAVE_ACTION,
+                handler: Arc::new(move |ctx| save_view(ctx, saver.as_ref())),
             },
         ]
     }
@@ -735,6 +751,94 @@ fn reset(ctx: &ActionContext<'_>) -> Option<Effect> {
     ]))
 }
 
+/// [`SAVE_ACTION`]'s body, `:customize-save [file]`: read the file off the
+/// editor thread, then write the view's values into it (see [`save`]).
+///
+/// Refused while the view holds edits `:w` has not applied, since the values
+/// saved are what the options hold, not the text; and while the file is open
+/// with unsaved changes, which writing it whole would bury in its undo.
+fn save_view(ctx: &ActionContext<'_>, saver: Option<&save::Saver>) -> Option<Effect> {
+    let here = match view_here(ctx)? {
+        Ok(here) => here,
+        Err(e) => return Some(error(e)),
+    };
+    let Some(saver) = saver else {
+        return Some(error(
+            "customize-save: no runtime to read lattice.toml on".to_string(),
+        ));
+    };
+    if holds_unapplied(
+        &here.store,
+        here.id,
+        &view::render(&here.view, &here.config),
+    ) {
+        return Some(error(
+            "customize-save: the view has edits :w has not applied; \
+             :w applies them, gr drops them"
+                .to_string(),
+        ));
+    }
+    let path = match &ctx.args {
+        Args::String(path) if !path.trim().is_empty() => {
+            // The file is read here and written by the host, which resolves a
+            // relative path against the directory `:cd` set; this cannot see
+            // that, and reading one file and writing another would replace
+            // the second with only the changed values.
+            let path = lattice_core::home::expand_tilde_path(std::path::Path::new(path.trim()));
+            if !path.is_absolute() {
+                return Some(error(format!(
+                    "customize-save: give the file as an absolute path or under ~/, not {}",
+                    path.display()
+                )));
+            }
+            path
+        }
+        _ => match lattice_config::default_user_config_path() {
+            Some(path) => path,
+            None => {
+                return Some(error(
+                    "customize-save: no config directory to keep lattice.toml in".to_string(),
+                ));
+            }
+        },
+    };
+    let open_dirty = here
+        .store
+        .find_by_path(&path)
+        .or_else(|| {
+            std::fs::canonicalize(&path)
+                .ok()
+                .and_then(|p| here.store.find_by_path(&p))
+        })
+        .and_then(|id| here.store.handle_for(id))
+        .is_some_and(|h| h.snapshot().dirty);
+    if open_dirty {
+        return Some(error(format!(
+            "customize-save: {} has unsaved changes in a buffer; write or undo them first",
+            path.display()
+        )));
+    }
+    let extended = view::extended_names(&here.config);
+    let wanted = here
+        .view
+        .options
+        .iter()
+        .map(|entry| {
+            let option = &entry.option;
+            let name = option.name().to_string();
+            save::Wanted {
+                value: option.get_value(),
+                default: option.check(option.default_formatted()).ok(),
+                whole_key: extended.contains(&name),
+                set_by_init: here.config.held_by(&name, lattice_config::HeldSource::Init),
+                name,
+            }
+        })
+        .collect();
+    saver.load(path, wanted);
+    None
+}
+
 /// Parse `:customize`'s argument: nothing, or one name.
 fn parse_name(line: &str, _bang: bool) -> lattice_grammar::GrammarResult<Args> {
     let name = line.trim();
@@ -768,6 +872,10 @@ pub fn register_customize_commands(registry: &mut CommandRegistry) {
         (
             RESET_ACTION,
             "customize: put the default back on the cursor's line.",
+        ),
+        (
+            SAVE_ACTION,
+            "customize: write the view's values to lattice.toml (`:customize-save`).",
         ),
     ] {
         registry.register_action(
@@ -811,6 +919,45 @@ pub fn register_customize_commands(registry: &mut CommandRegistry) {
         },
     );
     register_reset_command(registry);
+    register_save_command(registry);
+}
+
+/// `:customize-save`, registered beside `:customize` by
+/// [`register_customize_commands`].
+fn register_save_command(registry: &mut CommandRegistry) {
+    registry.register_ex_command(
+        "customize-save",
+        "In a `:customize` view, keep the view's values in your `lattice.toml` \
+         (`:customize-save [file]`, another file with one). Only values the file \
+         does not already hold are written; its comments and layout are kept.",
+        ExCommandSpec {
+            latency_class: LatencyClass::Display,
+            accepts_bang: false,
+            accepts_range: false,
+            parse_args: Arc::new(|line, _| {
+                Ok(match line.trim() {
+                    "" => Args::None,
+                    path => Args::String(path.to_string()),
+                })
+            }),
+            apply: Arc::new(|ctx| {
+                Ok(Effect::InvokeCommand {
+                    id: SAVE_ACTION.to_string(),
+                    args: ctx.args.clone(),
+                })
+            }),
+            args_schema: vec![ArgSpec {
+                name: "file".into(),
+                kind: ArgKind::String,
+                doc: "The file to write; your `lattice.toml` without one.".into(),
+                prompt: "save to:".into(),
+                default: ArgDefault::None,
+                completion: Some("gen:files".into()),
+                picker: None,
+            }],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
 }
 
 /// `:customize-reset`, registered beside `:customize` by
@@ -844,10 +991,13 @@ fn register_reset_command(registry: &mut CommandRegistry) {
 /// An option change reaches the views through the inbound primitive, so the
 /// view shows it without waiting for a keypress.
 pub fn install(boot: &mut impl SubsystemBoot) {
+    let loaded = boot.inbound::<save::Loaded, _>(save::effects_for);
+    let saver = save::Saver::new(boot.runtime_handle().clone(), loaded);
     let mode = match boot.service::<Arc<ConfigRegistry>>() {
         Some(config) => CustomizeMode::with_config(Arc::clone(&config)),
         None => CustomizeMode::new(),
-    };
+    }
+    .saving_with(saver);
     boot.modes_mut()
         .register(mode)
         .expect("customize-mode registers without conflict");

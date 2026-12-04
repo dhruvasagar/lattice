@@ -816,3 +816,179 @@ fn typing_a_values_opening_quote_offers_them_all() {
     offered.sort();
     assert_eq!(offered, vec!["full", "none", "transparent"]);
 }
+
+/// Run `:customize-save` against `path`, then let the read land and apply
+/// what it returns, as the editor's wake does.
+async fn save_to(editor: &mut Editor, path: &std::path::Path) {
+    let _ = ex(editor, &format!("customize-save {}", path.display()));
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            editor.async_landed.notified()
+        )
+        .await
+        .is_ok(),
+        "the read of the file must wake the editor"
+    );
+    editor.run_tick_pending();
+}
+
+/// `:customize-save` writes what the options hold and the file does not:
+/// a value the file sets changes where it is, a value it lacks is added, and
+/// its comments and tables stay. Saved again, there is nothing to write.
+#[tokio::test]
+async fn customize_save_writes_what_the_file_does_not_hold_and_keeps_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lattice.toml");
+    std::fs::write(
+        &path,
+        "# my settings\n[ui.window]\n# chrome\ndecorations = \"full\" # keep\n\n[lsp]\nenabled = true\n",
+    )
+    .unwrap();
+    let mut editor = boot();
+    let _ = ex(&mut editor, "set ui.window.decorations=none");
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    let _ = ex(&mut editor, "customize window");
+
+    save_to(&mut editor, &path).await;
+
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.starts_with("# my settings\n"), "{saved}");
+    assert!(
+        saved.contains("# chrome\ndecorations = \"none\" # keep\n"),
+        "{saved}"
+    );
+    assert!(saved.contains("[lsp]\nenabled = true\n"), "{saved}");
+    let tree: toml::Table = saved.parse().unwrap();
+    assert_eq!(
+        view::value_in(&tree, "ui.window.start-maximized"),
+        Some(&toml::Value::Boolean(true))
+    );
+    assert!(
+        echo(&editor).contains("wrote 2 options to"),
+        "{}",
+        echo(&editor)
+    );
+
+    // Saved again, the file holds every value already: nothing is written.
+    save_to(&mut editor, &path).await;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert!(
+        echo(&editor).contains("already has these values"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+/// The values saved are what the options hold, so a view holding edits `:w`
+/// has not applied is refused rather than saving the values it hides.
+#[tokio::test]
+async fn customize_save_refuses_a_view_with_unapplied_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lattice.toml");
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let _ = ex(
+        &mut editor,
+        "%s/start-maximized = false/start-maximized = true/",
+    );
+
+    let _ = ex(&mut editor, &format!("customize-save {}", path.display()));
+
+    assert!(
+        echo(&editor).contains("edits :w has not applied"),
+        "{}",
+        echo(&editor)
+    );
+    // Let anything in flight land: nothing was read, so nothing is written.
+    quiesce(&editor).await;
+    editor.run_tick_pending();
+    assert!(!path.exists(), "nothing is written");
+}
+
+/// `init.rs` applies after `lattice.toml` at every start, so an option it sets
+/// says so in the view, and saving it warns: the saved value is not what the
+/// option will hold.
+#[tokio::test]
+async fn saving_an_option_init_rs_sets_warns_that_init_rs_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lattice.toml");
+    let mut editor = boot();
+    editor.config.hold(
+        "ui.window.start-maximized",
+        "true",
+        lattice_config::HeldSource::Init,
+    );
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    let _ = ex(&mut editor, "customize window");
+    // The view says so before a save is tried, under that option only.
+    let said = "# init.rs sets this too, after lattice.toml, at every start";
+    let view_text = text(&editor);
+    let at = view_text.find(said).expect("the view says init.rs sets it");
+    let owner = view_text[..at]
+        .lines()
+        .rev()
+        .find(|l| !l.starts_with('#') && l.contains('='))
+        .unwrap();
+    assert!(
+        owner.starts_with("ui.window.start-maximized"),
+        "{view_text}"
+    );
+    assert_eq!(view_text.matches(said).count(), 1, "{view_text}");
+
+    save_to(&mut editor, &path).await;
+
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("start-maximized = true"),
+    );
+    assert!(
+        echo(&editor).contains("init.rs also sets ui.window.start-maximized"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+/// A `lattice.toml` open with unsaved changes is not written over: saving
+/// writes the file whole, which would bury those changes in its undo.
+#[tokio::test]
+async fn customize_save_refuses_a_file_open_with_unsaved_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lattice.toml");
+    std::fs::write(&path, "tabstop = 4\n").unwrap();
+    let mut editor = boot();
+    editor.do_edit(Some(path.clone()), false);
+    assert_eq!(text(&editor), "tabstop = 4\n", "the file is open");
+    let _ = ex(&mut editor, "%s/4/8/");
+    assert!(dirty(&editor), "the file's buffer holds an unsaved change");
+    let _ = ex(&mut editor, "set ui.window.start-maximized=true");
+    let _ = ex(&mut editor, "customize window");
+
+    let _ = ex(&mut editor, &format!("customize-save {}", path.display()));
+
+    assert!(
+        echo(&editor).contains("has unsaved changes in a buffer"),
+        "{}",
+        echo(&editor)
+    );
+    quiesce(&editor).await;
+    editor.run_tick_pending();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "tabstop = 4\n");
+}
+
+/// A relative file is refused: the host resolves it against the directory
+/// `:cd` set, so it could read one file and write another.
+#[test]
+fn customize_save_refuses_a_relative_file() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+
+    let _ = ex(&mut editor, "customize-save some/lattice.toml");
+
+    assert!(
+        echo(&editor).contains("absolute path or under ~/"),
+        "{}",
+        echo(&editor)
+    );
+}

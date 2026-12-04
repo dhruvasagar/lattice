@@ -40,6 +40,15 @@ actually saying across the host boundary.
 Full reference: [the plugins manager](@/docs/reference/plugins-mode.md) and
 [the plugin host](@/docs/config/plugins.md).
 
+## Writing one
+
+A plugin is a Rust crate: `lattice --scaffold-plugin <name>` writes a working
+one, and the editor builds it for you. [Your first
+plugin](@/dev/plugins/first-plugin.md) walks from there to a plugin you can
+ship; the [authoring guide](@/dev/plugins/plugin-authoring.md), the [patterns
+guide](@/dev/plugins/plugin-patterns.md) and the [API
+reference](@/dev/plugin-api/_index.md) take it further.
+
 ## The plugins themselves
 
 The difference between the groups below is **where a plugin comes from and

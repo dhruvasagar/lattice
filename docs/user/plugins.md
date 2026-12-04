@@ -19,17 +19,19 @@ already uses internally. A plugin that contributes a picker source, a completion
 source, a motion, or an event hook plugs into the *same* seam the built-in
 feature uses — it is not a second-class bolt-on.
 
-> **Status:** the plugin **host runtime** (Phase 7) and the **editor-side
-> loader + manager** (Phase 8) both ship today: on-disk discovery, the
-> `:plugin-load` / `:plugin-unload` / `:plugin-reload` commands, the `:plugins`
-> manager view, the `init.rs` config path, and the full boundary-trace
-> observability stack (`:plugin-trace`, `plugin.trace-level`, guest logging).
-> **Six *core plugins* ship today** — `auto-pair`, `treesitter-context`,
-> `project`, `comment`, `lighthouse` and `refactor`:
-> prebuilt, discovered at boot, on by default, and each carrying its own
-> `:help` page inside its component (see
-> [`core-plugins`](help:core-plugins)). The frontier is more core plugins
-> (`git-gutter`, rainbow-delimiters).
+**Six core plugins ship with the editor** — `auto-pair`, `treesitter-context`,
+`project`, `comment`, `lighthouse` and `refactor` — prebuilt, on by default,
+and each with its own `:help` page ([`core-plugins`](help:core-plugins)).
+Others you install yourself; the [plugin
+catalogue](https://dhruvasagar.github.io/lattice/plugins/) lists both kinds.
+Three buffers show you what plugins are doing:
+[`:plugins`](help:plugins-mode) manages them,
+[`*plugin-trace*`](help:plugin-trace-mode) shows what crosses the boundary,
+and [a plugin's output buffer](help:plugin-output-mode) holds its own
+long-running work.
+
+To write one, start with the [first-plugin
+guide](https://dhruvasagar.github.io/lattice/dev/plugins/first-plugin/).
 
 ---
 

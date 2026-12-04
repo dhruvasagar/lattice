@@ -208,8 +208,8 @@ docs = [
 [[section.group]]
 title = "Plugins"
 docs = [
-  "plugins",
   "core-plugins",
+  "plugins",
   "org",
 ]
 

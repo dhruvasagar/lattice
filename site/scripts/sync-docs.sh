@@ -676,10 +676,10 @@ def load_dev_nav():
                     die(f'{page!r} listed twice in dev-nav.toml')
                 page_section[page] = (slug, group.get('title', ''))
 
-    return sections, page_section, labels
+    return sections, page_section, labels, nav.get('moved', {})
 
 
-def validate_dev_nav(page_section, labels, dev_pages):
+def validate_dev_nav(page_section, labels, dev_pages, moved):
     """dev-nav.toml and docs/dev/ must agree exactly, in both directions.
 
     This is the property the manifest exists for. A grouping that merely
@@ -690,6 +690,11 @@ def validate_dev_nav(page_section, labels, dev_pages):
     missing = sorted(dev_pages - listed)
     phantom = sorted(listed - dev_pages)
     bad_labels = sorted(set(labels) - dev_pages)
+    # A page that "moved" to where it already is would redirect to itself.
+    bad_moved = sorted(
+        p for p, old in moved.items()
+        if p not in page_section or page_section[p][0] == old
+    )
 
     problems = []
     if missing:
@@ -708,6 +713,12 @@ def validate_dev_nav(page_section, labels, dev_pages):
         problems.append(
             'site/data/dev-nav.toml [labels] name unknown pages:\n    '
             + '\n    '.join(bad_labels)
+        )
+    if bad_moved:
+        problems.append(
+            'site/data/dev-nav.toml [moved] names unknown pages, or pages that '
+            'are still in the section it names:\n    '
+            + '\n    '.join(bad_moved)
         )
     if problems:
         die('\n\n  '.join(problems))
@@ -806,7 +817,7 @@ def dev_sidebar_label(title):
     return label or title
 
 
-def sync_dev_docs(topic_section, dev_pages, dev_sections, page_section, dev_labels):
+def sync_dev_docs(topic_section, dev_pages, dev_sections, page_section, dev_labels, moved):
     """Write each dev page into its dev-nav SECTION rather than its subdir.
 
     The source tree stays organised by kind (architecture / guides /
@@ -866,9 +877,14 @@ def sync_dev_docs(topic_section, dev_pages, dev_sections, page_section, dev_labe
             nav_title = dev_labels.get(key) or dev_sidebar_label(title)
             dst = os.path.join(DEV_DST, slug, name)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
+            # A page moved between sections keeps its old URL as a redirect.
+            alias = (
+                f'aliases = ["dev/{moved[key]}/{name[:-3]}"]\n' if key in moved else ''
+            )
             with open(dst, 'w', encoding='utf-8') as fh:
                 fh.write(
                     f'+++\ntitle = "{toml_escape(title)}"\n'
+                    f'{alias}'
                     f'weight = {order[key]}\n'
                     f'[extra]\nnav_label = "{toml_escape(nav_title)}"\n'
                     f'nav_group = "{toml_escape(group_title)}"\n+++\n\n{body}'
@@ -1178,8 +1194,8 @@ def main():
     write_version_data()
 
     dev_pages = collect_dev_pages()
-    dev_sections, page_section, dev_labels = load_dev_nav()
-    validate_dev_nav(page_section, dev_labels, dev_pages)
+    dev_sections, page_section, dev_labels, dev_moved = load_dev_nav()
+    validate_dev_nav(page_section, dev_labels, dev_pages, dev_moved)
     print(f'  {len(page_section)} dev pages across {len(dev_sections)} sections')
     reset_generated_dirs(sections, dev_sections)
 
@@ -1192,7 +1208,7 @@ def main():
     write_search_index(sections, meta, labels, headings)
 
     print('Syncing dev docs...')
-    sync_dev_docs(topic_section, dev_pages, dev_sections, page_section, dev_labels)
+    sync_dev_docs(topic_section, dev_pages, dev_sections, page_section, dev_labels, dev_moved)
 
     print('Syncing media...')
     sync_media()

@@ -14,6 +14,9 @@ the reason several of them exist.
 
 [repo]: https://github.com/dhruvasagar/lattice-org-plugin
 
+On the website, the [org plugin page](https://dhruvasagar.github.io/lattice/plugins/org/)
+carries org's own manual; this page covers installing and configuring it.
+
 ## Installing it
 
 The plugin is released as `vX.Y.Z` tags; its

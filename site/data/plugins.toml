@@ -7,9 +7,10 @@
 #   * bundled plugins: the body is `plugins/<id>/doc/<id>.md`, the same markdown
 #     `:help <id>` serves inside the editor, so the website cannot drift from
 #     the manual the editor ships;
-#   * the "Getting it" block is read out of `plugins/<id>/plugin.toml` — the
-#     enable gate from `default_mode(s)`, the seams from `provides`, the grants
-#     from `capabilities` / `editor_capabilities`;
+#   * the "Getting it" block is read out of the plugin's embedded manifest
+#     (the `manifest!` in `plugins/<id>/src/lib.rs`) — the enable gate from
+#     `default_mode(s)`, the seams from `provides`, the grants from
+#     `capabilities` / `editor_capabilities`;
 #   * external plugins live in someone else's repository, so there is nothing
 #     in-tree to sync. Their body is authored at `site/data/plugin-pages/<id>.md`
 #     and `body = "authored"` says so.

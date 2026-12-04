@@ -43,6 +43,69 @@ docs = [
   "architecture/boot-composition",
 ]
 
+# ---------------------------------------------------------------------------
+# Plugins, for the two people who read about them.
+#
+# An AUTHOR wants to write one: the guides, what a plugin ships with, and
+# what each seam promises. That is "Writing plugins", straight after the
+# onboarding path because it is the other front door to /dev/ — many readers
+# arrive wanting to extend the editor, not change it. The generated API
+# reference follows it, since it is the author's lookup table.
+#
+# A CONTRIBUTOR wants to change the host: how plugins are isolated, loaded,
+# configured and observed. That is "Plugin host". The two used to be one
+# section of five groups, which left an author to find the three guides among
+# twenty-odd design fragments.
+# ---------------------------------------------------------------------------
+
+[[section]]
+slug = "plugins"
+title = "Writing plugins"
+description = "Write a plugin: start with your first one, then the guides, what a plugin ships with, and what each seam promises."
+[[section.group]]
+title = "Guides"
+docs = [
+  "guides/first-plugin",
+  "guides/plugin-authoring",
+  "guides/plugin-patterns",
+]
+
+[[section.group]]
+title = "Shipping a plugin"
+docs = [
+  "architecture/plugin-manifest",
+  "architecture/plugin-toml",
+  "architecture/plugin-distribution",
+  "architecture/plugin-data-location",
+]
+
+[[section.group]]
+title = "Seams"
+docs = [
+  "architecture/plugin-mode-options",
+  "architecture/plugin-extension",
+  "architecture/plugin-languages",
+  "architecture/plugin-treesitter-seam",
+  "architecture/plugin-multibuffer-views",
+  "architecture/plugin-transients",
+  "architecture/plugin-auto-pair",
+  "architecture/plugin-inline-decorations",
+]
+
+# ---------------------------------------------------------------------------
+# The plugin-API reference is GENERATED from wit/ (crates/lattice-plugin-api)
+# and published by sync-docs.sh as its own section: the index is the landing
+# page, each seam a page in the sidebar. It lists no docs here on purpose —
+# the generator's tests own which pages exist. The slug is load-bearing:
+# sync-docs.sh resolves `../dev/reference/plugin-api*` links to `@/dev/plugin-api/`.
+# ---------------------------------------------------------------------------
+
+[[section]]
+slug = "plugin-api"
+title = "Plugin API reference"
+description = "Every seam of the WIT plugin API — functions, resources, types and fields — generated from wit/ so it cannot disagree with it."
+generated = "plugin-api"
+
 [[section]]
 slug = "foundations"
 title = "Foundations"
@@ -71,7 +134,6 @@ docs = [
 title = "Configuration"
 docs = [
   "architecture/buffer-local-options",
-  "architecture/config-and-init",
   "architecture/typed-configuration",
 ]
 
@@ -249,71 +311,31 @@ docs = [
 ]
 
 [[section]]
-slug = "plugins"
-title = "Plugins & extensibility"
-description = "The WASM host, the seams, and how a plugin contributes to the same registries the builtins use."
-[[section.group]]
-title = "Writing a plugin"
-docs = [
-  "guides/first-plugin",
-  "guides/plugin-authoring",
-  "guides/plugin-patterns",
-  "architecture/plugin-manifest",
-  "architecture/plugin-extension",
-  "architecture/plugin-mode-options",
-  "architecture/plugin-data-location",
-]
-
-[[section.group]]
-title = "Installing & distributing"
-docs = [
-  "architecture/plugin-manager",
-  "architecture/plugin-distribution",
-  "architecture/plugin-toml",
-]
-
+slug = "plugin-host"
+title = "Plugin host"
+description = "How the editor runs plugins: the WASM host and its isolation, the WIT it owns, how plugins and init.rs load and are configured, and how a contributor sees what a plugin is doing."
 [[section.group]]
 title = "The host"
 docs = [
   "architecture/plugin-host",
-  "architecture/contributable-registries",
   "architecture/wit-ownership",
-  "architecture/guest-event-publishing",
+  "architecture/contributable-registries",
   "architecture/cross-file-writes",
+  "architecture/guest-event-publishing",
+]
+
+[[section.group]]
+title = "Loading and configuration"
+docs = [
+  "architecture/plugin-manager",
+  "architecture/config-and-init",
+]
+
+[[section.group]]
+title = "Observability"
+docs = [
   "architecture/plugin-observability",
 ]
-
-[[section.group]]
-title = "Seams"
-docs = [
-  "architecture/plugin-languages",
-  "architecture/plugin-treesitter-seam",
-  "architecture/plugin-inline-decorations",
-  "architecture/plugin-auto-pair",
-  "architecture/plugin-multibuffer-views",
-  "architecture/plugin-transients",
-]
-
-[[section.group]]
-title = "Audits"
-docs = [
-  "audit/plugin-host-architecture",
-  "audit/plugin-observability-review",
-]
-
-# ---------------------------------------------------------------------------
-# The plugin-API reference is GENERATED from wit/ (crates/lattice-plugin-api)
-# and published by sync-docs.sh as its own section: the index is the landing
-# page, each seam a page in the sidebar. It lists no docs here on purpose —
-# the generator's tests own which pages exist. The slug is load-bearing:
-# sync-docs.sh resolves `../dev/reference/plugin-api*` links to `@/dev/plugin-api/`.
-# ---------------------------------------------------------------------------
-
-[[section]]
-slug = "plugin-api"
-title = "Plugin API reference"
-description = "Every seam of the WIT plugin API — functions, resources, types and fields — generated from wit/ so it cannot disagree with it."
-generated = "plugin-api"
 
 # ---------------------------------------------------------------------------
 # Org mode gets a section rather than a group inside "Plugins".
@@ -321,14 +343,8 @@ generated = "plugin-api"
 # Two reasons. It is the largest feature family in the tree — four design
 # fragments and six slice plans — and burying it in an eighteen-page plugin
 # list put `org-roam` between `plugin-auto-pair` and `plugin-transients`, where
-# nothing said the four belong together.
-#
-# And a group would not have helped: `docs-nav.html` nests by group only for
-# `sec.slug == "reference"`, and `sync_dev_pages` discards the group title
-# (`slug, _group = page_section[key]`) where the user-doc path writes it as
-# `nav_group`. A titled group here would be inert. Recorded so the next person
-# reaches for a section knowingly rather than adding a title and wondering why
-# nothing changed.
+# nothing said the four belong together. A section of its own also gives it a
+# landing page, which a group does not.
 # ---------------------------------------------------------------------------
 
 [[section]]
@@ -390,6 +406,8 @@ description = "Point-in-time audits and working notes. Historical context rather
 [[section.group]]
 docs = [
   "audit/README",
+  "audit/plugin-host-architecture",
+  "audit/plugin-observability-review",
   "architecture/launch-0.9",
   "architecture/keymap-api-review",
   "architecture/comparison-zed",
@@ -401,6 +419,22 @@ docs = [
 # ---------------------------------------------------------------------------
 # Sidebar labels — only where the doc's own H1 reads badly out of context.
 # ---------------------------------------------------------------------------
+
+# Pages that left a section keep their old URL as a redirect: each entry is
+# a page and the section slug it used to be published in. sync-docs.sh writes
+# the alias, and fails on an entry that names an unknown page or the section
+# the page is already in.
+[moved]
+"architecture/plugin-host" = "plugins"
+"architecture/wit-ownership" = "plugins"
+"architecture/contributable-registries" = "plugins"
+"architecture/cross-file-writes" = "plugins"
+"architecture/guest-event-publishing" = "plugins"
+"architecture/plugin-manager" = "plugins"
+"architecture/plugin-observability" = "plugins"
+"architecture/config-and-init" = "foundations"
+"audit/plugin-host-architecture" = "plugins"
+"audit/plugin-observability-review" = "plugins"
 
 [labels]
 "architecture/design" = "The design spec"

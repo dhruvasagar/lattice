@@ -28035,8 +28035,8 @@ impl Editor {
         // the `ReadOnly` option that stops typing and the invocation runner
         // that refuses operators — and its runner outranks oil-mode's, so
         // motions and yanks still work and `dd` says why it did nothing.
-        // `:w` is refused separately, in `do_write`, because oil's write
-        // never reaches the generic read-only gate.
+        // `:w` is refused separately, by oil-mode's write action, because
+        // oil's write never reaches the generic read-only gate.
         if read_only {
             signals.extend(
                 self.activate_mode_by_id(new_id, lattice_mode::modes::ReadOnlyMode::mode_id()),
@@ -33286,55 +33286,13 @@ impl Editor {
         self.should_quit = true;
     }
 
-    /// `:w[rite] [path]` -- save the active buffer to disk. Oil
-    /// buffers route through `OilBuffer::apply` (diff-and-apply
-    /// filesystem ops); document buffers route through
-    /// `save_blocking` / `save_as_blocking` against the document
-    /// actor. Phase 5.8.AD.3: hoisted from TUI App.
+    /// `:w[rite] [path]` -- write the active buffer's text to disk, through
+    /// `save_blocking` / `save_as_blocking` against the document actor.
+    ///
+    /// A buffer whose text is a form over something else (an oil listing
+    /// over its directory) never reaches here for a bare `:w`: its mode's
+    /// `write_action` claims it first (`Editor::run_write_action`).
     pub fn do_write(&mut self, path: Option<std::path::PathBuf>) {
-        if matches!(self.active_buffer, BufferKind::Oil) {
-            let oil_id = self.active_pane_buffer_id();
-            let Some(dir) = self.oil_dir_for(oil_id) else {
-                self.set_message(
-                    EchoLevel::Error,
-                    "oil apply: no OilDir buffer-local seeded".to_string(),
-                );
-                return;
-            };
-            // LS.2: `apply` writes to the disk, so a listing from any other
-            // tree must never reach it — even with edits pending.
-            if let Some(why) = self.oil_source_for(oil_id).read_only() {
-                let why = format!("oil: {why}");
-                self.set_message(EchoLevel::Error, why);
-                return;
-            }
-            let dir_display = dir.display().to_string();
-            // DL.5: the diff reads the user's text from the Document
-            // and the baseline from the snapshot local. Both re-read
-            // here so a `:w` can never run against a stale pair.
-            let current_text = self
-                .buffers
-                .document_handle(oil_id)
-                .map(|h| h.snapshot().buffer.as_string())
-                .unwrap_or_default();
-            let mut snapshot = self.oil_snapshot_for(oil_id).unwrap_or_default();
-            let result = snapshot.apply(&dir, &current_text);
-            {
-                match result {
-                    Ok(()) => {
-                        // Re-render from the refreshed snapshot so the
-                        // listing shows what is on disk now.
-                        self.write_oil_listing(oil_id, snapshot);
-                        self.set_message(
-                            EchoLevel::Info,
-                            format!("oil: applied changes in {dir_display}"),
-                        )
-                    }
-                    Err(e) => self.set_message(EchoLevel::Error, format!("oil apply error: {e}")),
-                }
-            }
-            return;
-        }
         // `:w <path>` takes a path the USER typed, so it is resolved the way
         // every other user-typed path is: `~` expands and a relative path
         // joins the editor's working directory (`:cd`), not the process cwd.

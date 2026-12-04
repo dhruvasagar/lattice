@@ -2657,7 +2657,9 @@ impl Editor {
             events: &self.event_bus,
             prompt_value: None,
             args: lattice_grammar::Args::None,
-            buffer_locals: None,
+            // The form's own state: what the buffer's text is a form over
+            // (oil's directory and the snapshot `:w` diffs against).
+            buffer_locals: self.buffer_locals.get(&buffer_id),
         };
         Some(handler(&ctx).unwrap_or(lattice_grammar::Effect::None))
     }

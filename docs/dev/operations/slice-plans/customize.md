@@ -6,7 +6,7 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 |---|---|---|
 | CU.0 | Design fragment and this plan; §5.12.7 and §6.7 point to it | ✅ |
 | CU.1 | A startup-only option says its change needs a restart: `pending_restart`, the `:set` / `:setglobal` warning, `:describe-option`, `:reload-config` | ✅ |
-| CU.2 | `Mode::write_action()`: a bare `:w` dispatches the mode's action; oil moves onto it and the `BufferKind::Oil` branch in `do_write` goes | 📝 |
+| CU.2 | Oil's `:w` moves onto `Mode::write_action()` (the seam already existed, for the LLM system-prompt buffer); the `BufferKind::Oil` branch in `do_write` goes; the write action gets the buffer's locals | ✅ |
 | CU.3 | `customize-mode` renders a group or mode view as TOML (design §2), one fold per option; `:customize` with no name is a picker; the help-page builders and `customize:` / `customize-edit:` links retire | 📝 |
 | CU.4 | `:w` applies: parse, check every changed key, all or none, diagnostics on failures, re-render; `:customize-reset`; headerline state; re-render on an option change from elsewhere | 📝 |
 | CU.5 | Help while editing: value completion (enum values with docs, bools, paths), live per-line checking | 📝 |
@@ -25,10 +25,18 @@ Each slice adds its own CHANGELOG entry when a user sees the change.
 
 ## CU.2
 
-The seam lands with its second user, oil, so it is proven by more than the
-mode it was made for. Tests: a mode declaring `write_action` gets it on `:w`
-and not on `:w <path>`; oil's existing `:w` tests pass unchanged; a buffer whose
-modes declare none still writes its file.
+The plan assumed the seam had to be added; `Mode::write_action()` already
+existed for the LLM system-prompt form, but ran its handler without the
+buffer's locals, which oil needs (its directory and the snapshot `:w` diffs
+against). It now passes them, as the chord path does. Oil's handler returns
+`Effect::OilNavigate` focused on the cursor's entry, so the re-list after an
+apply keeps the cursor on that entry. `:w <path>` in oil now writes a copy
+rather than applying, which is the seam's rule for every form.
+
+Tests: `oil_write_is_the_modes.rs` (an apply through the real `:w`, the cursor
+following its entry, `:w <path>` applying nothing); the read-only refusal in
+`oil_lists_from_its_source.rs` now goes through `:w`; `llm_system_write.rs`
+unchanged.
 
 ## CU.3
 

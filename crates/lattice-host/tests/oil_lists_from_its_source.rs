@@ -234,7 +234,9 @@ fn a_read_only_listing_refuses_to_write() {
     let mut editor = boot();
     editor.open_oil_listing(read_only_tree(&root), root.clone(), None);
 
-    editor.do_write(None);
+    // The real `:w`: oil-mode's write action is what refuses.
+    let mut out = lattice_host::dispatch::DispatchOutcome::default();
+    editor.execute_ex_line("w", &mut out);
 
     assert_eq!(echo(&editor), "oil: a test tree is read-only");
     assert!(

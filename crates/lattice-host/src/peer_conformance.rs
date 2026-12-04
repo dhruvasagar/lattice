@@ -50,6 +50,8 @@ mod llm;
 pub use llm::*;
 mod goto_file;
 pub use goto_file::*;
+mod oil;
+pub use oil::*;
 
 /// A renderer peer, as the scenarios see it.
 ///
@@ -602,6 +604,7 @@ macro_rules! peer_conformance_tests {
             gx_opens_the_url_or_file_under_the_cursor_with_the_system,
             visual_gf_opens_the_selected_name,
             a_modes_own_gx_wins,
+            oil_w_applies_the_listing_and_lists_the_directory_again,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

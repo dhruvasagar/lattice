@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+### Changed
+- **`:w <path>` in an oil listing writes a copy instead of applying the edits.** It used to ignore the path and change the directory, as a bare `:w` does. It now writes the listing's text to `path`, as `:w <path>` does from any buffer, and leaves the directory alone. A bare `:w` still applies.
+
 ### Fixed
+- **After `:w` in an oil listing, the cursor stays on its entry.** The listing is sorted again after the changes are applied, so a renamed file can move. The cursor used to stay on the same line number and land on a different entry; it now follows the entry it was on.
 - **Changing an option that is read only at startup now says it needs a restart.** `:set ui.window.decorations=none` used to echo the new value as if it had applied, while the window kept its frame. It now warns that the change applies after a restart, and that `:set` lasts only this session, so the value must be in `lattice.toml` to survive the restart. It names the value still in effect. Setting it back to that value is an ordinary `:set`. `:describe-option` marks these options and shows both values while a change is waiting. The same applies to `ui.window.start-maximized` in the GUI and `ui.keyboard_enhancement` in the terminal. `:reload-config` no longer reports a restart when the files put back the value already in effect.
 
 ## 0.10.10 — 2026-12-04

@@ -139,10 +139,7 @@ likely users.
 
 ## 6. `:w` belongs to the mode
 
-There is no seam today for a mode to own `:w`: oil's commit is a
-`BufferKind::Oil` branch at the top of the host's `do_write`, which is the
-half-migration the mode-ownership rule forbids. Customize adds the seam rather
-than a second branch:
+A mode claims a bare `:w` by naming one of its actions:
 
 ```rust
 trait Mode {
@@ -153,9 +150,12 @@ trait Mode {
 ```
 
 The same shape as `fold_toggle_action()` and `refresh_action()`: the mode names
-its action, the host's generic `:w` dispatches it. `:w <path>` still writes a
-file, as it does from any buffer. Oil moves onto the seam in the same slice,
-which removes the kind branch and proves the seam with a second user.
+its action, and the host's generic `:w` (`Editor::run_write_action`, walking the
+active modes) dispatches it with the buffer's locals, so the handler can read the
+state its text is a form over. `:w <path>` still writes a copy, as it does from
+any buffer. The seam came with the LLM system-prompt buffer; oil's `:w`, which was
+a `BufferKind::Oil` branch inside the host's file write, moved onto it before
+customize became its third user.
 
 ## 7. Ownership
 
@@ -211,7 +211,7 @@ page it is today, its `customize:` / `customize-edit:` links and the builders in
   (§4) recover most of what it offered.
 - **A form drawn only by the window peer.** Breaks parity with the terminal peer
   and puts a second apply path beside the buffer (§6.7.2).
-- **Another `BufferKind` branch in `do_write`.** Works, and is how oil does it
-  today; it is the host owning a mode's behaviour (§6).
+- **A `BufferKind` branch in `do_write`.** Works, and is how oil did it; it is
+  the host owning a mode's behaviour (§6).
 - **Saving on `:w`.** Merges trying a value with keeping it; `:set` and `:w`
   both mean "this session" here, and keeping is a separate decision.

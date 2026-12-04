@@ -53,6 +53,10 @@ fn register_oil_commands(registry: &mut CommandRegistry) {
             "action:oil-follow-tab",
             "oil `<C-t>`: open the entry under the cursor in a new tab.",
         ),
+        (
+            crate::oil::modes::OIL_WRITE_ACTION,
+            "oil `:w`: apply the listing's renames, deletes and creates to its directory.",
+        ),
     ] {
         registry.register_action(
             name,

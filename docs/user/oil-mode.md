@@ -52,7 +52,13 @@ Oil is a real buffer. Edit it as text:
 
 `:w` runs the diff against the snapshot taken at open-time. Conflicts
 (target file already exists, permission denied, etc.) surface as
-echo-area errors and leave the buffer dirty so you can retry.
+echo-area errors and leave the buffer dirty so you can retry. After a
+`:w` that applied, the listing is read again from the disk, with the
+cursor on the entry it was on.
+
+`:w <path>` is not an apply: it writes a copy of the listing's text to
+`path`, as `:w <path>` does from any buffer, and the directory is left
+alone.
 
 ## Navigation
 

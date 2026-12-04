@@ -95,6 +95,11 @@ impl Mode for OilMode {
     fn keymap(&self) -> Keymap {
         Keymap::from_entries(oil_mode_keymap_entries())
     }
+    /// `:w` applies the listing's edits to the directory rather than writing
+    /// the listing anywhere: the buffer is a form over the directory.
+    fn write_action(&self) -> Option<&'static str> {
+        Some(OIL_WRITE_ACTION)
+    }
     /// LM.3: the navigation/open chord bodies, mode-owned (they were the
     /// host's `do_oil_follow` / `do_oil_navigate_up` + the `BufferKind::Oil`
     /// input-gate). Each reads the oil buffer's dir + snapshot from the
@@ -132,6 +137,10 @@ impl Mode for OilMode {
             oil_open_in_target("action:oil-follow-split", OpenTarget::Split),
             oil_open_in_target("action:oil-follow-vsplit", OpenTarget::VSplit),
             oil_open_in_target("action:oil-follow-tab", OpenTarget::Tab),
+            ActionHandlerContribution {
+                action_name: OIL_WRITE_ACTION,
+                handler: Arc::new(|ctx: &ActionContext<'_>| Some(oil_write(ctx))),
+            },
         ]
     }
     fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
@@ -164,6 +173,66 @@ pub(crate) fn oil_parent_directory(ctx: &ActionContext<'_>) -> Option<Effect> {
         dir: parent,
         focus,
     })
+}
+
+/// The action `:w` runs in an oil buffer ([`Mode::write_action`]).
+pub(crate) const OIL_WRITE_ACTION: &str = "action:oil-write";
+
+/// `:w` in an oil buffer: apply the listing's edits — renames, deletes,
+/// creates, derived by diffing its text against the snapshot it was rendered
+/// from — to the directory, then re-list it with the cursor on the entry it was
+/// on.
+///
+/// Every outcome is an effect, so a refusal is said rather than dropped: a
+/// listing from a source that cannot be written (a revision's tree) refuses
+/// before anything reaches the disk, and a failed apply names the error and
+/// leaves the edits in the buffer.
+fn oil_write(ctx: &ActionContext<'_>) -> Effect {
+    let error = |text: String| Effect::Echo {
+        level: lattice_grammar::EchoLevel::Error,
+        text,
+    };
+    let Some(dir) = ctx.buffer_local::<OilDir>().map(|d| d.0.clone()) else {
+        return error("oil: this buffer has no directory to apply to".to_string());
+    };
+    if let Some(why) = oil_source(ctx).read_only() {
+        return error(format!("oil: {why}"));
+    }
+    let view = lattice_core::BufferId(ctx.buffer_id.0 as u32);
+    let Some(text) = ctx
+        .services
+        .get::<lattice_mode::BufferStoreHandle>()
+        .and_then(|store| store.handle_for(view))
+        .map(|handle| handle.snapshot().buffer.as_string())
+    else {
+        return error("oil: cannot read this listing".to_string());
+    };
+    let mut snapshot = ctx
+        .buffer_local::<OilSnapshotLocal>()
+        .map(|s| s.0.clone())
+        .unwrap_or_default();
+    if let Err(e) = snapshot.apply(&dir, &text) {
+        return error(format!("oil apply error: {e}"));
+    }
+    // A row is the entry's bare name, so the cursor's line names the entry to
+    // land on once the re-list has sorted the directory again.
+    let focus = text
+        .lines()
+        .nth(ctx.cursor.line as usize)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    Effect::Many(vec![
+        Effect::OilNavigate {
+            view,
+            dir: dir.clone(),
+            focus,
+        },
+        Effect::Echo {
+            level: lattice_grammar::EchoLevel::Info,
+            text: format!("oil: applied changes in {}", dir.display()),
+        },
+    ])
 }
 
 /// The source this oil buffer lists from — the filesystem unless the

@@ -18,8 +18,8 @@ config.
 | PK.4 | Allowed values: `_ALL` from entry, ancestors, file and `org.global-properties`; the value picker; `:org-property-next-allowed-value` / `-previous-` **(plugin)** | ✅ org `0a1f93c` (branch `pkos`) |
 | PK.4b | `org.property-value-notes`, shown beside values in the picker **(plugin)** | ✅ org `37ea420` (branch `pkos`) |
 | PK.5a | Prompt completion: `Effect::OpenPrompt.completion`, `<Tab>` / `<S-Tab>` in `prompt-line-mode`, the `(n/m)` count on the prompt row ([`rich-minibuffer.md`](../../architecture/rich-minibuffer.md) §6.1) **(host)** | ✅ `320e9bc4` (branch `prompt-completion`) |
-| PK.5w | Plugin API 0.8.0: `open-prompt-payload.completion` — breaking, every plugin rebuilds and re-pins **(WIT)** | ✅ branch `prompt-completion`; publish pending |
-| PK.5 | `org.tag-alist` / `#+TAGS:`: completion in the tags prompt **(plugin)** | 📝 |
+| PK.5w | Plugin API 0.8.0: `open-prompt-payload.completion` — breaking, every plugin rebuilds and re-pins **(WIT)** | ✅ `b39a3bfe` (branch `prompt-completion`); publish pending |
+| PK.5 | `org.tag-alist` / `#+TAGS:`: completion in the tags prompt **(plugin)** | ✅ org `ee542a2` (branch `pkos`; builds through a temporary patch until 0.8.0 is published) |
 | PK.5b | Single-key tag selection with exclusive `{ }` groups | ⛔ needs a toggling transient; revisit after PK.5 |
 | PK.6 | The user's `init.rs` commands over these (`C-c n C/M/s/e/g`) **(config, not committed here)** | 📝 |
 

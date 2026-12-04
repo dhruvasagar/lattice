@@ -66,10 +66,11 @@ invoking the write with arguments) meets the same check.
 For an `:ETC` set the picker's own **create row** takes the typed text. It is a
 second picker source, identical but for that row: the create row is declared
 per source, and a restricted set must not offer a row that would be refused. A
-second prompt after an "other value" row was rejected, for two reasons. It is
-one more step than typing the value where you are already typing. And an
-`OpenPrompt` produced by an async picker accept falls outside the host's
-off-renderer effect allowlist, so it would be dropped silently.
+second prompt after an "other value" row was rejected because it is one more
+step than typing the value where you are already typing. (An earlier revision
+also said such a prompt would be dropped by the host. It would not: an effect
+an async accept produces that the host does not apply itself is queued for the
+renderer, which opens the prompt.)
 
 ### 2.3 Stepping
 
@@ -119,7 +120,15 @@ tag-alist = [
 
 The tags prompt completes over the vocabulary and the tags already used in the
 buffer — org's default when `org-complete-tags-always-offer-all-agenda-tags` is
-off. Fast-key characters `(e)` and group braces are parsed now, so a config
+off. An empty `#+TAGS:` is a declaration of no vocabulary, so the option does
+not come back for that file.
+
+The list travels with the prompt: `open-prompt-payload.completion` carries the
+candidates and `": "` as the separators, and the host completes the tag at the
+cursor itself (`rich-minibuffer.md` §6.1). The words are fixed for the life of
+one prompt, which is what lets `<Tab>` and every narrowing key stay in the host
+with no call back into org. Both prompts complete — a headline's tags and, above
+the first heading, the file's `#+filetags:`. Fast-key characters `(e)` and group braces are parsed now, so a config
 pasted from emacs is accepted whole. What they drive — org's single-key tag
 selection, with `{ … }` groups mutually exclusive — is a separate slice (see
 the slice plan), because it needs a transient that toggles rather than
@@ -140,9 +149,11 @@ Above the first heading the entry is the file:
 
 - **Performance (#1).** Nothing here is on the keystroke path. Each command
   resolves its entry on the grammar seam: the file drawer is the lines above the
-  first heading, inheritance walks the heading's ancestors, and `#+PROPERTY:` /
-  `#+TAGS:` come from the outline the parse already produced. The picker's rows
-  are the allowed values — a handful of strings.
+  first heading, and inheritance walks the heading's ancestors. `#+PROPERTY:`
+  and, for the tags prompt, `#+TAGS:` and the tags in use are read from the
+  file's lines when the command runs — once per command, never per key. The
+  picker's rows are the allowed values, and the prompt's candidates a list of
+  tags, which the host matches natively.
 - **Extensibility (#2).** A note system's vocabulary is config in org's own
   syntax, not code in the plugin and not a plugin of its own.
 - **Modal grammar (#3).** Every action is an ex-command with arguments

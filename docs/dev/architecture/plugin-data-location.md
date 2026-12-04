@@ -95,7 +95,7 @@ Tutor high scores moved in the same pass, from
 move-once-if-absent rule. They were never inside an install prefix — the move
 is the one-root rule, not a bug fix.
 
-The LSP **server manager** (lighthouse, unbuilt) is still specified in
-design.md §5.5 as installing into `${XDG_DATA_HOME}/lattice/lsp/`. That
-predates this rule and should be revisited when it is built: server binaries
-are not editor state, so the answer is not automatic.
+The LSP **server manager** (the bundled `lighthouse` plugin) follows the same
+rule: its managed install tree is `<data-dir>/lsp/<name>/<version>/`, inside the
+plugin's own data directory, not a separate `${XDG_DATA_HOME}` root. See
+[`lighthouse.md`](lighthouse.md).

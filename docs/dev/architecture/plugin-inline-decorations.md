@@ -1,5 +1,7 @@
 # Plugin inline decorations
 
+Status: design only — not built.
+
 > Design fragment. The "what" and "why" of letting a WASM plugin style a
 > **range of buffer text**. Slice sequencing lives in
 > `../operations/slice-plans/plugin-inline-decorations.md` once carved.

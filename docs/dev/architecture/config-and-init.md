@@ -1,5 +1,5 @@
 ---
-summary: "The configuration + init lifecycle: lattice.toml and init.rs as two front-ends, init.rs loaded FIRST, plugin config deferred via typed plugin-lifecycle events (with-eval-after-load), and the available-vs-enabled minor-mode model. Supersedes the init.rs-as-async-discovered-plugin lifecycle."
+summary: "The configuration + init lifecycle: lattice.toml and init.rs as two front-ends, init.rs loaded before every user plugin, plugin config deferred via typed plugin-lifecycle events (with-eval-after-load), and the available-vs-enabled minor-mode model. Replaced the init.rs-as-async-discovered-plugin lifecycle."
 related: [init, config, plugin, events, modes, lifecycle, enable-mode, plugin-loaded]
 ---
 
@@ -10,8 +10,9 @@ how config that targets a **plugin not yet loaded** still applies at the right
 time. This fragment settles the init.rs lifecycle, the plugin-lifecycle event, and
 the available-vs-enabled minor-mode model as one coherent story.
 
-> **Status:** design settled (2026-07-19, with Dhruva). Supersedes the current
-> implementation, where `init.rs` loads *async, after* other plugins like any
+> **Status:** built. `init.rs` loads before every user plugin, awaited, and
+> plugin-lifecycle events drive deferred config. It replaced the earlier
+> arrangement where `init.rs` loaded async, after other plugins, like any
 > discovered plugin. Slice plan: [`../operations/slice-plans/archive/config-and-init.md`](../operations/slice-plans/archive/config-and-init.md).
 
 ## 1. Why — two problems
@@ -30,19 +31,19 @@ has nowhere to land if auto-pair isn't loaded yet. This is the crux; it defeats 
 
 ## 2. The model — init-first, event-deferred, reactive
 
-`init.rs` loads **first** (before any other plugin), does **immediate** config for
+`init.rs` loads **before any user plugin**, does **immediate** config for
 targets that exist (native options, builtin keymaps, custom commands), and
 registers **deferred** handlers for targets that don't exist yet — keyed to a
 typed **plugin-load event**. When a plugin finishes loading, its `plugin-loaded`
 event fires and the matching handlers run, calling the plugin's now-present APIs.
 
 ```
-[core services up] → [init.rs LOADS FIRST]                → [first render]
-                      · immediate: set-option, keymaps         │
-                      · deferred:  on-plugin-loaded(name) ──┐   │
-                                                            │   ▼
-[plugins load ASYNC, off the boot thread, never blocking] ─┘  each finishes →
-      auto-pair, git-gutter, …                                 Event::PluginLoaded{name}
+[core services up] → [core plugins] → [init.rs, awaited]  → [first render]
+                                         · immediate: set-option, keymaps  │
+                                         · deferred:  on-plugin-loaded ─┐  │
+                                                                        │  ▼
+[user plugins load ASYNC, off the boot thread, never blocking] ────────┘ each finishes →
+      org, a git-gutter, …                                       Event::PluginLoaded{name}
                                                                      │
                                                                      ▼
                                               matching deferred handler runs →
@@ -66,7 +67,8 @@ The handler **calls APIs, never `:` command strings** (`event-handlers-call-apis
   `init.rs` registered handlers and returned. The first frame is never blocked on
   a plugin's cold-start (the plugins.md principle survives).
 - **P2 dissolves** — the handler runs *when the plugin loads*, so every call hits a
-  present target. No pending-value store, no adoption-on-register.
+  present target. (Plain option values written in `lattice.toml` for a plugin not yet
+  loaded do not need a handler: they wait in the held layer, §4.1.)
 - **Graceful by construction** — a plugin that fails or isn't installed never fires
   `plugin-loaded`, so its handler never runs. No error path to write.
 - **init.rs is clean** — immediate config at top level, deferred config in
@@ -74,16 +76,29 @@ The handler **calls APIs, never `:` command strings** (`event-handlers-call-apis
 
 ## 3. Boot lifecycle + ordering (the one constraint)
 
-`init.rs` MUST load — and its subscriptions register — **before** any other plugin
-fires `plugin-loaded`, or a handler could miss its event. So the loader install
-sequence becomes:
+`init.rs` MUST load — and its subscriptions register — **before any user plugin**
+fires `plugin-loaded`, or a handler could miss its event. The loader's install
+sequence (`lattice-plugin-loader/src/install.rs`) is:
 
 1. Core services up (event bus, the option / mode / command / keymap registries).
-2. Apply `lattice.toml` (static values) into the config registry.
-3. **Load `init.rs`** (`<config>/lattice/init/`) — runs its top-level, registering
-   immediate config + `plugin-loaded` subscriptions. Awaited before step 4.
-4. **Discover + load plugins** (`<config>/lattice/plugins/`) async — each fires
-   `plugin-loaded` on completion → the deferred handlers run.
+2. Apply `lattice.toml` (static values) into the config registry; options of
+   plugins not yet loaded are held (§4.1). Its `[plugins]` declarations are lowered
+   into the `require` queue.
+3. Load the **core plugins** (prebuilt runtime root, `Bundled` tier). They are
+   enabled by a config option (`<plugin>.enabled`), not by `init.rs`, so loading them
+   first is safe: no `init.rs` handler targets them.
+4. Build `init.rs` if its source changed, then **load it**
+   (`<config>/lattice/init/`) — runs its top level, registering immediate config +
+   `plugin-loaded` subscriptions. Awaited before step 5.
+5. Run the boot phase of `require`: this resolves, builds and **stages** the plugins
+   `init.rs` and `[plugins]` asked for, without loading them.
+6. Scan and load the **user plugins** (`<config>/lattice/plugins/`) async — each
+   fires `plugin-loaded` on completion → the deferred handlers run.
+7. Apply the `enable_mode` requests from `require`, then report any option value
+   that no plugin claimed (`report_unclaimed_options`).
+
+The invariant is that `init.rs` precedes every *user* plugin, so its subscriptions
+cannot miss a user plugin's event.
 
 `init.rs` still loads before the first render for its *immediate* config; its
 *deferred* (plugin) config lands as each plugin's cold-start completes — an
@@ -123,7 +138,14 @@ rendered unstyled — the reported bug, with correct-looking config in the file.
 
 Neither existing home could reach it. `lattice.toml` is applied on the boot
 thread, before plugin loading (which is deliberately spawned off it), so an
-`org.*` key is an *unknown option* and is dropped. `init.rs`'s `register_options`
+`org.*` key names an option that does not exist yet. It is not dropped: a key in a
+namespace nothing has registered is **held** (`awaits_plugin` in
+`lattice-config/src/loader.rs`; `HeldSource` in `ConfigRegistry`) and applied when
+the plugin registers the option. An option no plugin claims is reported at the end
+of boot (`unclaimed_held`, `report_unclaimed_options`); an unknown name inside a
+namespace that *is* registered is a typo and is reported at once. The held value
+still lands at registration, which is after a plugin that reads the option during
+load has read it — the case this event exists for. `init.rs`'s `register_options`
 runs before user plugins by design. `plugin-loaded` runs after. The window
 between "org declared its options" and "org read them" had no door.
 
@@ -261,7 +283,8 @@ impl Guest for Component {
 }
 ```
 
-The full annotated shape (imports, `plugin.toml`, the combined world) is in the
+The full annotated shape (imports, the manifest embedded by
+`lattice_plugin_sdk::manifest!` at the top of `src/lib.rs`, the combined world) is in the
 user guide, [`../../user/init.md`](../../user/init.md); `lattice --scaffold-init`
 writes a compilable starter.
 
@@ -323,10 +346,11 @@ another's table. Slice plan:
 ## 8. Rejected alternatives
 
 - **Pending-value config store** (buffer config for not-yet-registered options,
-  adopt on register) — rejected: the event-deferred handler achieves the same
-  *and* covers imperative refs (keymaps, commands), not just option values, with
-  no persistent unclaimed-values layer. The store solves a more general problem we
-  don't have; premature (heuristic #1).
+  adopt on register) — first rejected as premature, since the event-deferred handler
+  covers imperative refs (keymaps, commands) as well as option values. It shipped
+  anyway, as the held layer, because `lattice.toml` has no handler to defer to: a
+  plugin option written there must wait for the plugin. The held layer serves
+  declarative values only; `init.rs` keeps the event-deferred model.
 - **Blocking boot** (load all bundled plugins + init.rs before first render so
   every reference resolves) — rejected: sacrifices fast startup and violates "no
   plugin cold-start delays startup". The event model keeps async loading.
@@ -350,7 +374,7 @@ another's table. Slice plan:
   / no registry. Without it `init.rs` could only *declare* options, not set values
   — a crippled front-end; it's the missing half, not a bolt-on.
 - **loader** — publishes `plugin-loaded` / `plugin-unloaded`; loads `init.rs`
-  before plugin discovery.
+  after the core plugins and before user-plugin discovery (§3).
 - **world** — lattice ships no combined "init" world (a mega-world would force a
   user to implement every `register-*` export even for a keymap-only config). A
   multi-seam `init.rs` declares its OWN combined world listing exactly the seams

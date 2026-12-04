@@ -21,9 +21,10 @@ at a glance), see [`../../user/plugins.md`](../../user/plugins.md).
 > discovers plugins on disk, builds them from source against its own WIT, and
 > loads them; `:plugins` manages them, `:plugin-load` / `:plugin-unload` /
 > `:plugin-reload` drive them by hand, and your `init.rs` loads as a
-> boot-capability config plugin. Four plugins ship bundled —
+> boot-capability config plugin. Six plugins ship bundled —
 > [`auto-pair`](../../../plugins/auto-pair), [`comment`](../../../plugins/comment),
-> [`project`](../../../plugins/project) and
+> [`lighthouse`](../../../plugins/lighthouse), [`project`](../../../plugins/project),
+> [`refactor`](../../../plugins/refactor) and
 > [`treesitter-context`](../../../plugins/treesitter-context) — and the org plugin
 > ([`lattice-org-plugin`](https://github.com/dhruvasagar/lattice-org-plugin)) is
 > the largest external one. For what is built versus planned, the
@@ -267,7 +268,9 @@ editor does.
 
 `the_crate_versions_track_the_wit_package_version` enforces all of it —
 that the crates agree with each other, that their `major.minor` matches the
-package, and that all 36 `.wit` files declare the *same* package version. That
+package, and that all 35 `.wit` files of the published package declare the *same* package version (the `wit/` directory holds 39; `build.rs` leaves out the
+four fixture and example worlds, `auto-pair.wit` and the three `*-fixture.wit`
+files, which are not part of the package). That
 last check has no version rule behind it; it is there because one file drifting
 produces a package that fails to parse or links only half its interfaces, and
 nothing else would notice.
@@ -312,7 +315,7 @@ with a `<same name>.sha256` beside it whose first word is the asset's hex
 SHA-256. The installer:
 
 1. picks the asset whose `api<M>.<m>` is the editor's own plugin API
-   generation — the `major.minor` of `lattice-wit` (0.3 for lattice 0.9.11);
+   generation — the `major.minor` of `lattice-wit` (0.8 for lattice 0.10.9);
 2. downloads the `.sha256`, then the asset, and refuses a mismatch — or a
    mismatch with the user's own `sha256` pin;
 3. reads the component's embedded `lattice-manifest` section and refuses one
@@ -351,7 +354,7 @@ fix a release, publish a new version.
          contents: write
        # with:
        #   plugin-dir: crates/my-plugin   # if the plugin is not at the repo root
-       #   lattice-ref: v0.9.11           # pin the build script to a lattice release
+       #   lattice-ref: v0.10.9           # pin the build script to a lattice release
    ```
 
    `needs: ci` is what keeps a red build from being published: the tag push
@@ -371,8 +374,8 @@ a lattice checkout, cargo and the `wasm32-wasip2` target:
 
 ```bash
 lattice/scripts/build-plugin.sh path/to/my-plugin dist/
-# dist/my-plugin-0.2.0-api0.3.wasm
-# dist/my-plugin-0.2.0-api0.3.wasm.sha256
+# dist/my-plugin-0.2.0-api0.8.wasm
+# dist/my-plugin-0.2.0-api0.8.wasm.sha256
 ```
 
 It refuses a build that does not carry its manifest, and takes the API
@@ -438,7 +441,7 @@ min_lattice = "0.9.11"                   # oldest editor that can load it
 | `id` | Required. A single safe path component; keys the per-plugin data directory. |
 | `doc` | Shown by `:describe-plugin`. |
 | `provides` | The seams the component implements — which of the loader's per-seam paths it drives. Empty means a lifecycle-only component (the base `plugin` world, as `init.rs` is). |
-| `capabilities` | `fs:read:<prefix>`, `fs:write:<prefix>`, `net:http:<host>`, `proc:spawn` (bundled plugins only), `state:write` (the plugin store), `grammar:chord` (bind an operator's chord). Deny-by-default: the grant is the intersection of the request and the trust tier. |
+| `capabilities` | `fs:read:<prefix>`, `fs:write:<prefix>`, `net:http:<host>`, `proc:spawn` (bundled plugins only), `proc:spawn:{<option>[:<field>]}` (any tier; see below), `state:write` (the plugin store), `grammar:chord` (bind an operator's chord). Deny-by-default: the grant is the intersection of the request and the trust tier. |
 | `editor_capabilities` | `buffer-uri`, `lsp`, `tree-sitter`, `folds`, `writable`, `diagnostics` — what a mode the plugin declares requires of the buffers it activates on. |
 | `default_modes` / `default_mode` | Minor modes enabled by default. The loader registers a `<id>.enabled` option that gates them; either spelling works. |
 | `mode_gates` | A default mode the user may turn off on its own: `mode_gates = { "my-plugin-extra-mode" = "my-plugin.extra.enabled" }`. The mode is on only while `<id>.enabled` and its option are both true. The option must be the plugin's own, and the mode one of `default_modes`; the loader registers the option (default true) if the plugin does not. Needs `min_lattice = "0.10.3"`. |
@@ -463,7 +466,7 @@ The plugin may write under whatever `my-plugin.directory` is set to; until the
 user sets it, under `~/notes`. Setting the option — which the user does anyway,
 so the plugin knows where to look — is the grant. The rules:
 
-- **Only `fs:read` and `fs:write`**, the capabilities that take a path.
+- **Only `fs:read`, `fs:write` and `proc:spawn`.** The first two take a path; `proc:spawn` takes the option form below.
 - **The option must be the plugin's own** (`<id>.…`). Naming another plugin's
   option is a manifest error.
 - **Register the option with the same default.** Grants are fixed before your
@@ -482,6 +485,18 @@ so the plugin knows where to look — is the grant. The rules:
 Users see the resolved path and where it came from in `:plugins`
 (`fs:write ~/work/notes (my-plugin.directory)`), and a write refused for
 falling outside it names the option to change.
+
+A process grant follows an option the same way, but names programs, not a path:
+
+    proc:spawn:{my-plugin.languages:command}
+
+The plugin may spawn exactly the programs the option names. `{opt:field}` reads
+`field` from each record of a list-of-records option; `{opt}` reads a list of
+strings (or one string). A colon, not a dot, separates the field because
+option names already contain dots. There is no `|default`: a process grant the
+user never configured permits nothing. Unlike plain `proc:spawn` it is granted
+at either trust tier, because what it permits is what the user wrote and the
+plugin cannot set the option itself.
 
 ### The embedded manifest, for other languages
 
@@ -602,6 +617,8 @@ WIT — the best templates there are:
 | [`auto-pair`](../../../plugins/auto-pair) | actions that decline to fall through, reading options per call, tree-sitter scoping |
 | [`project`](../../../plugins/project) | pickers, transient menus, ex-commands, events, the persistent store, structured options |
 | [`treesitter-context`](../../../plugins/treesitter-context) | a context producer driven by compiled tree-sitter queries |
+| [`lighthouse`](../../../plugins/lighthouse) | a bundled plugin that downloads and manages external programs: `net:http` and `proc:spawn` grants, ex-commands, events, a bundled registry |
+| [`refactor`](../../../plugins/refactor) | operators driven by the tree-sitter parse, the language server's code actions with a native fallback, buffer-scoped options |
 
 ## Building + testing a guest
 

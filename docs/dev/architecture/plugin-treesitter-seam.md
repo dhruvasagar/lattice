@@ -62,6 +62,9 @@ Queries and walks execute **host-side** against the snapshot; only **results**
 cross the WASM boundary (a capture list, a node projection). The tree never
 crosses — the `document.slice` model, applied to structure.
 
+The one exception to "the host already parsed it" is `parse-file` (§3.1): the
+host reads and parses a file that is not an open buffer, on a plugin's request.
+
 ## 3. The API surface (v1 — the fuller set)
 
 Confirmed v1 scope: enough for auto-pair *and* the first structural-plugin wave,
@@ -81,6 +84,16 @@ snapshot alongside the document). From it:
   `pos` whose `kind` is in `kinds` (the auto-pair scope query; the `scope_toward`
   native precedent). `kinds` empty → the nearest *named* ancestor.
 - `language() -> string` — the grammar id (so a plugin can pick the right query).
+
+A free function on the interface, not on a snapshot:
+
+- `parse-file(path: string) -> option<tree-snapshot>` — the host reads and
+  parses a file that is **not an open buffer** and returns a snapshot on the
+  same terms as a buffer's. `none`, never a trap, when the plugin lacks the
+  `tree-sitter` capability, the path is outside its `fs:` grant, the file is
+  unreadable or not UTF-8, the extension maps to no language, or the parse
+  yields no tree. It does real I/O and a parse, so it belongs on explicit user
+  actions, not on a per-keystroke motion or text object.
 
 ### 3.2 The `node` resource (opaque handle + projection)
 
@@ -122,6 +135,12 @@ Navigation (each returns a fresh `node` handle, or `none`):
   **Choose by what you need:** `run-query` when a capture must be NAVIGATED
   (parent, field, sibling); `run-query-ranges` when its extent is the answer. A
   whole-file query almost always wants the latter.
+- `language-query(name: string) -> option<query>` (on the snapshot) — a query
+  the **host** compiled for the snapshot's language, by name; `none` for an
+  unknown name or a language that ships no such file. The one name today is
+  `"locals"` (`@local.scope`, `@local.definition`, `@local.reference`,
+  `@local.member`). Run it with `run-query` / `run-query-ranges`; the plugin
+  carries no copy of the query and compiles nothing.
 
 ### 3.4 The `tree-cursor` resource (walk)
 
@@ -163,7 +182,7 @@ added to one of them does not automatically get the other:
 
 | Route | Built in | Consumers |
 |---|---|---|
-| The **Action gate** | `Editor::dispatch_invocation` | grammar actions (`apply-action`) |
+| The **Action gate** | `Editor::dispatch_invocation` | grammar actions (`apply-action`) and ex-commands (`apply-ex-command`, from the command context's `syntax`) |
 | The **document actor** | `Editor::dispatch_blocking` → `DispatchEnv` → `actor.rs` | motions, operators, text objects |
 
 TS.1 wired only the first, because grammar actions were then the only consumer,
@@ -216,7 +235,7 @@ an excerpt list spans several files, so there is no single snapshot to hand over
   auto-pair's `enclosing(pos, kinds)` on the **sync** grammar action — is a single
   bounded ancestor walk over an already-parsed tree (`descendant_for_byte_range` +
   parent chain), far inside the Reflex budget; it does **no** parsing (the tree is
-  already there). A plugin must not run a *whole-tree* `run-query` from a sync
+  already there; only `parse-file` parses, and it is not for sync paths). A plugin must not run a *whole-tree* `run-query` from a sync
   grammar action; that belongs off-thread (the async seams / a task).
 
 ## 7. The mutation-under-read hazard (in full)
@@ -239,7 +258,7 @@ new document slice is reading across versions and gets the host's version-mismat
   the goal names. The built-in grammar stays native; this opens the *extension*
   path onto the same tree.
 - **#1 Performance.** Host-side query execution + O(1) snapshot acquire + results-
-  only crossing; the sole sync use is a bounded, parse-free ancestor walk.
+  only crossing; the sole sync use is a bounded, parse-free ancestor walk (`parse-file` is the one parsing call and is kept off per-keystroke paths).
 - **#4 Asynchronicity.** Whole-tree queries run off-thread; the snapshot's
   ArcSwap publish is the existing off-thread reparse pipeline, untouched.
 - **UX (higher court).** Read-only + eventual-consistency: a plugin's structural

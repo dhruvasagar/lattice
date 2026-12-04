@@ -26,28 +26,29 @@ This fragment adds a way to install a plugin its author has already built. It
 `.build-stamp` staleness rule and the bundled core plugins work exactly as
 they do.
 
-## 1. What exists, and why it is not enough
+## 1. Why `Prebuilt{url}` is not the answer
 
-`PluginSource::Prebuilt { url }` was designed as this path (plugin-manager.md
-§7: "the no-toolchain path for user plugins too") and built as far as a
-download. As of this writing:
+`PluginSource::Prebuilt { url }` is the bare-URL path, and it is built as far
+as a URL can go: `resolve_prebuilt` downloads through the same hardened core
+the release installer uses (`HttpFetcher` calls `download_to_file`: connect,
+response and body timeouts, a byte ceiling, the file renamed into place only
+once complete), and it is cache-aware, so a warm boot with the component
+present touches no network.
 
-| Gap | Consequence |
-|---|---|
-| Downloads a bare `.wasm`; synthesizes a `plugin.toml` holding only `id` | No `provides`, so the loader drains no seams: a real plugin loads and contributes **nothing**. No `capabilities` either. |
-| Re-downloads on every resolve, boot included | A network round trip per plugin per start, and no offline boot. The doc comment says "whenever the artifact is missing"; the code does not. |
-| `ureq` GET with no timeout, size cap, or hash | A stalled server hangs the install task; a truncated or substituted file is loaded as-is. |
-| No version, no ABI record | A component built for another `lattice:plugin-host` generation fails at instantiation with an error that names neither generation. Source builds at least get the `.build-stamp` fingerprint check. |
-| No end-to-end test | `HttpFetcher` has never run under test. |
+What it cannot do is name a plugin. A URL names bytes; it does not name a
+plugin, a version, or the API generation those bytes target — and those three
+are what a user means when they ask for "org, 0.2". It synthesizes an id-only
+`plugin.toml`, so it declares no `provides` and no capabilities, and this is
+deliberate: a downloaded binary vetted by nothing but its URL is the
+least-known code the editor runs, so it loads with no capabilities. A plugin
+that needs more is installed as a `Release`, whose manifest is embedded and
+whose bytes are checksummed, or built from a `Local` or `Git` source where the
+user can read what it asks for. For the same reason a `Prebuilt` install's
+own embedded manifest does not override that file
+([`plugin-manifest.md`](plugin-manifest.md) §1).
 
-And the docs disagree: `plugin-authoring.md` says the manager "does not
-download a prebuilt `.wasm`"; `plugin-manager.md` says it is the path for
-users without a toolchain.
-
-The fix is not to patch `Prebuilt{url}` into shape. A URL names bytes; it does
-not name a plugin, a version, or the API generation those bytes target — and
-those three are what a user means when they ask for "org, 0.2". The source
-kind has to carry them.
+The source kind has to carry the plugin, the version and the API generation.
+That is `Release`.
 
 ## 2. The artefact: the component, carrying its manifest
 
@@ -164,7 +165,7 @@ included, and no user path ships in any plugin.
 
 ## 6. On disk, and when the network is touched
 
-The package unpacks to the same `<user_root>/<id>/` a build stages into. The
+The component is written to the same `<user_root>/<id>/` a build stages into. The
 `.source` marker gains a kind:
 
 	kind = release
@@ -191,10 +192,10 @@ This is `RefreshPolicy` (plugin-manager.md §4) applied as written — the rule
 
 **Not a second downloader.** Lighthouse's LH.0 already built this, hardened,
 in `lattice-plugin-host`: `download_host` (connect / response / body timeouts,
-a byte ceiling, sha256 verified before the file is kept). It is reachable today
-only as a guest-facing, capability-checked job. The installer calls the same
-core from the host side, run on `spawn_blocking`; the slice that does this
-factors it out of its job wrapper rather than copying it.
+a byte ceiling, sha256 verified before the file is kept). Its core,
+`download_to_file`, is a plain function that both the guest-facing,
+capability-checked job and the installer call; the installer runs it from the
+host side on `spawn_blocking`.
 
 ## 7. Integrity
 
@@ -225,7 +226,7 @@ repository calls on a tag push:
 It checks out the tag; refuses unless the tag equals `Cargo.toml`'s version;
 builds `wasm32-wasip2` with clang available (org's grammar); refuses an empty
 artefact; reads the API generation from the build's locked `lattice-wit`;
-packs, hashes and attaches both files to a GitHub release whose body is the
+hashes the component and attaches it and its `.sha256` to a GitHub release whose body is the
 tag message.
 
 `needs: ci` gates it on the plugin's own CI, run against the tagged commit.
@@ -248,7 +249,7 @@ git.
   installable by anyone who can edit `init.rs`, which is what "plugins ship in
   any language" has to mean for users, not only for authors.
 - **#1 performance** — protected: a warm boot does no network I/O and no
-  build (§6); every download and unpack is off-thread; a cold install is
+  build (§6); every download is off-thread; a cold install is
   eventual, as a cold source build already is.
 - **#4 asynchronicity** — install results reach `:plugins` through the
   install pipeline's existing wake, not a new path.
@@ -258,7 +259,7 @@ git.
 - **Patch `Prebuilt{url}` instead.** It cannot carry a version or an API
   generation without parsing them out of a URL, and its variant case cannot
   gain fields without breaking the WIT (§3). It stays, as the "I have a URL"
-  escape hatch, with its re-download and timeout bugs fixed on their own.
+  escape hatch, hardened on its own and capability-less by design.
 - **A central registry now.** §3: right later, a service to run now, and
   layered on `Release` when it comes.
 - **Have the editor install a toolchain on demand.** Replaces "install a

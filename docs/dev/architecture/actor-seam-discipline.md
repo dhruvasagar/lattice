@@ -19,8 +19,8 @@ The cost asymmetry that motivates this:
 | Actor RPC (`app.read_editor(\|e\| ...)`) | mpsc send + actor dispatch + oneshot recv | ~94µs |
 
 A single keystroke runs at most ~125 times per second at brisk
-typing speeds. At ~94µs per RPC, six RPCs per keystroke is
-already half of a 16ms 60Hz frame budget. Per-frame paint paths
+typing speeds. At ~94µs per RPC, an unbounded handful of RPCs per keystroke
+eats a real share of a 16ms 60Hz frame budget. Per-frame paint paths
 run 60-120× per second; a single per-line RPC at 120 lines is
 ~11ms — half the frame budget consumed by one missed lift.
 
@@ -55,7 +55,7 @@ cached field per line. See `FrameView::lsp_diagnostics_enabled` /
 `foldenable` for the shape.
 
 **Enforced by**: `compose_visible_lines_makes_zero_actor_calls`,
-`modeline_label_makes_zero_actor_calls`,
+`an_unfocused_panes_compose_inputs_make_zero_actor_calls`,
 `pane_status_label_makes_zero_actor_calls` in
 `crates/lattice-ui-tui/src/render.rs` (test module). The
 counter is `crate::actor_call_counter` — a thread-local `Cell<u64>`
@@ -68,13 +68,20 @@ bumped on every `read_editor` / `mutate_editor` /
 at least once (the dispatch is a mutation); extra RPCs there
 stack up at typing rate.
 
-Current baseline: **5 RPCs per `Action::None`**, all on the apply
-tail. Each is wait-free-checkable and could become "check RS,
-mutate only on change" in a follow-up (`3c.extension.apply-tail-rs`).
+Current baseline: **1 crossing per keystroke** — the single
+`Editor::dispatch_fused` call, which runs the dispatch and its whole
+tail inside the actor. The apply tail's other reads are published-RS
+reads, not RPCs.
 
 **Enforced by**: `apply_noop_action_makes_bounded_actor_calls`
-caps the delta at ≤ 6. Future additions that push past 6 should
-RS-lift, not raise the bound.
+(`crates/lattice-ui-tui/src/render.rs`) caps `App::apply(Action::None)`
+at ≤ 2 crossings: the baseline plus one slot of headroom. The
+peer-conformance scenarios `a_typed_character_is_one_actor_crossing` and
+`a_motion_and_an_operator_are_one_actor_crossing_each`
+(`crates/lattice-host/src/peer_conformance.rs`, run against both the TUI
+and GPUI peers) assert exactly 1. A change that pushes past the bound
+should RS-lift the new read, or fold the mutation into `dispatch_fused`'s
+in-actor tail, not raise the bound.
 
 ### Cold path → freely uses actor
 

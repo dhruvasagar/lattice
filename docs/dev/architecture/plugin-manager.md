@@ -36,7 +36,8 @@ binary — plugins ship separately (§11). The artifact cache is the filesystem
 ## 2. What exists vs. what's new
 
 **Reused, unchanged** (`lattice-plugin-loader`): `discover` (scan the plugins
-tree), `discover_one` (read one dir's `plugin.toml` + sole `.wasm`),
+tree), `discover_one` (read one dir's sole `.wasm` and its manifest — the section
+embedded in the component, else a `plugin.toml` beside it),
 `load_discovered` / `load_path` (compile + instantiate the seams), `unload`,
 `reload`, the health/quarantine plumbing, and the whole `:plugins` interactive
 view (`lattice-plugin-manager`: reload/unload/describe chords). These operate on a
@@ -68,38 +69,29 @@ the standing principle *logic stays code; static settings stay declarative* (the
 user's `init.rs`-is-config model). The bootstrapping subtlety (§6) is real but
 resolvable.
 
-```wit
-// A new `plugin-manager` seam, imported by the init world (and any config plugin).
-interface plugin-manager {
-    require: func(spec: plugin-spec);
+The seam is the `plugin-manager` interface in
+[`crates/lattice-wit/wit/plugin-manager.wit`](../../../crates/lattice-wit/wit/plugin-manager.wit),
+imported by the `plugin-manager-plugin` world. `require: func(spec: plugin-spec) -> bool`
+takes a name, a `plugin-source` (`local` / `git` / `prebuilt`), an optional
+`enable-mode` (use-package sugar: enable that mode once the plugin loads, via
+the `on-plugin-loaded` → `enable-mode` path, so the host never learns the
+mode-id statically) and `pinned` (skip the rebuild-on-change check). It returns
+`false` for a rejected spec (an unsafe name) — a logged skip, never a trap.
+`require-release` declares a plugin installed from a GitHub release instead of
+built; see [`plugin-distribution.md`](plugin-distribution.md) §3.
 
-    record plugin-spec {
-        name: string,
-        source: plugin-source,
-        // use-package sugar: enable this minor mode once the plugin loads
-        // (desugars to the CI.5 on-plugin-loaded → enable-mode handler; the host
-        // never learns the mode-id statically — feedback_mode_owns_its_surface).
-        enable-mode: option<string>,
-        // pin a build: skip the rebuild-on-change check, only build if absent.
-        pinned: bool,
-    }
-    variant plugin-source {
-        local(string),          // a directory path (built in place, not copied)
-        git(git-source),
-        prebuilt(string),       // a URL to a ready .wasm component (§7)
-    }
-    record git-source { url: string, rev: option<string> }
-}
-```
 
-init.rs body (the shipped default, §9):
+An init.rs declaration:
 
 ```rust
-require(PluginSpec {
-    name: "auto-pair".into(),
-    source: Source::Local(bundled_plugin_dir("auto-pair")), // → Git/Prebuilt when shipped
-    enable_mode: Some("auto-pair-mode".into()),
-    pinned: false,
+plugin_manager::require(&PluginSpec {
+	name: "my-plugin".to_string(),
+	source: PluginSource::Git(GitSource {
+		url: "https://github.com/me/my-plugin".to_string(),
+		rev: Some("v1.0.0".to_string()),
+	}),
+	enable_mode: Some("my-plugin-mode".to_string()),
+	pinned: false,
 });
 ```
 
@@ -129,7 +121,7 @@ eventual-consistency the UX contract already permits for plugin cold-start.
 
 - **`Local(path)`** — the source dir is `path` (a cargo project). Built **in
   place** (the artifact still caches under `<plugins>/<name>/`; the source tree is
-  not copied). The dev + monorepo case; auto-pair uses this today (§9).
+  not copied). The dev + monorepo case.
 - **`Git{url, rev}`** — cloned/fetched into a **source cache**
   `~/.config/lattice/cache/sources/<name>/` (checked out at `rev`, default the remote
   head), then built like `Local`. A re-`require` fetches + rebuilds only when the
@@ -168,17 +160,20 @@ cache) and the **runtime root** that ships with lattice (core plugins, prebuilt)
 
 ```
 <runtime>/plugins/<name>/          # CORE root — ships with lattice, prebuilt, read-only (§7)
-    plugin.toml
-    <name>.wasm
+	<name>.wasm           # the component; its manifest is embedded
 
 ~/.config/lattice/plugins/<name>/  # USER root — the require/build cache
-    plugin.toml           # the manifest (from source, or synthesized for Prebuilt)
-    <name>.wasm           # the built/downloaded component  ← discover_one reads this
-    .build-stamp          # source rev / mtime the artifact was built from (§5)
+	<name>.wasm           # the built/downloaded component  ← discover_one reads this
+	.build-stamp          # source rev / mtime the artifact was built from (§5)
+	.source               # where it came from: local / git / prebuilt / release
+	data/                 # the plugin's private data dir (plugin-data-location.md)
 ~/.config/lattice/cache/sources/<name>/   # git checkouts (Git sources only)
 ```
 
-Once the artifact + manifest are in either root, the **existing** discovery /
+The manifest is embedded in the component (`lattice_plugin_sdk::manifest!`);
+a `plugin.toml` beside it is the legacy form, and is also what a `Prebuilt`
+install carries, synthesized with an id and no capabilities
+([`plugin-manifest.md`](plugin-manifest.md)). Once the artifact + manifest are in either root, the **existing** discovery /
 load path takes over unchanged. A plugin placed there by hand (no `require`) still
 loads exactly as today — the manager layer is additive.
 
@@ -328,13 +323,25 @@ removes the "user must run cargo by hand" step for init.rs too — the editor
 rebuilds init.rs on change (the PL8.D.4 init-watcher already re-loads a rebuilt
 `init.wasm`; here the rebuild becomes the editor's job).
 
-Ordering (extends config-and-init.md §3): **discover + load core plugins (runtime
-root, §7) → build+load init.rs → drain its `require`s → resolve/build/load each
-user plugin → fire `plugin-loaded` → the `<plugin>.enabled` gate (§7) enables
-declared modes, and init.rs's `on-plugin-loaded` handlers run.** init.rs's
-subscriptions are live before any *user* plugin loads, so a deferred handler can't
-miss its plugin; a core plugin's mode enables from its own gate independent of any
-init.rs.
+**Boot order** (extends config-and-init.md §3; the canonical statement, in
+`crates/lattice-plugin-loader/src/install.rs`), all off the boot thread:
+
+1. `lattice.toml`'s `[plugins]` entries are lowered to the same queue of
+   specs `require` fills ([`plugin-toml.md`](plugin-toml.md)).
+2. Core plugins load from the runtime root (§7, `Bundled` tier).
+3. `init.rs` is built if needed and loaded, **awaited**, so its subscriptions are
+   live before any user plugin loads.
+4. `run_required(Boot)` drains the queue: each spec is resolved, built or
+   downloaded and **staged** into the user root — but not loaded.
+5. The user-root scan loads everything staged there, `require`d and
+   hand-installed alike. It is the only loader for that directory, so no plugin
+   loads twice; `plugin-loaded` fires per plugin and init.rs's
+   `on-plugin-loaded` handlers run.
+6. `enable_required_modes` applies the `enable-mode` requests, and
+   `report_unclaimed_options` flags an option init.rs set that no plugin declared.
+
+A core plugin's mode enables from its own `<plugin>.enabled` gate (§7),
+independent of any init.rs.
 
 ## 7. Core plugins — how they ship (the runtime root, prebuilt, discovered)
 
@@ -355,13 +362,17 @@ extensions, Helix's `runtime/`, nvim's `$VIMRUNTIME`) — is **two plugin roots*
 path is the standard fix):
 
 ```
-$LATTICE_RUNTIME                             (explicit override)
-  → <compile-time install prefix>/share/lattice   (distro packagers set the prefix at build)
-  → <exe-dir>/../share/lattice                (relocatable tarball / .app bundle)
-  → <workspace>/runtime                       (dev, running from target/)
+$LATTICE_RUNTIME/plugins                     (explicit override)
+  → <compile-time install prefix>/share/lattice/plugins   (distro packagers set the prefix at build)
+  → <exe-dir>/../share/lattice/plugins        (relocatable tarball / .app bundle)
+  → <exe-dir>/../../runtime/plugins           (dev, running from target/<profile>/)
 ```
 
-First hit wins. Boot discovers `<runtime>/plugins/` **in addition to** the user
+`<exe-dir>` is tried for two paths: first the path the binary was invoked
+through (`argv[0]`, symlinks not followed), then `current_exe` (symlinks
+resolved), so a binary reached through a symlink finds plugins installed beside
+the link. First existing hit wins, except an explicit `$LATTICE_RUNTIME`, which
+always wins. Boot discovers `<runtime>/plugins/` **in addition to** the user
 root — the existing discovery path, pointed at a second dir.
 
 **How the prebuilt core wasm is *made* — at lattice-*build* time, not boot, not
@@ -375,7 +386,8 @@ user's first boot.
 **Enablement — a per-plugin config gate (decision (i), 2026-07-20).** A discovered
 core plugin's minor mode does not self-activate (the CI.3 available-but-off rule
 stands — a mode never forces itself on). Instead the plugin **declares its
-default mode in its manifest** (`default_mode = "auto-pair-mode"`), and the
+default mode in its manifest** (`default_mode = "auto-pair-mode"`; the plural
+`default_modes = [...]` is accepted too), and the
 manager auto-registers a bool option **`<plugin-id>.enabled`** (default `true`)
 that gates it: on load (and on any change to the option) the manager enables /
 disables the declared mode via the CI.4 `ModeEnablementRequested` path. So a fresh
@@ -405,14 +417,18 @@ would give org five switches nobody asked for to get the one that matters.
 needs `rustup` + `wasm32-wasip2`, but that's only for a *user* who declares a
 source build. Core plugins are prebuilt (above), so a no-Rust user still gets
 them. A user `Git`/`Local` spec with no toolchain degrades to "unavailable —
-install the toolchain, or the plugin offers a `Prebuilt`" (logged, surfaced in
-`:plugins`), never a hard failure; `Prebuilt{url}` (a released `.wasm`, downloaded
-+ cached, no build) is the no-toolchain path for user plugins too.
+install the toolchain" with the remedy named (logged, surfaced in `:plugins`),
+never a hard failure. The no-toolchain path for user plugins is `require-release`
+(a published component, downloaded, checksummed and cached, no build —
+[`plugin-distribution.md`](plugin-distribution.md)). `Prebuilt{url}` is the
+escape hatch for a bare URL: it is not vetted against a release, so it runs with
+**no capabilities**.
 
 ## 8. The `:plugins` view — source + build status
 
 The existing view (`lattice-plugin-manager`) gains columns/state for the new
-lifecycle: **source** (`local` / `git@rev` / `prebuilt`), **build state**
+lifecycle: **source** (`bundled` / `local` / `git@rev` / `prebuilt` /
+`release <repo>@<version>` / `—` for a plugin with no marker), **build state**
 (`cached` / `building…` / `build-failed` / `stale`), and a **build/rebuild chord**
 (force a rebuild of the plugin under the cursor). Async-build progress surfaces via
 the buffer's headerline (the async-buffer-status-in-headerline rule), not a status
@@ -428,6 +444,10 @@ Three verbs do strictly increasing amounts of work, and each has both scopes:
 | rebuild | `b` | `B` | compile that artifact from the source you have |
 | update | `u` | `U` | fetch a newer source first, then rebuild |
 | unload / clean | `x` | `X` | drop the instance / remove unclaimed staged dirs |
+
+Two more chords act on the row only: `K` or `<CR>` describes the plugin under
+the cursor, and `t` opens its boundary trace while `T` cycles the trace
+verbosity.
 
 The lowercase-row / uppercase-all split is the idiom the view already taught
 with `t` / `T`; reusing it beats inventing a second convention inside one
@@ -579,7 +599,7 @@ a rustc gutter made the report unreadable.
 AP.4 stops being "compile auto-pair into the binary" and becomes "**auto-pair is
 the first *core plugin*** (§7)." It ships as a **prebuilt** `.wasm` in the runtime
 root (staged there by the `xtask`/release plugin build), is **discovered** at boot
-at the `Bundled` tier, and its `plugin.toml` declares `default_mode =
+at the `Bundled` tier, and its embedded manifest declares `default_mode =
 "auto-pair-mode"`. The manager auto-registers `auto-pair.enabled` (default
 `true`), so a fresh editor auto-pairs out of the box with **no user init.rs, no
 toolchain, no network**. No `require` is involved — auto-pair is core.

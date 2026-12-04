@@ -1,6 +1,6 @@
 # Boot composition — generic-primitives-first + per-subsystem `install`
 
-`editor_boot.rs` is a ~1500-line function that accumulates per-subsystem wiring.
+`Editor::boot` in `editor_boot.rs` is a function of well over two thousand lines that accumulates per-subsystem wiring.
 Every async subsystem (LSP, multibuffer, emacs-keys, diff, terminal, the Claude
 Code IDE peer) hand-wires the **same six things**: mode registration, command
 registration, service registration, an `async_landed` wake, a per-tick drain,
@@ -73,7 +73,8 @@ that cannot be wired without their safety property*:
   LSP's hand-rolled inbound buses *and* the Claude Code peer's `ClaudeCodeInbound`
   into one primitive.
 - `inbound_raw::<T>() -> (Sender<T>, Receiver<T>)` — the **host-drained** variant
-  (BC.8d/e). Same wake-baked sender, but returns the raw receiver instead of a
+  (BC.8d/e). It is inherent on `BootContext`, not on the `SubsystemBoot` trait: only
+  host-side wiring uses it, so subsystem crates cannot reach it. Same wake-baked sender, but returns the raw receiver instead of a
   handler-drain closure: for server-initiated work whose apply is irreducibly
   `&mut Editor` and carries types that can't cross the `Effect` boundary (LSP
   `workspace/applyEdit`; the `showMessageRequest` picker — a deferred user
@@ -87,6 +88,13 @@ that cannot be wired without their safety property*:
   its results sit until something *else* fires `async_landed` — in practice the
   user's next keystroke. Reach for it only when another producer already
   guarantees the wake; otherwise use `inbound`, whose sender carries it.
+- `idle_gate(name, handler)` — the time-domain peer of `inbound`: a deadline whose
+  handler fires after a quiet period, with the wake inside the primitive.
+- `bind_operator(layer, prefix, op)` — bind a registered operator to a prefix in a
+  keymap layer with the full operator-pending surface (motions, text objects, the
+  doubled linewise form, counts, Visual).
+- `event_bus()` / `runtime_handle()` / `buffer_store()` — the typed event bus, the
+  tokio runtime handle, and the buffer-store handle.
 - `commands_mut` / `modes_mut` / `services_mut` / `register_service` /
   `service::<T>()` — the registry seams (the registration fns take
   `&mut CommandRegistry` / `&mut ModeRegistry`, so `*_mut` is the natural seam;
@@ -118,7 +126,10 @@ which depends on every subsystem crate — naming it from a subsystem would be a
 `lattice-mode`** (below every subsystem crate; zero new deps — its bound types
 are all already `lattice-mode` deps). `BootContext` implements it; installs take
 `&mut impl SubsystemBoot` (static dispatch — the generic methods make the trait
-non-object-safe, which is fine). The trait exposes only the generic surface;
+non-object-safe, which is fine). The trait's methods are exactly: `commands_mut`, `modes_mut`, `services_mut`,
+`register_service`, `service`, `inbound`, `wake_on_event`, `tick_callback`,
+`idle_gate`, `bind_operator`, `event_bus`, `runtime_handle` and `buffer_store`
+(`lattice-mode/src/subsystem_boot.rs`). The trait exposes only the generic surface;
 host-only lifecycle (registry freezing, the `into_registrations` tick-token
 hand-off, the published-render-state cell) stays inherent on `BootContext` and
 never leaks to subsystems. The one LSP-specific handle a read-tool subsystem
@@ -129,6 +140,17 @@ type. Rejected alternative: *move `BootContext` down to `lattice-mode`* — viab
 concrete bundle in the host where its host-specific extras live and lets
 subsystems depend on the *capability*, not the host (decided with Dhruva,
 2026-06-23, weighing low churn + clean API for a mode count in the hundreds).
+
+### The plugin host is installed outside the Phase-B list
+
+`lattice_plugin_loader::install(&mut boot)` is called from `Editor::boot` in
+`editor_boot.rs` after the services the loader captures are registered (the sign
+registry, the config registry and the other drain services), not as an entry in
+the Phase-B subsystem list: the loader reads those services at install time, so
+its position is an ordering constraint rather than a free choice, and a boot pin
+(`plugin_loader_captures_every_drain_service`) guards it. What it loads, and in
+which order, is in [`plugin-manager.md`](plugin-manager.md) and
+[`config-and-init.md`](config-and-init.md) §3.
 
 ## 4. Paramount-goal alignment
 

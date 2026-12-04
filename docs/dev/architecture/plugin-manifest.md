@@ -5,8 +5,8 @@ Status: design fragment (2026-10-17). Slice plan:
 
 Anchors: [`plugin-host.md`](plugin-host.md) (the capability model this
 narrows), [`plugin-manager.md`](plugin-manager.md) §4 (source kinds and
-staging), [`plugin-distribution.md`](plugin-distribution.md) (the release
-package this simplifies), paramount goal #2.
+staging), [`plugin-distribution.md`](plugin-distribution.md) (release installs,
+whose asset is the component alone), paramount goal #2.
 
 A plugin today is two files: the component, and a `plugin.toml` beside it
 that the loader drains seams and grants capabilities from. Two problems follow
@@ -47,9 +47,33 @@ lives.
   `lattice-manifest` custom section of the nested core module, intact under
   `strip = "symbols"`, LTO and `opt-level = "s"` — org's release profile.
 - **`plugin.toml` keeps working.** A directory with a `plugin.toml` and a
-  component without the section loads exactly as today. When both exist the
-  embedded manifest wins and the loader logs (debug) that the file is
-  ignored — the component is what was built, the file is what was copied.
+  component without the section loads the file. When both exist the embedded
+  manifest wins and the loader logs (debug) that the file is ignored — the
+  component is what was built, the file is what was copied.
+- **The exception: a `Prebuilt` install.** For a plugin installed from a bare
+  URL (`SourceRecord::Prebuilt`) the **file** wins, and with no file the embedded
+  manifest loads with its requested capabilities cleared. A URL names bytes,
+  not a vetted plugin, so its install synthesizes an id-only `plugin.toml` on
+  purpose and a component's own manifest must not undo that by asking for
+  grants. A `Prebuilt` plugin runs with no capabilities.
+
+## The manifest fields
+
+The schema is `RawManifest` in `crates/lattice-plugin-host/src/manifest.rs`.
+Only `id` is required.
+
+| field | meaning | detail in |
+|---|---|---|
+| `id` | the plugin's name; keys its data dir and `<id>.enabled` | [`plugin-data-location.md`](plugin-data-location.md) |
+| `capabilities` | OS grants: `fs:read`, `fs:write`, `net:http:<host>`, `proc:spawn`, `proc:spawn:{...}`, `state:write`, `grammar:chord` | [`plugin-host.md`](plugin-host.md), §2 here |
+| `editor_capabilities` | editor powers a plugin-declared mode requires (`buffer-uri`, `lsp`, `tree-sitter`, `folds`, `writable`, `diagnostics`) | [`plugin-host.md`](plugin-host.md) |
+| `provides` | the extension seams the component implements; empty means lifecycle-only | [`plugin-host.md`](plugin-host.md) |
+| `doc` | fallback text for `:describe-plugin` when the component ships no WIT docs | [`plugin-host.md`](plugin-host.md) |
+| `default_mode` / `default_modes` | modes enabled by default, gated by `<id>.enabled`; the singular and plural keys merge | [`plugin-manager.md`](plugin-manager.md) §7 |
+| `mode_gates` | `mode = option`: a default mode that also needs its own option on | [`plugin-manager.md`](plugin-manager.md) §7 |
+| `exported_commands` | commands other plugins may name for the host to run | [`plugin-extension.md`](plugin-extension.md) |
+| `requires` | plugin ids that must load first | [`plugin-extension.md`](plugin-extension.md) §2 |
+| `min_lattice` | the oldest editor that can run the plugin | below |
 
 **A manifest says which editor it needs: `min_lattice`.** Neither embedding
 nor option-bound grants (§2) changes the plugin API — no WIT version moves —
@@ -115,11 +139,16 @@ reload into a grant on the whole disk. The host refuses `set-option` /
 plugin except the user's `init.rs` (the config authority, loaded at the boot
 tier). Refused by name, with the reason, at the boundary.
 
-**What may be templated.** `fs:read` and `fs:write` only — the kinds that take
-a path. `{name}` must be an option the same plugin declares; a template naming
-another plugin's option, or one the plugin never registers, is refused at load
-with that reason. Other capabilities (`state:write`, `net:http:<host>`,
-`proc:spawn`) are unchanged.
+**What may be templated.** `fs:read` and `fs:write` (`{option|default}`, a
+path), and `proc:spawn` (`proc:spawn:{option}` or `proc:spawn:{option:field}`,
+the programs the option names: a list of strings, or the `field` of each record
+in a list of records). A process grant has no default, so one the user never
+configured permits nothing, and it is granted at either trust tier because what
+it permits is what the user wrote. `{name}` must be an option the same plugin
+declares; a template naming another plugin's option, or one the plugin never
+registers, is refused at load with that reason. Other capabilities
+(`state:write`, `net:http:<host>`, bare `proc:spawn`, `grammar:chord`) are
+unchanged.
 
 ## 3. What the user sees
 
@@ -137,15 +166,14 @@ with that reason. Other capabilities (`state:write`, `net:http:<host>`,
 
 ## 4. Effect on distribution
 
-[`plugin-distribution.md`](plugin-distribution.md) planned a package of
-`plugin.toml` + component and a `grants` field on `require-release`. With the
-manifest embedded and grants following options:
+[`plugin-distribution.md`](plugin-distribution.md) describes release installs.
+With the manifest embedded and grants following options:
 
-- the release asset is the component alone (`org-0.1.1-api0.3.wasm`) and its
-  `.sha256`;
-- `require-release` needs no `grants` field — the user's config already holds
+- the release asset is the component alone (`<name>-<version>-api<M>.<m>.wasm`)
+  and its `.sha256`;
+- `require-release` has no `grants` field — the user's config already holds
   them;
-- PRL.6 (user grants) is replaced by §2 here.
+- user grants are §2 here.
 
 A hand install becomes: download one file into the plugins directory, set
 `org.directory`.

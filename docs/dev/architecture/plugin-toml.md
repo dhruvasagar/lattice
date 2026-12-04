@@ -1,6 +1,6 @@
 # Release plugins declared in `lattice.toml`
 
-**Status: decided 2026-11-26.** Option (B), `[plugins.<id>]` keyed tables.
+**Status: built; a lockfile is deferred.** Option (B), `[plugins.<id>]` keyed tables.
 Sequencing and status: [`../operations/slice-plans/plugin-toml.md`](../operations/slice-plans/plugin-toml.md).
 
 ## The ask
@@ -40,9 +40,10 @@ over the same `require` for the trivial case", and this is that sugar.
 **Boot order** (`install.rs`). One spawned task, off the boot thread:
 1. Core plugins are discovered and loaded.
 2. `init.rs` is built, loaded and awaited.
-3. `run_required(Boot)` drains the queue and calls `install_all` on
-   `spawn_blocking` with `RefreshPolicy::UseCache`.
-4. The user-root scan loads everything installed.
+3. `run_required(Boot)` drains the queue and **stages** each plugin
+   (`install_all` on `spawn_blocking` with `RefreshPolicy::UseCache`:
+   resolve, build or download, write the marker) without loading it.
+4. The user-root scan is the only loader: it loads everything staged there.
 5. `enable_required_modes`, then `report_unclaimed_options`.
 
 Step 2 sits inside `if let Some(init_dir)`, but `default_init_dir()` is `Some`
@@ -73,9 +74,9 @@ is recorded only when the user pinned it.
 **`lattice.toml` today.**
 - `lattice_config::load_default_paths` reads the user's `lattice.toml`, then
   the project's `.lattice/config.toml`. Its production caller is
-  `Editor::load_persistent_config`, once at boot. **Nothing re-reads it after
-  boot**: `:reload-config` rebuilds and reloads `init.rs` only. (Since
-  superseded: the whole file reloads, [`config-and-init.md`](config-and-init.md) §6a.)
+  `Editor::load_persistent_config`, at boot; `:reload-config` re-reads the
+  whole file, then reconciles `[plugins]`, then rebuilds and reloads `init.rs`
+  ([`config-and-init.md`](config-and-init.md) §6a).
 - Keys under an unloaded plugin's namespace (`[org]`) are held and applied
   when the plugin declares the option (`awaits_plugin`, `loader.rs`). A
   plugin's *options* already work in TOML.
@@ -195,7 +196,7 @@ validation path for each fact, shared with `init.rs`:
 | Id is a safe path component | loader lowering, `is_safe_plugin_name` | the gate `init.rs` passes; `lattice-config` cannot depend on `lattice-plugin-host` |
 | Repo is `owner/name`, tag is well-formed | `resolve::check_release_spec`, at install | already there, already records failures |
 
-**A non-release key** (`git`, `path`, `url`, `build`, `rev`) skips the entry
+**A non-release key** (`git`, `path`, `url`, `build`, `rev`, `branch`, `local`) skips the entry
 with a message naming why: "builds from source; declare it in init.rs". Any
 other unknown key also skips the whole entry.
 

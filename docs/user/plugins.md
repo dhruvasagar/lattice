@@ -24,8 +24,8 @@ feature uses — it is not a second-class bolt-on.
 > `:plugin-load` / `:plugin-unload` / `:plugin-reload` commands, the `:plugins`
 > manager view, the `init.rs` config path, and the full boundary-trace
 > observability stack (`:plugin-trace`, `plugin.trace-level`, guest logging).
-> **Five *core plugins* ship today** — `auto-pair`, `treesitter-context`,
-> `project`, `comment` and `lighthouse`:
+> **Six *core plugins* ship today** — `auto-pair`, `treesitter-context`,
+> `project`, `comment`, `lighthouse` and `refactor`:
 > prebuilt, discovered at boot, on by default, and each carrying its own
 > `:help` page inside its component (see
 > [`core-plugins`](help:core-plugins)). The frontier is more core plugins
@@ -276,7 +276,7 @@ plugin. `PluginSource::Prebuilt(url)` downloads a `.wasm` from any HTTPS URL,
 without the checks a release gets. `pinned: true` keeps the build you have
 even when its source changes, building only if there is none. Lattice rebuilds a source plugin when its
 source changes; `:plugin-update` moves an unpinned git source to its newest
-commit, and `:plugin-rebuild` (`b` in `:plugins`) rebuilds what you have.
+commit, and `:plugin-rebuild-all` (or `b` on a plugin in `:plugins`) rebuilds what you have.
 
 #### Switching and removing
 
@@ -713,7 +713,7 @@ the global option namespace. `get`/`set-option` resolve the same way — a plugi
 reads its own options by short name, and users set them by the full `auto-pair.style`.
 
 For the toolchain (`wasm32-wasip2`, `wit-bindgen`), a seam-by-seam walkthrough,
-the manifest format, fuel budgets, and a worked `fuzzy-finder` example, see the
+the manifest format, fuel budgets, and the bundled plugins to start from, see the
 **[plugin authoring guide](../dev/guides/plugin-authoring.md)**.
 
 ## See also

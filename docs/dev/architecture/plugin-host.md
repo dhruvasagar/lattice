@@ -2,8 +2,8 @@
 
 **Status:** ✅ Phase 7 complete (design 2026-07-01; last refreshed 2026-07-18). **PH7.0–7.12
 landed** — the `lattice-plugin-host` crate, the `wit/` package, the capability/WASI model, the
-boundary mirrors (`Effect`/picker/completion/grammar/event/decoration), the `fuzzy-finder`
-validation plugin (⭐ Phase-7 exit), the grammar-extension sync seam (PH7.7), the **event/hook
+boundary mirrors (`Effect`/picker/completion/grammar/event/decoration), the picker-source
+validation (⭐ Phase-7 exit; now the `picker-guest` fixture and the bundled `project` plugin), the grammar-extension sync seam (PH7.7), the **event/hook
 seam** (PH7.8), the **decoration seam** (PH7.9), config/modes/keymap seams, host-services
 (`walk`), and the teardown + graceful-degradation audit, plus CI perf gates. **Phase 8 landed on
 top** (branch `phase-8-plugin-loader`): the `lattice-plugin-loader` (discovery + `:plugin-load`/
@@ -32,9 +32,10 @@ a conformance review of the whole host against the paramount goals + the three e
 
 **Scope (locked with Dhruva, 2026-07-01):** *Phase 7 proper* — the host runtime, the
 capability/security model, the WIT interface set mirroring the **already-exercised** native
-trait seams, and the `fuzzy-finder` validation plugin. Modes-as-components (full), the
-bundled-plugin manager, config-as-WASM (`init.rs`), live-eval, and the post-1.0 ABI-freeze
-policy are **deferred to their own fragments**, cross-referenced in §12. The design spine is
+trait seams, and a picker-source validation plugin. Modes-as-components, the
+bundled-plugin manager, config-as-WASM (`init.rs`) and ABI versioning were deferred to their
+own fragments and have since shipped; live-eval and the post-1.0 ABI-freeze policy remain
+deferred. See §12. The design spine is
 the **exercised-trait → WIT mirror** (chosen over WIT-first and layered framings): every WIT
 interface is derived from a real, object-safe Rust trait that ships and is exercised today,
 because that is exactly the mitigation `design.md` §14 names for "WIT design proves wrong."
@@ -132,12 +133,16 @@ The `lattice-plugin-host` crate owns the wasmtime engine and the per-plugin life
   > `unsafe`**. The host sets only the directory. Chosen on paramount-#2/security (keeps the
   > workspace `unsafe_code = "deny"` gate intact) + heuristic #1 (less code, upstream-maintained
   > invalidation vs. a hand-rolled key). See the PH7.1b slice.
-- **Lazy instantiation.** A plugin that is never invoked is never instantiated. 50 installed
-  plugins contribute 0 instantiation cost to startup; a plugin instantiates on first
-  invocation of one of its contributions. Cold-start budget for 50 lazily-loaded plugins:
-  < 30ms total (§5.5.2).
+- **Instantiate at load.** The loader instantiates a plugin when it loads it (discovery,
+  `:plugin-load`, reload), not on first use: `activate` runs there and registers the
+  plugin's contributions, which must exist before anything can invoke them. Cost is bounded
+  by the AOT module cache (above) so per-plugin startup is allocation + import resolution,
+  and a plugin that is not declared or discovered is never loaded. Cold-start budget for 50
+  plugins: < 30ms total (§5.5.2).
 - **Fuel + epoch limits.** Every plugin call runs under a fuel budget (wasmtime fuel) and an
-  epoch-interruption deadline. Exhaustion traps cleanly: the offending task is killed, a
+  epoch-interruption deadline (defaults: 5 s for general lifecycle/async calls, 250 ms for the
+  synchronous grammar trampoline, 1 s for decoration/context producers — fuel is the compute
+  bound, the epoch only stops a guest that blocks). Exhaustion traps cleanly: the offending task is killed, a
   `PluginCrashed` event fires, the plugin is quarantined, and *every other plugin, the
   document actor, the UI, and the LSP clients keep running*.
 
@@ -187,8 +192,9 @@ boxed `Fn`; the `Fn` just happens to trampoline into WASM.
 > **synchronous** on the dispatch thread + fuel/epoch-bounded. A slow/looping plugin motion
 > cannot freeze the keystroke because the epoch deadline traps it well inside the frame — the
 > motion is a no-op with a logged warning, never a hang. This requires a **Reflex-class**
-> budget (sub-frame), distinct from the lifecycle/async budget — the default ~1s epoch would
-> let a plugin motion stall a keystroke (audit F1); PH7.7c sets the tight budget.
+> budget (sub-frame), distinct from the lifecycle/async budget — the default 5 s epoch would
+> let a plugin motion stall a keystroke (audit F1); PH7.7c sets the tight budget (`PluginBudget::grammar()`, a 250 ms epoch with fuel as the
+> primary bound).
 > **Paramount #1:** grammar round-trip budget < 5μs p99 (§5.5.2) is the CI gate on the
 > *boundary marshalling* (measured ~40ns, PH7.7a); the guest's own compute is bounded by the
 > Reflex fuel/epoch budget, not this gate. Built-in motions stay native (`lattice-grammar`)
@@ -236,7 +242,7 @@ calls + it would carry the init-time context, not the accept-time one).
 
 ### 4.4 The `Effect` closed enum → WIT variant mirror; partial-serde fields → explicit records
 
-`Effect` is a **closed ~105-variant enum** in `lattice-grammar` (`effect.rs`), deliberately
+`Effect` is a **closed enum of well over a hundred variants (~150)** in `lattice-grammar` (`effect.rs`), deliberately
 "the host boundary vocabulary." The WIT mirror declares an `effect` variant type covering it
 whole; operator/ex-command/action guest exports return it, and the host maps back 1:1. The
 partially-`#[serde(skip)]` candidate fields (`accept_action`, `annotations`, `display_spans`)
@@ -262,7 +268,9 @@ becomes host calls (`apply-edits(doc, edits)`), never a `&mut` handle.
 
 ## 5. The WIT interface set (exercised-trait → WIT mirror)
 
-One `.wit` file per interface under `wit/`. Each interface below names the **native trait it
+One `.wit` file per interface under `wit/`. The table is the Phase-7 core set, not the full
+API (there are roughly thirty interfaces now); the generated reference at
+`docs/dev/reference/plugin-api/` is the complete list. Each interface below names the **native trait it
 mirrors**, the **adapter direction**, and its **Phase-7 status** (⭐ = required for the
 Phase-7 exit; ➕ = exercised-seam coverage that hardens the WIT before the 1.0 freeze). Only
 ⭐ is on the Phase-7-proper critical path; the rest are designed here so the WIT is sized
@@ -273,7 +281,7 @@ against the full exercised set (§14 mitigation), and land as follow-on slices.
 | `buffer` | `Document`/`Buffer` + `apply_edit` | host→guest resource; guest calls back for text | ⭐ |
 | `host-services` | tree-sitter / ripgrep / regex / fs / net / proc | guest→host calls, capability-gated | ⭐ |
 | `picker-source` | `PickerSourceGenerator` (`source.rs:294`) | guest exports spec/init/accept; host wraps as `Arc<dyn>` | ⭐ |
-| `plugin` (lifecycle) | activate / deactivate / on-event | host→guest exports | ⭐ |
+| `plugin` (lifecycle) | activate / deactivate (`on-event` is the `events` seam's) | host→guest exports | ⭐ |
 | `multibuffer-view-source` | `ProviderViewRegistry` + `Excerpt` (✅ MV.1) | guest declares N views (identity + input model); host registers an opener per view, seats it, fills it off-thread | ➕ |
 | `scanned-excerpt-source` | `ScannedExcerptSource` + `Excerpt` (✅ OM.A1) | host walks + reads + parses; guest classifies one file at a time and returns rows with a sort key | ➕ |
 | `completion-source` | `CandidateGenerator` (✅ PH7.6); `Matcher`/`Ranker`/`Annotator` type-mirrored only | guest exports **async `generate`**; host produces candidates off-keystroke (LSP pattern) → native `match_and_rank` | ➕ |
@@ -1019,11 +1027,11 @@ CI with a ratchet that only moves down:
 | Picker filter pass per item | < 500ns | < 2μs |
 | Major-mode event handler | < 50μs | < 250μs |
 
-Plus the cold-start budget (50 lazily-loaded plugins < 30ms; first-paint plugin work < 5ms).
+Plus the cold-start budget (50 plugins < 30ms; first-paint plugin work < 5ms).
 
 > **Known gap — the picker row is currently un-gated (found 2026-08-27).**
 > The ratchet enforcing it, `picker_init_round_trip_stays_within_ceiling`,
-> was removed along with the `fuzzy-finder` validation plugin (`0d068f9b`)
+> was removed along with the original picker validation plugin (`0d068f9b`)
 > and never re-pointed at the surviving `tests/fixtures/picker-guest`. So
 > the guest→host **picker** path is benchmarked by nothing today, while the
 > other five rows still gate in `lattice-plugin-host/tests/perf_ratchet.rs`.
@@ -1040,8 +1048,9 @@ path and the renderer reads per-line values).
 
 ## 8. Lifecycle & error handling
 
-- **Activate / deactivate / on-event** are the guest's three lifecycle exports (`plugin`
-  interface, mirrors `design.md` §9.4).
+- **Activate / deactivate** are the `plugin` world's two lifecycle exports (`plugin.wit`,
+  mirrors `design.md` §9.4). `on-event` is not part of it: it is exported by the
+  `events-plugin` world (`events.wit`), which a plugin opts into by subscribing.
 - **Crash isolation.** A trap (panic, fuel exhaustion, epoch deadline, capability violation)
   kills only the offending Store's task, fires `PluginCrashed { plugin }` on the event bus,
   and quarantines the plugin (no auto-restart in v1). The editor, actor, other plugins, LSP,
@@ -1061,22 +1070,23 @@ path and the renderer reads per-line values).
   options / subscriptions / picker + decoration sources by their returned tokens. Every
   reversal is idempotent, so a double-unload (or unload after a partial crash) is safe.
 - **Reload seam.** The host supports instance teardown + re-instantiate (Guard-`Drop`
-  semantics already model mode teardown; §5.10.5). This is the hook the deferred config-as-
-  WASM (`init.rs` hot-swap, §5.12.4) and the plugin manager will consume.
+  semantics already model mode teardown; §5.10.5). This is the hook `init.rs` reload
+  (`config-and-init.md`) and the plugin manager (`plugin-manager.md`) consume.
 
 ---
 
-## 9. Reference validation plugin: `fuzzy-finder`
+## 9. Reference validation: the picker-source seam
 
-`plugins/fuzzy-finder/` — a WASM component that registers a `files` picker source through the
-`picker-source` WIT interface and nothing else. It exercises: component instantiation, the
-`buffer`/`host-services` resource callbacks (walk workspace via a host fs call), the owned-
-snapshot projection (§4.2), the async result carrier (§4.3, `Stream` for a large tree), the
-typed `PickerAcceptOutcome::OpenFile` (§4.4), and MRU-for-free (the picker's MRU pipeline
-keys off `RoutingPayload` identity regardless of source origin). **Success = the native files
-picker is unregistered and the WASM one is registered, and every picker test plus the
-overhead benches pass with zero host changes.** If any primitive is painful to write, the WIT
-needs to grow (§5.5's second principle: the API grows from real plugins).
+The picker seam is validated by the `picker-guest` fixture
+(`crates/lattice-plugin-host/tests/fixtures/picker-guest`) and, in production, by the bundled
+`project` plugin's project picker (`plugins/project/src/picker.rs`). Both register a picker
+source through the `picker-source` WIT interface and exercise: component instantiation, the
+owned-snapshot projection (§4.2), the async result carrier (§4.3), the typed
+`PickerAcceptOutcome` (§4.4), and MRU-for-free (the picker's MRU pipeline keys off
+`RoutingPayload` identity regardless of source origin). **Success = a WASM-registered source
+behaves exactly like a native one, and every picker test plus the overhead benches pass with
+zero host changes.** If any primitive is painful to write, the WIT needs to grow (§5.5's
+second principle: the API grows from real plugins).
 
 ---
 
@@ -1084,8 +1094,9 @@ needs to grow (§5.5's second principle: the API grows from real plugins).
 
 - **Unit:** WIT type round-trips (native ↔ WIT record ↔ native), capability-set enforcement,
   fuel-exhaustion trapping, cache-key invalidation.
-- **Integration:** the `fuzzy-finder` end-to-end through `Editor::boot` — register, open,
-  filter, accept, MRU-record — asserting parity with the native picker's tests.
+- **Integration:** a WASM picker source (`picker-guest`) end-to-end through `Editor::boot` —
+  register, open, filter, accept, MRU-record — asserting parity with the native picker's
+  tests.
 - **Bench (CI-gated ratchet):** every row in §7, plus cold-start with N synthetic plugins.
   Runtime-responsiveness coverage (not just throughput) per the CLAUDE.md rule: assert plugin
   work lands on the multi-thread runtime, never the `current_thread` actor.
@@ -1119,15 +1130,17 @@ needs to grow (§5.5's second principle: the API grows from real plugins).
 
 Each gets its own design fragment + slice plan, cross-referenced here:
 
-- **Modes-as-components (full)** — Phase 8. The `modes` WIT is designed here (§5) but shipping
-  bundled major/minor modes as components is Phase 8.
-- **Bundled-plugin manager & LSP server manager** — Phase 8 (`design.md` §5.5.6). The LSP
-  server manager is the lighthouse that validates the WIT is sized correctly.
-- **Config-as-WASM (`init.rs`)** — post-Phase-7 (`design.md` §5.12.2–5.12.4). Consumes the
-  host's reload seam (§8) and a `boot`-capability `Config` facet.
-- **Live-eval (`*scratch:rust*` → `rustc` → dynamic load)** — Phase 10 (`design.md` §10).
-- **ABI-freeze / versioning policy** — the WIT is unstable until ≥3 real plugins have
-  exercised it (`design.md` §14 grammar-extension row; §15 Q7). SemVer only post-1.0.
+- **Modes-as-components** — shipped. Plugins declare modes through the `modes` WIT seam
+  (`modes.wit`); the bundled plugins (`auto-pair`, `comment`, `refactor`, ...) ship their
+  modes as components.
+- **Bundled-plugin manager & LSP server manager** — shipped: `plugin-manager.md`; the LSP
+  server manager is the `lighthouse` plugin.
+- **Config-as-WASM (`init.rs`)** — shipped: `config-and-init.md`.
+- **Live-eval (`*scratch:rust*` → `rustc` → dynamic load)** — still deferred (Phase 10,
+  `design.md` §10).
+- **ABI versioning** — shipped: the WIT carries a SemVer plugin-API version and a build-time
+  ABI fingerprint that the loader checks (`wit-ownership.md`). The post-1.0 freeze policy
+  (`design.md` §15 Q7) remains open.
 
 ---
 
@@ -1138,9 +1151,10 @@ ABI-freeze fragment. **Q9** (live-reload of plugin-defined modes) — reload sea
 mode-specific reload is Phase 8. **Q15** (tree-sitter query API shape — one-shot vs cursor
 iterator, range scoping, query caching) — settle in the `host-services` slice. **Q16**
 (async-task host primitive name/shape — `spawn-task` vs structured-concurrency) — settle in
-the runtime slice. **Q17** (AOT cache invalidation key) — resolved in §3 (four-part hash).
+the runtime slice. **Q17** (AOT cache invalidation key) — resolved in §3: wasmtime's built-in module cache owns
+the key; the separate WIT ABI fingerprint (`wit-ownership.md`) covers plugin-vs-host API drift.
 New: **the streaming-result WIT shape** (guest-push `result-sink` resource vs host-poll
-`next-batch`) — settle when the `fuzzy-finder` `Stream` path lands (§9).
+`next-batch`) — settle when a picker `Stream` path lands (§9).
 
 ---
 

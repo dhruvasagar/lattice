@@ -39,78 +39,87 @@ host code at all.
 
 ## 2. The seam
 
-A guest declares N views at load, exactly as `picker-registry` declares N picker
-sources, and the host registers one provider-view opener per declaration.
+A guest declares N views at load by calling a host import once per view,
+exactly as `picker-registry` declares N picker sources, and the host registers
+one provider-view opener per declaration.
 
 ```wit
+interface multibuffer-view-registry {
+	use types.{multibuffer-view-spec};
+
+	/// Declare one view. Called from the guest's `register-multibuffer-views`
+	/// export. …
+	register-multibuffer-view: func(spec: multibuffer-view-spec);
+
+	/// Re-open one of THIS guest's views with `args`, from somewhere that
+	/// cannot return an effect. …
+	refresh-view: func(view: string, args: list<string>);
+}
+
 interface multibuffer-view-source {
-    /// One row of the view. `path` names a FILE; the host opens (or reuses)
-    /// its Document and adds it as the excerpt's source, because `Excerpt`
-    /// carries a `BufferId` and only the host can mint one.
-    record view-excerpt {
-        path: string,
-        start-line: u32,
-        end-line: u32,
-        /// Rendered above this excerpt. **Empty renders no header row** —
-        /// which is the whole grouping mechanism: a group is "title on the
-        /// first excerpt of a run, empty on the rest".
-        header: string,
-        /// The `· N matches` badge. `none` ⇒ no badge.
-        match-count: option<u32>,
-    }
+	use types.{multibuffer-view-result};
 
-    record view-spec {
-        /// The provider name. `open-provider-view` and `gr` both use it.
-        id: string,
-        /// The buffer name — the GUEST's to choose (`*agenda*`,
-        /// `*org-roam-backlinks*`).
-        buffer-name: string,
-        /// The minor mode to activate on the view. This is where the view's
-        /// chords and their handler bodies live, and it moves here from
-        /// `scanned-excerpt-source` because it is a property of the VIEW, not
-        /// of how its rows were found.
-        view-mode: option<string>,
-        /// Reuse one buffer across triggers (the agenda: a second `:agenda`
-        /// re-scans into the same buffer) or open a fresh view each time.
-        reuse: bool,
-        /// Where the rows come from. See §3.
-        input: view-input,
-    }
+	/// Produce a `pull` view's excerpts, **in final order**. An `err`
+	/// declines the view with the guest's own message. …
+	build: func(view: string, args: list<string>) -> result<multibuffer-view-result, string>;
+}
 
-    /// How a view's excerpts are produced.
-    variant view-input {
-        /// The guest already knows the answer — an index lookup, a computed
-        /// set. The host calls `build` and renders what it returns.
-        pull,
-        /// The host walks and reads; the guest classifies each file. Carries
-        /// the extensions the walk should offer. See §3.
-        scan(list<string>),
-    }
+world multibuffer-view-plugin {
+	import host-services;
+	import logging;
+	import multibuffer-view-registry;
+	import project;
 
-    /// Called once at load.
-    spec: func() -> list<view-spec>;
+	/// Called once at load. The guest registers each view it owns.
+	export register-multibuffer-views: func();
+	export multibuffer-view-source;
+}
+```
 
-    /// Produce a `pull` view's excerpts, in FINAL order — the guest sorts,
-    /// because only the guest knows what its ordering means. `args` come from
-    /// the trigger verbatim.
-    ///
-    /// An `err` declines the view with the guest's own message rather than
-    /// opening an empty one, which is `ProviderViewOutcome::Declined`.
-    build: func(view: string, args: list<string>) -> result<view-result, string>;
+The records live in `types.wit`:
 
-    record view-result {
-        excerpts: list<view-excerpt>,
-        /// The headerline's terminal summary ("42 backlinks"). Returned with
-        /// the rows rather than fetched separately: one crossing, and the
-        /// count is a fact the guest already has.
-        summary: string,
-    }
+```wit
+record multibuffer-view-excerpt {
+	/// A FILE, not a buffer id: only the host can mint a `BufferId`.
+	path: string,
+	/// 0-based, inclusive of `end-line`.
+	start-line: u32,
+	end-line: u32,
+	/// Empty renders no header row — the whole grouping mechanism.
+	header: string,
+	/// The `· N matches` badge. `none` ⇒ no badge.
+	match-count: option<u32>,
+}
+
+variant multibuffer-view-input {
+	/// The guest already knows the answer; the host calls `build`.
+	pull,
+	/// The host walks, reads and parses; the guest classifies each file
+	/// through `scanned-excerpt-source`. No payload: the extensions come
+	/// from the scan source's own `extensions()`.
+	scan,
+}
+
+record multibuffer-view-spec {
+	id: string,
+	/// Shown in `:describe-command` and the provider listing.
+	doc: string,
+	buffer-name: string,
+	view-mode: option<string>,
+	reuse: bool,
+	input: multibuffer-view-input,
+}
+
+record multibuffer-view-result {
+	/// In FINAL order.
+	excerpts: list<multibuffer-view-excerpt>,
+	summary: string,
 }
 ```
 
 `scan` views keep answering `roots` / `begin` / `scan` on the existing seam. The
 host drives the walk, sorts on `sort-key`, computes group runs, and drives
-progress — none of which changes.
+progress.
 
 ## 3. Scan is an *input*, not a provider
 
@@ -134,7 +143,7 @@ So the two are different **cost models**, not duplication:
 | **scan** | host walks by extension | host, once, with the tree | none | host sorts on `sort-key` |
 | **pull** | guest already knows | nobody, or the guest | `fs:read` only if it wants text | guest returns final order |
 
-Choosing between them is the view author's, declared in `view-input`. Backlinks
+Choosing between them is the view author's, declared in `multibuffer-view-input`. Backlinks
 is `pull` — one `get` on `b/<id>` answers it, and a scan would walk the project
 to re-derive what an index already holds. The agenda is `scan` — its answer
 genuinely requires reading every candidate file's contents.
@@ -144,7 +153,7 @@ genuinely requires reading every candidate file's contents.
 `providers/agenda.rs` stops being a provider and becomes the **scan input
 strategy** the generic provider uses. What moves and what stays:
 
-**Moves to org's `view-spec`:** the provider name, `*agenda*`, the reuse policy,
+**Moves to org's `multibuffer-view-spec`:** the provider name, `*agenda*`, the reuse policy,
 `org-agenda-mode`. All four are today host constants describing org's feature.
 
 **Stays host-side, unchanged:** the bounded `fs:read`-gated walk, the batched
@@ -207,7 +216,7 @@ removed.
 - An excerpt naming an unreadable or missing path is **dropped with a log**, not
   a failed view — `error-parser`'s rule, because it is the same failure class: a
   stale index must not cost you the whole view.
-- A `view-spec` whose `id` collides with a registered provider is refused at
+- A `multibuffer-view-spec` whose `id` collides with a registered provider is refused at
   load with a warning naming both, and the rest of that guest's views still
   register.
 - A guest that traps during `build` is quarantined by the existing actor

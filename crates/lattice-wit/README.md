@@ -43,7 +43,7 @@ lattice-wit = "0.8"   ⟺   package lattice:plugin-host@0.8.x
 ```
 
 So the dependency line above says which generation of the API you target.
-Patch is this crate's own — a packaging fix ships as `0.4.1` and leaves the ABI
+Patch is this crate's own — a packaging fix ships as `0.8.1` and leaves the ABI
 alone.
 
 `lattice-plugin-sdk` and `lattice-plugin-sdk-derive` carry the same number.

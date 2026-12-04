@@ -116,7 +116,7 @@ called once, at load, to name the registry entry; `build` per open, its future
 parked and seated on the async-landed wake.
 
 `transient-context` is the owned projection of `TransientContext`
-(`major-mode`, `minor-modes`, `buffer-id`, and TR.3a's `args`) — the
+(`major-mode`, `minor-modes`, `buffer`, and TR.3a's `args`) — the
 `picker-context` precedent.
 
 ## 6. TR.3a — an open carries its arguments

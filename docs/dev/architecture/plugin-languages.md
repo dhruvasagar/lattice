@@ -83,11 +83,22 @@ interface language {
         injections: option<string>,
         indents: option<string>,
         textobjects: option<string>,
+        /// What to hide when rendering this language, empty for most. Each
+        /// rule is a regex matched against a single line, the 1-based capture
+        /// groups to hide, and an optional style `slot` for what stays
+        /// visible. A refused rule is dropped, not fatal.
+        conceal-rules: list<conceal-rule>,
     }
 
     register-language: func(spec: language-spec) -> result<_, string>;
 }
 ```
+
+`conceal-rules` is how a language hides markup while rendering (an org link's
+brackets and target, say). The host compiles each pattern once at registration
+with a non-backtracking engine (no lookaround or backreferences), applies the
+rules to display lines during a matrix rebuild, and never for a language that
+declares none. See `conceal.md`.
 
 Deliberately **data, not callbacks**. A language is a static description;
 nothing here needs the guest alive afterwards, so the store is dropped
@@ -170,9 +181,15 @@ did, gives the **true total: 5 exhaustive matches across 3 files.**
 |---|---|
 | `lang.rs` `label()` | the interned name |
 | `lang.rs` `name()` | the interned name |
-| `lang.rs` `comment_syntax()` | `None` — LG.3 lets a plugin declare it |
+| `lang.rs` `comment_syntax()` | `None` — `language-spec` carries no comment syntax |
 | `modes.rs` `major_mode_id_for_lang()` | `None` — the plugin's own `modes` seam owns it |
 | `lattice-format/spec.rs` `for_lang()` | `None` — `formatprg` still applies |
+
+A plugin language therefore has no comment syntax for the native `aC` / `iC`
+comment text objects, which no-op there as they do in markdown. Comment
+syntax for toggling comments (`gc`) comes from the separate `comment` plugin
+(`comment.wit`), which keeps its own leader table keyed on file extension; the
+language seam never supplies it.
 
 Nothing else in the workspace needed an arm. `indent.rs` and the host's
 call sites resolve by name through the registry rather than matching, so
@@ -598,11 +615,11 @@ carrying that weight or reaching the network. In normal use the plugin
 manager clones and builds it from git on boot (PM.5–PM.8) and caches the
 result under `~/.config/lattice/plugins/`.
 
-The queries are still under test —
-`crates/lattice-syntax/tests/org_headlines.rs` reads the reference
-plugin's real `highlights.scm` from disk rather than duplicating it, so
-the thing that ships is the thing that is tested, and fetches the grammar
-on demand (skipping when offline).
+The seam itself is under test in
+`crates/lattice-syntax/tests/wasm_language_end_to_end.rs` (a wasm grammar
+registered as a plugin language highlights like the native one, repeated
+highlighting stays correct, unload withdraws the language), which skips when
+the grammar is unavailable offline.
 
 Org's *editing* model — headline promotion, subtree motion, TODO
 cycling, visibility cycling, agenda — is a separate track that uses

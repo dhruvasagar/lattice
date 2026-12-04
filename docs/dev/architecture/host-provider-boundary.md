@@ -8,6 +8,15 @@
 > the type system where it cheaply can, and stops where it would cost real
 > flexibility, performance, or UX.
 
+> **Status.** The core-vs-feature boundary (§1) is the standing decision. The
+> dependency inversion (§2) is **deferred, not built**. Oil and file-tree have since
+> merged into one crate, `lattice-listing` (`oil` and `file_tree` modules, one
+> install entry), and `lattice-host` still depends on it and still owns
+> `Editor::run_oil_invocation` / `run_file_tree_invocation` (registered in
+> `editor_boot.rs`). What did move: the modes carry their chord bodies through
+> `action_handlers()` in `lattice-listing`. What did not: the host-side invocation
+> runners and the dependency edge, so the §2 invariant does not hold today.
+
 Sequencing + status: [`../operations/slice-plans/host-provider-inversion.md`](../operations/slice-plans/host-provider-inversion.md).
 Motivation: the recurring-drift cost analysed in [`comparison-zed.md`](comparison-zed.md) §5.
 
@@ -28,8 +37,8 @@ Motivation: the recurring-drift cost analysed in [`comparison-zed.md`](compariso
 
 | | Why a feature |
 |---|---|
-| **oil** | a removable filesystem-editor buffer; **zero** `Editor`-struct coupling — pure `run_oil_invocation` dispatch; the editor is fully itself without it |
-| **file-tree** | a removable navigation buffer; same shape as oil (zero struct coupling, `run_file_tree_invocation`) |
+| **oil** (`lattice-listing`) | a removable filesystem-editor buffer; **zero** `Editor`-struct coupling — pure `run_oil_invocation` dispatch; the editor is fully itself without it |
+| **file-tree** (`lattice-listing`) | a removable navigation buffer; same shape as oil (zero struct coupling, `run_file_tree_invocation`) |
 
 (narrow / search providers already live in `lattice-multibuffer/src/providers/` — out of host.)
 
@@ -45,14 +54,15 @@ by demoting every built-in to a plugin.
 
 ## 2. The enforcement mechanism — dependency inversion
 
-`lattice-host` drops its `lattice-oil` and `lattice-file-tree` dependencies. The
+`lattice-host` would drop its `lattice-listing` dependency (formerly the two crates
+`lattice-oil` and `lattice-file-tree`). The
 `do_oil_*` / `do_file_tree_*` / `run_*_invocation` bodies move into their crates
 as `ActionHandler` closures registered by `OilMode` / `FileTreeMode`, reaching
 the editor through the **`ActionContext`** generic-primitive surface (§3). After
 this, `Editor::do_oil_*` is a **compile error** — the types are not in scope.
 
-**Invariant:** `lattice-host/Cargo.toml` lists neither `lattice-oil` nor
-`lattice-file-tree`. Checkable in CI; ultimately a fact of the build graph.
+**Invariant (target, not yet true):** `lattice-host/Cargo.toml` does not list
+`lattice-listing`. Checkable in CI; ultimately a fact of the build graph.
 
 > **A "sealed constructors" mechanism was considered and dropped (2026-06-17)
 > — it did not survive the code.** Type-sealing the drift classes sounded

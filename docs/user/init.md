@@ -28,7 +28,7 @@ toolchain.
 ## What you need
 
 **The editor needs nothing.** A release archive, the `.deb`, the AppImage or
-`install.sh` gives you a complete lattice — the four bundled plugins are
+`install.sh` gives you a complete lattice — the six bundled plugins are
 already compiled, and none of what follows applies until you want a
 programmable config.
 
@@ -928,8 +928,11 @@ cp target/wasm32-wasip2/release/lattice_init.wasm \
 Then in a running editor, `:reload-config` — no restart. (Or start the editor;
 it loads `init/` at boot.)
 
-Point `wit_bindgen::generate!(path: …)` at wherever you keep the
-[`wit/`](../../crates/lattice-wit/wit) package (a copy in your config repo, or a checkout path).
+`lattice --scaffold-init` seeds a `wit/` directory beside `Cargo.toml` and
+`wit_bindgen::generate!` points at it (`path: "wit"`). The editor rewrites
+that directory from its own API package before each build, so the component
+always compiles against the editor that loads it; the copy is there so
+rust-analyzer can resolve symbols before the first build.
 Browse the exact signatures for any seam with `:describe-plugin-api <seam>`, or
 dump scaffolding with `:export-plugin-api markdown`.
 

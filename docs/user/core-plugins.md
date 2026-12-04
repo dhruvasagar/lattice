@@ -17,9 +17,9 @@ local directory and which the editor builds on first boot — see
 | **auto-pair** | `auto-pair-mode` | `auto-pair.enabled` (default `true`) | Auto-closes brackets/quotes; a `manual` style closes the nearest unmatched opener on one key. Run `:help auto-pair`. |
 | **treesitter-context** | `treesitter-context-mode` | `treesitter-context.enabled` (default `true`) | Pins the enclosing `impl` / `fn` / `if` above the text once their headers scroll away. Run `:help treesitter-context`. |
 | **project** | `project-mode` | `project.enabled` (default `true`) | Choose the project *first*, then the verb — `<leader>pp` (or `<C-x>pp`) picks a project and offers find-file, grep, a shell or Magit in it. Every other project-aware surface roots itself at the buffer you are standing in; this is for the one you are not. Run `:help project`. |
-
 | **comment** | `comment-mode` | `comment.enabled` (default `true`) | `gc` toggles line comments — an operator, so `gcc` does the line, `gcap` the paragraph, `gci{` a block, and `gc` works over a Visual selection. Run `:help comment`. |
 | **lighthouse** | — | — (commands only; nothing runs until you ask) | Installs language servers for you: `:lsp-install rust-analyzer` downloads the server, checks it against a pinned SHA-256, and points the editor at it — no `PATH` entry. `:lsp-servers` lists them, with keys to install, update and uninstall. Run `:help lighthouse`. |
+| **refactor** | `refactor-mode` | `refactor.enabled` (default `true`) | Selects and reshapes code by syntax node, from the tree-sitter parse, so it works in every highlighted language with or without a language server. `<M-o>` grows the selection to the enclosing node and `<M-i>` steps back; the `cx` / `cr…` operators exchange, raise, extract, inline, split and join. Options `refactor.source` (default `lsp,native`) and `refactor.declaration`. Run `:help refactor`. |
 
 More core plugins land over time (a git-gutter, a file-tree, …); each appears here
 with its mode, its `<id>.enabled` option, and its own options.

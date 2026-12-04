@@ -1,7 +1,8 @@
 # lattice-plugin-sdk
 
 Helpers for writing [lattice](https://github.com/dhruvasagar/lattice) plugins as
-WebAssembly components: typed config shapes and event payloads.
+WebAssembly components: typed config shapes, event payloads, options, and
+assistant-tool inputs.
 
 This is a convenience layer, not the API. The API is WIT — see
 [`lattice-wit`](https://crates.io/crates/lattice-wit). You can write a plugin
@@ -31,6 +32,29 @@ struct Options {
 The derive produces both the *schema* the editor reads to type-check and
 document your options, and the flattening into the arena representation the
 config seam takes across the component boundary.
+
+### Events and options
+
+```rust
+use lattice_plugin_sdk::{PluginEvent, PluginOption};
+```
+
+- `#[derive(PluginEvent)]` turns a serde struct into a typed event: `NAME` (the
+  wire name, set with `#[event(name = "plugin.event")]`), `DOC`, and
+  MessagePack `encode` / `decode`. `try_decode::<E>(name, payload)` is the
+  subscriber side: `None` when the event is not an `E`, otherwise the decoded
+  value or a `DecodeError`.
+- `#[derive(PluginOption)]` turns a struct into one registered option: `NAME`,
+  `DOC`, `DEFAULT` and `KIND`. `parse_option::<O>(s)` parses a `get-option`
+  string into the option's Rust value, or an `OptionParseError`.
+
+### Assistant tools: `llm`
+
+`lattice_plugin_sdk::llm::input_schema::<T>()` writes a `ConfigShape` struct as
+the JSON Schema an `llm-tools` plugin declares for a tool, and
+`llm::parse_args::<T>(args)` reads the model's JSON arguments back into the
+struct, with an error that names the field. One struct is both the schema and
+the parse, so they cannot drift.
 
 ### One file: `manifest!`
 

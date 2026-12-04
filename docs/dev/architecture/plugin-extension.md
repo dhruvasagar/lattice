@@ -1,6 +1,6 @@
 # Plugins that extend plugins
 
-**Status: design, decided 2026-11-27.** First consumer:
+**Status: built.** `requires` is parsed in the plugin manifest and honoured by the loader (parking, cycle and unload handling); option contributions are in the `config` seam. First consumer:
 [`org-clients.md`](org-clients.md). Sequencing and status:
 [`../operations/slice-plans/org-clients.md`](../operations/slice-plans/org-clients.md).
 
@@ -73,6 +73,11 @@ record option-contribution { plugin: string, value: config-value }
 option-contributions: func(name: string) -> list<option-contribution>;
 ```
 
+- **Short names for the owner, full names for the contributor.** A plugin
+  registers an option under a short name (`agenda-files`) and the host
+  namespaces it as `<plugin-id>.<name>` (`org.agenda-files`). The owner's calls
+  (`accept-contributions`, `option-contributions`) take the short name;
+  `contribute-option`, which names another plugin's option, takes the full name.
 - **The user's value is never touched.** `get-option` returns what the user
   set, as today. The owner reads contributions beside it and decides what
   they mean. Org's rules: `agenda-files` scans the user's entries (or the

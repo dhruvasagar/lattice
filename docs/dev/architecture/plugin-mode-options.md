@@ -4,9 +4,9 @@
 native options only. MO.1–MO.3 all landed. Sequencing and what each slice did:
 [slice plan](../operations/slice-plans/archive/plugin-mode-options.md).
 
-§3(c) — synthetic identity so a plugin can override its *own* options — remains
-the deliberate non-goal it was recommended as, now pinned by a test rather than
-only described. It waits for a consumer.
+§3(c) — an option key for plugin-declared options, so a plugin can override its
+*own* options — was deferred at the recommendation and is now built, once the
+`refactor` plugin supplied a consumer (§8).
 
 Extends [`mode-architecture.md`](mode-architecture.md) §6 (the layered override
 resolver) and [`plugin-host.md`](plugin-host.md) §5 (the `modes` seam).
@@ -25,10 +25,11 @@ fn options(&self) -> OptionOverrideSet {
 }
 ```
 
-A **plugin** mode cannot. `mode-declaration` (`wit/modes.wit`) carries `id`,
-`kind`, `activation-policy`, `capabilities`, `keymap` and `target-language` —
-and nothing else. The seam's own comment records the omission as deliberate:
-*"option-overrides / bundled modes-as-components remain Phase 8."*
+A **plugin** mode cannot. `mode-declaration` (`wit/modes.wit`) originally carried `id`,
+`kind`, `activation-policy`, `capabilities`, `keymap` and `target-language`
+and nothing else. It now also carries `options: list<mode-option-override>`
+(§2, §7), which is what closed this gap; the rest of this section describes the
+hole as it stood.
 
 **This is a mode-ownership hole, not a missing convenience.** The standing rule
 is that a mode owns its full surface — keymap, lifecycle, handlers, and the
@@ -212,7 +213,7 @@ the existing conflict policy rather than a plugin-specific one.
 
 ---
 
-## 6. User overrides for a mode you do not own
+## 7a. User overrides for a mode you do not own
 
 MO.1 lets a mode declare options for **its own** buffers. It does not let a
 *user* say "wrap in org buffers" — `mode-declaration.options` is a declaration,
@@ -243,7 +244,7 @@ fn on_event(handler: u32, ev: Event) {
 }
 ```
 
-### 6.1 Two gaps this needed, and why each was a gap
+### 7a.1 Two gaps this needed, and why each was a gap
 
 **`minor_modes` on `EventFilter`.** `major_modes` was the only mode filter, and
 `event_major_mode` answers `None` for the minor lifecycle — so a
@@ -269,7 +270,7 @@ buffer-local layer is the scope the question actually has, and it lives on the
 handle — hence a host-internal `BufferOptionOverrideRequested` bridge, the
 shape `enable-mode` already uses for the same reason.
 
-### 6.2 Precedence, and the one place it stops
+### 7a.2 Precedence, and the one place it stops
 
 A user override **beats a mode's contribution**, which is what makes this worth
 having: `recompute_options_for_buffer` ranks *Layer 1: modal-state, Layer 2:
@@ -303,7 +304,7 @@ no reading under which the mode is the more specific answer.
 All three directions are pinned in
 `lattice-host/tests/buffer_scoped_option_override.rs`.
 
-### 6.3 Known: the override lands after the first paint
+### 7a.3 Known: the override lands after the first paint
 
 `MajorEntered` is published from a **spawned** cascade task, so a handler's
 write arrives after the buffer has opened and rendered. For `autowrap` that is

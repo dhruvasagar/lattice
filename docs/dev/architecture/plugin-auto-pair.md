@@ -23,7 +23,7 @@
 Auto-pairing is a universal editor expectation and one of design.md §5.5.6's named
 "editing helpers" bundled plugins. Its purpose *here* is to be the **first real
 first-party plugin** — proving the bundled-plugin pipeline (crate →
-`wasm32-wasip2` component + `manifest.toml` → discovery → `activate` → live seam
+`wasm32-wasip2` component with an embedded manifest → discovery → `activate` → live seam
 contributions) on a genuine, user-visible workload — while building out the host
 surface (§5) that the plugin ecosystem needs regardless.
 
@@ -39,9 +39,10 @@ It ships **two styles**, gated by config:
 ## 2. The two styles + config gating
 
 A typed option `auto-pair.style` = `auto` | `manual`, default `auto`, registered
-via the **config** seam. The plugin reads it and registers the matching insert-mode
-keymap; on an `OptionChanged` for it (via the **events** seam), it re-registers —
-so the style flips live. The manual close key is `<C-j>`, bound in
+via the **config** seam (the plugin registers the short name `style`; the host
+namespaces it as `auto-pair.style`). The mode registers one static insert-mode
+keymap, and each action reads the live option at dispatch (§8), so the style
+flips live with no re-registration. The manual close key is `<C-j>`, bound in
 `auto-pair-mode`'s keymap. It is not an option: a user who wants another key binds
 it to `auto-pair-close-manual`, the way every other key is chosen.
 
@@ -50,8 +51,8 @@ it to `auto-pair-close-manual`, the way every other key is chosen.
 | `auto` | insert the matching closer, caret between | typed closer before that closer → step over | — |
 | `manual` | plain self-insert (unbound) | plain self-insert | one key → close nearest unmatched (§3), else fall through (§6) |
 
-This makes the plugin exercise **four** seams (grammar / keymap / config / events)
-— richer pipeline validation than an auto-only plan.
+The plugin provides **four** seams (grammar / modes / config / help); its keys
+travel in the `auto-pair-mode` declaration, so there is no separate keymap seam.
 
 ## 3. The manual-close algorithm (`find_pair`, ported)
 
@@ -86,20 +87,21 @@ end → return stack.bottom or ''                       # stray closer, or nothi
 ## 4. The pairs table
 
 Two maps (`left`: opener→closer, `right`: closer→opener), the `vim-pairify`
-default, modifiable at runtime (per-language additions, user overrides):
+default (per-language additions and user overrides are not built):
 
 ```
 left:  ( → )   [ → ]   { → }   < → >   ' → '   " → "   ` → `
 right: ) → (   ] → [   } → {   > → <   ' → '   " → "   ` → `
 ```
 
-The table is the plugin's data; the host never interprets it. v1 ships the static
-default; per-language tables + a user-facing add/remove API are v2.
+The table is the plugin's data; the host never interprets it. It is a static
+default compiled into the plugin; no option modifies it.
 
 ## 5. Seam usage + the host prerequisites (LOAD-BEARING)
 
-The plugin uses four **wired** seams — grammar `register-action`, keymap
-`register-binding`, config `register-option`, events `subscribe` (OptionChanged).
+The plugin provides four seams — `grammar` (`register-action`), `modes`
+(`register-mode`, whose declaration carries the keymap), `config`
+(`register-option`) and `help` — and imports `tree-sitter` and `buffer`.
 But the *actions* need to read buffer text, which the grammar seam cannot do today
 — so auto-pair forces three small, general host additions:
 
@@ -174,7 +176,7 @@ motions / text objects) and unlocks a whole class of structural plugins (motions
 text objects, folds, refactors, rainbow-delimiters, …). **Promoted to v1
 (2026-07-19, Dhruva):** a truly customizable, tree-sitter-driven editor needs this
 seam early, not as a late refinement. It gets its **own design fragment**
-([`plugin-treesitter-seam.md`](plugin-treesitter-seam.md), in design); auto-pair
+([`plugin-treesitter-seam.md`](plugin-treesitter-seam.md), built); auto-pair
 is its first consumer (the enclosing-scope query bounds the scan). Complex, but
 core — see that fragment for the query/node/cursor API, the capability model, and
 the tree-mutation-under-read hazard.
@@ -231,14 +233,14 @@ materialization.
 `proc`. The `auto` style is capability-free (it reads only via the host-owned
 `document` handle), but the `manual` style's `enclosing` scope query rides the
 tree-sitter seam, which TS.1 §5 gates on the `tree-sitter` editor capability — so
-`plugin.toml` declares `editor_capabilities = ["tree-sitter"]`. Bundled ⇒
+the embedded manifest (`manifest!`) declares `editor_capabilities = ["tree-sitter"]`. Bundled ⇒
 pre-granted; a `manual`-style user whose grant is withheld degrades to the
 line-capped fallback scan (§7), never an error. Still the simplest trust surface
 of the bundled set (contrast lighthouse's `net`+`proc`+`fs:write`).
 
 > **Style gating is read at dispatch, not registered per-style (as built,
 > AP.3).** §2 sketched "read `auto-pair.style`, register the matching keymap,
-> re-register on `OptionChanged`." As built, the mode registers ONE static keymap
+> re-register on `OptionChanged`." As built (`is_manual()` reads `style` per call), the mode registers ONE static keymap
 > (all pair keys + the close key + `<BS>`) and each action reads the live option
 > via `config::get-option` and DECLINES when it shouldn't act (pair keys in
 > `manual`; the close key in `auto`). This avoids dynamic keymap re-registration

@@ -91,7 +91,10 @@ that cannot be wired without their safety property*:
   handler fires after a quiet period, with the wake inside the primitive.
 - `bind_operator(layer, prefix, op)` — bind a registered operator to a prefix in a
   keymap layer with the full operator-pending surface (motions, text objects, the
-  doubled linewise form, counts, Visual).
+  doubled linewise form, counts, Visual). Binding into a mode's own layer
+  (`MinorMode(id)`) composes with that mode's `Mode::keymap()`: boot lays the
+  declared keymap over the operator's chords instead of replacing the layer, so
+  `shell-exec-mode` keeps both `g!{motion}` and its declared `q!`.
 - `event_bus()` / `runtime_handle()` / `buffer_store()` — the typed event bus, the
   tokio runtime handle, and the buffer-store handle.
 - `commands_mut` / `modes_mut` / `services_mut` / `register_service` /

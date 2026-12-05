@@ -1804,6 +1804,28 @@ impl KeymapHandle {
         self.try_bind(capability, layer, mode, &path, command, source)
     }
 
+    /// Every trie `layer` holds now, one per binding mode: empty when the
+    /// layer does not exist. A copy, so a caller can lay new bindings over
+    /// what is there and push the result without erasing it.
+    ///
+    /// The copy includes the Visual / Select rows mirrored from Normal
+    /// motions. Pushed back, [`Self::push_layer`] reads a mirrored row as an
+    /// explicit one and stops it following a later Normal rebind; harmless
+    /// while what callers lay over is operators, which are not mirrored.
+    pub fn layer_tries(&self, layer: KeymapLayer) -> HashMap<BindingMode, KeymapTrie> {
+        let inner = self
+            .registry
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        inner
+            .layers
+            .iter()
+            .find(|l| l.layer == layer)
+            .map(|l| l.modes.clone())
+            .unwrap_or_default()
+    }
+
     /// OM.4b: every terminal binding in ONE layer's `mode` trie, as
     /// `(chord path, bound command)` pairs.
     ///

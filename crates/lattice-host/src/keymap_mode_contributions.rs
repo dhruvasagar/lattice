@@ -69,10 +69,11 @@ use crate::keymap_trie::{BoundCommand, KeymapLayer, KeymapTrie};
 /// (`Keymap::bindings`) skip the registry walk because they
 /// already carry an invocation.
 ///
-/// Re-running the pass is safe (`push_layer` for a
-/// `MinorMode(mode_id)` is idempotent-on-identity per K.1.b:
-/// re-pushing the same `mode_id` replaces the layer's
-/// bindings rather than minting a sibling).
+/// Each mode's declared keymap is laid OVER whatever its layer
+/// already holds (an operator an install bound there with
+/// `bind_operator`), so a second pass mints no sibling layer and
+/// re-applies the same chords. It does not retract: a chord a mode
+/// stops declaring stays bound until something pops the layer.
 pub fn translate_mode_keymaps(
     handle: &KeymapHandle,
     registry: &ModeRegistry,
@@ -135,7 +136,18 @@ fn push_mode_keymap(
         lattice_mode::ModeKind::Minor => KeymapLayer::MinorMode(mode_id),
     };
 
-    let bindings_by_mode = group_bindings_into_tries(&all_bindings, layer);
+    // The layer can already hold chords bound for this mode at install
+    // time: an operator `SubsystemBoot::bind_operator` bound in the mode's
+    // layer, expanded across every motion and text object (`g!ip`). A push
+    // replaces a layer, so the declared keymap is laid OVER what is there,
+    // its own chords winning, rather than pushed in its place.
+    let mut bindings_by_mode = handle.layer_tries(layer);
+    for (binding_mode, declared) in group_bindings_into_tries(&all_bindings, layer) {
+        bindings_by_mode
+            .entry(binding_mode)
+            .or_default()
+            .merge_over(&declared);
+    }
 
     let push_layer = match mode.kind() {
         lattice_mode::ModeKind::Major => PushLayerKind::MajorMode(mode_id),
@@ -589,6 +601,52 @@ mod tests {
             }
             other => panic!("expected Bound on <C-x>pp, got {other:?}"),
         }
+    }
+
+    /// A chord bound in a mode's layer before its declared keymap is pushed
+    /// (an operator bound at install, `g!ip`) survives the push; the declared
+    /// chords land beside it.
+    #[test]
+    fn the_declared_keymap_keeps_chords_already_in_the_layer() {
+        let handle = KeymapHandle::new();
+        let mut registry = ModeRegistry::new();
+        let keymap = Keymap::new().bind_chord(BindingMode::Normal, "q!", synthetic_invocation(1));
+        let mode_id = registry
+            .register(test_mode("test-mode/both", keymap))
+            .expect("register");
+        let pre_bound = [
+            ChordPattern::Literal(KeyChord::char('g')),
+            ChordPattern::Literal(KeyChord::char('!')),
+            ChordPattern::Literal(KeyChord::char('!')),
+        ];
+        handle.bind(
+            KeymapLayer::MinorMode(mode_id),
+            BindingMode::Normal,
+            &pre_bound,
+            synthetic_invocation(2),
+            here(),
+        );
+
+        translate_mode_keymaps(&handle, &registry, &empty_command_registry());
+
+        let bound =
+            |chords: &[KeyChord]| match lookup(&handle, BindingMode::Normal, &[mode_id], chords) {
+                LookupResult::Bound { command, .. } => Some(command.command.clone()),
+                _ => None,
+            };
+        assert_eq!(
+            bound(&[KeyChord::char('q'), KeyChord::char('!')]),
+            Some(synthetic_invocation(1))
+        );
+        assert_eq!(
+            bound(&[
+                KeyChord::char('g'),
+                KeyChord::char('!'),
+                KeyChord::char('!')
+            ]),
+            Some(synthetic_invocation(2)),
+            "the chord bound before the push is still there"
+        );
     }
 
     #[test]

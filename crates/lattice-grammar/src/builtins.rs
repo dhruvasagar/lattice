@@ -1476,15 +1476,6 @@ fn line_is_blank(text: &str, line: u32) -> bool {
         .unwrap_or(true)
 }
 
-fn buffer_last_line(text: &str) -> u32 {
-    let lc = text.split_inclusive('\n').count() as u32;
-    if text.ends_with('\n') {
-        lc.saturating_sub(2)
-    } else {
-        lc.saturating_sub(1)
-    }
-}
-
 /// Vim's `%` — from the cursor, find the first bracket at or after it **on
 /// this line**, then jump to its partner.
 ///
@@ -1877,7 +1868,7 @@ fn motion_goto_prev_fold(ctx: &MotionContext) -> Result<MotionResult, CommandErr
 fn motion_paragraph_forward(ctx: &MotionContext) -> Result<MotionResult, CommandError> {
     let text = ctx.buffer.as_string();
     let count = ctx.count.get().max(1);
-    let last = buffer_last_line(&text);
+    let last = last_addressable_line(ctx.buffer);
     let mut line = ctx.from.line;
     for _ in 0..count {
         // Step forward at least one line.
@@ -2851,7 +2842,7 @@ fn extend_linewise_range(buffer: &lattice_core::Buffer, range: ProtoRange) -> Pr
 
 fn text_object_inner_paragraph(ctx: &TextObjectContext) -> Result<ProtoRange, CommandError> {
     let text = ctx.buffer.as_string();
-    let last_line = buffer_last_line(&text);
+    let last_line = last_addressable_line(ctx.buffer);
     let cursor_line = ctx.at.line.min(last_line);
     let blank_at_cursor = line_is_blank(&text, cursor_line);
     // Walk back to the start of the contiguous run-of-same-blank-status.
@@ -2875,7 +2866,7 @@ fn text_object_around_paragraph(ctx: &TextObjectContext) -> Result<ProtoRange, C
     // Inner paragraph + trailing blank lines (or leading if at end of buffer).
     let inner = text_object_inner_paragraph(ctx)?;
     let text = ctx.buffer.as_string();
-    let last_line = buffer_last_line(&text);
+    let last_line = last_addressable_line(ctx.buffer);
     let mut end_line = inner.end.line;
     let blank_at_inner = line_is_blank(&text, end_line);
     if !blank_at_inner {
@@ -7219,6 +7210,50 @@ mod tests {
             }
             other => panic!("expected CursorMove, got {other:?}"),
         }
+    }
+
+    /// The last paragraph of a buffer that ends in a newline, the usual
+    /// case: `}` reaches its last line.
+    #[test]
+    fn paragraph_forward_reaches_the_last_line_of_a_newline_ended_buffer() {
+        let (registry, b, mut doc) = fixture("foo\nbar\n");
+        let inv = CommandInvocation::of(b.paragraph_forward.0);
+        let effect = execute(
+            &registry,
+            &mut doc,
+            lattice_core::BufferId(0),
+            Position::ZERO,
+            inv,
+            &CancellationToken::never(),
+        )
+        .unwrap();
+        match effect {
+            Effect::CursorMove(pos) => assert_eq!(pos.line, 1),
+            other => panic!("expected CursorMove, got {other:?}"),
+        }
+    }
+
+    /// `dip` on the last paragraph of a newline-ended buffer takes every line
+    /// of it, not only the first.
+    #[test]
+    fn dip_takes_the_whole_last_paragraph() {
+        let (registry, b, mut doc) = fixture("foo\n\nbar\nbaz\n");
+        let inv = CommandInvocation::of(b.delete.0).with_target(Target::TextObject(
+            b.inner_paragraph,
+            crate::args::Args::None,
+        ));
+        execute(
+            &registry,
+            &mut doc,
+            lattice_core::BufferId(0),
+            Position::new(2, 0),
+            inv,
+            &CancellationToken::never(),
+        )
+        .unwrap();
+        let text = doc.text();
+        assert!(!text.contains("bar") && !text.contains("baz"), "{text:?}");
+        assert!(text.starts_with("foo\n"), "{text:?}");
     }
 
     #[test]

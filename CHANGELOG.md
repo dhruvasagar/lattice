@@ -19,6 +19,7 @@
 - **`:w <path>` in an oil listing writes a copy instead of applying the edits.** It used to ignore the path and change the directory, as a bare `:w` does. It now writes the listing's text to `path`, as `:w <path>` does from any buffer, and leaves the directory alone. A bare `:w` still applies.
 
 ### Fixed
+- **`}`, `ip` and `ap` reach the last line of the last paragraph.** In a file ending with a newline, which is nearly every file, the last paragraph was taken to end one line early: `}` did not move off it, and `dip`, `yip` or `vip` on it took only its first line.
 - **A `:` line of several lines runs all of them, or none.** A command written over several lines in the expanded `:` line (`<C-x><C-e>`) used to run its first line and drop the rest without a word. Now `:!` runs the whole text as one script, and any other command refuses text of more than one line and says so.
 - **`:customize magit`, `notifications`, `project`, `pane` and `plugin` open.** These five option groups were never registered, so `:customize` said there was no such group and its list left them out, although `:set` knew their options.
 - **After `:w` in an oil listing, the cursor stays on its entry.** The listing is sorted again after the changes are applied, so a renamed file can move. The cursor used to stay on the same line number and land on a different entry; it now follows the entry it was on.

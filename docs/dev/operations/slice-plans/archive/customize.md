@@ -1,6 +1,6 @@
 # Slice plan: customize (CU)
 
-Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
+Design: [`docs/dev/architecture/customize.md`](../../../architecture/customize.md).
 
 | Slice | What                                                                                                                                                                                                  | Status |
 |-------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|
@@ -15,8 +15,8 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | ✅     |
 | CU.7a | Field spans on the display row: `lattice_core::fields` (`FieldSource`, `FieldSources`), `DisplayLine::fields` built by the cells worker, customize-mode's source                                      | ✅     |
 | CU.7b | A click on a field is a text edit, resolved once in the host for both peers: a toggle writes the other value, a choice opens the value completion at the span                                         | ✅     |
-| CU.7c | The paint: GPUI draws checkbox / chip / field over exactly the value's cells, the TUI styles the value by kind; paint bench                                                                            | ✅     |
-| CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
+| CU.7c | The paint: GPUI draws a box under each value over exactly its cells, the TUI styles the value by kind; paint bench                                                                            | ✅     |
+| CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | ✅     |
 
 Each slice adds its own CHANGELOG entry when a user sees the change.
 
@@ -174,6 +174,15 @@ per-frame field paint for a full view.
 Decided 2026-12-05 (Dhruva): fields live on the display row, built by the cells
 worker, rather than coming from a per-frame `Mode` method; a choice opens the
 value completion at the span (design §5). Split in three so each lands green.
+
+### CU.8
+
+`docs/user/customize.md` is the view's page, so `:help customize` opens
+it; it took over the section `options.md` carried, which now points to it,
+and the site lists it after Options. design.md §5.12.7 and
+mode-architecture §6.7 now describe what was built (the text is the form,
+`:w` all-or-none, `:customize-save` through `toml_edit`, fields in place of
+per-type widgets) rather than the pre-build sketch.
 
 ### CU.7c
 

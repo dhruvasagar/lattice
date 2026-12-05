@@ -790,7 +790,7 @@ fn save_view(ctx: &ActionContext<'_>, saver: Option<&save::Saver>) -> Option<Eff
     ) {
         return Some(error(
             "customize-save: the view has edits :w has not applied; \
-             :w applies them, gr drops them"
+             :w applies them, u undoes them"
                 .to_string(),
         ));
     }

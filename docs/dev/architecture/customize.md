@@ -5,7 +5,7 @@ related: [config, options, customize, set, describe-option, lattice.toml, oil]
 
 # Customize — a group of options as a buffer you edit and write
 
-Slice plan: [`customize.md`](../operations/slice-plans/customize.md).
+Slice plan: [`customize.md`](../operations/slice-plans/archive/customize.md).
 Implements design §5.12.7 and [`mode-architecture.md`](mode-architecture.md)
 §6.7, and replaces their sketch where the two differ (§9 below). Builds on
 [`typed-configuration.md`](typed-configuration.md), which gives every option the
@@ -268,14 +268,16 @@ read-only gate, marked clean), because a refresh run on open must apply itself.
 
 The mode owns: rendering the view, its keymap and folds (one fold per option),
 `write_action` (`:w`), `:customize-save` and `:customize-reset`, the completion
-source, the live diagnostics, the headerline, and the field decorations. The host
-keeps only generic seams: `:w` dispatching a declared action, `Effect::SetOption`,
-and the field-decoration paint in each renderer.
+source, the live diagnostics, the headerline, and the field source that marks its
+values. The host keeps only generic seams, none of which names customize:
+`:w` dispatching a declared action, `Effect::SetOption`, the cells worker
+laying a field's theme element over its bytes, the click that turns a field
+into a text edit, and the window peer's box under each field.
 
 `:customize` with no name opens a **picker** over groups and modes, with each
-one's doc and option count as marginalia; accepting opens that view. The help
-page it is today, its `customize:` / `customize-edit:` links and the builders in
-`dispatch.rs` are retired.
+one's doc and option count as marginalia; accepting opens that view. It replaced a read-only help
+page, whose `customize:` / `customize-edit:` links and the builders in
+`dispatch.rs` were retired with it.
 
 ## 8. Paramount goals
 
@@ -299,6 +301,10 @@ page it is today, its `customize:` / `customize-edit:` links and the builders in
 - **§6.7.3 had each edit apply as it is made**, with write-through deferred past
   v1. Here edits apply together on `:w`, all or none, and saving is in scope:
   without it a startup-only option cannot be changed from the editor.
+- **§6.7.2 had richer widgets in the window** (colour picker, slider,
+  multi-select). The window draws a box under each value instead, with the
+  text still in it: a widget that showed anything but the text would make the
+  keys and the picture disagree (§5).
 - **§6.7.2's "source layer" per row** is kept. The global layer does not tell a
   `:set` from a file write, so the source is read from what the config files
   applied: a value equal to it is "from `lattice.toml`", another non-default

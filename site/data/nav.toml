@@ -201,6 +201,7 @@ description = "Typed options, the Rust/WASM `init.rs`, and the plugin host."
 title = "Configuring"
 docs = [
   "options",
+  "customize",
   "init",
   "emacs-keys-mode",
   "troubleshooting-keys",

@@ -2587,12 +2587,25 @@ Validation runs at the dispatcher; type errors surface as a parse error on the c
 
 #### 5.12.7 Customize as a buffer-backed view
 
-> **Status.** Designed in [`customize.md`](customize.md), which supersedes this
-> sketch where they differ: the buffer's text is the form (TOML), `:w` applies
-> it, `:customize-save` writes `lattice.toml`, and the widgets below are how the
-> window peer draws the values rather than the model.
+> **Status.** Built; [`customize.md`](customize.md) is the design, and the
+> user page is `:help customize`. This section is the summary.
 
-A built-in command (`:customize`, or the `customize` major mode) opens a buffer that lists every registered option grouped by `group`. The view is rendered with type-aware widgets: bools are checkboxes, enums are dropdowns, paths are completable strings, lists are addable-removable. Edits dispatch the same `:set` invocations described above. Saved customizations are written back to `options.toml` -- which the user can then move into `init.rs` if they need code around them. Filtering (`/`) and folding (`za`) work because it is a buffer.
+`:customize <name>` opens one group, a plugin's namespace or a mode's
+options as a buffer, `*customize:<name>*`, under the minor `customize-mode`
+on the `toml` major. The buffer's text is the form: one `key = value` line
+per option, valid `lattice.toml`, with the option's doc, default, source and
+allowed values as comments under it. Folding is the ordinary fold (`<Tab>`
+on an option), filtering is `/`, and editing is the vim grammar, because it
+is a buffer.
+
+`:w` applies the whole view or none of it, through the same typed setters
+`:set` uses, and marks each refused line. `:customize-save` writes the
+view's values into `lattice.toml`, keeping the file's comments and key
+forms. Values are typed fields (`lattice_core::fields`): both peers colour
+a value by kind, the window draws a box under it, and a click toggles a
+switch or offers an enum's values, each as a text edit. Lists and tables are
+edited as text; there are no checkbox or dropdown widgets that would show
+something other than the text the keys act on.
 
 #### 5.12.8 Options are addressable from every entry point
 

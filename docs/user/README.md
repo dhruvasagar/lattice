@@ -146,6 +146,7 @@ same surface).
 |   — lsp-message-request    | [`picker-lsp-message-request`](help:picker-lsp-message-request) | ✅      |
 |   — ai-sessions            | [`picker-ai-sessions`](help:picker-ai-sessions) | ✅      |
 | Options and configuration  | [`options`](help:options)                | ✅      |
+| Options as an editable view | [`customize`](help:customize)          | ✅      |
 | When a key does nothing    | [`troubleshooting-keys`](help:troubleshooting-keys) | ✅      |
 | Key hints as you type      | [`which-key-mode`](help:which-key-mode)  | ✅      |
 | Formatting                 | [`formatting`](help:formatting)          | ✅      |

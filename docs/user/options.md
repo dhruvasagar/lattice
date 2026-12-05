@@ -117,87 +117,10 @@ Options are organized into **groups** for navigation and
 ### The customize view
 
 `:customize <name>` shows a group (`:customize window`), a plugin's
-namespace (`:customize treesitter-context`) or the options a mode sets
-(`:customize rust-mode`) as a buffer, `*customize:<name>*`. Its text is
-`lattice.toml`: one `key = value` line per option, with comments under it
-giving the option's doc, its default, where its value came from
-(`default`, `from lattice.toml`, `set this session`), its allowed values,
-and whether it is read only at startup. `:customize` with no name opens a
-picker over every group and mode with options to show.
-
-```toml
-ui.window.decorations = "full"
-# OS window chrome (GPUI only; ignored by the terminal UI). ...
-# default full · default · one of full | none | transparent
-# read once, at startup: a change applies after a restart
-```
-
-Any line can be copied into `lattice.toml` as it is.
-
-Each option folds: `<Tab>` on its value hides the comments under it and
-leaves the value, and `<S-Tab>` folds them all, leaving only the values.
-A fold stays as you left it when the view is read again.
-
-**Changing values.** Edit the values as you edit any text (`ci"`, `cw`,
-`.`, `:s`), then `:w` to apply them for this session. `:w` applies all
-of them or none: if one value is one its option refuses, a key is not
-an option of the view, or the text is not TOML, nothing changes, the
-echo says why, and each refused line gets a `✗ not applied: …` row
-under it until the next `:w`. A deleted line changes nothing; to put an
-option back to its default, write the default the comment names, or put
-the cursor on its line and run `:customize-reset`, then `:w`. An option
-read only at startup says, after `:w`, that it waits for a restart.
-
-The headerline above the view counts the values you have changed and
-not yet applied. A value `:w` would refuse is marked as you type: an
-error sign in the gutter on its line, and the headerline names the
-problem.
-
-In Insert mode, `<C-Space>` after a value's `=` offers the values its
-option allows, each with its doc; with `completion.auto_trigger` on,
-typing a value's opening quote offers them too. Accepting one typed without quotes adds them. `gr`, or opening the view again, reads the values
-again, except in a view holding changes `:w` has not applied, which
-keeps them. A value changed elsewhere (`:set`, a plugin) shows in an
-open view without your pressing a key.
-
-**What a value looks like.** Each value is coloured by what it holds: a
-switch that is on, one that is off, a value from a fixed set, free text.
-The window draws a rounded box under each one as well, outlined in that
-colour and covering exactly the value's characters, so nothing moves when
-you switch between the window and the terminal. The colours are theme
-elements you can change:
-
-```
-:set theme.field.toggle.on.fg=#a6e3a1
-:set theme.field.toggle.off.fg=#6c7086
-:set theme.field.choice.fg=#89b4fa
-:set theme.field.text.fg=#cdd6f4
-:set theme.field.widget.bg=#313244
-```
-
-**Clicking a value.** A click on a switch's `true` or `false` writes the
-other one. A click on an enum's value opens its values at the value, each
-with its doc; the one you pick replaces the old value whole, and `<Esc>`
-leaves it as it was. Both are edits like any other, so `:w` applies them
-and `u` undoes them. A click anywhere else only moves the cursor.
-
-**Keeping values.** `:w` lasts for this session. `:customize-save` keeps
-the view's values in your `lattice.toml`: it writes each value the file
-does not already hold, and leaves out an option at its default that the
-file does not mention. A key the file sets is changed where it is, in
-the form the file wrote it (a dotted key, a `[table]`, a quoted name);
-a key it lacks is added above its first `[table]`. Comments and layout
-stay. `:customize-save <file>` writes another file, given as an
-absolute path or under `~/`. It refuses while the view holds edits `:w`
-has not applied (save what the options hold, so `:w` first, or `gr` to
-drop them), and while the file is open with unsaved changes. Your
-`init.rs` runs after `lattice.toml` at every start, so an option it
-sets says so in the view, and saving one warns that `init.rs` wins.
-
-An option that another option's name extends is written as one quoted
-key, `"display.indent-guides" = true`, because TOML cannot hold a value
-at `display.indent-guides` and a table there for
-`display.indent-guides.char`. `lattice.toml` reads that spelling too.
+namespace or the options a mode sets as a buffer, one `key = value` line
+per option with its doc under it. Change the values as text or with a
+click, `:w` to apply them, and `:customize-save` to keep them in
+`lattice.toml`. `:help customize` covers the view.
 
 ### Customizable vs internal
 
@@ -381,6 +304,7 @@ help-mode for the buffer) over fighting its contributions.
 
 ## See also
 
+- `:help customize` — a group's options as an editable view.
 - `:help modes` — what major / minor modes are, how
   `:<mode-name>` toggles work, mode option contributions.
 - `:help completion` — the insert-completion options

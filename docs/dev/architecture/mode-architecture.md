@@ -236,7 +236,7 @@ as the migration checklist in §10.
 | `diagnostics-mode`        | `:diagnostics` buffer                                       | `lattice-lsp`              | Read-only, jump-on-`<CR>`.                                                       |
 | `buffer-list-mode`        | `:ls` output (when promoted to a buffer)                    | `lattice-core`             | Read-only, switch-on-`<CR>`.                                                     |
 | `messages-mode`           | (future `:messages` buffer)                                 | `lattice-core`             | Once we add a message-history buffer.                                            |
-| `customize-mode`          | (new -- the `:customize <group>` form buffer; §6.7)         | `lattice-mode` or `lattice-ui-tui` | Form-row navigation, per-row edit, apply-via-`:set`. Buffer-backed so it's TUI / GUI agnostic. |
+| `customize-mode`          | the `:customize <name>` view (§6.7; minor on the `toml` major) | `lattice-mode`                    | The view's TOML text, `:w` apply, `:customize-save`, value fields. Buffer-backed, so both peers share it. |
 
 ### 4.2 Minor modes
 
@@ -1212,14 +1212,15 @@ remaining 10% can decompose into multiple options.
 Every option type carries enough metadata for both:
 
 - `DOC` -- prose description (shown by `:describe-option`,
-  rendered as inline help in the customize form).
-- `Value` type -- determines the input widget (`bool` ⇒
-  toggle, `enum` ⇒ dropdown, `i64` ⇒ stepper or text input,
-  `string` with regex validator ⇒ validated text input).
-- `DEFAULT` -- "reset to default" affordance.
+  and as comments under the value in a customize view).
+- `Value` type -- the value's TOML spelling, what completion
+  offers for it, and its field kind (`bool` ⇒ toggle, an enum
+  ⇒ choice, any other single value ⇒ text).
+- `DEFAULT` -- shown in the view; `:customize-reset` writes it.
 - `CUSTOMIZABLE` -- hides plugin-internal state from both
   `:set`'s autocomplete and `:customize`'s group views.
-- Validator -- inline error rendering on invalid input.
+- Validator -- the gutter mark on a value `:w` would refuse,
+  as it is typed.
 
 #### 6.7.1 Scope distinction
 
@@ -1246,8 +1247,7 @@ There is no ambiguity: mode names always end in `-mode`,
 group names cannot end in `-mode`. The convention is enforced
 at registration.
 
-`:customize` with no args opens a picker
-(`customize-group-picker-mode` buffer) listing every
+`:customize` with no args opens a picker listing every
 registered group plus every mode with at least one
 customizable option.
 
@@ -1421,61 +1421,48 @@ time as the unavoidable cost of being external code.
 
 #### 6.7.2 Buffer-backed form: TUI parity is non-negotiable
 
-> **Status.** [`customize.md`](customize.md) carries the current design; it
-> keeps this section's rule (one buffer, both peers) and replaces §6.7.3's
-> apply semantics (edits apply together on `:w`, and saving is in scope).
+> **Status.** Built. [`customize.md`](customize.md) is the design; the
+> user page is `:help customize`.
 
-`:customize` opens a buffer in `customize-mode`. It is not a
-GPUI-only feature. The buffer's content is the form rendered
-as a sequence of rows; the *rendering* of those rows differs
-between TUI and GUI surfaces, but the buffer model, the
-keymap, the navigation, the apply / cancel / reset commands,
-and the underlying option store are identical:
+`:customize` opens a buffer, `*customize:<name>*`, on the `toml`
+major with the minor `customize-mode`. It is not a GPUI-only
+feature. The buffer's text is the form: one `key = value` line
+per option, valid `lattice.toml`, with its doc, default, source
+layer and allowed values as comments under it. The keymap, the
+navigation, the apply / reset / save commands and the option
+store are the same in both peers, because they are the buffer's.
 
-- **TUI rendering (ratatui).** Each row is a line: label,
-  current value (with type-aware formatting), source layer
-  ("from `lsp-mode` (default)", "from `:set` (global)", "from
-  `~/.config/lattice/lattice.toml`"), doc snippet. Editing
-  uses inline edit -- a popup over the row, or in-place
-  rich-minibuffer edit, or a dedicated edit pane depending on
-  the value type. Validation errors render as decorations on
-  the row.
-- **GUI rendering (GPUI).** Same buffer, same rows, same
-  metadata. Richer widgets where they help -- color picker
-  for theme options, slider for ranges, multi-select for
-  list-of-enum -- but never *required*: every option type
-  has a TUI-compatible edit affordance, and the GUI just
-  upgrades the rendering.
+- **Both peers.** Editing is the vim grammar on the text. A
+  value `:w` would refuse is marked in the gutter as it is
+  typed; a value's colour says its kind; a click on a switch
+  toggles it and a click on an enum offers its values in the
+  completion popup, each as a text edit.
+- **GPUI.** Draws a rounded box under each value, over exactly
+  its characters. Never *required*: every option has the same
+  text affordance in both peers, and nothing the window draws
+  shows something other than the text the keys act on, which
+  ruled out checkbox and dropdown widgets.
 
 This works because the customize buffer is just another
-buffer (`customize-mode` major). The "everything is a buffer"
-commitment (§5.9 of design.md, §3 of this doc) means the same
-rendering pipeline that paints documents, help, file-tree
-buffers also paints customize. No GUI-only path, no
-separate-form-view component.
+buffer. The "everything is a buffer" commitment (§5.9 of
+design.md, §3 of this doc) means the same rendering pipeline
+that paints documents, help and file trees also paints
+customize. No GUI-only path, no separate-form-view component.
 
 #### 6.7.3 Apply semantics
 
-Submitting an edit calls into the same `:set` machinery
-(through the registry's typed-write path). Each edit is a
-discrete `:set` call -- not batched -- so the option-changed
-cascade fires per option, decorations refresh, errors echo
-inline.
+`:w` applies the whole view or none of it, through the
+registry's typed-write path (the one `:set` uses). The view's
+text is parsed and every value checked first; if any is
+refused, nothing changes and each refused line is marked. A
+deleted line changes nothing; `:customize-reset` writes a
+default. An option read only at startup reports, after `:w`,
+that it waits for a restart.
 
-Without TOML write-through (deferred), all changes are
-session-only. The form is useful for exploration: tweak
-values, see effects, pick the values you want, then either
-keep them for the session or commit them to your `lattice.toml`
-by hand. The post-v1 write-through slice changes the trailing
-step (a "Save" command writes through `toml_edit`,
-preserving the user's existing file structure and comments)
-without changing the buffer model or the apply path.
-
-Implication: shipping the form view in v1 with apply-only
-semantics doesn't lock anything in. The metadata exists from
-M.1 onwards; M.9 (§10) adds the form rendering; the eventual
-write-through slice extends apply semantics with persistence
-without rework.
+Applied values last for the session. `:customize-save` writes
+them into `lattice.toml` through `toml_edit`, keeping the file's
+comments, layout and key forms, and warns when `init.rs` sets
+the same option (it runs after the file at every start).
 
 ## 7. Lifecycle events
 

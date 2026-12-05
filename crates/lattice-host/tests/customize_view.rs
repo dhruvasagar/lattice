@@ -896,7 +896,7 @@ async fn customize_save_refuses_a_view_with_unapplied_edits() {
     let _ = ex(&mut editor, &format!("customize-save {}", path.display()));
 
     assert!(
-        echo(&editor).contains("edits :w has not applied"),
+        echo(&editor).contains("edits :w has not applied; :w applies them, u undoes them"),
         "{}",
         echo(&editor)
     );

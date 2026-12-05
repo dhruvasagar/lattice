@@ -193,8 +193,9 @@ default), and a human-readable description.
 
 Via `<C-h>`: `<C-h> o`.
 
-See also `:options` for an interactive listing of all options with
-in-place editing (the emacs `M-x customize` equivalent).
+See also `:options` for a listing of every option, and `:customize`
+to edit a group's options in place, the emacs `M-x customize`
+equivalent ([`customize`](help:customize)).
 
 ---
 

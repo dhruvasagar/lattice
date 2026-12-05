@@ -56,6 +56,16 @@ pub trait FieldSource: Send + Sync + std::fmt::Debug {
     /// the text: an answer that changed with anything else would go stale
     /// on the rows the worker reuses.
     fn fields(&self, line: &str) -> Vec<FieldSpan>;
+
+    /// The text a click on the toggle `field` of `line` writes in its place.
+    /// The default swaps `true` and `false`; `None` leaves the text as it is.
+    fn toggled(&self, line: &str, field: &FieldSpan) -> Option<String> {
+        match line.get(field.start as usize..field.end as usize)? {
+            "true" => Some("false".to_string()),
+            "false" => Some("true".to_string()),
+            _ => None,
+        }
+    }
 }
 
 /// Which source, if any, marks the fields of each buffer. A mode sets its

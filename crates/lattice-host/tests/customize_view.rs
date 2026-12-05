@@ -1096,7 +1096,6 @@ fn a_field_follows_its_text_through_an_edit() {
         lines_removed: 0,
         lines_added: 1,
         old_end_at_bol: true,
-        ..Default::default()
     });
 
     let found = fields(&mut editor);
@@ -1159,4 +1158,245 @@ fn setting_or_removing_a_source_rebuilds_the_rows() {
     assert!(fields(&mut editor).is_empty(), "rebuilt without the source");
     let _ = sources.set(view, source);
     assert!(!fields(&mut editor).is_empty(), "rebuilt with it again");
+}
+
+/// Press the mouse at `byte` of the line starting `starts`, as either peer
+/// reports a click, and run what it queues.
+fn click(editor: &mut Editor, starts: &str, byte: u32) {
+    let line = line_of(editor, starts);
+    let pane = editor.pane_tree.active().id;
+    let out = editor.dispatch(lattice_host::action::Action::MouseGoto {
+        pane,
+        line,
+        byte,
+        extend: false,
+    });
+    let mut queued: std::collections::VecDeque<_> = out.next_actions.into_iter().collect();
+    while let Some(action) = queued.pop_front() {
+        queued.extend(editor.dispatch(action).next_actions);
+    }
+}
+
+fn line_text(editor: &Editor, starts: &str) -> String {
+    let at = line_of(editor, starts) as usize;
+    text(editor).lines().nth(at).unwrap().to_string()
+}
+
+/// A click on a switch's value writes its other value, as an edit: the
+/// buffer is modified, `:w` applies it, and `u` would undo it. The cursor
+/// stays in Normal mode.
+#[test]
+fn a_click_on_a_toggle_writes_its_other_value() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    // On the `l` of `false`.
+    click(&mut editor, "ui.window.start-maximized", 30);
+
+    assert_eq!(
+        line_text(&editor, "ui.window.start-maximized"),
+        "ui.window.start-maximized = true"
+    );
+    assert!(dirty(&editor), "a click is an edit, waiting for :w");
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
+
+    let _ = ex(&mut editor, "w");
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "true");
+}
+
+/// A click on a choice offers its option's values at the value, all of them,
+/// in Insert mode; accepting one replaces the old value whole, keeps its
+/// quotes, and returns to Normal mode.
+#[test]
+fn a_click_on_a_choice_offers_its_values_and_the_pick_replaces_it() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    // On the `u` of `"full"`.
+    click(&mut editor, "ui.window.decorations", 26);
+
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Insert);
+    let offered: Vec<String> = editor
+        .insert_completion
+        .as_ref()
+        .expect("the values are offered")
+        .rendered
+        .iter()
+        .map(|c| c.raw.display.clone())
+        .collect();
+    assert!(
+        ["full", "none", "transparent"]
+            .iter()
+            .all(|v| offered.iter().any(|o| o == v)),
+        "every value, not only those starting like the old one: {offered:?}"
+    );
+
+    while editor
+        .insert_completion
+        .as_ref()
+        .and_then(|s| s.selected_candidate())
+        .is_some_and(|c| c.raw.display != "none")
+    {
+        editor.do_completion_next();
+    }
+    editor.do_completion_accept();
+
+    assert_eq!(
+        line_text(&editor, "ui.window.decorations"),
+        "ui.window.decorations = \"none\""
+    );
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
+}
+
+/// Leaving the offer leaves the value as it was, and Insert with it.
+#[test]
+fn leaving_a_choices_offer_changes_nothing() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let before = text(&editor);
+    click(&mut editor, "ui.window.decorations", 26);
+    assert!(editor.insert_completion.is_some());
+
+    editor.do_completion_cancel();
+
+    assert_eq!(text(&editor), before);
+    assert!(!dirty(&editor));
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
+}
+
+/// A click beside a field (its key, a comment) only positions the cursor.
+#[test]
+fn a_click_beside_a_field_only_moves_the_cursor() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let before = text(&editor);
+
+    click(&mut editor, "ui.window.start-maximized", 3);
+    click(&mut editor, "# ", 4);
+
+    assert_eq!(text(&editor), before);
+    assert!(editor.insert_completion.is_none());
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
+    assert_eq!(editor.cursor.byte, 4);
+}
+
+/// Typing in the offer narrows it, and the pick still replaces the whole old
+/// value, not only what was typed.
+#[test]
+fn typing_in_a_choices_offer_still_replaces_the_old_value() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    click(&mut editor, "ui.window.decorations", 26);
+
+    let mut out = DispatchOutcome::default();
+    editor.do_insert_text("tr", &mut out);
+    let offered: Vec<String> = editor
+        .insert_completion
+        .as_ref()
+        .expect("still offered while typing")
+        .rendered
+        .iter()
+        .map(|c| c.raw.display.clone())
+        .collect();
+    assert!(offered.iter().any(|o| o == "transparent"), "{offered:?}");
+    while editor
+        .insert_completion
+        .as_ref()
+        .and_then(|s| s.selected_candidate())
+        .is_some_and(|c| c.raw.display != "transparent")
+    {
+        editor.do_completion_next();
+    }
+    editor.do_completion_accept();
+
+    assert_eq!(
+        line_text(&editor, "ui.window.decorations"),
+        "ui.window.decorations = \"transparent\""
+    );
+}
+
+/// `<C-Space>` in the offer opens it again, and it is still the field's: the
+/// pick replaces the whole old value.
+#[test]
+fn reopening_a_choices_offer_keeps_it_the_fields() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    click(&mut editor, "ui.window.decorations", 26);
+
+    editor.do_completion_trigger();
+    while editor
+        .insert_completion
+        .as_ref()
+        .and_then(|s| s.selected_candidate())
+        .is_some_and(|c| c.raw.display != "none")
+    {
+        editor.do_completion_next();
+    }
+    editor.do_completion_accept();
+
+    assert_eq!(
+        line_text(&editor, "ui.window.decorations"),
+        "ui.window.decorations = \"none\""
+    );
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
+}
+
+/// Moving within the value before picking still replaces all of it.
+#[test]
+fn a_pick_after_moving_within_the_value_still_replaces_it_whole() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    click(&mut editor, "ui.window.decorations", 26);
+    let mut out = DispatchOutcome::default();
+    editor.do_insert_text("n", &mut out);
+    // Over the `f` the old value still starts with.
+    editor.cursor.byte += 1;
+    pick(&mut editor, "none");
+
+    assert_eq!(
+        line_text(&editor, "ui.window.decorations"),
+        "ui.window.decorations = \"none\""
+    );
+}
+
+/// A click elsewhere ends the offer, so nothing is picked into the place the
+/// click left.
+#[test]
+fn a_click_elsewhere_ends_a_choices_offer() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let before = text(&editor);
+    click(&mut editor, "ui.window.decorations", 26);
+
+    click(&mut editor, "ui.window.start-maximized", 3);
+
+    assert!(editor.insert_completion.is_none());
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
+    assert_eq!(text(&editor), before);
+}
+
+/// A pick is one change: `u` restores the old value.
+#[test]
+fn one_undo_restores_the_value_a_pick_replaced() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let before = line_text(&editor, "ui.window.decorations");
+    click(&mut editor, "ui.window.decorations", 26);
+    pick(&mut editor, "none");
+    assert_ne!(line_text(&editor, "ui.window.decorations"), before);
+
+    let _ = editor.dispatch(lattice_host::action::Action::Undo);
+
+    assert_eq!(line_text(&editor, "ui.window.decorations"), before);
+}
+
+/// Select `value` in the open offer and accept it.
+fn pick(editor: &mut Editor, value: &str) {
+    while editor
+        .insert_completion
+        .as_ref()
+        .and_then(|s| s.selected_candidate())
+        .is_some_and(|c| c.raw.display != value)
+    {
+        editor.do_completion_next();
+    }
+    editor.do_completion_accept();
 }

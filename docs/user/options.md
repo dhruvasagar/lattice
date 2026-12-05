@@ -160,6 +160,12 @@ again, except in a view holding changes `:w` has not applied, which
 keeps them. A value changed elsewhere (`:set`, a plugin) shows in an
 open view without your pressing a key.
 
+**Clicking a value.** A click on a switch's `true` or `false` writes the
+other one. A click on an enum's value opens its values at the value, each
+with its doc; the one you pick replaces the old value whole, and `<Esc>`
+leaves it as it was. Both are edits like any other, so `:w` applies them
+and `u` undoes them. A click anywhere else only moves the cursor.
+
 **Keeping values.** `:w` lasts for this session. `:customize-save` keeps
 the view's values in your `lattice.toml`: it writes each value the file
 does not already hold, and leaves out an option at its default that the

@@ -3173,6 +3173,15 @@ pub(crate) fn handle_action(editor: &mut Editor, action: Action, _out: &mut Disp
             byte,
             extend,
         } => {
+            // A click ends a choice's offer: the cursor is leaving the value
+            // the offer would replace.
+            if editor
+                .insert_completion
+                .as_ref()
+                .is_some_and(|s| s.on_field)
+            {
+                editor.do_completion_cancel();
+            }
             editor.do_mouse_goto(pane, line, byte, extend);
             // MO.3: a press ON a link follows it; a press anywhere else
             // just positions. Emacs's `mouse-1-click-follows-link`, and
@@ -3190,6 +3199,10 @@ pub(crate) fn handle_action(editor: &mut Editor, action: Action, _out: &mut Disp
             // selecting text, not activating it.
             if !extend && editor.help_link_at(editor.cursor).is_some() {
                 editor.do_help_follow_link(_out);
+            } else if !extend {
+                // A press on a field acts on it; anywhere else it only
+                // positions, as above.
+                editor.do_field_click();
             }
         }
         Action::GotoNextFold => editor.do_goto_fold(true),
@@ -28813,8 +28826,113 @@ impl Editor {
     /// the popup and exits any path-context filter mode. Pure-
     /// editor; the next `Action::CompletionTrigger` rebuilds.
     pub fn do_completion_cancel(&mut self) {
-        self.insert_completion = None;
+        let from_field = self.insert_completion.take().is_some_and(|s| s.on_field);
         self.completion_in_path_context = false;
+        // A click on a choice entered Insert to offer its values; leaving
+        // the offer leaves Insert, with the value as it was.
+        if from_field {
+            self.enter_mode(lattice_grammar::ModalState::Normal);
+        }
+    }
+
+    /// A click on a field, at the cursor the click just placed: a toggle
+    /// writes its other value, a choice offers its values in the
+    /// completion popup at the value, and text is left to edit. Every one
+    /// is an ordinary edit, so `u` undoes it and the buffer's write applies
+    /// it as if it were typed; a buffer that refuses edits refuses this.
+    /// Nothing happens where no field is.
+    pub fn do_field_click(&mut self) {
+        let Some(sources) = self.services.get::<lattice_core::FieldSourcesHandle>() else {
+            return;
+        };
+        let Some((_, source)) = sources.get(self.document_buffer_id) else {
+            return;
+        };
+        let line = self.cursor.line;
+        let text = self
+            .document
+            .snapshot()
+            .buffer
+            .line(line)
+            .unwrap_or_default();
+        let text = text.trim_end_matches(['\n', '\r']);
+        let Some(field) = source
+            .fields(text)
+            .into_iter()
+            .find(|f| f.start <= self.cursor.byte && self.cursor.byte < f.end)
+        else {
+            return;
+        };
+        let at = |byte: u32| lattice_protocol::position::Position::new(line, byte);
+        match field.kind {
+            lattice_core::FieldKind::Toggle { .. } => {
+                let Some(other) = source.toggled(text, &field) else {
+                    return;
+                };
+                let range = lattice_protocol::position::Range::new(at(field.start), at(field.end));
+                match self.apply_edit_blocking(lattice_protocol::edit::Edit::replace(range, other))
+                {
+                    Ok(_) => self.cursor = at(field.start),
+                    Err(e) => self.set_message(EchoLevel::Error, format!("field: {e:?}")),
+                }
+            }
+            lattice_core::FieldKind::Choice => {
+                let (start, _) = field_value_bounds(text, &field);
+                self.cursor = at(start);
+                self.enter_mode(lattice_grammar::ModalState::Insert);
+                self.open_insert_completion(None);
+                match self.insert_completion.as_mut() {
+                    Some(state) => state.on_field = true,
+                    None => self.enter_mode(lattice_grammar::ModalState::Normal),
+                }
+            }
+            lattice_core::FieldKind::Text => {}
+        }
+    }
+
+    /// For a choice's offer: delete what is left of the field's old value
+    /// after the cursor, so the pick that follows takes the value's place.
+    /// Read again from the line as it is now, since what was typed has moved
+    /// it. False, with nothing deleted, when the cursor is no longer inside
+    /// the value the offer was opened on.
+    fn clear_field_value_after_cursor(
+        &mut self,
+        anchor: lattice_protocol::position::Position,
+    ) -> bool {
+        let line = self.cursor.line;
+        if line != anchor.line || self.cursor.byte < anchor.byte {
+            return false;
+        }
+        let Some((_, source)) = self
+            .services
+            .get::<lattice_core::FieldSourcesHandle>()
+            .and_then(|s| s.get(self.document_buffer_id))
+        else {
+            return false;
+        };
+        let text = self
+            .document
+            .snapshot()
+            .buffer
+            .line(line)
+            .unwrap_or_default();
+        let text = text.trim_end_matches(['\n', '\r']);
+        let Some(end) = source
+            .fields(text)
+            .iter()
+            .map(|f| field_value_bounds(text, f))
+            .find(|&(start, end)| start <= anchor.byte && self.cursor.byte <= end)
+            .map(|(_, end)| end)
+        else {
+            return false;
+        };
+        if end == self.cursor.byte {
+            return true;
+        }
+        let at = |byte: u32| lattice_protocol::position::Position::new(line, byte);
+        let range = lattice_protocol::position::Range::new(self.cursor, at(end));
+        self.apply_edit_blocking(lattice_protocol::edit::Edit::replace(range, String::new()))
+            .is_ok()
     }
 
     /// Page the docs popup body forward (`<C-f>` inside the
@@ -30845,6 +30963,24 @@ pub fn autoread_watch_fingerprint(
     let mut h = std::collections::hash_map::DefaultHasher::new();
     items.hash(&mut h);
     h.finish()
+}
+
+/// The bytes of a field's value a pick replaces: inside its quotes when it is
+/// quoted (to the end of the field when the closing quote is not typed yet),
+/// otherwise the whole field.
+fn field_value_bounds(line: &str, field: &lattice_core::FieldSpan) -> (u32, u32) {
+    let value = line
+        .get(field.start as usize..field.end as usize)
+        .unwrap_or_default();
+    if !value.starts_with('"') {
+        return (field.start, field.end);
+    }
+    let end = if value.len() > 1 && value.ends_with('"') {
+        field.end - 1
+    } else {
+        field.end
+    };
+    (field.start + 1, end)
 }
 
 fn is_word_char_byte(b: u8) -> bool {
@@ -36499,6 +36635,25 @@ impl Editor {
     /// LSP plain → apply textEdit + extras; sync → replace.
     /// Phase 5.8.AD.4.
     pub fn do_completion_accept(&mut self) {
+        let field = self
+            .insert_completion
+            .as_ref()
+            .filter(|s| s.on_field)
+            .map(|s| s.anchor);
+        let Some(anchor) = field else {
+            self.accept_selected_completion();
+            return;
+        };
+        if self.clear_field_value_after_cursor(anchor) {
+            self.accept_selected_completion();
+        } else {
+            self.set_message(EchoLevel::Info, "the cursor left the value; nothing picked");
+            self.insert_completion = None;
+        }
+        self.enter_mode(lattice_grammar::ModalState::Normal);
+    }
+
+    fn accept_selected_completion(&mut self) {
         let Some(state) = self.insert_completion.take() else {
             self.completion_in_path_context = false;
             return;
@@ -36671,6 +36826,8 @@ impl Editor {
             self.cursor,
             query.clone(),
         );
+        // Reopened while typing in a field's offer: still the field's.
+        state.on_field = self.insert_completion.as_ref().is_some_and(|s| s.on_field);
         self.populate_insert_completion_sync(&mut state, buffer, &trigger);
         self.insert_completion = Some(state);
         self.do_async_insert_completion_requests();

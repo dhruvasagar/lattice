@@ -14,7 +14,7 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.5b | Value completion: enum values with their docs, `true` / `false`                                                                                                                                       | ✅     |
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | ✅     |
 | CU.7a | Field spans on the display row: `lattice_core::fields` (`FieldSource`, `FieldSources`), `DisplayLine::fields` built by the cells worker, customize-mode's source                                      | ✅     |
-| CU.7b | A click on a field is a text edit, resolved once in the host for both peers: a toggle writes the other value, a choice opens the value completion at the span                                         | 📝     |
+| CU.7b | A click on a field is a text edit, resolved once in the host for both peers: a toggle writes the other value, a choice opens the value completion at the span                                         | ✅     |
 | CU.7c | The paint: GPUI draws checkbox / chip / field over exactly the value's cells, the TUI styles the value by kind; paint bench                                                                            | 📝     |
 | CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
 
@@ -174,6 +174,27 @@ per-frame field paint for a full view.
 Decided 2026-12-05 (Dhruva): fields live on the display row, built by the cells
 worker, rather than coming from a per-frame `Mode` method; a choice opens the
 value completion at the span (design §5). Split in three so each lands green.
+
+### CU.7b
+
+The click is resolved in the host's `MouseGoto` arm, after the cursor moves,
+beside the help-link follow, so both peers share it. A toggle's other text
+comes from `FieldSource::toggled`, whose default swaps `true` and `false`. A
+choice reuses the value completion, marked as a field's
+(`InsertCompletionState::on_field`), with the cursor at the value's start so
+the query starts empty and lists every value. Accepting reads the field from
+the line again, deletes what is left of the old value after the cursor, then
+inserts the pick through whichever accept path the candidate takes, and
+leaves Insert; if the cursor has left the value it picks nothing. Counting
+the old value's bytes at click time was the first cut; review showed a
+cursor move made that count delete the wrong text. A click ends the offer.
+Typing that closes the popup (a space, Backspace past the start) leaves the
+user in Insert editing the text, as typing does anywhere. Tests in
+`customize_view.rs`: a toggle click edits and `:w` applies it, a choice click
+offers every value and the pick replaces the old one, cancelling changes
+nothing, typing or moving within the offer still replaces the whole value,
+`<C-Space>` keeps the offer the field's, a click elsewhere ends it, one `u`
+undoes a pick, a click beside a field only moves the cursor.
 
 ### CU.7a
 

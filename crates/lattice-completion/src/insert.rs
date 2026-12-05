@@ -225,6 +225,11 @@ pub struct InsertCompletionState {
     /// (`<C-b>` / `<C-o>` / `<C-f>` / `<C-t>` / …); cleared by
     /// `<C-Space>` while the popup is live (or any retrigger).
     pub source_filter: Option<SourceId>,
+    /// Whether a click on a choice field (`lattice_core::fields`) opened
+    /// the popup. Accepting then replaces the field's whole old value, not
+    /// only the text before the cursor, and accepting or cancelling leaves
+    /// Insert, which the click entered. False for a popup opened by typing.
+    pub on_field: bool,
 }
 
 impl InsertCompletionState {
@@ -250,6 +255,7 @@ impl InsertCompletionState {
             doc_popup: None,
             lsp_incomplete: false,
             source_filter: None,
+            on_field: false,
         }
     }
 

@@ -91,6 +91,9 @@ lattice-plugin-host = { path = "../lattice-plugin-host" }
 lattice-plugin-loader = { path = "../lattice-plugin-loader" }
 lattice-magit = { path = "../lattice-magit" }
 lattice-keymap = { path = "../lattice-keymap" }
+# The shell history's handle, to seed it in the `q!` / `:history shell`
+# tests; already in the graph via lattice-host.
+lattice-compilation = { path = "../lattice-compilation" }
 tokio = { workspace = true, features = ["sync", "macros", "rt-multi-thread", "test-util", "time"] }
 criterion = { workspace = true }
 # AI-1b boot-presence test: asserts `lattice_ai::install` (wired into

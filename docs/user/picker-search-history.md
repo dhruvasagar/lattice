@@ -50,5 +50,5 @@ backward with a recalled pattern, `<Esc>` the line and use `?` then
 ## See also
 
 - [`history`](help:picker-history) — the same for `:` commands.
-- [`picker`](help:picker#the-four-history-sources) — the four history
+- [`picker`](help:picker#the-history-sources) — the history
   pickers side by side.

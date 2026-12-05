@@ -455,18 +455,37 @@ impl CandidateGenerator for PluginsGenerator {
     }
 }
 
-/// MB.5: `gen:history-kinds` — completion source for `:history <Tab>`.
-/// Returns the two valid kind arguments: `commands` and `searches`.
-pub struct HistoryKindsGenerator;
+/// `gen:history-kinds` — completion source for `:history <Tab>`: the
+/// editor's own kinds (`commands`, `searches`, `pane-buffers`), then the
+/// kind of every other registered `<kind>-history` picker (`shell`,
+/// `filter`, a plugin's), read from the live registry when `<Tab>` is
+/// pressed, so a history registered later is offered too.
+pub struct HistoryKindsGenerator {
+    pub pickers: lattice_picker::PickerRegistryHandle,
+}
 
 impl CandidateGenerator for HistoryKindsGenerator {
     fn generate(&self, _ctx: &GenerateContext<'_>) -> Vec<RawCandidate> {
-        vec!["commands", "searches", "pane-buffers"]
+        let mut kinds: Vec<String> = ["commands", "searches", "pane-buffers"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mut others: Vec<String> = self
+            .pickers
+            .load()
+            .ids()
+            .filter(|id| *id != "search-history" && *id != "pane-buffer-history")
+            .filter_map(|id| id.strip_suffix("-history"))
+            .map(String::from)
+            .collect();
+        others.sort();
+        kinds.extend(others);
+        kinds
             .into_iter()
             .map(|s| RawCandidate {
                 insert_text: None,
-                text: s.to_string(),
-                display: s.to_string(),
+                text: s.clone(),
+                display: s,
                 kind: CandidateKind::Plain,
                 data: CandidateData::Plain,
                 source: None,
@@ -518,6 +537,28 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted, "candidates must be sorted");
+    }
+
+    /// `:history <Tab>` offers the editor's own kinds, then the kind of every
+    /// other `<kind>-history` picker, and nothing else in the registry.
+    #[test]
+    fn history_kinds_follow_the_registered_history_pickers() {
+        let mut pickers = lattice_picker::PickerRegistry::new();
+        lattice_compilation::picker::register(&mut pickers, Arc::default());
+        let handle: lattice_picker::PickerRegistryHandle =
+            Arc::new(arc_swap::ArcSwap::from_pointee(pickers));
+        let g = HistoryKindsGenerator { pickers: handle };
+        let doc = Document::from_text("");
+        let buf = doc.buffer();
+        let cmd_reg = CommandRegistry::new();
+        let ctx = GenerateContext {
+            prefix: "",
+            buffer: buf,
+            registry: &cmd_reg,
+            case_sensitive: false,
+        };
+        let kinds: Vec<String> = g.generate(&ctx).into_iter().map(|c| c.text).collect();
+        assert_eq!(kinds, vec!["commands", "searches", "pane-buffers", "shell"]);
     }
 
     /// `gen:plugins` enumerates the LOADED set, read per `generate` rather than

@@ -4414,6 +4414,7 @@ fn draw_command_or_echo(frame: &mut Frame, area: Rect, app: &App) {
         // shows the same ones. Only how each kind looks is decided here.
         let completion = app.completion();
         let hints = lattice_host::cmdline_row::trailing_hints(
+            modeline.cmdline_more_lines,
             modeline.auto_submit_hint,
             app.chord_capture_active(),
             completion
@@ -4426,7 +4427,7 @@ fn draw_command_or_echo(frame: &mut Frame, area: Rect, app: &App) {
             use lattice_host::cmdline_row::HintKind;
             let dim = TuiStyle::default().fg(Color::DarkGray);
             let style = match hint.kind {
-                HintKind::Count => dim,
+                HintKind::Count | HintKind::More => dim,
                 HintKind::Cue | HintKind::Param => dim.add_modifier(Modifier::ITALIC),
                 HintKind::Error => TuiStyle::default()
                     .fg(lattice_host::ui::theme::resolve_syntax_style(
@@ -4493,6 +4494,7 @@ fn draw_command_or_echo(frame: &mut Frame, area: Rect, app: &App) {
         // A prompt that completes shows the `:` line's `(n/m)`.
         let completion = app.completion();
         for hint in lattice_host::cmdline_row::trailing_hints(
+            0,
             false,
             false,
             completion

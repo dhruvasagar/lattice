@@ -1236,16 +1236,19 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             surface_form: SurfaceForm::Keyword,
         },
     );
-    // MB.5: `:history searches` opens the search-line history picker
-    // (also reachable via `q/` / `q?`). `:history commands` (the
-    // default when no arg is given) opens the command-line history.
+    // `:history <kind>` opens a history picker. `commands` (the default),
+    // `searches` and `pane-buffers` name the editor's own; any other kind
+    // opens the picker `<kind>-history`, so a feature that keeps a history
+    // (`shell`, `filter`) is reached by registering that picker, and this
+    // command holds no list of who has one.
     let _history_picker = registry.register_ex_command(
         "ex:history",
-        "Open a history picker (`:history [commands|searches|pane-buffers]`). \
+        "Open a history picker (`:history [kind]`). \
          `commands`: command-line history picker (default, also `q:`). \
          `searches`: search-line history picker (`q/` / `q?`). \
          `pane-buffers`: this pane's buffer history (`<C-6>` / `<C-7>`). \
-         `<CR>` loads the chosen entry into the `:` / `/` line (does not execute).",
+         `shell`: shell commands run (`q!`). `filter`: filters run (`q|`). \
+         `<CR>` loads the chosen entry into its line (does not execute).",
         ExCommandSpec {
             latency_class: LatencyClass::Display,
             accepts_bang: false,
@@ -1256,16 +1259,17 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
                     && !values.is_empty()
                 {
                     match values[0].as_str() {
-                        Some("searches") => "search-history",
+                        Some("commands") | None => "history".to_string(),
+                        Some("searches") => "search-history".to_string(),
                         // PBH.5: this pane's buffer trail.
-                        Some("pane-buffers") => "pane-buffer-history",
-                        _ => "history",
+                        Some("pane-buffers") => "pane-buffer-history".to_string(),
+                        Some(kind) => format!("{kind}-history"),
                     }
                 } else {
-                    "history"
+                    "history".to_string()
                 };
                 Ok(Effect::OpenPicker {
-                    source: source.into(),
+                    source,
                     args: Vec::new(),
                     root: None,
                     fill_action: None,
@@ -1275,9 +1279,11 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             args_schema: vec![ArgSpec {
                 name: "kind".into(),
                 kind: ArgKind::String,
-                prompt: "history kind (`commands`, `searches`, or `pane-buffers`)".into(),
+                prompt: "history kind (`commands`, `searches`, `pane-buffers`, ...)".into(),
                 default: ArgDefault::None,
-                doc: "`commands` (default), `searches`, or `pane-buffers`.".into(),
+                doc: "`commands` (default), `searches`, `pane-buffers`, or the kind of any \
+                      other history picker (`shell`, `filter`)."
+                    .into(),
                 completion: Some("gen:history-kinds".into()),
                 picker: None,
             }],
@@ -2828,16 +2834,15 @@ fn parse_history_args(rest: &str, _bang: bool) -> GrammarResult<Args> {
     if trimmed.is_empty() {
         return Ok(Args::None);
     }
+    // One word. Whether a picker answers to it is the picker registry's to
+    // say when it opens, so a kind is not checked against a list here.
     let lower = trimmed.to_lowercase();
-    match lower.as_str() {
-        // PBH.5: the accepted set lives here AND in the `apply` mapping
-        // above; both must list a kind for it to be reachable. Adding it
-        // to only one is the failure this arm's test catches.
-        "commands" | "searches" | "pane-buffers" => Ok(Args::List(vec![ArgValue::String(lower)])),
-        other => Err(CommandError::BadArgs(format!(
-            "unknown history kind `{other}`; expected `commands`, `searches`, or `pane-buffers`"
-        ))),
+    if lower.contains(char::is_whitespace) {
+        return Err(CommandError::BadArgs(format!(
+            "`:history` takes one kind, not `{trimmed}`"
+        )));
     }
+    Ok(Args::List(vec![ArgValue::String(lower)]))
 }
 
 fn parse_optional_path(rest: &str, _bang: bool) -> GrammarResult<Args> {

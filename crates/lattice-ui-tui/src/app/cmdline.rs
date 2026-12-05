@@ -564,6 +564,77 @@ mod tests {
     //    fuzzy history picker. Accept LOADS the picked command into
     //    the editable `:` line — it does NOT execute. ──
 
+    /// The shell history, seeded by the tests below. A real run records into
+    /// it too, which `lattice-host`'s `shell_history` tests cover.
+    fn shell_history(a: &App) -> lattice_compilation::ShellHistoryHandle {
+        (*a.editor
+            .services
+            .get::<lattice_compilation::ShellHistoryHandle>()
+            .expect("lattice-compilation registers the shell history"))
+        .clone()
+    }
+
+    /// The buffer entered into a major mode, as a file's is when it opens,
+    /// which is when `shell-exec-mode` (and so `q!`) comes on.
+    fn enter_a_major(a: &mut App) {
+        let _ = a.editor.drain_minor_activation();
+        let buffer = lattice_protocol::ids::BufferId::new(a.editor.document_buffer_id.0 as u64);
+        a.editor
+            .event_bus
+            .publish(lattice_protocol::Event::MajorEntered {
+                buffer,
+                major: "text-mode".into(),
+            });
+        let _ = a.editor.drain_minor_activation();
+    }
+
+    /// `q!` opens the shell history, newest first, and starts no macro
+    /// recording into a register `!`.
+    #[test]
+    fn q_bang_opens_the_shell_history() {
+        let mut a = app_with("hello\n", 10);
+        enter_a_major(&mut a);
+        shell_history(&a).push("echo older");
+        shell_history(&a).push("echo newer");
+        press_chars(&mut a, "q!");
+        let p = a
+            .editor
+            .picker
+            .as_ref()
+            .expect("`q!` must open the shell history");
+        assert_eq!(p.source_id.as_deref(), Some("shell-history"));
+        let rows: Vec<&str> = p.candidates.iter().map(|c| c.raw.text.as_str()).collect();
+        assert_eq!(rows, vec!["echo newer", "echo older"]);
+        assert!(a.editor.macro_recording.is_none());
+    }
+
+    /// `:history shell` opens the same picker; with nothing run it says so
+    /// rather than opening an empty one.
+    #[test]
+    fn history_shell_opens_the_shell_history() {
+        let mut a = app_with("hello\n", 10);
+        submit_ex(&mut a, "history shell");
+        assert!(a.editor.picker.is_none());
+        assert_eq!(
+            a.editor.last_message.as_ref().map(|m| m.text.as_str()),
+            Some("shell-history: no shell command run yet")
+        );
+
+        shell_history(&a).push("ls");
+        submit_ex(&mut a, "history shell");
+        let p = a.editor.picker.as_ref().expect("a picker opens");
+        assert_eq!(p.source_id.as_deref(), Some("shell-history"));
+    }
+
+    /// A kind no picker answers to names the picker it looked for.
+    #[test]
+    fn history_of_an_unknown_kind_names_its_picker() {
+        let mut a = app_with("hello\n", 10);
+        submit_ex(&mut a, "history nope");
+        let msg = a.editor.last_message.as_ref().expect("an echo");
+        assert!(msg.text.contains("`nope-history`"), "{:?}", msg.text);
+    }
+
     /// `q:` (Normal chord) opens the history picker; accepting a row
     /// loads that command into the `:` line WITHOUT running it, and a
     /// subsequent `<CR>` executes it. The whole MB.3 contract in one

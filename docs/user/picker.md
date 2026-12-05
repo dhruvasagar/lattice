@@ -107,6 +107,7 @@ id has its own page — the same one `<C-h>` opens inside that picker.
 | [`commands`](help:picker-commands) | The ex-command palette | Invoke the command | — |
 | [`history`](help:picker-history) | Command-line history (newest first) | Load it into the `:` line — **does not run it** | — |
 | [`search-history`](help:picker-search-history) | Search-line history (newest first) | Load it into the `/` line — **does not run it** | — |
+| [`shell-history`](help:picker-shell-history) | Shell commands run (`:!`, `g!`), newest first | Load `!<command>` into the `:` line — **does not run it** | — |
 | [`pane-buffer-history`](help:picker-pane-buffer-history) | This pane's buffer trail | Walk to that entry | — |
 | [`snippets`](help:picker-snippets) | Snippets for the active buffer's language | Expand the snippet at the cursor | — |
 | [`colorscheme`](help:picker-colorscheme) | Registered themes (live preview) | Commit the theme | — (usually reached via bare `:colorscheme`) |
@@ -116,19 +117,20 @@ as you type and streams hits in. It jumps to a single chosen hit —
 for a persistent, editable multibuffer of *all* matches, use
 [`:search`](help:project-search-mode) instead.
 
-### The four history sources
+### The history sources
 
-Four different rings, four different questions, all pickers:
+Different rings, different questions, all pickers:
 
 | Source | Reached by | The ring | `<CR>` |
 |---|---|---|---|
 | `history` | `q:`, `:history` | Every `:` line you have run | Loads it into the `:` line, **unexecuted** |
 | `search-history` | `q/`, `q?`, `:history searches` | Every `/` pattern you have searched | Loads it into the `/` line, **unexecuted** |
+| `shell-history` | `q!`, `:history shell` | Every command run through the shell — `:!cmd`, `g!` | Loads `!<command>` into the `:` line, **unexecuted** |
 | `jumps` | `<C-o>` / `<C-i>` walk it; `:picker jumps` lists it | The position ring — jump list and mark ring unified | Jumps there |
 | `pane-buffer-history` | `<C-6>` / `<C-7>` walk it; `:history pane-buffers` lists it | Which buffers **this pane** has shown | Walks there |
 
-`:history` takes `commands` (the default), `searches` or `pane-buffers`
-— the same three rings under friendlier names, and `:history <Tab>`
+`:history` takes `commands` (the default), `searches`, `pane-buffers`
+or `shell` — the same rings under friendlier names, and `:history <Tab>`
 completes them.
 
 `q:` and `q/` are vim's command-window keys, and they behave the way

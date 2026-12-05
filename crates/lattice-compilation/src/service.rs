@@ -167,6 +167,9 @@ pub struct DefaultCompilationService {
     /// CG.8: keys runs (`cancellation.md` §9). `None` in a harness that
     /// registered none: every run then restarts, as before.
     foreground_cancel: Option<lattice_mode::ForegroundCancelHandle>,
+    /// Where each command this service starts is recorded. The shell
+    /// runner's only: a build's command is not a shell command run.
+    history: Option<crate::ShellHistoryHandle>,
 }
 
 impl std::fmt::Debug for DefaultCompilationService {
@@ -194,7 +197,15 @@ impl DefaultCompilationService {
             parser_factories: None,
             current_run: Arc::default(),
             foreground_cancel: None,
+            history: None,
         }
+    }
+
+    /// Record every command a run starts in `history`. A `gr` re-run
+    /// resolves to the newest entry, which the ring stores once.
+    pub fn with_history(mut self, history: crate::ShellHistoryHandle) -> Self {
+        self.history = Some(history);
+        self
     }
 
     /// CG.8: key runs on the foreground-cancel service, so the same command
@@ -318,6 +329,12 @@ impl CompilationService for DefaultCompilationService {
                 .current_run
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
                 + 1;
+            // Recorded here, where a re-run's "last command" has become a
+            // command and a refused one has already returned: what is
+            // recorded is what started.
+            if let Some(history) = &self.history {
+                history.push(&resolved.0);
+            }
             (resolved, ticket, run)
         };
 

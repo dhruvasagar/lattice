@@ -58,5 +58,5 @@ No preview, and no recency ranking — the trail's order *is* recency.
 - [`buffers`](help:buffers) — the pane trail and `<C-6>` / `<C-7>`.
 - [`jumps`](help:picker-jumps) — where the *cursor* has been, across
   buffers: a cursor trail, not a buffer trail.
-- [`picker`](help:picker#the-four-history-sources) — the four history
+- [`picker`](help:picker#the-history-sources) — the history
   pickers side by side.

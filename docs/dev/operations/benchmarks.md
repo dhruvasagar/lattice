@@ -71,6 +71,25 @@ target rather than just a slower number.
 
 ---
 
+## SH.3 — opening the shell-history picker (2026-12-05)
+
+⚠️ **WSL2 dev box, release.** `cargo bench -p lattice-compilation --bench
+shell_history_picker`. The ring is full (100 entries); every fourth is a
+three-line script of the kind `g!` over a paragraph records, so each of those
+rows also counts its lines.
+
+| Bench | Time |
+|---|---|
+| `shell_history_picker_init_full_ring` | 12.1 µs |
+
+`init` runs on the keystroke that opens the picker (`q!`, `:history shell`):
+it copies the ring out of its lock and builds a row per entry. At the cap
+that is about 0.15% of a 120 Hz frame, and the cap bounds it, so it cannot
+grow with use. Recording a run is one push under the same lock, on the path
+that starts a process; it is not benched separately.
+
+---
+
 ## EX.11 — an org export, parse and each backend (2026-11-26)
 
 ⚠️ **WSL2 dev box, native (not wasm), release.** `cargo test --release

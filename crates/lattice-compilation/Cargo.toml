@@ -35,6 +35,9 @@ lattice-protocol = { path = "../lattice-protocol" }
 lattice-config = { path = "../lattice-config" }
 lattice-mode = { path = "../lattice-mode" }
 lattice-theme = { path = "../lattice-theme" }
+# The `shell-history` picker source: its rows and the picker trait.
+lattice-completion = { path = "../lattice-completion" }
+lattice-picker = { path = "../lattice-picker" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -63,6 +66,12 @@ harness = false
 # takes and it must stay close to free.
 [[bench]]
 name = "compilation_ansi"
+harness = false
+
+# Opening the shell-history picker builds a row per entry on the keystroke
+# that opens it (`q!`); benched at the ring's cap.
+[[bench]]
+name = "shell_history_picker"
 harness = false
 
 [lints]

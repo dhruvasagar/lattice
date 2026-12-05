@@ -5888,6 +5888,7 @@ impl Render for EditorView {
                     );
                     let completion = self.app.render_state.load().completion.clone();
                     for hint in lattice_host::cmdline_row::trailing_hints(
+                        modeline.cmdline_more_lines,
                         modeline.auto_submit_hint,
                         ad_row.chord_capture,
                         completion
@@ -5899,7 +5900,9 @@ impl Render for EditorView {
                         use lattice_host::cmdline_row::HintKind;
                         let fg = match hint.kind {
                             HintKind::Error => error_fg,
-                            HintKind::Cue | HintKind::Count | HintKind::Param => dim_fg,
+                            HintKind::Cue | HintKind::Count | HintKind::Param | HintKind::More => {
+                                dim_fg
+                            }
                         };
                         row = row.child(div().text_color(rgb(fg)).child(hint.text));
                     }
@@ -5933,6 +5936,7 @@ impl Render for EditorView {
                     // A prompt that completes shows the `:` line's `(n/m)`.
                     let completion = self.app.render_state.load().completion.clone();
                     for hint in lattice_host::cmdline_row::trailing_hints(
+                        0,
                         false,
                         false,
                         completion

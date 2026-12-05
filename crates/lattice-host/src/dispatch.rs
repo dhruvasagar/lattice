@@ -1543,6 +1543,7 @@ impl Editor {
             ),
             modeline: std::sync::Arc::new(crate::render_state::ModelineRenderState {
                 cmdline_text: std::sync::Arc::from(self.command_line()),
+                cmdline_more_lines: self.command_line_text().lines().count().saturating_sub(1),
                 prompt_text: std::sync::Arc::from(self.prompt_line_text()),
                 auto_submit_hint: self.auto_submit_after_chord,
                 search_pattern: if self.search_line_active() {
@@ -10341,10 +10342,14 @@ impl Editor {
         };
     }
 
-    /// Replace the WHOLE `:` line with `s`, every line of it, the cursor at
-    /// its end: what loading a history entry means. A script walked past in
-    /// the history, or a draft put back, leaves no tail of the text before.
-    /// The buffer's final line break, if any, stays.
+    /// Replace the WHOLE `:` line with `s`, every line of it: what loading a
+    /// history entry means. A script walked past in the history, or a draft
+    /// put back, leaves no tail of the text before. The buffer's final line
+    /// break, if any, stays.
+    ///
+    /// The cursor goes to the end of the FIRST line: the collapsed `:` line
+    /// shows that line (and `+N lines` for the rest), so that is where
+    /// typing must land to be seen. `<C-x><C-e>` shows the rest.
     pub fn replace_command_line_text(&mut self, s: &str) {
         if !self.ensure_command_line_focus() {
             return;
@@ -10355,7 +10360,10 @@ impl Editor {
             end: end_of_text(text.strip_suffix('\n').unwrap_or(&text)),
         };
         let _ = self.apply_edit_blocking(lattice_protocol::edit::Edit::replace(whole, s));
-        self.cursor = end_of_text(s);
+        self.cursor = lattice_protocol::position::Position {
+            line: 0,
+            byte: s.lines().next().map_or(0, str::len) as u32,
+        };
     }
 
     /// MB.1 (the "audit finding to solve first"): swap the editing focus

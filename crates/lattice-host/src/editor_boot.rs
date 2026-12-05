@@ -1259,6 +1259,11 @@ impl Editor {
             config.clone(),
             mode_registry.clone(),
         );
+        // The shell history is `lattice-compilation`'s, registered by its
+        // install; its picker reads the same handle.
+        if let Some(history) = boot.service::<lattice_compilation::ShellHistoryHandle>() {
+            lattice_compilation::picker::register(&mut pickers, (*history).clone());
+        }
         let picker_registry: lattice_picker::PickerRegistryHandle =
             Arc::new(arc_swap::ArcSwap::from_pointee(pickers));
         boot.register_service::<lattice_picker::PickerRegistryHandle>(picker_registry.clone());
@@ -1417,8 +1422,11 @@ impl Editor {
         // MB.5: `gen:history-kinds` — valid args for `:history <Tab>`.
         completion_registry.register_generator(
             "gen:history-kinds",
-            "Valid history kind arguments (`commands`, `searches`, `pane-buffers`); used by `:history <Tab>`.",
-            crate::host_generators::HistoryKindsGenerator,
+            "Valid history kind arguments (`commands`, `searches`, `pane-buffers`, and every \
+             registered `<kind>-history` picker); used by `:history <Tab>`.",
+            crate::host_generators::HistoryKindsGenerator {
+                pickers: picker_registry.clone(),
+            },
         );
 
         // `lang_registry` is the live registry as of boot: right for the

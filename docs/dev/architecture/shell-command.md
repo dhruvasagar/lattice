@@ -62,7 +62,7 @@ repeated back to back stored once.
 
 | History | Records | Owner | Picker | Opened by | `<CR>` loads |
 |---|---|---|---|---|---|
-| Shell | `:!cmd`, `:shell-command`, `g!`, `gr`, `:!!` | `lattice-compilation`, recorded where the shell service resolves the command it runs | `shell-history` | `q!`, `:history shell` | `!cmd` |
+| Shell | `:!cmd`, `:shell-command`, `g!` (a `gr` / `:!!` re-run resolves to the newest entry, so adds none) | `lattice-compilation`, recorded where the shell service resolves the command it runs | `shell-history` | `q!`, `:history shell` | `!cmd` |
 | Filter | `:{range}!cmd`, `:{range}!!` | the host, recorded in `do_filter_lines` beside the `:` and `/` rings | `filter-history` | `q\|`, `:history filter` | `.!cmd`, the cursor before the `.` |
 
 - **Each is recorded where its runs start**, so no entry point can forget it:
@@ -79,6 +79,11 @@ repeated back to back stored once.
   as in vim, and `shell` and `filter` join `searches` and `pane-buffers`.
   No mixed `all` list: each picker's `<CR>` loads into its own line, which
   a mixed list would have to decide per row.
+  `:history` keeps no list of who has a history: `commands`, `searches` and
+  `pane-buffers` name the editor's own, and any other kind opens the picker
+  `<kind>-history`. `:history <Tab>` reads the picker registry for every
+  `-history` source, so a plugin that registers `notes-history` is offered
+  as `notes` with nothing added here.
 - **Picking loads, never runs**, as `q:` and `q/` do: a shell command is the
   last thing to run on a mis-key. A filter loads as `.!cmd` so that `<CR>`
   as it stands still filters (the cursor line) rather than running the

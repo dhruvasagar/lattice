@@ -19,10 +19,12 @@ use std::sync::Arc;
 use lattice_grammar::CommandError;
 use lattice_grammar::app_effect::{AppEffect, RunTarget};
 use lattice_grammar::effect::{EchoLevel, Effect};
-use lattice_grammar::registry::{CommandRegistry, OperatorContext, OperatorId, OperatorSpec};
+use lattice_grammar::registry::{
+    ActionSpec, CommandRegistry, OperatorContext, OperatorId, OperatorSpec,
+};
 use lattice_mode::{
-    ActivationPolicy, CapabilitySet, KeymapLayer, LifecycleFuture, Mode, ModeContext, ModeId,
-    ModeKind, SubsystemBoot,
+    ActivationPolicy, CapabilitySet, Keymap, KeymapEntry, KeymapLayer, LifecycleFuture, Mode,
+    ModeContext, ModeId, ModeKind, SubsystemBoot, keymap_entry,
 };
 
 /// The operator's registered name.
@@ -32,7 +34,10 @@ pub const SHELL_EXECUTE_OPERATOR: &str = "operator:shell-execute";
 /// cursor's line.
 pub const SHELL_EXECUTE_CHORD: &str = "g!";
 
-/// The minor mode that owns `g!`, on in every buffer.
+/// The action `q!` runs: open the shell history.
+pub const SHELL_HISTORY_ACTION: &str = "action:shell-history";
+
+/// The minor mode that owns `g!` and `q!`, on in every buffer.
 pub struct ShellExecMode;
 
 impl ShellExecMode {
@@ -60,6 +65,21 @@ impl Mode for ShellExecMode {
         ActivationPolicy::Universal
     }
 
+    /// `q!` opens the shell history, beside vim's `q:` and `q/`. `!` is not a
+    /// macro register, so `qa`–`qz` recording loses nothing. `g!` is bound
+    /// in [`install`], through the operator seam, which gives it motions,
+    /// text objects and Visual.
+    fn keymap(&self) -> Keymap {
+        static ENTRIES: std::sync::OnceLock<Vec<KeymapEntry>> = std::sync::OnceLock::new();
+        Keymap::from_entries(ENTRIES.get_or_init(|| {
+            vec![keymap_entry! {
+                mode: Normal, chord: "q!",
+                doc: "Pick a shell command run before, to edit on the `:` line",
+                cmd: "action:shell-history"
+            }]
+        }))
+    }
+
     fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -69,9 +89,26 @@ impl Mode for ShellExecMode {
     }
 }
 
-/// Register the operator and the mode, and bind `g!` in the mode's layer.
+/// Register the operator, the `q!` action and the mode, and bind `g!` in
+/// the mode's layer.
 pub(crate) fn install(boot: &mut impl SubsystemBoot) {
     let op = register_shell_execute_operator(boot.commands_mut());
+    boot.commands_mut().register_action(
+        SHELL_HISTORY_ACTION,
+        "shell-exec-mode `q!`: pick a shell command run before (`:history shell`).",
+        ActionSpec {
+            apply: Arc::new(|_ctx| {
+                Ok(Effect::OpenPicker {
+                    source: crate::picker::SHELL_HISTORY_SOURCE.to_string(),
+                    args: Vec::new(),
+                    root: None,
+                    fill_action: None,
+                    query: None,
+                })
+            }),
+            args_schema: vec![],
+        },
+    );
     if let Err(e) = boot.modes_mut().register(ShellExecMode) {
         tracing::error!(error = ?e, "shell-exec-mode did not register; g! is unbound");
         return;

@@ -2442,6 +2442,11 @@ pub struct ModelineRenderState {
     /// Renderer-side cmdline text. `Arc<str>` so per-publish clone
     /// is one Arc bump regardless of length.
     pub cmdline_text: std::sync::Arc<str>,
+    /// How many lines of the `:` line follow the first, which is all
+    /// `cmdline_text` holds: a script loaded from a history. The collapsed
+    /// line shows the count after the text, so `<CR>` never runs lines no
+    /// one could see.
+    pub cmdline_more_lines: usize,
     /// MG.51: the `*prompt-line*` buffer's text while `ModalState::Prompt`
     /// is live (`Effect::OpenPrompt` — magit's branch checkout, tag name,
     /// …), empty otherwise.
@@ -2486,6 +2491,7 @@ impl Default for ModelineRenderState {
     fn default() -> Self {
         Self {
             cmdline_text: std::sync::Arc::from(""),
+            cmdline_more_lines: 0,
             auto_submit_hint: false,
             search_pattern: None,
             search_direction: None,

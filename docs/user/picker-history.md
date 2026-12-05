@@ -52,5 +52,5 @@ the recency order, and a bonus on top would reshuffle it.
 
 - [`search-history`](help:picker-search-history) — the same for `/`.
 - [`commands`](help:picker-commands) — commands you have *not* run yet.
-- [`picker`](help:picker#the-four-history-sources) — the four history
+- [`picker`](help:picker#the-history-sources) — the history
   pickers side by side.

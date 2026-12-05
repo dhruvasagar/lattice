@@ -30,10 +30,12 @@ mod events;
 mod ex_commands;
 mod headerline;
 mod highlight;
+mod history;
 mod mode;
 mod parser;
 mod parser_factory;
 mod parsers;
+pub mod picker;
 mod service;
 mod shell_exec;
 
@@ -44,6 +46,7 @@ pub use headerline::{
     COMPILATION_HEADERLINE_PROVIDER_ID, CompilationHeaderline, CompilationHeadlineState,
 };
 pub use highlight::{DiagnosticHighlighter, highlight_diagnostics};
+pub use history::{SHELL_HISTORY_CAP, ShellHistory, ShellHistoryHandle};
 pub use mode::{CompilationMode, apply_chunk};
 pub use parser::{
     CompilationLocation, CompilationParser, ParserRegistry, match_severity, parse_location_line,
@@ -328,13 +331,18 @@ pub fn install(boot: &mut impl SubsystemBoot) {
     // not replace it. Plugin error parsers are a build concern and are not
     // given to it either.
     let nowhere = boot.inbound::<Vec<ErrorEntry>, _>(|_| Vec::new());
+    // What the shell runner starts is recorded here, for the
+    // `shell-history` picker the host registers over the same handle.
+    let shell_history: ShellHistoryHandle = Arc::new(ShellHistory::default());
+    boot.register_service::<ShellHistoryHandle>(shell_history.clone());
     let shell = DefaultCompilationService::new(
         boot.event_bus().clone(),
         boot.runtime_handle().clone(),
         nowhere,
     )
     .for_target(RunTarget::Shell)
-    .with_ansi_slot(shell_ansi_slot);
+    .with_ansi_slot(shell_ansi_slot)
+    .with_history(shell_history.clone());
     let shell = match &foreground_cancel {
         Some(cancel) => shell.with_foreground_cancel((**cancel).clone()),
         None => shell,

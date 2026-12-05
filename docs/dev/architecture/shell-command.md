@@ -30,11 +30,11 @@ run was wanted and `make` where a filter was.
 
 `g!` takes any motion, text object or Visual selection, as every operator
 does: `g!ip` runs a paragraph, `g!i"` the string under the cursor, `g!!` the
-current line (`g!g!` too, the doubled form every `g` operator has), and `g!`
-in Visual mode the selection.
+current line (the doubled form, the prefix's last key repeated), and `g!` in
+Visual mode the selection.
 
 - **The text is one script.** The range's text goes to the shell as one
-  command line (`sh -c`; `cmd /C` on Windows), newlines included, so a
+  command line (`sh -c`, as every `:!` run), newlines included, so a
   multi-line range runs as a terminal would run it pasted: one shell, shared
   state (`cd`, variables), heredocs and `\` continuations intact. A linewise
   range is its lines without the final line break.
@@ -44,7 +44,11 @@ in Visual mode the selection.
   running.
 - **It changes nothing.** `mutates: false`, so it works in a read-only buffer
   (help, a log); `repeatable: false`, as `.` repeats changes only.
+- **A block selection is one script too**: the text from its start to its
+  end, whole lines between, as `>` and `gU` take a block, not its columns.
 - **Empty text runs nothing**; the echo says so.
+- **The headerline shows a script's first line** and how many more follow;
+  the buffer's `$` header shows it whole.
 
 `g!` and not `!`: vim's `!{motion}` is the *filter* operator, which pipes
 lines through a command and replaces them. Lattice keeps vim's meaning for
@@ -104,8 +108,9 @@ rings, and its picker source reads it through `PickerContext` as theirs do.
 No new crate (heuristic #6): nothing here needs a dependency its owner
 lacks, apart from `lattice-picker` for the shell source.
 
-The chord must work in every buffer, so it lives on a **global minor mode**,
-`shell-exec-mode` (`ActivationPolicy::Global`, as `surround-mode`), at
+The chord must work in every buffer, help pages and logs included, so it
+lives on a **minor mode on in every buffer**, `shell-exec-mode`
+(`ActivationPolicy::Universal`; `Global` stops at document buffers), at
 `KeymapLayer::MinorMode`, not `Builtin`: `Builtin` is vim's own grammar, and
 `g!` is not vim's. The mode owns the chord and the operator body.
 

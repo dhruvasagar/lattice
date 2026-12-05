@@ -63,6 +63,21 @@ impl CompilationHeaderline {
     }
 }
 
+/// The command as the headerline shows it: quoted, and for a script of
+/// several lines its first line only, with how many more follow (dim). A
+/// headerline is one row; a line break in it would end the row early.
+fn shown_command(command: &str) -> (String, String) {
+    let mut lines = command.lines().skip_while(|l| l.trim().is_empty());
+    let first = lines.next().unwrap_or("");
+    let more = lines.count();
+    let more = match more {
+        0 => String::new(),
+        1 => " +1 line".to_string(),
+        n => format!(" +{n} lines"),
+    };
+    (format!("\"{first}\""), more)
+}
+
 impl Headerline for CompilationHeaderline {
     fn version(&self) -> u64 {
         self.version.load(Ordering::Acquire)
@@ -88,13 +103,14 @@ impl Headerline for CompilationHeaderline {
             ("\u{2714}", self.success_fg)
         };
 
-        let quoted = format!("\"{}\"", state.command);
+        let (quoted, more) = shown_command(&state.command);
 
         if has_errors && !running && !killed {
             // Per-count spans: error count in failure_fg, warning count in dim_fg.
             let mut parts: Vec<(String, u32)> = Vec::new();
             parts.push((format!(" {icon} "), icon_fg));
             parts.push((quoted, self.command_fg));
+            parts.push((more, self.dim_fg));
             if errors > 0 {
                 parts.push((format!(" {errors}e"), self.failure_fg));
             }
@@ -119,7 +135,7 @@ impl Headerline for CompilationHeaderline {
             " ok"
         };
 
-        let text = format!(" {icon} {quoted}{status}");
+        let text = format!(" {icon} {quoted}{more}{status}");
         let icon_len = icon.chars().count() + 2; // leading space + icon + trailing space
         let cmd_end = icon_len + quoted.chars().count();
         let cells = text
@@ -175,6 +191,35 @@ mod tests {
             0xff4444, // failure_fg (red)
             0x888888, // dim_fg (muted)
         )
+    }
+
+    /// A script of several lines shows its first line and the count of the
+    /// rest, all on the one row, and never a line break.
+    #[test]
+    fn a_script_shows_its_first_line_and_how_many_follow() {
+        let h = CompilationHeaderline::new(
+            state("cd /tmp\nls\nmake", false, false, None),
+            Arc::new(AtomicU64::new(1)),
+            0xf9e2af,
+            0x999999,
+            0x44cc88,
+            0xff4444,
+            0x888888,
+        );
+        let row = h.render().expect("headerline must render");
+        let text: String = row
+            .cells
+            .iter()
+            .map(|c| char::from_u32(c.codepoint).unwrap_or('?'))
+            .collect();
+        assert!(!text.contains('\n'), "{text:?}");
+        assert!(text.contains("\"cd /tmp\" +2 lines"), "{text:?}");
+        assert!(!text.contains("make"), "{text:?}");
+        let one = super::shown_command("ls\nmake");
+        assert_eq!(one, ("\"ls\"".to_string(), " +1 line".to_string()));
+        // A blank first line is not the command worth naming.
+        let blank_first = super::shown_command("\n\nls\nmake");
+        assert_eq!(blank_first, ("\"ls\"".to_string(), " +1 line".to_string()));
     }
 
     #[test]

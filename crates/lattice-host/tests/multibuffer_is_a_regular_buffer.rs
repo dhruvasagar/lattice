@@ -375,7 +375,7 @@ fn visual_mode_enter_works() {
 
 #[test]
 fn partial_chord_resets_on_unbound_follow_up() {
-    // First `g` absorbs into partial. `!` has no `[g, !]`
+    // First `g` absorbs into partial. `Z` has no `[g, Z]`
     // binding in Normal, so partial must clear and cursor must
     // not move. Guards the partial-chord lifecycle on the
     // dispatch_chord path.
@@ -385,9 +385,9 @@ fn partial_chord_resets_on_unbound_follow_up() {
     let start = editor.cursor;
     dispatch_chord(&mut editor, KeyChord::char('g'), &mut partial);
     assert_eq!(partial.len(), 1, "`g` should absorb");
-    dispatch_chord(&mut editor, KeyChord::char('!'), &mut partial);
+    dispatch_chord(&mut editor, KeyChord::char('Z'), &mut partial);
     assert!(partial.is_empty(), "unbound follow-up must clear partial");
-    assert_eq!(editor.cursor, start, "unbound `g!` should not move cursor");
+    assert_eq!(editor.cursor, start, "unbound `gZ` should not move cursor");
 }
 
 // ─────────────────────────────────────────────────────────────

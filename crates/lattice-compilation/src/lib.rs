@@ -35,6 +35,7 @@ mod parser;
 mod parser_factory;
 mod parsers;
 mod service;
+mod shell_exec;
 
 pub use ansi::{AnsiPalette, CleanLine, SgrState, clean_line};
 pub use events::{CompilationOutputPushed, OutputChunk};
@@ -52,6 +53,9 @@ pub use parser_factory::{
     CompilationParserFactories, CompilationParserFactoriesHandle, CompilationParserFactory,
 };
 pub use service::{CompilationService, CompilationServiceHandle, DefaultCompilationService};
+pub use shell_exec::{
+    SHELL_EXECUTE_CHORD, SHELL_EXECUTE_OPERATOR, ShellExecMode, register_shell_execute_operator,
+};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -214,6 +218,7 @@ pub fn install(boot: &mut impl SubsystemBoot) {
     register_compilation_ex_commands(boot.commands_mut());
     boot.modes_mut().register(CompilationMode::COMPILE).ok();
     boot.modes_mut().register(CompilationMode::SHELL).ok();
+    shell_exec::install(boot);
 
     // CM.3a: the sanctioned off-thread → host-state seam for parsed
     // error entries (LSP-diagnostics shape). The stderr reader

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **`g!{motion}` runs text from the buffer as a shell command.** `g!ip` runs a paragraph, `g!i"` the string under the cursor, `g!!` the cursor's line, and `g!` in Visual mode the selection. The text goes to the shell as one script, so a variable or `cd` on one line holds on the next. Its output goes to `*shell-command*`, as with `:!cmd`, where `<C-c>` stops it and `gr` runs it again. It works in every buffer, read-only ones included, and changes none of the text. For a script of several lines, the headerline shows its first line and how many more follow. `!` keeps vim's meaning: filtering lines through a command.
+
 ### Changed
 - **`:help customize`** is the `:customize` view's own page: opening a view, changing and clicking values, `:w`, `:customize-save`, and every key and command in one place.
 - **`:customize` values look like what they are.** Each value is coloured by kind: a switch that is on, one that is off, a value from a fixed set, free text. The window also draws a rounded box under each value, covering exactly its characters. The colours are theme elements (`field.toggle.on`, `field.toggle.off`, `field.choice`, `field.text`, `field.widget`).

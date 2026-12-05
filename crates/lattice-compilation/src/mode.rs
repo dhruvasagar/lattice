@@ -633,11 +633,14 @@ impl Mode for CompilationMode {
                                 pending_spans.clear();
                                 append_at_end(&handle, flush).await;
                                 reset_to(&handle, header).await;
-                                // CM.3d: update headerline state — extract
-                                // the command from the first line of the
-                                // header ("$ cargo build" → "cargo build").
-                                if let Some(cmd_line) = header.lines().next() {
-                                    let cmd = cmd_line.strip_prefix("$ ").unwrap_or(cmd_line);
+                                // The headerline's command is the header's
+                                // whole `$ ` line, less the blank line after
+                                // it: a script of several lines is kept
+                                // whole, and the headerline decides how much
+                                // of it to show.
+                                {
+                                    let body = header.strip_suffix("\n\n").unwrap_or(header);
+                                    let cmd = body.strip_prefix("$ ").unwrap_or(body);
                                     if let Ok(mut s) = drain_state.write() {
                                         s.command = cmd.to_string();
                                         s.running = true;

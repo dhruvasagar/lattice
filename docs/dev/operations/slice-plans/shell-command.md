@@ -10,7 +10,7 @@ histories, and `:!!` / `:{range}!!` each repeat their own.
 
 | Slice | What                                                                                                   | Status |
 |-------|--------------------------------------------------------------------------------------------------------|--------|
-| SH.1  | `g!{motion}` / `g!!` / Visual `g!`: `operator:shell-execute` + `shell-exec-mode` (global minor) in `lattice-compilation`; the headerline shows a multi-line command's first line and count | 📝     |
+| SH.1  | `g!{motion}` / `g!!` / Visual `g!`: `operator:shell-execute` + `shell-exec-mode` (a minor mode on in every buffer) in `lattice-compilation`; the headerline shows a multi-line command's first line and count | ✅     |
 | SH.2  | The `:` line submits every line; `:!` / `:shell-command` take the whole text, any other command refuses more than one line | 📝     |
 | SH.3  | The shell history: `ShellHistoryHandle` ring in `lattice-compilation`, recorded in `start_compilation`'s shell target; `shell-history` picker loading `!cmd`; `:history <kind>` maps an unnamed kind to `<kind>-history`; picker-init bench | 📝     |
 | SH.4  | The filter history: a host ring recorded in `do_filter_lines`; `filter-history` picker (through `PickerContext`) loading `.!cmd`, the cursor before the `.` | 📝     |

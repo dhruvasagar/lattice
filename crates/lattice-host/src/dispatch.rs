@@ -10277,6 +10277,19 @@ impl Editor {
             .to_string()
     }
 
+    /// Every line of the `:` line, less its final line break: what submit
+    /// runs. [`Self::command_line`] is the first line alone, which is what
+    /// completion and the substitute preview read as they type; submitting
+    /// that would drop the rest of a script loaded from a history or written
+    /// in the expanded band.
+    pub fn command_line_text(&self) -> String {
+        if !self.command_line_active() {
+            return String::new();
+        }
+        let text = self.document.snapshot().text();
+        text.strip_suffix('\n').unwrap_or(&text).to_string()
+    }
+
     /// MB.5b: owner-write the `/`·`?` search line's text — replace the
     /// whole `*search-line*` buffer content with `s` and place the cursor
     /// at the end. Used by history walk (peer of
@@ -10302,28 +10315,47 @@ impl Editor {
     }
 
     /// MB.1: owner-write the `:` line's text — open the command line if
-    /// needed, then replace the whole `*command-line*` buffer content with
-    /// `s` and place the cursor at the end. Used by history walk,
-    /// completion accept, the missing-arg prefill, and programmatic / test
-    /// callers. Interactive typing edits the buffer at the cursor through
-    /// the Insert dispatcher, never through here.
+    /// needed, then replace its FIRST line, the one being typed, with `s`
+    /// and place the cursor at its end. Used by the editing actions
+    /// (append, backspace, `<C-w>`), completion accept and the missing-arg
+    /// prefill, which all read [`Self::command_line`] and write it back.
+    /// Lines after the first, a script's tail, are kept.
+    /// Interactive typing edits the buffer at the cursor through the
+    /// Insert dispatcher, never through here.
     pub fn set_command_line_text(&mut self, s: &str) {
         if !self.ensure_command_line_focus() {
             return;
         }
         let cur_len = self.command_line().len();
-        let full = lattice_protocol::position::Range {
+        let first = lattice_protocol::position::Range {
             start: lattice_protocol::position::Position::ZERO,
             end: lattice_protocol::position::Position {
                 line: 0,
                 byte: cur_len as u32,
             },
         };
-        let _ = self.apply_edit_blocking(lattice_protocol::edit::Edit::replace(full, s));
+        let _ = self.apply_edit_blocking(lattice_protocol::edit::Edit::replace(first, s));
         self.cursor = lattice_protocol::position::Position {
             line: 0,
             byte: s.len() as u32,
         };
+    }
+
+    /// Replace the WHOLE `:` line with `s`, every line of it, the cursor at
+    /// its end: what loading a history entry means. A script walked past in
+    /// the history, or a draft put back, leaves no tail of the text before.
+    /// The buffer's final line break, if any, stays.
+    pub fn replace_command_line_text(&mut self, s: &str) {
+        if !self.ensure_command_line_focus() {
+            return;
+        }
+        let text = self.document.snapshot().text();
+        let whole = lattice_protocol::position::Range {
+            start: lattice_protocol::position::Position::ZERO,
+            end: end_of_text(text.strip_suffix('\n').unwrap_or(&text)),
+        };
+        let _ = self.apply_edit_blocking(lattice_protocol::edit::Edit::replace(whole, s));
+        self.cursor = end_of_text(s);
     }
 
     /// MB.1 (the "audit finding to solve first"): swap the editing focus
@@ -10514,7 +10546,7 @@ impl Editor {
         self.command_history_pending = None;
         self.completion_state = None;
         self.substitute_preview = None;
-        self.set_command_line_text(prefill);
+        self.replace_command_line_text(prefill);
         // MB.4: highlight a prefilled line immediately (history load,
         // Visual-range `'<,'>`, missing-arg re-prompt) — not just after
         // the first keystroke.
@@ -11886,7 +11918,13 @@ impl Editor {
             }
             return;
         }
-        if let Some(info) = self.try_resolve_missing_arg_prompt() {
+        // A bare command arms its missing-arg prompt; text of several lines
+        // is never a bare command, and goes on to run or be refused whole.
+        let one_line = !self.command_line_text().trim().contains('\n');
+        if let Some(info) = one_line
+            .then(|| self.try_resolve_missing_arg_prompt())
+            .flatten()
+        {
             // K.3.5 (2026-06-02): both cmdline-submit and the
             // public `arm_missing_arg_prompt` API populate the
             // editor state through `apply_missing_arg_prompt` so
@@ -11905,7 +11943,7 @@ impl Editor {
         // restores `self.document` / cursor / modal, and clears the
         // projection) BEFORE dispatching, so `execute_ex_line` operates on
         // the real document (`:w` saves the right buffer, `:s` edits it).
-        let line = self.command_line();
+        let line = self.command_line_text();
         self.command_history_cursor = None;
         self.command_history_pending = None;
         // Reset chord auto-submit flag on every submit so a prior
@@ -13696,6 +13734,25 @@ impl Editor {
             // The line's range is resolved to concrete lines first, here,
             // where the cursor, the marks and the buffer are (see
             // `ex_range`).
+            Ok(inv)
+                if line.trim().contains('\n')
+                    && !self.registry.load().is_multi_line_ex_command(inv.command) =>
+            {
+                // Only a command made to take a script runs text of several
+                // lines. Any other would get the whole of it as its argument
+                // and act on that, or the first line would run and the rest
+                // vanish: refused, with the text left in the history.
+                let name = self
+                    .registry
+                    .load()
+                    .lookup(inv.command)
+                    .map(|spec| spec.name.trim_start_matches("ex:").to_string())
+                    .unwrap_or_default();
+                self.set_message(
+                    EchoLevel::Error,
+                    format!(":{name} takes one line; only :! runs several"),
+                );
+            }
             Ok(inv) => {
                 // RF.3c: `'<,'>` becomes whole lines below, as every ex
                 // address does; what was selected is kept beside it, for the
@@ -29003,7 +29060,7 @@ impl Editor {
         }
         let new_cursor = match (self.command_history_cursor, back) {
             (None, true) => {
-                self.command_history_pending = Some(self.command_line());
+                self.command_history_pending = Some(self.command_line_text());
                 Some(self.command_history.len() - 1)
             }
             (None, false) => return,
@@ -29011,7 +29068,7 @@ impl Editor {
             (Some(i), true) => Some(i - 1),
             (Some(i), false) if i + 1 >= self.command_history.len() => {
                 if let Some(pending) = self.command_history_pending.take() {
-                    self.set_command_line_text(&pending);
+                    self.replace_command_line_text(&pending);
                 }
                 self.command_history_cursor = None;
                 return;
@@ -29020,7 +29077,7 @@ impl Editor {
         };
         if let Some(idx) = new_cursor {
             let entry = self.command_history[idx].clone();
-            self.set_command_line_text(&entry);
+            self.replace_command_line_text(&entry);
             self.command_history_cursor = Some(idx);
         }
     }
@@ -30963,6 +31020,16 @@ pub fn autoread_watch_fingerprint(
     let mut h = std::collections::hash_map::DefaultHasher::new();
     items.hash(&mut h);
     h.finish()
+}
+
+/// The position just past the last character of `text`.
+fn end_of_text(text: &str) -> lattice_protocol::position::Position {
+    let line = text.matches('\n').count() as u32;
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    lattice_protocol::position::Position {
+        line,
+        byte: (text.len() - start) as u32,
+    }
 }
 
 /// The bytes of a field's value a pick replaces: inside its quotes when it is

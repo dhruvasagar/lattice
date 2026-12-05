@@ -60,20 +60,34 @@ Running and filtering are different jobs, so each keeps its own ring. Both
 follow the `:` history's rules: newest last, capped at 100, a command
 repeated back to back stored once.
 
-| History | Records | Owner | Picker | `<CR>` loads |
-|---|---|---|---|---|
-| Shell | `:!cmd`, `:shell-command`, `g!`, `gr`, `:!!` | `lattice-compilation`, recorded in `start_compilation`'s shell target | `shell-history`, `:history shell` | `!cmd` |
-| Filter | `:{range}!cmd`, `:{range}!!` | the host, recorded in `do_filter_lines` beside the `:` and `/` rings | `filter-history`, `:history filter` | `.!cmd`, the cursor before the `.` |
+| History | Records | Owner | Picker | Opened by | `<CR>` loads |
+|---|---|---|---|---|---|
+| Shell | `:!cmd`, `:shell-command`, `g!`, `gr`, `:!!` | `lattice-compilation`, recorded where the shell service resolves the command it runs | `shell-history` | `q!`, `:history shell` | `!cmd` |
+| Filter | `:{range}!cmd`, `:{range}!!` | the host, recorded in `do_filter_lines` beside the `:` and `/` rings | `filter-history` | `q\|`, `:history filter` | `.!cmd`, the cursor before the `.` |
 
 - **Each is recorded where its runs start**, so no entry point can forget it:
-  every run, whatever started it, goes through `start_compilation`, and every
-  filter through `do_filter_lines`.
+  every run, whatever started it, reaches the shell service's `run`, which
+  is also where `gr` and `:!!` turn "the last command" into a command; every
+  filter goes through `do_filter_lines`.
+- **The keys are vim's `q:` and `q/` extended.** `q!` for runs, `q|` for
+  filters (a filter pipes lines through a command). Neither `!` nor `|` is
+  a macro register, so `qa`–`qz` recording loses nothing; `qf` was rejected
+  for exactly that, `f` being a register. `q!` belongs to `shell-exec-mode`
+  with `g!`; `q|` is bound beside `q:` and `q/`, where the filter and the
+  other histories already live.
+- **`:history` names each store**: `:history` alone stays the `:` history,
+  as in vim, and `shell` and `filter` join `searches` and `pane-buffers`.
+  No mixed `all` list: each picker's `<CR>` loads into its own line, which
+  a mixed list would have to decide per row.
 - **Picking loads, never runs**, as `q:` and `q/` do: a shell command is the
   last thing to run on a mis-key. A filter loads as `.!cmd` so that `<CR>`
   as it stands still filters (the cursor line) rather than running the
   command; the cursor sits before the `.` to type another range over it.
 - A multi-line entry (only `g!` makes them) shows its first line with the
-  line count beside it.
+  line count beside it, in the picker and on the one-row `:` line once
+  loaded: the `:` line shows `+N lines` after the first line in both
+  renderers, so `<CR>` never runs lines nobody could see. `<C-x><C-e>`
+  expands it to read or edit them all.
 - **Session-only**, like the `:` and `/` histories. When the global store of
   [`session-persistence.md`](session-persistence.md) is built, both rings are
   among the histories it keeps; until then a restart forgets them.
@@ -90,13 +104,29 @@ here they are separate jobs with separate histories.)
 
 ## 5. A script on the `:` line
 
-The `:` line read only its first line on submit. A multi-line entry loaded
-from the history would run its first line and drop the rest, silently. Now
-submit reads every line of the `:` line buffer. `:!` and `:shell-command`
-take the whole text as their command; every other command refuses text of
-more than one line (`E: this command takes one line`), rather than running a
-line it was not meant to. Typing still cannot add a line (`<CR>` submits), so
-only a loaded entry, or an edit in the buffer's Normal mode, makes one.
+The `:` line read only its first line on submit, so a script of several
+lines lost all but its first, silently: one loaded from a history, or one
+written in the expanded band (`<C-x><C-e>`), which has always allowed
+several lines. Submit now reads every line of the `:` line buffer, less a
+final line break.
+
+Which commands take a script is the registry's to say, not the host's: the
+crate that registers an ex-command tags it
+(`CommandRegistry::tag_multi_line_ex_command`), as `lattice-compilation`
+tags `shell-command`, which `:!cmd` becomes. Any other command given text of
+more than one line refuses it, `:substitute takes one line; only :! runs
+several`, rather than running a line it was not meant to or reading the
+whole text as its argument. The history keeps the text as it was submitted,
+refused or not.
+
+Writing the `:` line's text is two operations, by intent. Loading a whole
+entry (the history walk, a history picker's `<CR>`, a prefill) replaces
+every line, so walking past a script leaves none of its tail behind and a
+draft put back comes back whole. Editing the line being typed (append,
+backspace, `<C-w>`, completion accept) rewrites only the first line and
+keeps the lines after it. A bare command arms its missing-argument prompt
+only when the text is one line; text of several lines runs or is refused
+whole.
 
 ## 6. Ownership
 

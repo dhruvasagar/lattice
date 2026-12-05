@@ -1405,6 +1405,9 @@ pub struct CommandRegistry {
     /// [`Self::tag_word_forward_motion`]; read by the operator range
     /// resolver.
     word_forward_motions: std::collections::HashSet<CommandId>,
+    /// Ex-commands whose argument may span lines (see
+    /// [`Self::tag_multi_line_ex_command`]).
+    multi_line_ex_commands: std::collections::HashSet<CommandId>,
     /// Monotonic mutation counter, bumped on every `insert` and every
     /// non-empty `unregister_plugin`. A cheap version stamp for cache
     /// invalidation: the `:`-command-name completion generator keys its cache on
@@ -1466,6 +1469,21 @@ impl CommandRegistry {
     /// [`Self::tag_word_forward_motion`]).
     pub fn is_word_forward_motion(&self, id: CommandId) -> bool {
         self.word_forward_motions.contains(&id)
+    }
+
+    /// Let ex-command `id` take an argument of several lines: a script for
+    /// `:shell-command`. A `:` line holding more than one line runs only a
+    /// command tagged here; any other refuses it rather than running the
+    /// first line and dropping the rest. Called by whoever registers the
+    /// command. Idempotent.
+    pub fn tag_multi_line_ex_command(&mut self, id: ExCommandId) {
+        self.multi_line_ex_commands.insert(id.0);
+    }
+
+    /// Whether `id` takes an argument of several lines (see
+    /// [`Self::tag_multi_line_ex_command`]).
+    pub fn is_multi_line_ex_command(&self, id: CommandId) -> bool {
+        self.multi_line_ex_commands.contains(&id)
     }
 
     /// Register a motion. The caller's source location is captured
@@ -1747,6 +1765,7 @@ impl CommandRegistry {
                 self.by_name.remove(&entry.spec.name);
             }
             self.word_forward_motions.remove(id);
+            self.multi_line_ex_commands.remove(id);
         }
         let values_before = self.completion_values.len();
         self.completion_values

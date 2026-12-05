@@ -145,8 +145,10 @@ pub fn register_compilation_ex_commands(registry: &mut CommandRegistry) {
 
     // `:shell-command <cmd>` — what `:!cmd` spells. A one-off command in
     // its own buffer: it does not become `:recompile`'s command and its
-    // output does not replace the build's error list.
-    registry.register_ex_command(
+    // output does not replace the build's error list. Its command may be a
+    // script of several lines, as `g!` over a paragraph makes, so it is
+    // tagged to take one.
+    let shell_command = registry.register_ex_command(
         "shell-command",
         "Run a shell command and stream its output into the *shell-command* buffer (`:!cmd`).",
         ExCommandSpec {
@@ -174,6 +176,7 @@ pub fn register_compilation_ex_commands(registry: &mut CommandRegistry) {
             surface_form: SurfaceForm::Keyword,
         },
     );
+    registry.tag_multi_line_ex_command(shell_command);
 
     // `gr` in `*shell-command*`: run that buffer's command again. An
     // action rather than an ex-command — it is a chord's target, named by

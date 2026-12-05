@@ -17,7 +17,7 @@ them. `:customize-save` keeps them in your `lattice.toml`.
 | `:customize window`             | a group of options (`:help options` lists the groups) |
 | `:customize treesitter-context` | a plugin's options                                   |
 | `:customize rust-mode`          | the options a mode sets                              |
-| `:customize`                    | a picker over every group and mode that has options  |
+| `:customize`                    | a [picker](help:picker-customize) over every group and mode that has options |
 
 The view is a buffer named `*customize:<name>*`. `:customize <Tab>`
 completes the names.

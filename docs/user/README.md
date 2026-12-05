@@ -140,6 +140,7 @@ same surface).
 |   — pane-buffer-history    | [`picker-pane-buffer-history`](help:picker-pane-buffer-history) | ✅      |
 |   — snippets               | [`picker-snippets`](help:picker-snippets) | ✅      |
 |   — colorscheme            | [`picker-colorscheme`](help:picker-colorscheme) | ✅      |
+|   — customize              | [`picker-customize`](help:picker-customize) | ✅      |
 |   — magit                  | [`picker-magit`](help:picker-magit) | ✅      |
 |   — lsp-locations          | [`picker-lsp-locations`](help:picker-lsp-locations) | ✅      |
 |   — lsp-instances          | [`picker-lsp-instances`](help:picker-lsp-instances) | ✅      |

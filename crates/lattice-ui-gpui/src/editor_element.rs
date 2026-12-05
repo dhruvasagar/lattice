@@ -95,8 +95,16 @@ const FULL_ROW_COL_END: u32 = u32::MAX;
 /// splitter and every push site already carry; the two places that
 /// care — the fill and the strike pass in `paint` — mask it off.
 const OVERLAY_STRIKE: u32 = 1 << 24;
-/// The colour bits of an overlay quad, without [`OVERLAY_STRIKE`].
+/// Set on an overlay quad's colour to paint it as a field widget's body: a
+/// rounded fill over exactly the value's columns (`lattice_core::fields`).
+/// A flag for the reason [`OVERLAY_STRIKE`] is one.
+const OVERLAY_FIELD: u32 = 1 << 25;
+/// Set to paint the quad as a field widget's rounded outline, in its colour.
+const OVERLAY_FIELD_EDGE: u32 = 1 << 26;
+/// The colour bits of an overlay quad, without its flags.
 const OVERLAY_COLOR_MASK: u32 = 0x00ff_ffff;
+/// How round a field widget's corners are.
+const FIELD_CORNER_RADIUS: f32 = 3.0;
 /// Where the strike line sits, as a fraction of the row's height from
 /// its top. Unverified by eye: nothing GUI has been seen running.
 const OVERLAY_STRIKE_ROW_FRACTION: f32 = 0.55;
@@ -1815,6 +1823,28 @@ impl Element for EditorElement {
             .map(|c| c.to_rgb_u32(0x45475a))
             .unwrap_or(0x45475a);
         let diff_tint_per_row = &self.diff_tint_per_row;
+        // A field widget's fill and, per kind, its outline: the outline takes
+        // the colour the value's text has in both peers.
+        let field_fill = resolved_theme
+            .get(theme_ids.field_widget)
+            .bg
+            .map(|c| c.to_rgb_u32(0x313244))
+            .unwrap_or(0x313244)
+            & OVERLAY_COLOR_MASK;
+        let field_edge = |kind: lattice_core::FieldKind| -> u32 {
+            let id = match kind {
+                lattice_core::FieldKind::Toggle { on: true } => theme_ids.field_toggle_on,
+                lattice_core::FieldKind::Toggle { on: false } => theme_ids.field_toggle_off,
+                lattice_core::FieldKind::Choice => theme_ids.field_choice,
+                lattice_core::FieldKind::Text => theme_ids.field_text,
+            };
+            resolved_theme
+                .get(id)
+                .fg
+                .map(|c| c.to_rgb_u32(0x6c7086))
+                .unwrap_or(0x6c7086)
+                & OVERLAY_COLOR_MASK
+        };
         // Two DIFFERENT row indices, and conflating them is a bug:
         //
         // * `vis_row` — position in the caller's fold-aware visible
@@ -1872,6 +1902,23 @@ impl Element for EditorElement {
                 let total_cols = source_cols + inlay_cols;
                 let width = total_cols.max(1);
                 quads.push((0, width, tint_color));
+            }
+            // Field widgets, under every highlight so a search match or the
+            // selection still shows over a value. Read from the row the
+            // worker built, in the columns the value's text occupies.
+            if let Some(row) = self
+                .display_matrix
+                .as_ref()
+                .and_then(|m| m.row_at_source_line(line_idx))
+            {
+                push_field_quads(
+                    &mut quads,
+                    &row.fields,
+                    line_text,
+                    inlay_offsets,
+                    field_fill,
+                    field_edge,
+                );
             }
             if is_active {
                 // Worker bucket carries doc_highlight + all_matches +
@@ -2908,7 +2955,25 @@ impl Element for EditorElement {
                     col_x(row_idx, *col_end) - quad_x
                 };
                 let quad_bounds = Bounds::new(point(quad_x, row_y), size(quad_w, row_h(row_idx)));
-                window.paint_quad(fill(quad_bounds, rgb(*color & OVERLAY_COLOR_MASK)));
+                let rgb_bits = rgb(*color & OVERLAY_COLOR_MASK);
+                if color & (OVERLAY_FIELD | OVERLAY_FIELD_EDGE) == 0 {
+                    window.paint_quad(fill(quad_bounds, rgb_bits));
+                    continue;
+                }
+                // A widget sits a pixel inside its row, so the widgets of
+                // two lines one above the other read as two.
+                let inset = Bounds::new(
+                    point(quad_x, row_y + px(1.)),
+                    size(quad_w, (row_h(row_idx) - px(2.)).max(px(0.))),
+                );
+                let quad = if color & OVERLAY_FIELD_EDGE != 0 {
+                    fill(inset, gpui::transparent_black())
+                        .border_widths(px(1.))
+                        .border_color(rgb_bits)
+                } else {
+                    fill(inset, rgb_bits)
+                };
+                window.paint_quad(quad.corner_radii(px(FIELD_CORNER_RADIUS)));
             }
         }
 
@@ -3788,6 +3853,33 @@ pub fn byte_to_combined_col(line: &str, byte: usize, coords: &RowCoords) -> usiz
     // space conceal ranges are expressed in.
     lattice_cells::subtract_conceals((base + inlay_shift) as u32, base as u32, &coords.conceals)
         as usize
+}
+
+/// Push a field widget for each of `fields`: a body quad in `fill` and an
+/// outline quad in the field's `edge` colour, both over exactly the columns
+/// the value's text occupies in `line` (a source line, `coords` its inlays
+/// and conceals). A field that occupies no column, all concealed, gets none.
+pub fn push_field_quads(
+    quads: &mut Vec<(u32, u32, u32)>,
+    fields: &[lattice_core::FieldSpan],
+    line: &str,
+    coords: &RowCoords,
+    fill: u32,
+    edge: impl Fn(lattice_core::FieldKind) -> u32,
+) {
+    for f in fields {
+        let start = byte_to_combined_col(line, f.start as usize, coords) as u32;
+        let end = byte_to_combined_col(line, f.end as usize, coords) as u32;
+        if end <= start {
+            continue;
+        }
+        quads.push((start, end, (fill & OVERLAY_COLOR_MASK) | OVERLAY_FIELD));
+        quads.push((
+            start,
+            end,
+            (edge(f.kind) & OVERLAY_COLOR_MASK) | OVERLAY_FIELD_EDGE,
+        ));
+    }
 }
 
 /// Push a `(col_start, col_end_exclusive, color)` tuple for every
@@ -5640,6 +5732,96 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A field widget covers exactly its value's columns, after whatever
+    /// inlays put before it, as a body and an outline in the kind's colour.
+    #[test]
+    fn a_field_widget_covers_exactly_its_values_columns() {
+        use lattice_core::{FieldKind, FieldSpan};
+        let line = "ui.é = \"full\" # x";
+        // The value `"full"`: bytes 8..14 (`é` is two bytes), columns 7..13.
+        let field = FieldSpan {
+            start: 8,
+            end: 14,
+            kind: FieldKind::Choice,
+        };
+        let edge = |kind: FieldKind| match kind {
+            FieldKind::Choice => 0x0000ff,
+            _ => 0xff0000,
+        };
+        let mut quads = Vec::new();
+        push_field_quads(
+            &mut quads,
+            &[field],
+            line,
+            &RowCoords::default(),
+            0x313244,
+            edge,
+        );
+        assert_eq!(
+            quads,
+            vec![
+                (7, 13, 0x313244 | OVERLAY_FIELD),
+                (7, 13, 0x0000ff | OVERLAY_FIELD_EDGE),
+            ]
+        );
+
+        // A three-column inlay at the line's start moves the widget with the
+        // text.
+        let coords = RowCoords {
+            inlays: vec![(0, 3)],
+            ..RowCoords::default()
+        };
+        let mut quads = Vec::new();
+        push_field_quads(&mut quads, &[field], line, &coords, 0x313244, edge);
+        assert_eq!((quads[0].0, quads[0].1), (10, 16));
+    }
+
+    /// A field widget split across wrapped rows stays a widget on each, and
+    /// is never taken for a struck-through substitute preview.
+    #[test]
+    fn a_wrapped_field_keeps_its_widget_flags() {
+        let full = [
+            (6, 14, 0x313244 | OVERLAY_FIELD),
+            (6, 14, 0x89b4fa | OVERLAY_FIELD_EDGE),
+        ];
+        for (lo, hi) in [(0, 10), (10, 20)] {
+            for (_, _, color) in quads_for_segment(&full, lo, hi) {
+                assert_ne!(color & (OVERLAY_FIELD | OVERLAY_FIELD_EDGE), 0);
+                assert_eq!(color & OVERLAY_STRIKE, 0);
+                assert_eq!(
+                    color & OVERLAY_COLOR_MASK,
+                    color & !(OVERLAY_FIELD | OVERLAY_FIELD_EDGE)
+                );
+            }
+        }
+    }
+
+    /// A field whose every column is concealed gets no widget, rather than a
+    /// sliver drawn at the edge of what hides it.
+    #[test]
+    fn a_concealed_field_gets_no_widget() {
+        use lattice_core::{FieldKind, FieldSpan};
+        let line = "a = true";
+        let coords = RowCoords {
+            conceals: vec![(4, 8)],
+            ..RowCoords::default()
+        };
+        let mut quads = Vec::new();
+        push_field_quads(
+            &mut quads,
+            &[FieldSpan {
+                start: 4,
+                end: 8,
+                kind: FieldKind::Toggle { on: true },
+            }],
+            line,
+            &coords,
+            0,
+            |_| 0,
+        );
+        assert!(quads.is_empty(), "{quads:?}");
     }
 
     #[test]

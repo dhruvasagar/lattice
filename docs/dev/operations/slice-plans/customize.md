@@ -15,7 +15,7 @@ Design: [`docs/dev/architecture/customize.md`](../../architecture/customize.md).
 | CU.6  | `:customize-save`: `toml_edit` write to the user `lattice.toml`, refused with unapplied edits; the registry records options `init.rs` set, and saving one warns                                       | ✅     |
 | CU.7a | Field spans on the display row: `lattice_core::fields` (`FieldSource`, `FieldSources`), `DisplayLine::fields` built by the cells worker, customize-mode's source                                      | ✅     |
 | CU.7b | A click on a field is a text edit, resolved once in the host for both peers: a toggle writes the other value, a choice opens the value completion at the span                                         | ✅     |
-| CU.7c | The paint: GPUI draws checkbox / chip / field over exactly the value's cells, the TUI styles the value by kind; paint bench                                                                            | 📝     |
+| CU.7c | The paint: GPUI draws checkbox / chip / field over exactly the value's cells, the TUI styles the value by kind; paint bench                                                                            | ✅     |
 | CU.8  | `:help customize`, the user page, design §5.12.7 and mode-architecture §6.7 reconciled with what landed                                                                                               | 📝     |
 
 Each slice adds its own CHANGELOG entry when a user sees the change.
@@ -174,6 +174,42 @@ per-frame field paint for a full view.
 Decided 2026-12-05 (Dhruva): fields live on the display row, built by the cells
 worker, rather than coming from a per-frame `Mode` method; a choice opens the
 value completion at the span (design §5). Split in three so each lands green.
+
+### CU.7c
+
+The value's look is shared, the widget is the window peer's. The cells
+worker lays a `Style::Element` span per field over the line's spans (first
+match wins), from five builtin theme elements: `field.toggle.on` / `.off`,
+`field.choice`, `field.text`, and `field.widget` for the widget's fill. Both
+peers already resolve element runs, so the terminal styles values by kind
+with no renderer change, and the colours follow a theme switch the way
+syntax does.
+
+The window peer adds the widget in `overlay_quads_for_row`: a rounded body in
+`field.widget`'s bg and a rounded outline in the kind's fg, over exactly the
+value's combined columns (`push_field_quads`), pushed under every highlight.
+They ride the existing `(start, end, colour)` quad as flag bits
+(`OVERLAY_FIELD`, `OVERLAY_FIELD_EDGE`), as `OVERLAY_STRIKE` does, so the
+wrap and pan splitters carry them untouched. The widgets are read from the
+display matrix, which the window peer holds for the active pane; an inactive
+pane shows the values coloured, without widgets.
+
+Departure from §5's sketch: no checkbox or ▾ glyph. The value's text stays
+visible under a tinted, outlined box, because those characters are what `cw`
+and `x` act on, and a ▾ needs a cell the value does not have. A glyph widget
+that hides the text is a possible follow-up.
+
+Accepted limits, from review: a field that soft-wrap splits is outlined on
+each of its rows, as two boxes; and a tab earlier on the line counts as one
+column, so a widget after it sits short of its value. The second is shared
+by every overlay quad in the window peer (`byte_to_combined_col` counts
+chars), so it is that function's to fix, not the widget's. Neither occurs in
+a customize view.
+
+Bench: `editor_element_frame_with_fields` (24 / 60 / 120 rows, one widget per
+row). Tests: `a_values_text_takes_its_kinds_theme_element` (host: the row's
+runs, and a toggle reads as on at once), `a_field_widget_covers_exactly_its_values_columns`
+and `a_concealed_field_gets_no_widget` (GPUI).
 
 ### CU.7b
 

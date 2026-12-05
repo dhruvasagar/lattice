@@ -1400,3 +1400,76 @@ fn pick(editor: &mut Editor, value: &str) {
     }
     editor.do_completion_accept();
 }
+
+/// Style of the display run covering column `col` of the row for `line`.
+fn style_at(editor: &mut Editor, line: u32, col: u32) -> lattice_syntax::Style {
+    let rs = editor.build_render_state();
+    editor.render_state.store(std::sync::Arc::new(rs));
+    lattice_host::cells_worker::recompute(&editor.render_state);
+    let buffer = editor.active_pane_buffer_id();
+    let cells = editor.render_state.load().cells.load();
+    let pane = cells
+        .panes
+        .iter()
+        .find(|p| p.buffer_id == buffer)
+        .expect("a pane shows the view");
+    let matrix = pane.display_matrix.load();
+    let row = matrix
+        .row_at_source_line(line)
+        .expect("the line has a row")
+        .clone();
+    let mut at = 0;
+    for run in row.runs.iter() {
+        if col < at + run.len {
+            return run.style;
+        }
+        at += run.len;
+    }
+    panic!("no run covers column {col}");
+}
+
+/// Each value's text takes its kind's theme element, from the row the worker
+/// builds, so both peers colour it alike; the key beside it keeps the
+/// grammar's colour.
+#[test]
+fn a_values_text_takes_its_kinds_theme_element() {
+    use lattice_syntax::Style;
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    let decorations = line_of(&editor, "ui.window.decorations");
+    let maximized = line_of(&editor, "ui.window.start-maximized");
+    let _ = style_at(&mut editor, decorations, 0);
+    // The ids the worker resolved against, which must be real and distinct
+    // for the assertions below to say anything.
+    let ids = editor.render_state.load().cells.load().theme_ids;
+    let kinds = [
+        ids.field_toggle_on,
+        ids.field_toggle_off,
+        ids.field_choice,
+        ids.field_text,
+    ];
+    for (i, a) in kinds.iter().enumerate() {
+        assert!(kinds[i + 1..].iter().all(|b| a != b), "{kinds:?}");
+    }
+
+    assert_eq!(
+        style_at(&mut editor, decorations, 26),
+        Style::Element(ids.field_choice)
+    );
+    assert_eq!(
+        style_at(&mut editor, maximized, 30),
+        Style::Element(ids.field_toggle_off)
+    );
+    let key = style_at(&mut editor, maximized, 2);
+    assert!(
+        kinds.iter().all(|id| key != Style::Element(*id)),
+        "the key is not a field: {key:?}"
+    );
+
+    click(&mut editor, "ui.window.start-maximized", 30);
+    assert_eq!(
+        style_at(&mut editor, maximized, 29),
+        Style::Element(ids.field_toggle_on),
+        "a toggled switch reads as on at once"
+    );
+}

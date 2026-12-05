@@ -774,6 +774,36 @@ pub fn register_builtins(reg: &dyn ThemeRegistry) {
         spec().fg("red"),
         "Trailing whitespace markers.",
     );
+    // ---- Fields ----
+    //
+    // A buffer's values marked as fields, such as a `:customize` view's.
+    // Colour alone tells the kinds apart in the terminal; the window peer
+    // also draws `field.widget` under each.
+    reg_one(
+        "field.toggle.on",
+        spec().fg("green").bold(),
+        "A switch's value that is on; a click turns it off.",
+    );
+    reg_one(
+        "field.toggle.off",
+        spec().fg("overlay"),
+        "A switch's value that is off; a click turns it on.",
+    );
+    reg_one(
+        "field.choice",
+        spec().fg("blue"),
+        "A value from a fixed set; a click offers the others.",
+    );
+    reg_one(
+        "field.text",
+        spec().fg("text").underline(),
+        "A value typed freely, such as a number or a path.",
+    );
+    reg_one(
+        "field.widget",
+        spec().bg("surface0"),
+        "The window peer's widget under a field: bg fills it; the outline takes the field's colour.",
+    );
     reg_one(
         "editor.cursor_line",
         spec().bg("cursor_line.bg"),
@@ -1586,6 +1616,15 @@ pub struct BuiltinElementIds {
     pub syntax_markup: ElementId,
     pub whitespace: ElementId,
     pub whitespace_trailing: ElementId,
+    /// Field values (`lattice_core::fields`), by kind: the text's own
+    /// style in both peers.
+    pub field_toggle_on: ElementId,
+    pub field_toggle_off: ElementId,
+    pub field_choice: ElementId,
+    pub field_text: ElementId,
+    /// The widget the window peer draws under a field: its `bg` fills it,
+    /// and the outline takes the field's own colour.
+    pub field_widget: ElementId,
     /// IG.2: indentation guides. Two ids so the block enclosing the
     /// cursor can be drawn against the rest.
     pub indent_guide: ElementId,
@@ -1744,6 +1783,11 @@ impl Default for BuiltinElementIds {
             syntax_markup: ElementId::INVALID,
             whitespace: ElementId::INVALID,
             whitespace_trailing: ElementId::INVALID,
+            field_toggle_on: ElementId::INVALID,
+            field_toggle_off: ElementId::INVALID,
+            field_choice: ElementId::INVALID,
+            field_text: ElementId::INVALID,
+            field_widget: ElementId::INVALID,
             indent_guide: ElementId::INVALID,
             indent_guide_active: ElementId::INVALID,
             search_match: ElementId::INVALID,
@@ -1954,6 +1998,11 @@ impl BuiltinElementIds {
             syntax_markup: id("syntax.markup"),
             whitespace: id("whitespace"),
             whitespace_trailing: id("whitespace.trailing"),
+            field_toggle_on: id("field.toggle.on"),
+            field_toggle_off: id("field.toggle.off"),
+            field_choice: id("field.choice"),
+            field_text: id("field.text"),
+            field_widget: id("field.widget"),
             indent_guide: id("indent.guide"),
             indent_guide_active: id("indent.guide.active"),
             search_match: id("search.match"),

@@ -27,7 +27,7 @@ use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_ma
 use lattice_core::protocol::position::{Position, Range};
 use lattice_ui_gpui::cells_paint::RowCoords;
 use lattice_ui_gpui::editor_element::{
-    build_line_with_inlays, byte_to_combined_col, push_range_quads,
+    build_line_with_inlays, byte_to_combined_col, push_field_quads, push_range_quads,
 };
 
 /// H.3: the caret and range maths take a row's inlays AND its conceals,
@@ -316,10 +316,71 @@ fn frame_budget_with_overlays(c: &mut Criterion) {
     g.finish();
 }
 
+/// A `:customize` view's rows: every line an option assignment whose value
+/// is a field, so each row places one widget (a body and an outline quad)
+/// over its value's columns. The per-row cost the window peer adds for
+/// fields, on top of shaping the row.
+fn frame_budget_with_fields(c: &mut Criterion) {
+    use lattice_core::{FieldKind, FieldSpan};
+    let font = gpui::font("monospace");
+    let inlay_color: u32 = 0x7f849c;
+    let mut g = c.benchmark_group("editor_element_frame_with_fields");
+    for viewport in [24usize, 60, 120] {
+        g.bench_with_input(
+            BenchmarkId::from_parameter(viewport),
+            &viewport,
+            |bencher, &n_rows| {
+                let lines: Vec<String> = (0..n_rows)
+                    .map(|i| format!("ui.group.option-{i} = \"value-{i}\""))
+                    .collect();
+                let fields: Vec<[FieldSpan; 1]> = lines
+                    .iter()
+                    .map(|l| {
+                        let start = l.find('"').unwrap_or(0) as u32;
+                        [FieldSpan {
+                            start,
+                            end: l.len() as u32,
+                            kind: if start.is_multiple_of(2) {
+                                FieldKind::Choice
+                            } else {
+                                FieldKind::Toggle { on: true }
+                            },
+                        }]
+                    })
+                    .collect();
+                let mut quads: Vec<(u32, u32, u32)> = Vec::with_capacity(4);
+                let (resolved, ids) = theme_defaults();
+                bencher.iter(|| {
+                    for (i, line) in lines.iter().enumerate() {
+                        let (text, runs, offsets) = with_coords(build_line_with_inlays(
+                            line,
+                            &[],
+                            &[],
+                            &font,
+                            inlay_color,
+                            &resolved,
+                            &ids,
+                        ));
+                        black_box(&text);
+                        black_box(&runs);
+                        quads.clear();
+                        push_field_quads(&mut quads, &fields[i], line, &offsets, 0x313244, |_| {
+                            0x89b4fa
+                        });
+                        black_box(&quads);
+                    }
+                });
+            },
+        );
+    }
+    g.finish();
+}
+
 criterion_group!(
     frame,
     frame_budget,
     frame_budget_with_inlays,
-    frame_budget_with_overlays
+    frame_budget_with_overlays,
+    frame_budget_with_fields
 );
 criterion_main!(frame);

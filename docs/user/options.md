@@ -160,6 +160,21 @@ again, except in a view holding changes `:w` has not applied, which
 keeps them. A value changed elsewhere (`:set`, a plugin) shows in an
 open view without your pressing a key.
 
+**What a value looks like.** Each value is coloured by what it holds: a
+switch that is on, one that is off, a value from a fixed set, free text.
+The window draws a rounded box under each one as well, outlined in that
+colour and covering exactly the value's characters, so nothing moves when
+you switch between the window and the terminal. The colours are theme
+elements you can change:
+
+```
+:set theme.field.toggle.on.fg=#a6e3a1
+:set theme.field.toggle.off.fg=#6c7086
+:set theme.field.choice.fg=#89b4fa
+:set theme.field.text.fg=#cdd6f4
+:set theme.field.widget.bg=#313244
+```
+
 **Clicking a value.** A click on a switch's `true` or `false` writes the
 other one. A click on an enum's value opens its values at the value, each
 with its doc; the one you pick replaces the old value whole, and `<Esc>`

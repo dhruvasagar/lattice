@@ -2346,6 +2346,13 @@ fn build_display_rows(
             }
             None => crate::display_matrix::no_fields(),
         };
+        let with_fields;
+        let line_spans = if fields.is_empty() {
+            line_spans
+        } else {
+            with_fields = field_spans(inputs.ct.ids, &fields, line_spans);
+            with_fields.as_slice()
+        };
         let (text, runs, col_map, conceals, col_count) = build_display_row_with_mods(
             &text,
             line_spans,
@@ -2386,6 +2393,34 @@ fn build_display_rows(
         });
     }
     rows
+}
+
+/// `spans` with each field's style laid over its value: the field spans
+/// come first, so they win the first-match lookup over the grammar's. The
+/// style comes from the field's kind, so a switch that is on reads apart
+/// from one that is off in both peers, from the same row.
+fn field_spans(
+    ids: &crate::ui::theme::BuiltinElementIds,
+    fields: &[lattice_core::FieldSpan],
+    spans: &[lattice_syntax::StyledSpan],
+) -> Vec<lattice_syntax::StyledSpan> {
+    use lattice_core::FieldKind;
+    let mut out = Vec::with_capacity(fields.len() + spans.len());
+    out.extend(fields.iter().map(|f| {
+        let element = match f.kind {
+            FieldKind::Toggle { on: true } => ids.field_toggle_on,
+            FieldKind::Toggle { on: false } => ids.field_toggle_off,
+            FieldKind::Choice => ids.field_choice,
+            FieldKind::Text => ids.field_text,
+        };
+        lattice_syntax::StyledSpan {
+            start: f.start as usize,
+            end: f.end as usize,
+            style: lattice_syntax::Style::Element(element),
+        }
+    }));
+    out.extend_from_slice(spans);
+    out
 }
 
 /// PU.1b-2a: merge per-buffer static `extra` spans into the grammar

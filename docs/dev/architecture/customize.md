@@ -181,8 +181,12 @@ Editing text means knowing the values. The mode supplies what a form would:
 
 ## 5. Richer in the window peer, the same buffer
 
-The window peer (GPUI) draws widgets over the values: a checkbox over a bool, a
-chip with ▾ over an enum, a field over a string. It does so from **field
+The window peer (GPUI) draws a widget under each value: a rounded box over
+exactly the value's characters, outlined in the colour of its kind (a switch on
+or off, a choice, free text). The text stays visible in it: those characters
+are what `cw` and `x` act on, and a widget that showed something else (a
+checkbox glyph, a ▾ on a cell the value does not have) would make the keys and
+the picture disagree. It does so from **field
 decorations** the mode publishes beside the text — one per value span, with its
 kind (`toggle`, `choice`, `text`, `composite`) — so there is still one buffer,
 one keymap and one apply path (§6.7.2's rule, which this keeps).
@@ -194,8 +198,9 @@ one keymap and one apply path (§6.7.2's rule, which this keeps).
   `:w` applies, exactly as if the user had typed it — so mouse and keyboard
   never mean different things, and the terminal peer honours the same click on
   the same span.
-- The terminal peer paints the text as it is, with the value spans styled by
-  kind; nothing in it depends on the decorations.
+- Both peers colour a value by its kind from the same row: the cells worker
+  lays a theme element (`field.*`) over each field's bytes. The terminal peer
+  needs nothing more; the widget is the window peer's addition.
 
 Field decorations are a general primitive — a typed, clickable span — not a
 customize feature. Magit's transient toggles and the dashboard are the next

@@ -286,6 +286,7 @@ docs = [
   "architecture/treesitter-context",
   "architecture/error-list",
   "architecture/compilation-mode",
+  "architecture/shell-command",
   "architecture/ide-protocol",
   "architecture/project-resolution",
   "architecture/project-commands",

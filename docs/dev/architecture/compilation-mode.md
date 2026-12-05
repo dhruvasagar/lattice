@@ -562,6 +562,9 @@ Rejected: routing `:!cmd` to `:compile` (the first cut — it is the
 conflict above), and a separate shell-output mechanism (a second process
 runner and a second streaming drain for the same job).
 
+Running buffer text (`g!{motion}`), the shell history and `:!!` build on
+this target: [`shell-command.md`](shell-command.md).
+
 ## 9. Rejected alternatives
 
 - **Multibuffer as the primary artefact.** Rejected: a multibuffer

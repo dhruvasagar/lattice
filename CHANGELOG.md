@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.11 — 2026-12-06
 
 ### Added
 - **`q!` lists the shell commands you have run, to run again.** Every command run through the shell is kept: `:!cmd` and `g!`; a re-run with `gr` adds no second copy. `q!` in Normal mode, or `:history shell`, opens them newest first, and `<CR>` puts the one you pick on the `:` line as `!command` to edit, without running it. A script that `g!` ran over several lines is listed by its first line with how many more follow, and loads whole; the `:` line then shows `+N lines` after its first line, and `<CR>` runs all of it. The list lasts for the session. `:history <Tab>` now offers `shell`, and any kind `:history` does not know opens the picker of that name with `-history` added.

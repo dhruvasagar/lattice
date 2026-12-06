@@ -643,6 +643,8 @@ mod tests {
                 // the command-history source; this expectation listed
                 // only the latter and went stale when it landed.
                 "search-history",
+                // `q|`'s list: the filters `:{range}!cmd` ran.
+                "filter-history",
                 // PBH.6: `:history pane-buffers`. Same lapse one slice
                 // later — this list is the single piece of bookkeeping
                 // a new source costs, and it went stale again.

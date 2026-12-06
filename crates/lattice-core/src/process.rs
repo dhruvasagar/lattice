@@ -146,6 +146,8 @@ pub fn run_cancellable_capped(
         own_process_group(&mut command);
     }
     let mut child = command.spawn()?;
+    // Held until this returns, by which time the child has been waited on.
+    let _reap = (group == ProcessGroup::Own).then(|| reap_on_exit(child.id()));
 
     if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
         // A write error means the child closed its end early, which is its
@@ -330,6 +332,91 @@ impl GroupKill {
     }
 }
 
+/// The process groups to kill when the editor exits.
+///
+/// A long-lived child (a language server, an MCP server, a compile run) is
+/// owned by a task that may still be running when `main` returns, and nothing
+/// on the way out drops it: runtimes on other threads are not shut down, so
+/// `kill_on_drop` and `Drop`-based kills never fire, and the child is
+/// re-parented to init with everything it started. A language server's
+/// `cargo check` then loads the machine for minutes after the editor is gone.
+///
+/// So each such child, started as the leader of its own process group,
+/// registers the group here when it starts ([`reap_on_exit`]), and the binary
+/// calls [`reap_all_on_exit`] as it returns. A child whose owner reaps it
+/// drops its registration, and is forgotten.
+///
+/// A `Reaper` value rather than only the static, so a test can reap its own
+/// groups without killing those of the tests running beside it.
+#[derive(Debug, Default)]
+pub struct Reaper {
+    groups: std::sync::Mutex<Vec<(u64, GroupKill)>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl Reaper {
+    /// An empty reaper.
+    pub const fn new() -> Self {
+        Self {
+            groups: std::sync::Mutex::new(Vec::new()),
+            next: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Remember `pid`'s group until the returned registration drops. Call
+    /// right after spawning the leader, while it is known to be alive.
+    pub fn register(&'static self, pid: u32) -> ReapOnExit {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.lock().push((id, GroupKill::new(pid)));
+        ReapOnExit { reaper: self, id }
+    }
+
+    /// Kill every group still registered, and forget them.
+    pub fn reap_all(&self) {
+        let groups = std::mem::take(&mut *self.lock());
+        for (_, group) in groups {
+            group.kill();
+        }
+    }
+
+    /// A panic while the lock was held leaves the list as it was, which is
+    /// still the right list, so a poisoned lock is used as it is.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, GroupKill)>> {
+        self.groups
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// A process group registered to be killed when the editor exits; dropping it
+/// forgets the group, for an owner that has reaped or killed it itself.
+#[derive(Debug)]
+#[must_use = "the group is forgotten as soon as this drops"]
+pub struct ReapOnExit {
+    reaper: &'static Reaper,
+    id: u64,
+}
+
+impl Drop for ReapOnExit {
+    fn drop(&mut self) {
+        self.reaper.lock().retain(|(id, _)| *id != self.id);
+    }
+}
+
+static EXIT_REAPER: Reaper = Reaper::new();
+
+/// Register `pid`'s process group with the editor's exit reaper. The child
+/// must lead its own group ([`own_process_group`]): the whole group is killed.
+pub fn reap_on_exit(pid: u32) -> ReapOnExit {
+    EXIT_REAPER.register(pid)
+}
+
+/// Kill every process group still registered with [`reap_on_exit`]. Called
+/// once by the binary as it exits, after the renderer returns.
+pub fn reap_all_on_exit() {
+    EXIT_REAPER.reap_all();
+}
+
 /// When `pid` started, in clock ticks since boot (`/proc/<pid>/stat` field
 /// 22); `None` when no such process exists or the file cannot be read.
 #[cfg(target_os = "linux")]
@@ -364,6 +451,79 @@ mod tests {
         let mut c = Command::new("sh");
         c.args(["-c", script]);
         c
+    }
+
+    /// `sh` leading its own group, with a `sleep` it started in the
+    /// background; returns the shell and the sleep's pid.
+    #[cfg(target_os = "linux")]
+    fn group_with_a_grandchild() -> (Child, u32) {
+        use std::io::BufRead as _;
+        let mut c = sh("sleep 30 & echo $!; wait");
+        c.stdout(Stdio::piped());
+        own_process_group(&mut c);
+        let mut child = c.spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        (child, line.trim().parse().unwrap())
+    }
+
+    /// Running, as opposed to gone or a zombie waiting to be reaped.
+    #[cfg(target_os = "linux")]
+    fn running(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                let rest = &stat[stat.rfind(')')? + 1..];
+                rest.split_whitespace().next().map(|state| state != "Z")
+            })
+            .unwrap_or(false)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A group still registered when the editor exits is killed, with what
+    /// it started: the background `sleep` is the language server's
+    /// `cargo check`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_registered_group_is_killed_with_what_it_started() {
+        let reaper: &'static Reaper = Box::leak(Box::new(Reaper::new()));
+        let (mut shell, sleep) = group_with_a_grandchild();
+        let _registered = reaper.register(shell.id());
+
+        reaper.reap_all();
+
+        wait_until("the leader was killed", || {
+            shell.try_wait().unwrap().is_some()
+        });
+        wait_until("what it started was killed", || !running(sleep));
+    }
+
+    /// A child whose owner reaped it dropped its registration; the exit
+    /// reaper leaves it alone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dropped_registration_is_not_killed() {
+        let reaper: &'static Reaper = Box::leak(Box::new(Reaper::new()));
+        let (mut shell, sleep) = group_with_a_grandchild();
+        drop(reaper.register(shell.id()));
+
+        reaper.reap_all();
+        thread::sleep(Duration::from_millis(100));
+
+        assert!(shell.try_wait().unwrap().is_none(), "the leader runs on");
+        assert!(running(sleep), "and so does what it started");
+        GroupKill::new(shell.id()).kill();
+        let _ = shell.wait();
     }
 
     /// A group whose pid now belongs to a process that started at another

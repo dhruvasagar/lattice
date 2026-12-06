@@ -416,6 +416,10 @@ impl CompilationService for DefaultCompilationService {
                 }
             };
 
+            // Killed with everything it started if the editor exits while
+            // it runs; held until this task has waited on it.
+            let _reap = lattice_core::process::reap_on_exit(child.id());
+
             // Take the pipes out before parking the child in shared
             // state, so kill-on-recompile and this task's reap never
             // contend over the pipe fds.

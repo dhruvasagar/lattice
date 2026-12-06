@@ -110,6 +110,10 @@ impl ChildTransport {
             // we don't leak a server process. The actor's normal
             // path still runs the LSP shutdown handshake.
             .kill_on_drop(true);
+        // The server leads a group of its own, so the editor's exit reaper
+        // takes what it started too: rust-analyzer's `cargo check`, its
+        // proc-macro server.
+        lattice_core::process::own_process_group(cmd.as_std_mut());
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }
@@ -234,6 +238,20 @@ mod tests {
             .await
             .unwrap();
         assert!(t.pid().is_some());
+        t.kill().await.unwrap();
+    }
+
+    /// The server leads a process group of its own, so the editor's exit
+    /// reaper kills what it started along with it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_server_leads_its_own_process_group() {
+        let t = ChildTransport::spawn("sleep", ["30"], None).await.unwrap();
+        let pid = t.pid().unwrap();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let rest = &stat[stat.rfind(')').unwrap() + 1..];
+        let pgrp: u32 = rest.split_whitespace().nth(2).unwrap().parse().unwrap();
+        assert_eq!(pgrp, pid);
         t.kill().await.unwrap();
     }
 }

@@ -395,14 +395,19 @@ lattice_protocol::register_event!(
     "lattice-ai",
 );
 
-/// A stdio child's process group, killed when this drops. The child is
-/// reaped by the transport, so the kill checks the group id was not reused
-/// (see [`lattice_core::process::GroupKill`]).
-pub struct ChildTree(lattice_core::process::GroupKill);
+/// A stdio child's process group, killed when this drops, or when the editor
+/// exits if it never does. The child is reaped by the transport, so the kill
+/// checks the group id was not reused (see
+/// [`lattice_core::process::GroupKill`]).
+pub struct ChildTree {
+    group: lattice_core::process::GroupKill,
+    /// Held for its drop: the registration lasts as long as the tree.
+    _exit: lattice_core::process::ReapOnExit,
+}
 
 impl Drop for ChildTree {
     fn drop(&mut self) {
-        self.0.kill();
+        self.group.kill();
     }
 }
 
@@ -1083,9 +1088,10 @@ async fn connect_stdio(
             std::io::ErrorKind::NotFound => format!("command not found: `{command}`"),
             _ => format!("could not start `{command}`: {e}"),
         })?;
-    let tree = process
-        .id()
-        .map(|pid| ChildTree(lattice_core::process::GroupKill::new(pid)));
+    let tree = process.id().map(|pid| ChildTree {
+        group: lattice_core::process::GroupKill::new(pid),
+        _exit: lattice_core::process::reap_on_exit(pid),
+    });
     let tail = StderrTail::default();
     let reader = stderr.map(|stderr| {
         let (tail, server) = (tail.clone(), name.to_string());

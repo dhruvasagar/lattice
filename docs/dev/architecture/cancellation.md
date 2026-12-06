@@ -568,6 +568,32 @@ readers, so a grandchild still holding a pipe cannot delay it.
 A superseded run ends quietly: one line in `*messages*`, no error
 notification. The user did not fail at anything — they asked again.
 
+### 9.3b On exit: the reaper
+
+Quitting is the cancel nobody arms. A long-lived child — a language
+server, an MCP server, a compile run or plugin job still going — is owned
+by a task that may still be running when `main` returns, and nothing on
+the way out drops it: runtimes on other threads are not shut down, so
+`kill_on_drop` and `Drop`-based kills never fire. The child is
+re-parented to init with everything it started, and a language server's
+`cargo check` loads the machine for minutes after the editor is gone.
+
+```rust
+// lattice-core/src/process.rs
+pub fn reap_on_exit(pid: u32) -> ReapOnExit;   // drop = forget the group
+pub fn reap_all_on_exit();                     // the binary, as it returns
+```
+
+Each such child leads its own process group and registers it when it
+starts; an owner that reaps its child drops the registration. The
+binary calls `reap_all_on_exit` once the renderer returns — beside the
+plugin-store flush, which exists for the same reason — so the TUI and
+GPUI peers cannot differ. The kill is `GroupKill`'s, so a group id the
+system has since reused is left alone. Language servers lead their own
+group for this: the group is what takes rust-analyzer's `cargo check`
+and proc-macro server with it. They read no terminal, so §9.3's
+`SIGTTIN` caveat does not apply to them.
+
 ### 9.3a Refreshes: a generation, not a key (CG.7c)
 
 A view's refresh fits the rule with one twist: its real input is the

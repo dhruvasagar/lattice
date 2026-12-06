@@ -362,6 +362,10 @@ async fn main() -> Result<()> {
     // Plugin stores are not written by destructors on the way out (their
     // handles outlive `main` on `static` runtimes), so write them here.
     lattice_plugin_loader::flush_plugin_stores();
+    // Likewise the children still running (language servers, MCP servers,
+    // compile runs): nothing drops their owners, so kill them and what they
+    // started rather than leave them to init.
+    lattice_core::process::reap_all_on_exit();
     result
 }
 

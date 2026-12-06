@@ -96,6 +96,10 @@ struct HandleInner {
     /// logger; per-instance records land in the
     /// `*lsp:<server>:<workspace>*` ring.
     logger: LspLogger,
+    /// The server's process group, registered with the editor's exit
+    /// reaper for as long as any handle to it lives. Empty for a server
+    /// that is not a child process (the in-process test transports).
+    reap_on_exit: std::sync::OnceLock<lattice_core::process::ReapOnExit>,
 }
 
 impl std::fmt::Debug for ServerHandle {
@@ -489,8 +493,11 @@ pub async fn spawn(
     let transport = ChildTransport::spawn(&config.binary, &config.args, Some(&workspace_root))
         .await
         .map_err(LspError::Transport)?;
+    // Registered before the handshake, so a server that hangs there is
+    // reaped too if the editor exits.
+    let reap = transport.pid().map(lattice_core::process::reap_on_exit);
     let (reader, writer, stderr, child) = transport.split();
-    spawn_with_io(
+    let handle = spawn_with_io(
         config,
         workspace_root,
         reader,
@@ -504,7 +511,11 @@ pub async fn spawn(
         buses.show_message_request,
         buses.events,
     )
-    .await
+    .await?;
+    if let Some(reap) = reap {
+        let _ = handle.inner.reap_on_exit.set(reap);
+    }
+    Ok(handle)
 }
 
 /// Spawn the actor against pre-existing `LspReader` / `LspWriter`
@@ -619,6 +630,7 @@ where
             workspace_root: workspace_root_arc,
             diagnostics,
             logger,
+            reap_on_exit: std::sync::OnceLock::new(),
         }),
     })
 }

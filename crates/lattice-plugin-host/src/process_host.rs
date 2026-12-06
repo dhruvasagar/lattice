@@ -327,6 +327,8 @@ fn run(req: &Request, job: &mut Job, input: Option<&mut InputEntry>) -> Result<(
     let mut child = command
         .spawn()
         .map_err(|e| format!("spawn failed: cannot run '{}': {e}", req.command))?;
+    // Killed with everything it started if the editor exits while it runs.
+    let _reap = lattice_core::process::reap_on_exit(child.id());
 
     if let (Some(input), Some(pipe)) = (input, child.stdin.take()) {
         input.start_writer(pipe);

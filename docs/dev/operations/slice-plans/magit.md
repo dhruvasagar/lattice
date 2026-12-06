@@ -3855,7 +3855,7 @@ mechanism (PI series, unchanged).
 **Reuse rather than rebuild.** `magit-find-file` already fetches a blob at
 a revision, and `magit-file-revision-mode` already produces the synthetic
 read-only buffer a preview pane would host — so this may be mostly wiring.
-Check [`preview-isolation.md`](preview-isolation.md)'s open PI.x slices
+Check [`preview-isolation.md`](archive/preview-isolation.md)'s open PI.x slices
 first: previewing *generated* content may already belong there, in which
 case this is an instance rather than a new mechanism.
 

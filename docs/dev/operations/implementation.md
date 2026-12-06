@@ -329,7 +329,7 @@ provider, because the gaps turned out to be mostly substrate.
 | [`lsp-references-view.md`](slice-plans/archive/lsp-references-view.md) | LR.1–3, LR.5 ✅ | `:lsp-references` opens an **editable** references multibuffer (catalogue A.3); `<C-q>` sends any picker's filtered results to the error list. |
 | [`multibuffer-stale-sources.md`](slice-plans/archive/multibuffer-stale-sources.md) | SS.1–3 ✅ | **Data-loss fix:** `:w` on a multibuffer silently overwrote source files that had changed on disk. |
 | [`diff-refinement.md`](slice-plans/archive/diff-refinement.md) | DR.1–4 ✅ | Word-level intra-line diff highlighting — which *part* of a changed line changed. |
-| [`picker-error-list.md`](slice-plans/picker-error-list.md) | PE.1–5 ✅ | Extends LR.5: `<C-q>` send made generic *in fact* via payload-owned exhaustive `RoutingPayload::error_location`, carries the row text as the entry message, and opens `*problems*` (default on). Adds the programmatic producer-API dev doc. |
+| [`picker-error-list.md`](slice-plans/archive/picker-error-list.md) | PE.1–5 ✅ | Extends LR.5: `<C-q>` send made generic *in fact* via payload-owned exhaustive `RoutingPayload::error_location`, carries the row text as the entry message, and opens `*problems*` (default on). Adds the programmatic producer-API dev doc. |
 
 Two catalogue entries were **struck rather than built**: **A.4
 `DiagnosticsProvider`** (making the language server an `ErrorList`
@@ -575,7 +575,7 @@ active-buffer hot state, or the origin's resolved options / mode stack) is
 specified in
 [`../architecture/preview-isolation.md`](../architecture/preview-isolation.md),
 with sequencing in
-[`slice-plans/preview-isolation.md`](slice-plans/preview-isolation.md)
+[`slice-plans/archive/preview-isolation.md`](slice-plans/archive/preview-isolation.md)
 (PI.0–PI.5; **complete 2026-07-07** — landed on both renderer peers,
 `preview-mode` read-only minor, cursorline preserved for the previewed
 buffer, per-buffer option resolution lifted to a renderer-agnostic
@@ -1224,7 +1224,7 @@ candidate that would error when accepted. They remain reachable via
 | :history-*                                        | ⛔                              | §B.3 (picker UI; Up/Down already works)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | :customize                                        | ✅                              | §5.12 · [`customize.md`](../architecture/customize.md), slice plan [`slice-plans/archive/customize.md`](slice-plans/archive/customize.md) (CU.0–CU.8 ✅)                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | g!{motion}, shell + filter history, :!!          | ✅                              | [`shell-command.md`](../architecture/shell-command.md), slice plan [`slice-plans/archive/shell-command.md`](slice-plans/archive/shell-command.md) (SH.1–SH.6 ✅) |
-| Editing bug queue (`dd` on an empty line, …)     | 🚧                              | slice plan [`slice-plans/editing-bug-queue.md`](slice-plans/editing-bug-queue.md) (BQ.1–BQ.2 ✅, BQ.3 ❌, BQ.4–BQ.6 ✅) |
+| Editing bug queue (`dd` on an empty line, …)     | ✅                              | slice plan [`slice-plans/archive/editing-bug-queue.md`](slice-plans/archive/editing-bug-queue.md) (BQ.1–BQ.2 ✅, BQ.3 ❌, BQ.4–BQ.6 ✅) |
 | :autocmd / :add-hook                              | ⛔                              | §5.10                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ---
@@ -7524,7 +7524,7 @@ filesystem grant can name one of the plugin's own options with a default —
 plugin may touch, and no user path ships in a plugin. Amends PRL: the release
 package is the component alone and PRL.6 is superseded.
 Design: [`../architecture/plugin-manifest.md`](../architecture/plugin-manifest.md).
-Slice plan: [`slice-plans/plugin-manifest.md`](slice-plans/plugin-manifest.md).
+Slice plan: [`slice-plans/archive/plugin-manifest.md`](slice-plans/archive/plugin-manifest.md).
 
 ## org-clients and plugins extending plugins (FT, 2026-11-27 — FT.0–FT.11 ✅, released (plugin API 0.7.1, lattice 0.10.6, org 0.6.1, org-clients 0.1.1); FT.12–13 ⛔)
 

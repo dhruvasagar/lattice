@@ -12,7 +12,7 @@ All slices land green (build + touched suites) and keep TUI/GPUI in lockstep.
 
 | Slice | Status | Summary |
 |---|---|---|
-| PI.0 | 🚧 | Per-buffer `content_left_pad` (render fix) landed both peers + green regression test; the RED-until-PI.3 isolation acid test lands with PI.3 |
+| PI.0 | ✅ | Per-buffer `content_left_pad` (render fix) landed both peers + green regression test; the RED-until-PI.3 isolation acid test lands with PI.3 |
 | PI.1 | ✅ | Pane preview-override plumbing (host sidecar + published-leaf projection + cells worker key); green `preview_isolation` test |
 | PI.2 | ✅ | Preview buffer resolved-options isolation (`preview-mode` minor per §10.2 (a); `mount_preview` / `unmount_preview`); green option-isolation test |
 | PI.3 | ✅ | Cut picker preview dispatch over to the override (`preview_in_active_pane` funnel + `mount`/`unmount`; dismiss/accept clear it); PI.0 acid + dashboard tests GREEN; TUI render routing + cursorline |

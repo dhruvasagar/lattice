@@ -241,7 +241,7 @@ Claude-Session: https://claude.ai/code/session_01L1Ac4ezt9RY2UVPr1372zL"
 
 **Files:**
 - Modify: `.github/workflows/release.yml:237-265` (the `required` / `best_effort` arrays)
-- Update: `docs/dev/operations/slice-plans/release-pipeline.md` (status block, Task 5)
+- Update: `docs/dev/operations/slice-plans/archive/release-pipeline.md` (status block, Task 5)
 
 **Interfaces:**
 - Consumes: nothing from L.0 (independent, but sequenced after it so the repo is green first).
@@ -361,7 +361,7 @@ Expected: TUI archives for all 6 platforms, GUI archives for at least the 4 prov
 
 - [ ] **Step 9: Record that Task 5 finally passed**
 
-In `docs/dev/operations/slice-plans/release-pipeline.md`, replace the `**Status:**` paragraph (the block beginning "🚧 in progress (audited 2026-08-27)") with:
+In `docs/dev/operations/slice-plans/archive/release-pipeline.md`, replace the `**Status:**` paragraph (the block beginning "🚧 in progress (audited 2026-08-27)") with:
 
 ```markdown
 **Status:** ✅ complete. Tasks 1–4 landed (`233dc3d1`, `036b9dd3`,
@@ -384,7 +384,7 @@ Then tick Task 5's five checkboxes.
 - [ ] **Step 10: Commit**
 
 ```bash
-git add docs/dev/operations/slice-plans/release-pipeline.md
+git add docs/dev/operations/slice-plans/archive/release-pipeline.md
 git commit -m "docs(release-pipeline): Task 5 passed — the pipeline has run end to end
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>

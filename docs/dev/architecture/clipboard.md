@@ -102,7 +102,7 @@ pub trait Clipboard: Send + Sync {
   replaces (`yy` then `p` pasting the old clipboard). Reading through `arboard` and WSLg
   was rejected for the same reason: the X11 copy lags a helper's write by up to ≈0.3 s.
   SSH still wins: a WSL box reached over SSH has its user's clipboard on the far
-  end. See `docs/dev/operations/slice-plans/clipboard-wsl.md`.
+  end. See `docs/dev/operations/slice-plans/archive/clipboard-wsl.md`.
 - **GPUI peer:** gpui's own `read_from_clipboard` / `write_to_clipboard` (gpui 0.2.2),
   wrapped in the same trait so the host stays renderer-neutral.
 - **Test/CI:** an in-memory `FakeClipboard` so headless CI exercises the roundtrip

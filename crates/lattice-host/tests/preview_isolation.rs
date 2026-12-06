@@ -1,7 +1,7 @@
 //! Preview isolation (PI series) — host integration tests.
 //!
 //! Design: `docs/dev/architecture/preview-isolation.md`.
-//! Slice plan: `docs/dev/operations/slice-plans/preview-isolation.md`.
+//! Slice plan: `docs/dev/operations/slice-plans/archive/preview-isolation.md`.
 
 use std::sync::Arc;
 

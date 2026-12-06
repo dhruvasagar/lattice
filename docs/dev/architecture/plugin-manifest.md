@@ -1,7 +1,7 @@
 # Plugin manifest — one file, and grants that follow your configuration
 
 > **Status:** built. Sequencing and history:
-> [slice plan](../operations/slice-plans/plugin-manifest.md).
+> [slice plan](../operations/slice-plans/archive/plugin-manifest.md).
 
 Anchors: [`plugin-host.md`](plugin-host.md) (the capability model this
 narrows), [`plugin-manager.md`](plugin-manager.md) §4 (source kinds and

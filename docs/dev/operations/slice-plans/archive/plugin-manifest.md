@@ -1,8 +1,8 @@
 # Plugin manifest — slice plan (PMF)
 
 > **Slice plan.** Sequencing, slice IDs, dependencies, status icons.
-> Design contract: [`../../architecture/plugin-manifest.md`](../../architecture/plugin-manifest.md).
-> Changes the plan in [`plugin-distribution.md`](plugin-distribution.md):
+> Design contract: [`../../architecture/plugin-manifest.md`](../../../architecture/plugin-manifest.md).
+> Changes the plan in [`plugin-distribution.md`](../plugin-distribution.md):
 > its package becomes the component alone and PRL.6 is replaced by PMF.3–PMF.5.
 
 Status icons: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred (not yet) · ❌ dropped (not at all).

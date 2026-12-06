@@ -5,7 +5,7 @@
 A, the global active-buffer hot state, or A's resolved options / mode stack. Preview
 is a read-only **projection** baked into the published pane-tree leaves; exit clears
 an `Option`, not a re-activation. Slice plan:
-`docs/dev/operations/slice-plans/preview-isolation.md` (PI series).
+`docs/dev/operations/slice-plans/archive/preview-isolation.md` (PI series).
 
 Distinct from `picker-preview-highlight.md`, which colors source code *inside picker
 rows*. This doc is about the **in-pane live preview** — the full-size buffer the

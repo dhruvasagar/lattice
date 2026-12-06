@@ -1,8 +1,8 @@
 # Clipboard on WSL (CW) — slice plan
 
-Design: [`docs/dev/architecture/clipboard.md`](../../architecture/clipboard.md) §4
+Design: [`docs/dev/architecture/clipboard.md`](../../../architecture/clipboard.md) §4
 (the WSL backend) and §3 (why a paste reads synchronously). The CB plan this builds on
-is finished and archived: [`archive/clipboard.md`](archive/clipboard.md).
+is finished and archived: [`archive/clipboard.md`](clipboard.md).
 
 ## Why
 

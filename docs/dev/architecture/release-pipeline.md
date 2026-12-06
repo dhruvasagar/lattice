@@ -2,7 +2,7 @@
 
 > Design fragment. The "what" and "why" of how Lattice produces downloadable
 > release artefacts. Slice sequencing lives in the slice plan
-> (`docs/dev/operations/slice-plans/release-pipeline.md`) once carved.
+> (`docs/dev/operations/slice-plans/archive/release-pipeline.md`) once carved.
 
 ## Goal
 

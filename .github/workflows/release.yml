@@ -1,5 +1,5 @@
 # Release pipeline. See docs/dev/architecture/release-pipeline.md for design;
-# docs/dev/operations/slice-plans/release-pipeline.md for sequencing.
+# docs/dev/operations/slice-plans/archive/release-pipeline.md for sequencing.
 name: release
 
 on:

@@ -4,7 +4,7 @@
 //! projection** in a pane — never mutating the committed buffer A, the
 //! global active-buffer hot state, or A's resolved options / mode stack.
 //! See `docs/dev/architecture/preview-isolation.md` for the contract and
-//! `docs/dev/operations/slice-plans/preview-isolation.md` (PI series) for
+//! `docs/dev/operations/slice-plans/archive/preview-isolation.md` for
 //! sequencing.
 //!
 //! This module owns the two host-side pieces the design calls out:

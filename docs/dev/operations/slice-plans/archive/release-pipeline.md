@@ -14,7 +14,7 @@ also fixed the required/best-effort mismatch the 2026-08-27 audit found
 (`lattice-gui-*-aarch64.{AppImage,deb}` were required while the leg that
 builds them is best-effort) and added a guard against its recurrence.
 The packaging contract this plan designed is amended by launch slice L.2
-— see `../../architecture/launch-0.9.md` §3 — because the archives as
+— see `../../../architecture/launch-0.9.md` §3 — because the archives as
 designed here carry no core plugins.
 
 Also stale: Global Constraints cites the workspace version at

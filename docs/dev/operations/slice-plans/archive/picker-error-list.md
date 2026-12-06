@@ -6,10 +6,10 @@ row→location translation as a host-side `match … _ => continue`, generic
 in name only. The PE series makes it generic *in fact*, carries the row
 text, and shows the result.
 
-Design / contract: [`architecture/error-list.md`](../../architecture/error-list.md)
+Design / contract: [`architecture/error-list.md`](../../../architecture/error-list.md)
 §3.2c (picker producer) and §3.4 (the programmatic producer API).
-User docs: [`user/picker.md`](../../../user/picker.md),
-[`user/error-list.md`](../../../user/error-list.md).
+User docs: [`user/picker.md`](../../../../user/picker.md),
+[`user/error-list.md`](../../../../user/error-list.md).
 
 | Slice | What | Status | Commit |
 |-------|------|--------|--------|

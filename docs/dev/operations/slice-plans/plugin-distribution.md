@@ -2,7 +2,7 @@
 
 > **Slice plan.** Sequencing, slice IDs, dependencies, status icons.
 > Design contract: [`../../architecture/plugin-distribution.md`](../../architecture/plugin-distribution.md).
-> Amended by [`plugin-manifest.md`](plugin-manifest.md) (2026-10-17): the
+> Amended by [`plugin-manifest.md`](archive/plugin-manifest.md) (2026-10-17): the
 > release asset is the component alone (no archive), and PRL.6 is superseded.
 > Builds on the plugin manager's user track (PM.5–PM.9, tracked in
 > [`../implementation.md`](../implementation.md) and
@@ -22,7 +22,7 @@ Every non-trivial slice ships the four artefacts (doc + bench where perf-relevan
 | PRL.3 | The package installer: `PluginSource::Release`, convention URL, sha256, id check, swap into place, `.source` kind `release`. | lattice | ✅ |
 | PRL.4 | Compatibility and resolution: API generation in the asset name, the named refusal, newest-compatible lookup for unpinned specs and `update`. | lattice | ✅ |
 | PRL.5 | WIT `require-release` + host wiring; `:plugins` source label. | lattice | ✅ |
-| PRL.6 | User grants on `release-spec`. | lattice | ❌ superseded by option-bound grants, [`plugin-manifest.md`](plugin-manifest.md) PMF.3–PMF.5 |
+| PRL.6 | User grants on `release-spec`. | lattice | ❌ superseded by option-bound grants, [`plugin-manifest.md`](archive/plugin-manifest.md) PMF.3–PMF.5 |
 | PRL.7 | Publishing: one shared plugin build script; reusable `plugin-release.yml`; `release.yml`'s core-plugin job calls the same script. | lattice | ✅ |
 | PRL.8 | Org adopts the workflow; first published release. | lattice-org-plugin | ✅ org v0.1.2 (2026-10-21): `org-0.1.2-api0.3.wasm` + `.sha256` published by the workflow; 0.9.11's resolver installs it pinned and unpinned, and refuses it on 0.9.9 by name. |
 | PRL.9 | User and author docs; fix the `plugin-authoring.md` contradiction. | lattice | ✅ |

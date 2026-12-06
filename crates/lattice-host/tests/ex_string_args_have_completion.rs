@@ -43,6 +43,11 @@ const NO_CANDIDATE_SET: &[(&str, &str, &str)] = &[
         "as `:multibuffer-reject`",
     ),
     (
+        "action:customize-refresh",
+        "then",
+        "set by the `:w` that applied the view, or by the confirm that discards its edits; never typed",
+    ),
+    (
         "action:llm-ask-confirmed",
         "token",
         "an opaque id the size-confirm prompt fills in; never typed",

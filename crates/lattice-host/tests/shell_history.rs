@@ -220,7 +220,8 @@ async fn bang_bang_runs_the_last_command_again() {
     let counter = std::env::temp_dir().join(format!("lattice-bang-bang-{}", std::process::id()));
     let _ = std::fs::remove_file(&counter);
     let command = format!(
-        "printf x >> {0}; echo runs=$(wc -c < {0})",
+        // `$(( ))` because macOS's `wc` pads its count with spaces.
+        "printf x >> {0}; echo runs=$(( $(wc -c < {0}) ))",
         counter.display()
     );
     let mut editor = boot("scratch\n");

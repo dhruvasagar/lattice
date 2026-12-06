@@ -17,6 +17,7 @@
 use lattice_core::Document as CoreDocument;
 use lattice_core::tracked::{AppendOutcome, Stickiness, TrackedRangeChange, TrackedRangeId};
 use lattice_core::ui::pane::SplitOrientation;
+use lattice_grammar::ModalState;
 use lattice_host::action::Action;
 use lattice_host::editor::Editor;
 use lattice_protocol::position::Position;
@@ -160,6 +161,7 @@ async fn a_key_typed_while_a_chunk_lands_goes_after_the_chunk() {
         .await
         .unwrap();
     key(&mut editor, Action::None); // seen: the next key adopts nothing
+    key(&mut editor, Action::EnterMode(ModalState::Insert));
     editor.set_cursor_clamped(Position::new(0, 4));
     key(&mut editor, Action::None);
     assert_eq!(editor.cursor, Position::new(0, 4), "at the end of `R1`");

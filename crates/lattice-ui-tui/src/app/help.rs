@@ -1253,11 +1253,10 @@ mod tests {
         a.apply(Action::Invoke(CommandInvocation::of(char_left.0)));
         assert_eq!(a.editor.cursor.byte, 2);
         a.apply(Action::Invoke(CommandInvocation::of(line_end.0)));
-        // `motion:line-end` lands at `byte == line_len` (one past
-        // the last byte) -- the same convention as the document
-        // path. The grammar uses this position so operator targets
-        // (d$, c$, y$) take an exclusive end.
-        assert_eq!(a.editor.cursor.byte, 11);
+        // `motion:line-end` targets `byte == line_len` so operator targets
+        // (d$, c$, y$) take an exclusive end, and Normal mode then rests
+        // the cursor on the last character — the same as a document.
+        assert_eq!(a.editor.cursor.byte, 10);
         a.apply(Action::Invoke(CommandInvocation::of(line_start.0)));
         assert_eq!(a.editor.cursor.byte, 0);
     }

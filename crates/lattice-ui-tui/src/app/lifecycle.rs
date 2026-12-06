@@ -23,7 +23,7 @@
 //!   (already pub(super); used widely).
 //! - `do_split_pane` / `do_close_pane` /
 //!   `gc_unreferenced_panel_buffers`.
-//! - `do_edit` / `do_write` / `do_quit` /
+//! - `do_edit` / `do_quit` /
 //!   `do_buffer_*` (ex-command bodies; lifecycle-shaped).
 //! - `set_viewport_height`, `pending_redraw` handling,
 //!   per-loop-iteration state hooks.
@@ -191,16 +191,6 @@ impl App {
     pub(super) fn push_recent_file(&mut self, path: &std::path::Path) {
         let path = path.to_path_buf();
         self.mutate_editor(move |e| e.push_recent_file(&path));
-    }
-
-    /// `:w[rite] [path]` -- save the active buffer to disk. Oil
-    /// buffers route through OilBuffer::apply (diff-and-apply
-    /// filesystem ops); document buffers route through
-    /// save_blocking / save_as_blocking against the document
-    /// actor.
-    pub(super) fn do_write(&mut self, path: Option<std::path::PathBuf>) {
-        // Slice 3c.final.E.3: route through `mutate_editor`.
-        self.mutate_editor(move |e| e.do_write(path));
     }
 
     /// `:q[uit]` (`scope = Pane`) / `:qa[ll]` (`scope = All`) -- quit.
@@ -1923,8 +1913,8 @@ mod tests {
             )])
             .expect("insert edit");
 
-        // Save. Should run OilBuffer::apply and create the file.
-        a.do_write(None);
+        // `:w`: oil-mode's write action applies the listing to the directory.
+        crate::app::test_helpers::submit_ex(&mut a, "w");
         let msg = a.editor.last_message.as_ref().expect("write echo");
         assert!(
             msg.text.contains("oil: applied"),
@@ -2151,7 +2141,7 @@ mod tests {
         a.apply(crate::app::Action::EnterMode(
             lattice_grammar::ModalState::Normal,
         ));
-        a.do_write(None);
+        crate::app::test_helpers::submit_ex(&mut a, "w");
         let new_path = tmp.join("new.rs");
         assert!(
             new_path.exists(),
@@ -2258,9 +2248,7 @@ mod tests {
         // into the same write is a delete-and-create by contract, so
         // the two are exercised as separate writes rather than one.
         a.editor.replace_owned_buffer(oil_id, "new.txt\ndoomed.txt");
-        a.mutate_editor(|e| {
-            e.do_write(None);
-        });
+        crate::app::test_helpers::submit_ex(&mut a, "w");
         assert!(tmp.join("new.txt").exists(), "rename: new.txt must exist");
         assert!(
             !tmp.join("old.txt").exists(),
@@ -2275,9 +2263,7 @@ mod tests {
         // Delete + create, against the snapshot the write above
         // refreshed — a stale snapshot here would derive nonsense.
         a.editor.replace_owned_buffer(oil_id, "new.txt\nfresh.txt");
-        a.mutate_editor(|e| {
-            e.do_write(None);
-        });
+        crate::app::test_helpers::submit_ex(&mut a, "w");
         assert!(
             !tmp.join("doomed.txt").exists(),
             "delete: doomed.txt must be gone"

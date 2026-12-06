@@ -69,6 +69,7 @@ same surface).
 |   — `cr` clock report      | [`scan-view-clockreport-mode`](help:scan-view-clockreport-mode) | ✅      |
 | Compilation mode           | [`compilation-mode`](help:compilation-mode) | ✅      |
 | Shell commands (`:!`, `g!`, `:!!`) | [`shell-command-mode`](help:shell-command-mode) | ✅  |
+|   — `g!`, `g!!`, `q!`      | [`shell-exec-mode`](help:shell-exec-mode) | ✅      |
 | The error list             | [`error-list`](help:error-list)          | ✅      |
 | The problems view          | [`problems-minor-mode`](help:problems-minor-mode) | ✅      |
 | Narrow mode                | [`narrow-mode`](help:narrow-mode)        | ✅      |
@@ -150,6 +151,7 @@ same surface).
 |   — ai-sessions            | [`picker-ai-sessions`](help:picker-ai-sessions) | ✅      |
 | Options and configuration  | [`options`](help:options)                | ✅      |
 | Options as an editable view | [`customize`](help:customize)          | ✅      |
+|   — the view's keys        | [`customize-mode`](help:customize-mode) | ✅      |
 | When a key does nothing    | [`troubleshooting-keys`](help:troubleshooting-keys) | ✅      |
 | Key hints as you type      | [`which-key-mode`](help:which-key-mode)  | ✅      |
 | Formatting                 | [`formatting`](help:formatting)          | ✅      |

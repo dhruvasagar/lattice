@@ -1041,9 +1041,10 @@ mod tests {
         let path = dir.join("out.txt");
         let mut a = App::new(Document::from_text("hello"));
         a.set_viewport_height(10);
-        // Move to end of line, then enter insert and append "!".
-        a.apply(invoke_motion(a.editor.builtins.line_end));
+        // Append "!" at the end of the line: Insert mode, then `<End>`,
+        // which in Insert mode goes past the last character.
         a.apply(Action::EnterMode(ModalState::Insert));
+        a.apply(invoke_motion(a.editor.builtins.line_end));
         a.apply(Action::Insert("!".into()));
         a.apply(Action::EnterMode(ModalState::Normal));
         assert!(a.editor.document.dirty());

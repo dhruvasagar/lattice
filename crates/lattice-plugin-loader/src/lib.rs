@@ -79,7 +79,7 @@ pub mod watch;
 
 pub use build::{
     BuildOutcome, CargoComponentBuilder, ComponentBuilder, Stamp, Toolchain, ToolchainProblem,
-    USER_WORLD_FILE, WASM_TARGET, artifact_path, build_plugin, source_stamp,
+    USER_WORLD_FILE, WASM_TARGET, artifact_path, build_plugin, refresh_wit_package, source_stamp,
 };
 pub use declare::DeclaredBy;
 pub use discovery::{

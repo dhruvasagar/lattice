@@ -3,10 +3,15 @@
 //! the lattice config tree.
 //!
 //! Each scaffold is a complete cargo crate: a `Cargo.toml`, a minimal
-//! `src/lib.rs` that embeds the manifest the editor discovers (PMF.12 — no
-//! `plugin.toml`), and a `wit/` copy of the editor's own API package
-//! (embedded at build time — [`crate::WIT_FILES`]) so it builds with no
-//! separate checkout, matched to this editor's version.
+//! `src/lib.rs` that embeds the manifest the editor discovers (no
+//! `plugin.toml`), the user's world file, and a `wit/` copy of the editor's
+//! own API package so it builds with no separate checkout, matched to this
+//! editor's version.
+//!
+//! The world file has no `package` line. It belongs to the API package the
+//! editor writes beside it, at whatever version that editor serves, so the
+//! user's files never name an API version and a new one changes nothing the
+//! user wrote.
 //!
 //! The manifest is written as the custom section directly rather than with
 //! `lattice_plugin_sdk::manifest!`: the scaffold depends on `wit-bindgen`
@@ -14,7 +19,7 @@
 //! `src/lib.rs`, builds to `wasm32-wasip2`, drops the artifact in, and reloads.
 //! Refuses to clobber an existing non-empty directory.
 //!
-//! ## WT.2b — the `wit/` written here is a seed, not the mechanism
+//! ## The `wit/` written here is a seed, not the mechanism
 //!
 //! This copy used to be the *only* one a scaffolded project ever got, and that
 //! was the defect: it was made once and never refreshed, so it silently became a
@@ -53,12 +58,11 @@ strip = true
 [workspace]
 "#;
 
-const INIT_WIT: &str = r#"package lattice:plugin-host@0.8.0;
-
-// Your init.rs world — the seams you use. EXPORT the register-* your guest
+const INIT_WIT: &str = r#"// Your init.rs world — the seams you use. EXPORT the register-* your guest
 // implements; IMPORT the host APIs you call. Add/remove seams as needed. Browse
 // exact signatures in a running editor with `:describe-plugin-api <seam>`.
-// (The comment sits BELOW `package` — only one file per package may doc it.)
+// No `package` line: this file belongs to the plugin API package the editor
+// writes beside it, at whatever version that editor serves.
 world init {
     import config;
     import keymap;
@@ -232,9 +236,7 @@ strip = true
 [workspace]
 "#;
 
-const PLUGIN_WORLD_WIT: &str = r#"package lattice:plugin-host@0.8.0;
-
-// Your plugin world — a grammar action + a minor mode that binds a key to it.
+const PLUGIN_WORLD_WIT: &str = r#"// Your plugin world — a grammar action + a minor mode that binds a key to it.
 // Add seams (config, events, decorations, …) + their exports as you grow it.
 world user-plugin {
     import grammar;
@@ -504,8 +506,8 @@ fn validate_plugin_name(name: &str) -> Result<()> {
 /// [`scaffold_init`], testable against any dir.
 fn write_scaffold_init(dir: &Path) -> Result<()> {
     prepare_dir(dir)?;
-    write_wit_package(dir)?;
     write(&dir.join("wit").join("init.wit"), INIT_WIT)?;
+    write_wit_package(dir);
     write(&dir.join("Cargo.toml"), CARGO_TOML)?;
     write(&dir.join("src").join("lib.rs"), LIB_RS)?;
     Ok(())
@@ -515,7 +517,6 @@ fn write_scaffold_init(dir: &Path) -> Result<()> {
 /// [`scaffold_plugin`], testable against any dir.
 fn write_scaffold_plugin(dir: &Path, name: &str) -> Result<()> {
     prepare_dir(dir)?;
-    write_wit_package(dir)?;
     let sub = |t: &str| {
         t.replace("__NAME__", name)
             .replace("__MODE__", &format!("{name}-mode"))
@@ -531,6 +532,7 @@ fn write_scaffold_plugin(dir: &Path, name: &str) -> Result<()> {
         &dir.join("wit").join(lattice_plugin_loader::USER_WORLD_FILE),
         PLUGIN_WORLD_WIT,
     )?;
+    write_wit_package(dir);
     write(&dir.join("Cargo.toml"), &sub(PLUGIN_CARGO_TOML))?;
     write(&dir.join("src").join("lib.rs"), &sub(PLUGIN_LIB_RS))?;
     Ok(())
@@ -550,17 +552,15 @@ fn prepare_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Seed `dir/wit/` with the editor's embedded API package.
+/// Seed `dir/wit/` with the editor's API package, the way the build writes it:
+/// the generated files and the `.gitignore` that keeps them out of git.
 ///
-/// A seed, not a sync — see the module docs. The build service refreshes this
-/// on every build; what it buys here is a project whose `wit_bindgen::generate!`
-/// expands in an IDE before the editor has ever built it.
-fn write_wit_package(dir: &Path) -> Result<()> {
-    for (name, content) in crate::WIT_FILES {
-        std::fs::write(dir.join("wit").join(name), content)
-            .with_context(|| format!("writing wit/{name}"))?;
-    }
-    Ok(())
+/// A seed, not a sync — the build service refreshes this on every build; what
+/// it buys here is a project whose `wit_bindgen::generate!` expands in an IDE
+/// before the editor has ever built it. Written after the user's world, so
+/// the one refresh both the build and this use sees the whole directory.
+fn write_wit_package(dir: &Path) {
+    lattice_plugin_loader::refresh_wit_package(dir);
 }
 
 fn write(path: &Path, content: &str) -> Result<()> {
@@ -590,7 +590,7 @@ mod tests {
             "the API package is copied"
         );
         assert!(
-            !crate::WIT_FILES.is_empty(),
+            lattice_wit::file_names().next().is_some(),
             "wit package embedded at build"
         );
 
@@ -600,13 +600,39 @@ mod tests {
         assert!(lib.contains("id = \"init\""));
         assert!(lib.contains("link_section = \"lattice-manifest\""));
 
-        // Only one package may carry a doc comment: `init.wit` must NOT lead with
-        // one before `package` (the bug that broke the first build).
+        // The user's world names no API version: it belongs to the package
+        // the editor writes beside it, so an API version change leaves it be.
         let init_wit = std::fs::read_to_string(dir.join("wit/init.wit")).unwrap();
         assert!(
-            init_wit.trim_start().starts_with("package "),
-            "init.wit starts with `package`, no leading comment"
+            !declares_a_package(&init_wit),
+            "init.wit declares no package: {init_wit}"
         );
+        assert_resolves(&dir.join("wit"), "init");
+        assert_ignores_only_generated(&dir.join("wit"), "init.wit");
+    }
+
+    fn declares_a_package(wit: &str) -> bool {
+        wit.lines().any(|l| l.trim_start().starts_with("package "))
+    }
+
+    /// The scaffolded `wit/` resolves as one package holding `world`, through
+    /// the same parser `wit_bindgen::generate!` uses.
+    fn assert_resolves(wit: &Path, world: &str) {
+        let mut resolve = wit_parser::Resolve::default();
+        let (package, _) = resolve
+            .push_dir(wit)
+            .unwrap_or_else(|e| panic!("the scaffolded wit/ resolves: {e:#}"));
+        assert!(
+            resolve.packages[package].worlds.contains_key(world),
+            "world `{world}` is in the API package"
+        );
+    }
+
+    /// `wit/.gitignore` lists the generated files and not the user's world.
+    fn assert_ignores_only_generated(wit: &Path, user_world: &str) {
+        let ignore = std::fs::read_to_string(wit.join(".gitignore")).unwrap();
+        assert!(ignore.lines().any(|l| l == "types.wit"), "{ignore}");
+        assert!(!ignore.lines().any(|l| l == user_world), "{ignore}");
     }
 
     #[test]
@@ -632,6 +658,10 @@ mod tests {
             dir.join("wit/types.wit").exists(),
             "the API package is copied"
         );
+        let world = std::fs::read_to_string(dir.join("wit/user-plugin.wit")).unwrap();
+        assert!(!declares_a_package(&world), "no API version: {world}");
+        assert_resolves(&dir.join("wit"), "user-plugin");
+        assert_ignores_only_generated(&dir.join("wit"), "user-plugin.wit");
 
         assert!(!dir.join("plugin.toml").exists());
         let manifest = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();

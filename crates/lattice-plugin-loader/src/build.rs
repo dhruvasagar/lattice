@@ -660,7 +660,7 @@ fn warn_if_api_skewed(stamped: Option<&Stamp>, name: &str) {
 /// Failure is logged and skipped, never fatal: whatever `wit/` is already
 /// there may well be fine, and refusing to build because a refresh failed
 /// would turn a recoverable condition into a missing feature.
-fn refresh_wit_package(source_dir: &Path) {
+pub fn refresh_wit_package(source_dir: &Path) {
     let dir = source_dir.join("wit");
     rescue_scaffolded_world(&dir);
     if let Err(error) = lattice_wit::write_to(&dir) {

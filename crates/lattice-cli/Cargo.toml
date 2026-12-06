@@ -148,6 +148,9 @@ assets = [
 ]
 
 [dev-dependencies]
+# The scaffold test resolves the `wit/` it writes, as `wit_bindgen::generate!`
+# would. Already in the tree through wasmtime; no new crate is downloaded.
+wit-parser = { workspace = true }
 # `--init` scaffold test writes into a temp dir (no env-racy config-home).
 tempfile = { workspace = true }
 # AT.14: the `--mcp` bridge test drives a plugin-tools listener in-process.

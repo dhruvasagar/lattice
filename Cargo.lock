@@ -5699,6 +5699,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing-subscriber",
+ "wit-parser",
 ]
 
 [[package]]

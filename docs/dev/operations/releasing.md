@@ -200,8 +200,8 @@ cargo test -p lattice-wit      # the guard proves it landed everywhere
 ```
 
 That rewrites every `package` declaration, the WIT embedded in Rust source
-(the `lattice plugin new` scaffold templates and one fixture's inline world —
-`INLINE_WIT` in the xtask), all three published crate versions, the SDK's
+(one fixture's inline world — `INLINE_WIT` in the xtask; the scaffold
+templates name no version), all three published crate versions, the SDK's
 `version` on its dependency on the derive crate, and refreshes `Cargo.lock`.
 It does **not** touch prose: the `lattice-wit = "X.Y"` lines in `README.md`,
 the two crate READMEs and `plugin-authoring.md` are edited by hand. Then publish the three crates (above), because a plugin cannot

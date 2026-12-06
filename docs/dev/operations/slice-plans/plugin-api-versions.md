@@ -56,7 +56,7 @@ reaching release asset names.
 | Slice | Status | What |
 |---|---|---|
 | WP.1 | ✅ | Loader: the stamp records the API generation instead of the package hash; generated `wit/` files do not count as source; the refresh removes a stale `package lattice:plugin-host@X;` line from the user's world files and writes a self-ignoring `wit/.gitignore` listing the generated files. |
-| WP.2 | 🚧 | Scaffolds (`--scaffold-init`, `--scaffold-plugin`): the user's world is written without a `package` line, and `wit/.gitignore` is written with the package. A test resolves the scaffolded `wit/` with `wit-parser`. |
+| WP.2 | ✅ | Scaffolds (`--scaffold-init`, `--scaffold-plugin`): the user's world is written without a `package` line, and `wit/.gitignore` is written with the package. A test resolves the scaffolded `wit/` with `wit-parser`. |
 | WP.3 | 📝 | `lattice --wit-sync`: the same refresh as the build (version removal, `.gitignore`), so the repair path and the build agree. |
 | WP.4 | 📝 | Version policy: an addition to the API bumps the package patch (old components still link), a change or removal bumps the minor. `releasing.md`'s table and the bump procedure say so. |
 | WP.5 | 📝 | `wit-ownership.md` revised (§2–§6) with this reasoning; `init.md` / `plugin-authoring.md` tell a user keeping their config in git to untrack the generated files once; CHANGELOG. |

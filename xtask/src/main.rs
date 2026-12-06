@@ -147,11 +147,9 @@ fn bump_plugin_api(version: &str) -> Result<(), String> {
         std::fs::write(&path, out).map_err(|e| format!("writing {}: {e}", path.display()))?;
     }
 
-    // WIT that lives INSIDE Rust source: the scaffold's templates (what
-    // `lattice plugin new` writes) and a fixture's inline world. Neither is a
-    // `.wit` file, so the loop above cannot see them, and the first real bump
-    // (0.1 -> 0.2) left both behind: scaffolded plugins would have declared a
-    // generation the editor no longer implements.
+    // WIT that lives INSIDE Rust source: a fixture's inline world. It is not
+    // a `.wit` file, so the loop above cannot see it, and the first real bump
+    // (0.1 -> 0.2) left it behind.
     let mut inline_touched = 0usize;
     for rel in INLINE_WIT {
         let path = root.join(rel);
@@ -217,10 +215,11 @@ fn bump_plugin_api(version: &str) -> Result<(), String> {
 }
 
 /// Rust sources that embed WIT naming the plugin-host package by version.
-const INLINE_WIT: &[&str] = &[
-    "crates/lattice-cli/src/scaffold.rs",
-    "crates/lattice-plugin-host/tests/fixtures/language-guest/src/lib.rs",
-];
+///
+/// Not the scaffolds: the worlds they write name no API version, and belong to
+/// whatever version the editor writes beside them.
+const INLINE_WIT: &[&str] =
+    &["crates/lattice-plugin-host/tests/fixtures/language-guest/src/lib.rs"];
 
 /// Rewrite every `lattice:plugin-host@X.Y.Z` and
 /// `lattice:plugin-host/<name>@X.Y.Z` in `text` to `version`; returns the new

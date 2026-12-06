@@ -170,12 +170,6 @@ struct Cli {
     mcp: bool,
 }
 
-// WT.1: lattice's `wit/` API package now lives in `lattice-wit`, which is the
-// crate a PLUGIN depends on too. This binary re-exports it under the old name
-// so the scaffold keeps one source of truth with every plugin's build rather
-// than a second embedding that could drift from it.
-pub use lattice_wit::FILES as WIT_FILES;
-
 /// Resolve the final log-level directive from CLI flags +
 /// env override. Precedence (last wins):
 ///   1. Default: `info`.

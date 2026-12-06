@@ -1,6 +1,6 @@
 //! The filter history: every command `:{range}!cmd` filtered lines through
-//! is recorded, and the `filter-history` picker puts one back on the `:`
-//! line as `.!cmd`.
+//! is recorded, the `filter-history` picker puts one back on the `:` line as
+//! `.!cmd`, and `:{range}!!` filters through the newest.
 //!
 //! Recording is tested by filtering. The picker tests seed the ring
 //! directly: what they test is the listing and the loading. Opening the
@@ -123,4 +123,43 @@ fn q_bar_is_bound_beside_q_colon() {
         .into_iter()
         .any(|(p, _)| p.as_slice() == path);
     assert!(bound);
+}
+
+/// `:{range}!!` filters the range through the last filter, read from the
+/// filter ring, which a `:!` run does not enter (`a_filter_records_its_command`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bang_bang_filters_through_the_last_filter() {
+    let mut editor = boot();
+    ex(&mut editor, "1!tr a-z A-Z");
+    land(&mut editor).await;
+    ex(&mut editor, "2!!");
+    land(&mut editor).await;
+    assert_eq!(editor.document.text(), "DELTA\nCHARLIE\nbravo\n");
+    assert_eq!(editor.filter_history, vec!["tr a-z A-Z"]);
+}
+
+/// With nothing filtered, `:{range}!!` is `E34` and the lines stay.
+#[test]
+fn bang_bang_with_nothing_filtered_is_e34() {
+    let mut editor = boot();
+    ex(&mut editor, "%!!");
+    assert_eq!(echo(&editor), "E34: No previous command");
+    assert!(editor.pending_filter_rx.is_none());
+    assert_eq!(editor.document.text(), TEXT);
+}
+
+/// `!!` with more after it is refused rather than piping the lines through
+/// the shell command `!…`, whose empty output would replace them.
+#[test]
+fn bang_bang_takes_nothing_after_it() {
+    let mut editor = boot();
+    editor.filter_history = vec!["sort".to_string()];
+    ex(&mut editor, "%!!x");
+    assert!(
+        echo(&editor).contains("takes nothing after it"),
+        "{}",
+        echo(&editor)
+    );
+    assert!(editor.pending_filter_rx.is_none());
+    assert_eq!(editor.document.text(), TEXT);
 }

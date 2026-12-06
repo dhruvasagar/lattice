@@ -110,6 +110,18 @@ its own history, so a run between two filters does not change what
 command`, vim's message. (vim shares one "last command" between the two;
 here they are separate jobs with separate histories.)
 
+Where each resolves follows from who owns the ring. `:!!` is
+`:shell-command-rerun`, registered by `lattice-compilation` with the shell
+history in hand, so the `E34` check sits beside the ring and no empty
+`*shell-command*` opens to report it. `:{range}!!` is `ex:filter` with no
+command (`Effect::FilterLines { command: None }`); the host fills it from
+its filter ring in `do_filter_lines`. The `:` parser reads neither ring.
+
+vim appends whatever follows `!!` to the last command. Here `!!` takes
+nothing after it and anything more is refused: the shell would otherwise be
+handed `!x`, a command of its own, and a filter through that replaces the
+lines with its empty output.
+
 ## 5. A script on the `:` line
 
 The `:` line read only its first line on submit, so a script of several

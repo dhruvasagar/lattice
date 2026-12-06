@@ -216,6 +216,43 @@ pub fn register_compilation_ex_commands(registry: &mut CommandRegistry) {
     );
 }
 
+/// Register `:shell-command-rerun`, which `:!!` is: the last command run
+/// with `:!` or `g!` again, as `gr` in `*shell-command*` runs it, in the
+/// directory it ran in. With nothing run yet it is vim's `E34`, echoed,
+/// rather than an empty `*shell-command*` buffer opening to say so.
+///
+/// Apart from [`register_compilation_ex_commands`] because it reads the
+/// shell history, which `install` creates.
+pub fn register_shell_command_rerun(
+    registry: &mut CommandRegistry,
+    history: crate::ShellHistoryHandle,
+) {
+    registry.register_ex_command(
+        "shell-command-rerun",
+        "Run the last shell command again (`:!!`).",
+        ExCommandSpec {
+            latency_class: LatencyClass::Reflex,
+            accepts_bang: false,
+            accepts_range: false,
+            parse_args: Arc::new(|_s: &str, _bang: bool| Ok(Args::None)),
+            apply: Arc::new(move |_ctx| {
+                Ok(match history.last() {
+                    Some(_) => Effect::AppAction(AppEffect::CompileRun {
+                        cmdline: None,
+                        target: RunTarget::Shell,
+                    }),
+                    None => Effect::Echo {
+                        level: lattice_grammar::EchoLevel::Error,
+                        text: "E34: No previous command".to_string(),
+                    },
+                })
+            }),
+            args_schema: vec![],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]

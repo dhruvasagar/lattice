@@ -16,7 +16,7 @@ shell history and `q|` the filter history (`qf` would steal macro register
 | SH.2  | The `:` line submits every line; `:!` / `:shell-command` take the whole text, any other command refuses more than one line | ✅     |
 | SH.3  | The shell history: `ShellHistoryHandle` ring in `lattice-compilation`, recorded where the shell service resolves its command; `shell-history` picker loading `!cmd`; `q!` in `shell-exec-mode`; `:history shell` (`:history <kind>` maps an unnamed kind to `<kind>-history`); the one-row `:` line shows `+N lines` for a script (TUI + GPUI); picker-init bench; the `picker-shell-history` help page (every builtin picker needs one) | ✅     |
 | SH.4  | The filter history: a host ring recorded in `do_filter_lines`; `filter-history` picker (through `PickerContext`) loading `.!cmd`, the cursor at its end (see the design: a cursor before the `.` would put a typed range beside it); `q\|` beside `q:`; `:history filter`; the `picker-filter-history` help page | ✅     |
-| SH.5  | `:!!` runs the last run; `:{range}!!` filters through the last filter; `E34` on an empty ring            | 📝     |
+| SH.5  | `:!!` runs the last run (`:shell-command-rerun`, `lattice-compilation`); `:{range}!!` filters through the last filter (`ex:filter` with no command); `E34` on an empty ring; `!!` with anything after it refused | ✅     |
 | SH.6  | User docs: `shell-command-mode.md` (`g!`, `:!!`, both histories), `ex-commands.md`, `picker.md`'s history section, the `:help` index; drop the wrong "`cmd /C` on Windows" line | 📝     |
 
 Order: SH.2 lands before SH.3 so a multi-line entry loads and runs whole the

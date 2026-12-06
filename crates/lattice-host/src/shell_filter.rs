@@ -32,8 +32,15 @@ pub struct FilterOutcome {
 }
 
 impl Editor {
-    /// Start `command` over `lines` (`None` is the whole buffer).
-    pub fn do_filter_lines(&mut self, lines: Option<(u32, u32)>, command: String) {
+    /// Start `command` over `lines` (`None` is the whole buffer). No
+    /// command is the last filter again, `E34` when there has been none.
+    pub fn do_filter_lines(&mut self, lines: Option<(u32, u32)>, command: Option<String>) {
+        // `None` is `:{range}!!`: the last filter, from the filter history
+        // only, so a command run with `:!` in between does not change it.
+        let Some(command) = command.or_else(|| self.filter_history.last().cloned()) else {
+            self.set_message(EchoLevel::Error, "E34: No previous command".to_string());
+            return;
+        };
         // One at a time. vim blocks the editor for the length of a filter,
         // so there is never a second; here the first is still out, and
         // starting another would leave two results racing to describe the

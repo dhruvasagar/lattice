@@ -202,3 +202,56 @@ fn q_bang_is_the_modes() {
         1
     );
 }
+
+fn echo(editor: &Editor) -> String {
+    editor
+        .last_message
+        .as_ref()
+        .map(|m| m.text.clone())
+        .unwrap_or_default()
+}
+
+/// `:!!` runs the last command again, and the ring keeps it once. The
+/// command counts its own runs in a file, so the second output can only
+/// come from a second run.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bang_bang_runs_the_last_command_again() {
+    let counter = std::env::temp_dir().join(format!("lattice-bang-bang-{}", std::process::id()));
+    let _ = std::fs::remove_file(&counter);
+    let command = format!(
+        "printf x >> {0}; echo runs=$(wc -c < {0})",
+        counter.display()
+    );
+    let mut editor = boot("scratch\n");
+    submit(&mut editor, &format!("!{command}"));
+    settle(&mut editor, "runs=1").await;
+    submit(&mut editor, "!!");
+    settle(&mut editor, "runs=2").await;
+    let _ = std::fs::remove_file(&counter);
+    assert_eq!(history(&editor).entries(), vec![command]);
+}
+
+/// With nothing run, `:!!` is vim's `E34` on the echo line, and no
+/// `*shell-command*` buffer opens to say so instead.
+#[test]
+fn bang_bang_with_nothing_run_is_e34() {
+    let mut editor = boot("scratch\n");
+    submit(&mut editor, "!!");
+    assert_eq!(echo(&editor), "E34: No previous command");
+    assert!(editor.buffers.by_name("*shell-command*").is_none());
+}
+
+/// `!!` with more after it is refused, not handed to the shell.
+#[test]
+fn bang_bang_takes_nothing_after_it() {
+    let mut editor = boot("scratch\n");
+    history(&editor).push("echo earlier");
+    submit(&mut editor, "!! more");
+    assert!(
+        echo(&editor).contains("takes nothing after it"),
+        "{}",
+        echo(&editor)
+    );
+    assert!(editor.buffers.by_name("*shell-command*").is_none());
+}

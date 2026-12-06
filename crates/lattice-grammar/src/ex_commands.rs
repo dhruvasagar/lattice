@@ -614,8 +614,10 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
                 Ok(Args::String(command.to_string()))
             }),
             apply: Arc::new(|ctx| {
+                // No command is `:{range}!!`, the last filter again.
                 let command = match &ctx.args {
-                    Args::String(command) => command.clone(),
+                    Args::String(command) => Some(command.clone()),
+                    Args::None => None,
                     _ => return Err(CommandError::BadArgs("expected a command line".into())),
                 };
                 // With no range it is the cursor line that is filtered;
@@ -632,10 +634,13 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
                 };
                 Ok(Effect::FilterLines { lines, command })
             }),
-            args_schema: vec![crate::args::ArgSpec::required(
+            // Optional, so an invocation without one is `:{range}!!` rather
+            // than a prompt for the command. The `:` line still refuses a
+            // bare `:{range}!` (`E471`).
+            args_schema: vec![crate::args::ArgSpec::optional(
                 "command",
                 crate::args::ArgKind::String,
-                "shell command the lines are piped through",
+                "shell command the lines are piped through; none is the last filter",
             )],
             surface_form: SurfaceForm::Delimiter {
                 hint: ":{range}!command  (e.g. :%!sort, :.!date)".into(),

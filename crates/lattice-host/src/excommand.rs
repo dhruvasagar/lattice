@@ -100,6 +100,13 @@ pub fn parse(line: &str, registry: &CommandRegistry) -> Result<CommandInvocation
         if command.is_empty() {
             return Err(ExCommandError::BadArgs("E471: Argument required".into()));
         }
+        // `:!!` runs the last command again.
+        if let Some(more) = command.strip_prefix('!') {
+            return match more.trim().is_empty() {
+                true => parse_invocation("shell-command-rerun", registry),
+                false => Err(bang_bang_takes_nothing()),
+            };
+        }
         return parse_invocation(&format!("shell-command {command}"), registry);
     }
     // The operator commands take the cursor line when no range is given.
@@ -117,6 +124,13 @@ pub fn parse(line: &str, registry: &CommandRegistry) -> Result<CommandInvocation
     }
 
     parse_invocation(trimmed, registry)
+}
+
+/// `!!` with more after it. vim appends the rest to the last command; here
+/// it is refused rather than handed to the shell, where `!x` is a command
+/// of its own and a filter through it would replace the lines.
+fn bang_bang_takes_nothing() -> ExCommandError {
+    ExCommandError::BadArgs("`!!` repeats the last command and takes nothing after it".into())
 }
 
 /// Parse what follows a range, and attach the range to it.
@@ -147,6 +161,14 @@ fn parse_ranged(
         let command = command.trim();
         if command.is_empty() {
             return Err(ExCommandError::BadArgs("E471: Argument required".into()));
+        }
+        // `:{range}!!` filters through the last filter: no command, which
+        // the host reads from its filter history.
+        if let Some(more) = command.strip_prefix('!') {
+            return match more.trim().is_empty() {
+                true => Ok(CommandInvocation::of(id).with_range(range)),
+                false => Err(bang_bang_takes_nothing()),
+            };
         }
         return Ok(CommandInvocation::of(id)
             .with_range(range)

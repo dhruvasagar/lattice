@@ -1059,7 +1059,9 @@ pub enum Effect {
         /// `None` is every line (`:%!cmd`).
         lines: Option<(u32, u32)>,
         /// The command line, handed to the platform shell as written.
-        command: String,
+        /// `None` is the last command lines were filtered through
+        /// (`:{range}!!`), which only the host's filter history knows.
+        command: Option<String>,
     },
     /// `:describe-command <name>` (DESIGN.md §5.11). The host queries
     /// its `CommandRegistry` for the named entry and renders the

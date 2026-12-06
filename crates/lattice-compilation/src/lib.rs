@@ -41,7 +41,7 @@ mod shell_exec;
 
 pub use ansi::{AnsiPalette, CleanLine, SgrState, clean_line};
 pub use events::{CompilationOutputPushed, OutputChunk};
-pub use ex_commands::register_compilation_ex_commands;
+pub use ex_commands::{register_compilation_ex_commands, register_shell_command_rerun};
 pub use headerline::{
     COMPILATION_HEADERLINE_PROVIDER_ID, CompilationHeaderline, CompilationHeadlineState,
 };
@@ -335,6 +335,7 @@ pub fn install(boot: &mut impl SubsystemBoot) {
     // `shell-history` picker the host registers over the same handle.
     let shell_history: ShellHistoryHandle = Arc::new(ShellHistory::default());
     boot.register_service::<ShellHistoryHandle>(shell_history.clone());
+    register_shell_command_rerun(boot.commands_mut(), shell_history.clone());
     let shell = DefaultCompilationService::new(
         boot.event_bus().clone(),
         boot.runtime_handle().clone(),

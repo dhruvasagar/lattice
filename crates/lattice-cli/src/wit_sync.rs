@@ -1,12 +1,12 @@
-//! WT.4: `lattice --wit-sync [DIR]` — rewrite a plugin source's `wit/` from
-//! this editor's canonical API package.
+//! `lattice --wit-sync [DIR]` — rewrite a plugin source's `wit/` from this
+//! editor's canonical API package, exactly as a build would.
 //!
 //! Design: [`wit-ownership.md`](../../../docs/dev/architecture/wit-ownership.md)
 //! §3(b), the repair path.
 //!
-//! ## Why this exists when WT.2b already refreshes every build
+//! ## Why this exists when the build already refreshes `wit/`
 //!
-//! WT.2b covers every source *the editor builds*, which is very nearly
+//! The build's refresh covers every source *the editor builds*, which is very nearly
 //! everything — and it would still not have unstuck the failure that started
 //! this. `init.wasm` holds the `require("org")` that installs and rebuilds
 //! everything else. When `init.wasm` itself will not instantiate, nothing runs,
@@ -15,7 +15,10 @@
 //!
 //! This is the hand, made into one command. It needs no editor to boot
 //! successfully, no plugin to load, and no build to have worked; it is a file
-//! copy from the binary you are already running.
+//! copy from the binary you are already running. It runs the build's own
+//! refresh ([`lattice_plugin_loader::sync_wit_package`]), so a repaired `wit/`
+//! is the one a build would have left: the user's world without an API
+//! version, the files the API dropped gone, the generated ones git-ignored.
 //!
 //! ## What it deliberately does not do
 //!
@@ -62,9 +65,9 @@ pub fn wit_sync(dir: Option<&Path>) -> Result<()> {
     }
 
     println!(
-        "\n{synced} of {} synced against ABI {}.",
+        "\n{synced} of {} synced against plugin API {}.",
         targets.len(),
-        lattice_wit::ABI_FINGERPRINT
+        lattice_wit::api_generation()
     );
     if synced > 0 {
         println!("Rebuild happens on the next start — or `:reload-config` in a running editor.");
@@ -82,7 +85,7 @@ fn sync_one(dir: &Path) -> Result<bool> {
     if !dir.join("Cargo.toml").is_file() {
         return Ok(false);
     }
-    lattice_wit::write_to(dir.join("wit"))
+    lattice_plugin_loader::sync_wit_package(dir)
         .with_context(|| format!("writing the wit package into {}", dir.display()))?;
     Ok(true)
 }
@@ -159,6 +162,28 @@ mod tests {
         sync_one(&dir).unwrap();
         let repaired = std::fs::read_to_string(dir.join("wit").join("types.wit")).unwrap();
         assert!(!repaired.contains("three ABIs ago"));
+    }
+
+    /// The failure that started this series: a world naming the API version
+    /// it was made with, beside a package that has moved on. The repair
+    /// leaves the world as a build would, without the version.
+    #[test]
+    fn a_world_pinned_to_an_old_api_is_repaired_like_a_build_would() {
+        let dir = tempdir("pinned");
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::create_dir_all(dir.join("wit")).unwrap();
+        std::fs::write(
+            dir.join("wit").join("init.wit"),
+            "package lattice:plugin-host@0.1.0;\nworld init {}\n",
+        )
+        .unwrap();
+
+        sync_one(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("wit").join("init.wit")).unwrap(),
+            "world init {}\n"
+        );
+        assert!(dir.join("wit").join(".gitignore").is_file());
     }
 
     /// A directory that is not a cargo project is declined, not written into.

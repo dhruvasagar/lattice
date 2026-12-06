@@ -662,19 +662,28 @@ fn warn_if_api_skewed(stamped: Option<&Stamp>, name: &str) {
 /// would turn a recoverable condition into a missing feature.
 pub fn refresh_wit_package(source_dir: &Path) {
     let dir = source_dir.join("wit");
-    rescue_scaffolded_world(&dir);
-    prune_dropped_api_files(&dir);
-    if let Err(error) = lattice_wit::write_to(&dir) {
-        tracing::warn!(
+    match sync_wit_package(source_dir) {
+        Ok(()) => tracing::debug!(dir = %dir.display(), "wit package refreshed"),
+        Err(error) => tracing::warn!(
             dir = %dir.display(),
             %error,
             "could not refresh the wit package; building against whatever is there"
-        );
-        return;
+        ),
     }
-    tracing::debug!(dir = %dir.display(), "wit package refreshed");
+}
+
+/// [`refresh_wit_package`], reporting a failure to write the package instead
+/// of logging it: for `lattice --wit-sync`, where the failure is the answer
+/// the user asked for. The build and the repair run this one body, so they
+/// cannot disagree about what a refreshed `wit/` holds.
+pub fn sync_wit_package(source_dir: &Path) -> std::io::Result<()> {
+    let dir = source_dir.join("wit");
+    rescue_scaffolded_world(&dir);
+    prune_dropped_api_files(&dir);
+    lattice_wit::write_to(&dir)?;
     unversion_user_worlds(&dir);
     write_generated_gitignore(&dir);
+    Ok(())
 }
 
 /// The `.gitignore` the refresh keeps in `wit/`: every generated file, and

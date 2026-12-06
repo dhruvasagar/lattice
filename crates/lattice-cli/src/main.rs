@@ -137,8 +137,8 @@ struct Cli {
     #[arg(long = "scaffold-plugin", value_name = "NAME")]
     scaffold_plugin: Option<String>,
 
-    /// WT.4: rewrite a plugin source's `wit/` from this editor's API package
-    /// and exit. With no DIR, syncs `~/.config/lattice/init` and every plugin
+    /// Rewrite a plugin source's `wit/` from this editor's API package, as a
+    /// build would, and exit. With no DIR, syncs `~/.config/lattice/init` and every plugin
     /// source beside it.
     ///
     /// The build service already does this before every build it runs, so this

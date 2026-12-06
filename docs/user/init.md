@@ -86,7 +86,8 @@ Your compiled config is a plugin directory at:
 <config>/lattice/init/
 ├── Cargo.toml       # your config is a small cargo crate…
 ├── src/lib.rs       # …and this is the file you edit (its manifest at the top)
-├── wit/             # the editor's API, written for you — do not edit
+├── wit/init.wit     # your world: the seams you use — yours to edit
+├── wit/*.wit        # the editor's API, written for you before each build
 └── init.wasm        # the compiled component (built for you, cached)
 ```
 
@@ -734,8 +735,9 @@ declare **one combined world** with the seams you use (the same pattern a bundle
 plugin like `auto-pair` uses) — put this in your own `wit/init.wit`:
 
 ```wit
-// wit/init.wit
-package my:init;
+// wit/init.wit — no `package` line: the world belongs to the editor's API
+// package beside it, so its seams are named bare (`config`, not
+// `lattice:plugin-host/config`).
 world init {
     // Seams you contribute into (you implement their register-* export):
     export register-options: func();   // config
@@ -745,7 +747,7 @@ world init {
     // Host functions you call — `config`/`keymap`/`events` you both provide AND
     // call; `modes` you only CALL (`enable-mode`), so it's imported, not provided:
     import config; import keymap; import events; import modes;
-    use lattice:plugin-host/types.{event};
+    use types.{event};
 }
 ```
 
@@ -933,6 +935,21 @@ it loads `init/` at boot.)
 that directory from its own API package before each build, so the component
 always compiles against the editor that loads it; the copy is there so
 rust-analyzer can resolve symbols before the first build.
+
+**Your `wit/init.wit` names no API version, and should not.** It has no
+`package` line, so it belongs to whatever version of the API the editor writes
+beside it, and upgrading lattice changes nothing you wrote. A world written by
+an older lattice still carries `package lattice:plugin-host@X;`; the editor
+removes that line the first time it builds, because once the API moves on a
+package declared at two versions does not parse. `init.rs` is rebuilt when you
+edit it, or when a new lattice serves a new API generation (`0.8` → `0.9`); an
+upgrade within a generation leaves `init.wasm` as it is.
+
+**If you keep your config in git**, commit `init.wit` and leave the rest of
+`wit/` out: the editor writes a `wit/.gitignore` listing exactly the files it
+generates. A config committed before that file existed still tracks them; untrack
+them once with `git rm --cached` on everything in `init/wit/` except `init.wit`,
+or machines on different lattice versions keep rewriting each other's copy.
 Browse the exact signatures for any seam with `:describe-plugin-api <seam>`, or
 dump scaffolding with `:export-plugin-api markdown`.
 

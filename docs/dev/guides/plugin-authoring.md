@@ -112,18 +112,16 @@ What is under `wit/`:
 
 | File | Whose | Commit it? |
 |---|---|---|
-| `user-plugin.wit` | Yours: the world you implement. The refresh never touches it and never deletes a file it did not write. | **Yes** |
-| `types.wit`, `plugin.wit`, one file per seam, … | The editor's API package. Rewritten before every build; a file already holding the right bytes is left alone. | **No.** Ignore it. |
+| `user-plugin.wit` | Yours: the world you implement. It has no `package` line, so it belongs to whichever API version the editor writes beside it, and never needs changing when that moves. The refresh removes a stale `package lattice:plugin-host@X;` line from a world an older scaffold wrote, and touches nothing else of yours. | **Yes** |
+| `types.wit`, `plugin.wit`, one file per seam, … | The editor's API package. Rewritten before every build; a file already holding the right bytes is left alone, and a file it wrote that the API has since dropped is deleted. | **No.** |
+| `.gitignore` | Written by the refresh: the generated files, and itself. | No (it ignores itself) |
 
-The scaffold writes no `.gitignore`. Add one that ignores the generated
-files and keeps your world, along with the build output:
+So `wit/` looks after itself in git. Ignore the build output at the top level:
 
 ```gitignore
 /target
 /*.wasm
 /.build-stamp
-/wit/*
-!/wit/user-plugin.wit
 ```
 
 (The scaffold seeds `wit/` once so rust-analyzer can resolve your bindings
@@ -155,7 +153,7 @@ your CI does and users get a binary, (b).
 
 | | What it is | Where it lives |
 |---|---|---|
-| **The WIT package version** | The ABI identity. `package lattice:plugin-host@0.8.0` at the top of every `.wit` file. Component Model bakes it into the interface names your component imports, so the host either provides `lattice:plugin-host/buffer@0.1.0` or your component does not instantiate. | `crates/lattice-wit/wit/*.wit` |
+| **The WIT package version** | The ABI identity. `package lattice:plugin-host@0.8.0` at the top of every editor-written `.wit` file. Component Model bakes it into the interface names your component imports. Its `major.minor` is the **generation**: a component importing `@0.8.0` links in an editor serving `@0.8.3`, never in one serving `@0.9.0`. A patch adds to the API; a minor changes it. | `crates/lattice-wit/wit/*.wit` |
 | **The `lattice-wit` crate version** | The delivery vehicle — the crate that carries those files to you. Versioned independently of the editor, because the ABI does not change every time the editor does. | `crates/lattice-wit/Cargo.toml` |
 | **The editor version** | `lattice --version`. Says nothing directly about the ABI. | `[workspace.package]` |
 
@@ -175,21 +173,22 @@ generation, without a Rust toolchain — see [Publishing a
 release](#publishing-a-release). It is checked against its published
 checksum and its embedded manifest before it is installed.
 
-Rebuilds are cached on a `.build-stamp` recording two fingerprints
+Rebuilds are cached on a `.build-stamp` recording two things
 (`lattice-plugin-loader/src/build.rs`):
 
-- `source` — the plugin's source tree;
-- `abi` — `lattice_wit::ABI_FINGERPRINT`, an FNV-1a over the WIT files **the
-  running editor carries**.
+- `source` — the plugin's source tree, less the API files the editor writes
+  into `wit/`;
+- `api` — the plugin API generation (`0.8`) **the running editor serves**.
 
 A stamp matching on *both* short-circuits to a pure load, so a warm boot with
 nothing changed invokes no toolchain — a machine without Rust installed still
-boots every already-built plugin. Either fingerprint differing forces a rebuild.
+boots every already-built plugin. Either differing forces a rebuild.
 
-The `abi` half is not symmetry. A source that did not change, compiled against
-an ABI that did, looks current under a source-only stamp: it gets loaded, fails
-to instantiate, and says nothing. No amount of source fingerprinting can see
-that, which is why the ABI is stamped explicitly.
+The `api` half is not symmetry. A source that did not change, compiled against
+an API generation that did, looks current under a source-only stamp: it gets
+loaded, fails to instantiate, and says nothing. It is the generation and not the
+exact package because a component links across a whole generation: an editor
+upgrade that only adds to the API rebuilds nothing.
 
 ### Where your `wit/` actually comes from
 
@@ -199,8 +198,8 @@ Two writers, and the order decides the outcome:
    the running editor's WIT into your source directory. Not the `lattice` that
    happens to be on `PATH` — *the process that is about to instantiate your
    component*. Left alone, this keeps every plugin automatically current: a new
-   editor means a new ABI fingerprint, a forced rebuild, and a component built
-   against the WIT it is about to be loaded by.
+   API generation means a forced rebuild, and a component built against the
+   WIT it is about to be loaded by.
 
 2. **Your `lattice-wit` build-dependency overwrites it, and wins**, because
    `build.rs` runs after the loader's refresh.
@@ -238,7 +237,7 @@ stopped loading. (An editor-built plugin without the pin keeps its own
 Follow it through. Your plugin pins `lattice-wit = "0.1"`; the user upgrades to
 an editor whose WIT has moved to `0.2`.
 
-1. The editor's `ABI_FINGERPRINT` changed, so your stamp no longer matches and
+1. The editor's API generation changed, so your stamp no longer matches and
    the manager rebuilds you. Good.
 2. The loader refreshes `wit/` to the editor's 0.2 package. Then your `build.rs`
    overwrites it back to 0.1, because your pin wins.
@@ -246,11 +245,8 @@ an editor whose WIT has moved to `0.2`.
    `lattice:plugin-host/…@0.1.0`.
 4. The host provides `@0.2.0`. The names do not match, and instantiation fails.
 
-The editor does not hide this. `warn_if_abi_skewed` logs one `warn!` naming
-both fingerprints — what you were built against, what this editor is — before
-loading you anyway, on the principle that a coarse signal does not justify
-refusing to try. If instantiation then fails, that line is already in the log
-explaining why.
+The editor does not hide this: the failed load reaches `*messages*` and the
+*Failed to load* section of `:plugins`, naming the plugin and the reason.
 
 **A rebuild does not fix a generation mismatch.** Rebuilding against a pin
 produces the same mismatched component. The fixes are yours to make:
@@ -270,17 +266,17 @@ When a release's CHANGELOG has a **Plugin API** entry marked breaking:
    `lattice-plugin-sdk` the same way; the three crates share one version, and
    its `major.minor` is the ABI generation.
 3. **If the editor builds you, there is nothing to do but rebuild**, and that
-   happens by itself: the ABI fingerprint is part of the build stamp, so a
-   new editor forces one on the next start (or press `b` on your row in
-   `:plugins`).
+   happens by itself: the API generation is part of the build stamp, so an
+   editor serving a new one forces a rebuild on the next start (or press `b`
+   on your row in `:plugins`).
 4. **Fix the compile errors.** A changed type or signature stops the build,
    which is the good case. An additive change (a new seam or function) needs
    no code change.
 5. **If `wit/` is stale or `init.rs` will not load**, run
    `lattice --wit-sync` (or `lattice --wit-sync path/to/plugin`), then
    restart. It rewrites `wit/` from the editor you are running and does not
-   build. Your `init.rs` also has its own `wit/init.wit`, whose `package`
-   line is the one thing you move by hand.
+   build. It leaves your world file (`init.wit`, `user-plugin.wit`) without
+   an API version, as a build does, so there is nothing to move by hand.
 6. **Raise `min_lattice`** in your manifest to the first editor that speaks the
    generation you now target (table below), so an older editor refuses you by
    name instead of failing to instantiate.

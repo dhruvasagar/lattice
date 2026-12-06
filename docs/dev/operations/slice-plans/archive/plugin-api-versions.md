@@ -1,12 +1,12 @@
 # Plugin API versions — slice plan
 
-> Design: [`../../architecture/wit-ownership.md`](../../architecture/wit-ownership.md)
-> (revised by WP.5). Follows the archived WT series,
-> [`archive/wit-ownership.md`](archive/wit-ownership.md).
+> Design: [`../../../architecture/wit-ownership.md`](../../../architecture/wit-ownership.md)
+> (revised by WP.5). Follows the WT series,
+> [`wit-ownership.md`](wit-ownership.md).
 
 Status icons: ✅ done · 🚧 in progress · 📝 planned · ⛔ deferred (not yet) · ❌ dropped (not at all).
 
-**Status:** 🚧 in progress.
+**Status:** ✅ complete (2026-12-06). WP.1, WP.1b and WP.2–WP.5 landed; nothing deferred.
 
 ## Why
 
@@ -60,4 +60,4 @@ reaching release asset names.
 | WP.2 | ✅ | Scaffolds (`--scaffold-init`, `--scaffold-plugin`): the user's world is written without a `package` line, and `wit/.gitignore` is written with the package. A test resolves the scaffolded `wit/` with `wit-parser`. |
 | WP.3 | ✅ | `lattice --wit-sync`: the same refresh as the build (version removal, `.gitignore`), so the repair path and the build agree. |
 | WP.4 | ✅ | Version policy: an addition to the API bumps the package patch (old components still link), a change or removal bumps the minor. `releasing.md`'s table and the bump procedure say so. |
-| WP.5 | 📝 | `wit-ownership.md` revised (§2–§6) with this reasoning; `init.md` / `plugin-authoring.md` tell a user keeping their config in git to untrack the generated files once; CHANGELOG. |
+| WP.5 | ✅ | `wit-ownership.md` revised (§2–§6) with this reasoning; `init.md` / `plugin-authoring.md` tell a user keeping their config in git to untrack the generated files once; CHANGELOG. |

@@ -545,6 +545,9 @@ mod tests {
     fn history_kinds_follow_the_registered_history_pickers() {
         let mut pickers = lattice_picker::PickerRegistry::new();
         lattice_compilation::picker::register(&mut pickers, Arc::default());
+        pickers.register_generator(Arc::new(
+            lattice_picker::picker_sources::FilterHistorySource::new(),
+        ));
         let handle: lattice_picker::PickerRegistryHandle =
             Arc::new(arc_swap::ArcSwap::from_pointee(pickers));
         let g = HistoryKindsGenerator { pickers: handle };
@@ -558,7 +561,10 @@ mod tests {
             case_sensitive: false,
         };
         let kinds: Vec<String> = g.generate(&ctx).into_iter().map(|c| c.text).collect();
-        assert_eq!(kinds, vec!["commands", "searches", "pane-buffers", "shell"]);
+        assert_eq!(
+            kinds,
+            vec!["commands", "searches", "pane-buffers", "filter", "shell"]
+        );
     }
 
     /// `gen:plugins` enumerates the LOADED set, read per `generate` rather than

@@ -138,6 +138,7 @@ same surface).
 |   — history                | [`picker-history`](help:picker-history) | ✅      |
 |   — search-history         | [`picker-search-history`](help:picker-search-history) | ✅      |
 |   — shell-history          | [`picker-shell-history`](help:picker-shell-history) | ✅      |
+|   — filter-history         | [`picker-filter-history`](help:picker-filter-history) | ✅      |
 |   — pane-buffer-history    | [`picker-pane-buffer-history`](help:picker-pane-buffer-history) | ✅      |
 |   — snippets               | [`picker-snippets`](help:picker-snippets) | ✅      |
 |   — colorscheme            | [`picker-colorscheme`](help:picker-colorscheme) | ✅      |

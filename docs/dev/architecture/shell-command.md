@@ -63,7 +63,7 @@ repeated back to back stored once.
 | History | Records | Owner | Picker | Opened by | `<CR>` loads |
 |---|---|---|---|---|---|
 | Shell | `:!cmd`, `:shell-command`, `g!` (a `gr` / `:!!` re-run resolves to the newest entry, so adds none) | `lattice-compilation`, recorded where the shell service resolves the command it runs | `shell-history` | `q!`, `:history shell` | `!cmd` |
-| Filter | `:{range}!cmd`, `:{range}!!` | the host, recorded in `do_filter_lines` beside the `:` and `/` rings | `filter-history` | `q\|`, `:history filter` | `.!cmd`, the cursor before the `.` |
+| Filter | `:{range}!cmd`, `:{range}!!` | the host, recorded in `do_filter_lines` beside the `:` and `/` rings | `filter-history` | `q\|`, `:history filter` | `.!cmd`, the cursor at its end |
 
 - **Each is recorded where its runs start**, so no entry point can forget it:
   every run, whatever started it, reaches the shell service's `run`, which
@@ -87,7 +87,10 @@ repeated back to back stored once.
 - **Picking loads, never runs**, as `q:` and `q/` do: a shell command is the
   last thing to run on a mis-key. A filter loads as `.!cmd` so that `<CR>`
   as it stands still filters (the cursor line) rather than running the
-  command; the cursor sits before the `.` to type another range over it.
+  command. The cursor sits at the end, as for every history pick: the `:`
+  line opens in Insert, where a cursor before the `.` would put a typed
+  range beside it (`%.!cmd`, which is no range), and replacing the `.`
+  is `<Home><Del>` from either end.
 - A multi-line entry (only `g!` makes them) shows its first line with the
   line count beside it, in the picker and on the one-row `:` line once
   loaded: the `:` line shows `+N lines` after the first line in both

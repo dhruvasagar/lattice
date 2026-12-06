@@ -104,6 +104,11 @@ pub struct PickerContext<'a> {
     /// (newest first) and `<CR>` loads the chosen entry into the `/`
     /// search line without executing.
     pub search_history: Vec<String>,
+    /// The filter history: every command `:{range}!cmd` piped lines
+    /// through, oldest-first as the host stores it. The `filter-history`
+    /// source (`q|`, `:history filter`) lists it newest first and loads
+    /// `.!cmd` onto the `:` line without running it.
+    pub filter_history: Vec<String>,
     /// PBH.5: the ACTIVE pane's buffer trail, oldest-first, as
     /// `(label, is_current)` per entry. The `pane-buffer-history`
     /// source (`:history pane-buffers`) walks this reversed so the most

@@ -224,6 +224,7 @@ fn with_ctx_rooted<R>(
         active_modes: Vec::new(),
         command_history: Vec::new(),
         search_history: Vec::new(),
+        filter_history: Vec::new(),
         pane_buffer_history: Vec::new(),
     };
     f(&ctx)

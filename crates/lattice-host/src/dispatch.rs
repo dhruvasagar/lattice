@@ -17322,6 +17322,8 @@ impl Editor {
             // MB.5: snapshot the search-line history ring so the
             // `search-history` picker source can walk it (newest-first).
             search_history: self.search_history.clone(),
+            // The filter history, for the `filter-history` source.
+            filter_history: self.filter_history.clone(),
             // PBH.5: snapshot the ACTIVE pane's buffer trail. Only the
             // active pane's, so the picker cannot accidentally present a
             // global or cross-pane view of what is a per-pane structure.
@@ -47829,7 +47831,7 @@ fn format_spec_modifiers(m: &lattice_theme::ModifierSet) -> Vec<String> {
 
 /// 5.5.G.23.cmdline: `:`-history capacity. Submit pushes the line
 /// (with same-as-last dedup); over-cap entries drain from the front.
-const COMMAND_HISTORY_CAP: usize = 100;
+pub(crate) const COMMAND_HISTORY_CAP: usize = 100;
 
 /// The headerline a review diff carries on its proposed pane.
 const REVIEW_HEADERLINE_PROVIDER_ID: lattice_cells::ProviderId = 0x7265_7669_6577_686c; // "reviewhl"

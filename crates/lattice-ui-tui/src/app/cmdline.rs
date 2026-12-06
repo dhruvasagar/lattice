@@ -626,6 +626,29 @@ mod tests {
         assert_eq!(p.source_id.as_deref(), Some("shell-history"));
     }
 
+    /// `q|` and `:history filter` open the filter history, newest first;
+    /// `q|` starts no macro recording into a register `|`.
+    #[test]
+    fn q_bar_and_history_filter_open_the_filter_history() {
+        let mut a = app_with("hello\n", 10);
+        a.editor.filter_history = vec!["sort".to_string(), "tac".to_string()];
+        press_chars(&mut a, "q|");
+        let p = a
+            .editor
+            .picker
+            .as_ref()
+            .expect("`q|` must open the filter history");
+        assert_eq!(p.source_id.as_deref(), Some("filter-history"));
+        let rows: Vec<&str> = p.candidates.iter().map(|c| c.raw.text.as_str()).collect();
+        assert_eq!(rows, vec!["tac", "sort"]);
+        assert!(a.editor.macro_recording.is_none());
+
+        a.editor.picker = None;
+        submit_ex(&mut a, "history filter");
+        let p = a.editor.picker.as_ref().expect("a picker opens");
+        assert_eq!(p.source_id.as_deref(), Some("filter-history"));
+    }
+
     /// A kind no picker answers to names the picker it looked for.
     #[test]
     fn history_of_an_unknown_kind_names_its_picker() {

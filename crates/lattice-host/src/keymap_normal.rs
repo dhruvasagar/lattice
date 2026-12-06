@@ -1034,6 +1034,16 @@ pub fn register_normal_bindings(
         CommandInvocation::of(actions.open_search_history_picker),
         source(),
     );
+    // `q|` — the filter history (`:{range}!cmd`); a filter pipes lines
+    // through a command. Exact path like the two above; `|` is not a
+    // register either.
+    handle.bind(
+        layer,
+        mode,
+        &[lit_char('q'), lit_char('|')],
+        CommandInvocation::of(actions.open_filter_history_picker),
+        source(),
+    );
 
     // `q<X>` -- start macro recording into register X.
     // `q` while recording stops; that case is handled before

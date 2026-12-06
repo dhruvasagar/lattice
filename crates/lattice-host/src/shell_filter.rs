@@ -46,6 +46,13 @@ impl Editor {
             );
             return;
         }
+        // Recorded once the filter is sure to start, refused ones not.
+        if !command.trim().is_empty() && self.filter_history.last() != Some(&command) {
+            self.filter_history.push(command.clone());
+            if self.filter_history.len() > crate::dispatch::COMMAND_HISTORY_CAP {
+                self.filter_history.remove(0);
+            }
+        }
         let snapshot = self.document.snapshot();
         let buffer = &snapshot.buffer;
         let end = buffer.content_line_count().saturating_sub(1);

@@ -955,6 +955,12 @@ pub struct Editor {
     /// Each submitted `/` or `?` pattern is pushed here;
     /// `<C-p>`/`<C-n>` walk this in the search line.
     pub search_history: Vec<String>,
+    /// Every command `:{range}!cmd` filtered lines through, newest at
+    /// the back, capped like the `:` and `/` rings. Kept apart from the
+    /// shell history (`lattice-compilation`'s), which records commands
+    /// run with `:!`: a filter and a run are different jobs. Read by the
+    /// `filter-history` picker (`q|`, `:history filter`).
+    pub filter_history: Vec<String>,
     /// MB.5b: index into `search_history` during history walk.
     pub search_history_cursor: Option<usize>,
     /// MB.5b: user's typed pattern saved on first `<C-p>` so

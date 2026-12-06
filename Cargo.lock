@@ -5709,7 +5709,6 @@ dependencies = [
  "criterion",
  "fancy-regex",
  "lattice-cells",
- "lattice-completion",
  "lattice-config",
  "lattice-core",
  "lattice-grammar",

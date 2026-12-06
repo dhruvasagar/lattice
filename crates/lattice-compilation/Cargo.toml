@@ -35,8 +35,7 @@ lattice-protocol = { path = "../lattice-protocol" }
 lattice-config = { path = "../lattice-config" }
 lattice-mode = { path = "../lattice-mode" }
 lattice-theme = { path = "../lattice-theme" }
-# The `shell-history` picker source: its rows and the picker trait.
-lattice-completion = { path = "../lattice-completion" }
+# The `shell-history` picker source: the picker trait and its rows.
 lattice-picker = { path = "../lattice-picker" }
 
 [target.'cfg(unix)'.dependencies]

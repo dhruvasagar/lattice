@@ -2075,6 +2075,92 @@ impl PickerSourceGenerator for SearchHistorySource {
     }
 }
 
+/// The row for a command-line history entry: its first line, and for a
+/// script of several lines how many follow, as `+N lines` marginalia. A
+/// history picker shows one line per entry; the count says the rest is
+/// there and loads with it.
+pub fn history_row(command: &str) -> RawCandidate {
+    let mut lines = command.lines();
+    let first = lines.next().unwrap_or("");
+    let more = lines.count();
+    let mut candidate = RawCandidate::plain(first.to_string(), CandidateKind::Plain);
+    if more > 0 {
+        let noun = if more == 1 { "line" } else { "lines" };
+        candidate.annotations = vec![Annotation::Kind(format!("+{more} {noun}").into())];
+    }
+    candidate
+}
+
+/// `filter-history`, opened by `q|` and `:history filter`: every command
+/// lines were filtered through (`:{range}!cmd`), newest first. `<CR>` puts
+/// `.!cmd` on the `:` line without running it, so `<CR>` as loaded filters
+/// the cursor's line; editing the `.` gives it another range. Filters are
+/// kept apart from the commands run with `:!` (`shell-history`): a filter
+/// rewrites lines, a run shows output, and a pick from one list should not
+/// silently become the other.
+pub struct FilterHistorySource {
+    pub spec: PickerSourceSpec,
+}
+
+impl FilterHistorySource {
+    pub fn new() -> Self {
+        Self {
+            spec: PickerSourceSpec::no_args(
+                "filter-history",
+                "Every command lines were filtered through (`:{range}!cmd`), newest first. \
+                 `<CR>` puts `.!cmd` on the `:` line to edit; it does not run it.",
+            ),
+        }
+    }
+}
+
+impl Default for FilterHistorySource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PickerSourceGenerator for FilterHistorySource {
+    fn spec(&self) -> &PickerSourceSpec {
+        &self.spec
+    }
+
+    fn init(&self, ctx: &PickerContext<'_>, _args: &[String]) -> SourceResult<PickerInitResult> {
+        if ctx.filter_history.is_empty() {
+            return Err("filter-history: no lines filtered yet".into());
+        }
+        let rows = ctx
+            .filter_history
+            .iter()
+            .rev()
+            .map(|command| {
+                (
+                    history_row(command),
+                    RoutingPayload::LoadCommandLine {
+                        text: format!(".!{command}"),
+                    },
+                )
+            })
+            .collect();
+        Ok(PickerInitResult::Inline(rows))
+    }
+
+    fn accept(
+        &self,
+        _ctx: &PickerContext<'_>,
+        routing: &RoutingPayload,
+    ) -> SourceResult<PickerAcceptOutcome> {
+        match routing {
+            RoutingPayload::LoadCommandLine { text } => {
+                Ok(PickerAcceptOutcome::LoadCommandLine { text: text.clone() })
+            }
+            other => Err(format!(
+                "filter-history: unexpected routing payload {other:?}"
+            )),
+        }
+    }
+}
+
 /// `:picker registers`. Walks `ctx.registers` (`(name,
 /// preview)` pairs already prepared by the host's
 /// `build_picker_context`) and emits one row per register.
@@ -2952,6 +3038,7 @@ pub fn first_party_generators(
         Arc::new(CommandsSource::new(command_registry, keybinding_reverse)),
         Arc::new(CommandHistorySource::new()),
         Arc::new(SearchHistorySource::new()),
+        Arc::new(FilterHistorySource::new()),
         Arc::new(PaneBufferHistorySource::new()),
         Arc::new(RegistersSource::new()),
         Arc::new(MarksSource::new()),
@@ -2974,6 +3061,19 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
+
+    #[test]
+    fn a_history_script_is_listed_by_its_first_line_and_count() {
+        let candidate = history_row("cd /tmp\nls\nmake");
+        assert_eq!(candidate.text, "cd /tmp");
+        assert_eq!(
+            candidate.annotations,
+            vec![Annotation::Kind("+2 lines".into())]
+        );
+        let candidate = history_row("ls -la");
+        assert_eq!(candidate.text, "ls -la");
+        assert!(candidate.annotations.is_empty());
+    }
 
     /// `:picker files ~/notes` used to walk a directory literally named `~`.
     /// It found nothing and said "no files under ~/notes", which blames the

@@ -108,6 +108,7 @@ id has its own page — the same one `<C-h>` opens inside that picker.
 | [`history`](help:picker-history) | Command-line history (newest first) | Load it into the `:` line — **does not run it** | — |
 | [`search-history`](help:picker-search-history) | Search-line history (newest first) | Load it into the `/` line — **does not run it** | — |
 | [`shell-history`](help:picker-shell-history) | Shell commands run (`:!`, `g!`), newest first | Load `!<command>` into the `:` line — **does not run it** | — |
+| [`filter-history`](help:picker-filter-history) | Commands lines were filtered through (`:{range}!cmd`), newest first | Load `.!<command>` into the `:` line — **does not run it** | — |
 | [`pane-buffer-history`](help:picker-pane-buffer-history) | This pane's buffer trail | Walk to that entry | — |
 | [`snippets`](help:picker-snippets) | Snippets for the active buffer's language | Expand the snippet at the cursor | — |
 | [`colorscheme`](help:picker-colorscheme) | Registered themes (live preview) | Commit the theme | — (usually reached via bare `:colorscheme`) |
@@ -126,11 +127,12 @@ Different rings, different questions, all pickers:
 | `history` | `q:`, `:history` | Every `:` line you have run | Loads it into the `:` line, **unexecuted** |
 | `search-history` | `q/`, `q?`, `:history searches` | Every `/` pattern you have searched | Loads it into the `/` line, **unexecuted** |
 | `shell-history` | `q!`, `:history shell` | Every command run through the shell — `:!cmd`, `g!` | Loads `!<command>` into the `:` line, **unexecuted** |
+| `filter-history` | `q\|`, `:history filter` | Every command lines were filtered through — `:{range}!cmd` | Loads `.!<command>` into the `:` line, **unexecuted** |
 | `jumps` | `<C-o>` / `<C-i>` walk it; `:picker jumps` lists it | The position ring — jump list and mark ring unified | Jumps there |
 | `pane-buffer-history` | `<C-6>` / `<C-7>` walk it; `:history pane-buffers` lists it | Which buffers **this pane** has shown | Walks there |
 
-`:history` takes `commands` (the default), `searches`, `pane-buffers`
-or `shell` — the same rings under friendlier names, and `:history <Tab>`
+`:history` takes `commands` (the default), `searches`, `pane-buffers`,
+`shell` or `filter` — the same rings under friendlier names, and `:history <Tab>`
 completes them.
 
 `q:` and `q/` are vim's command-window keys, and they behave the way
@@ -139,6 +141,7 @@ lands on the line for you to **edit before running**, rather than
 executing on `<CR>`. Recalling a near-miss and fixing it is the
 common case; re-running something verbatim is what `<Up>` on the `:`
 line is already for.
+
 
 Both **seed the filter** when the line is already open. Type `:magit-`,
 realise you want something you ran before, press `q:` — the picker

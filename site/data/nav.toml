@@ -364,6 +364,7 @@ docs = [
   "picker-history",
   "picker-search-history",
   "picker-shell-history",
+  "picker-filter-history",
   "picker-pane-buffer-history",
   "picker-snippets",
   "picker-colorscheme",

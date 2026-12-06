@@ -16,7 +16,8 @@ Open it with:
 - `:history shell`, or `:picker shell-history`.
 
 A filter (`:{range}!cmd`) is not listed here: it rewrites lines rather
-than showing output, a different job from running a command.
+than showing output, a different job from running a command. Filters have
+their own list, [`filter-history`](help:picker-filter-history) (`q|`).
 
 ---
 
@@ -56,6 +57,8 @@ The list lasts for the session.
 
 - [`shell-command-mode`](help:shell-command-mode) — `:!`, `g!` and the
   `*shell-command*` buffer.
+- [`filter-history`](help:picker-filter-history) — every command lines
+  were filtered through.
 - [`history`](help:picker-history) — every `:` line you have run.
 - [`picker`](help:picker#the-history-sources) — the history pickers side
   by side.

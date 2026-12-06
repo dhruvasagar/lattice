@@ -301,7 +301,8 @@ mod tests {
         let mut a = app_with("hello world", 10);
         let id = a.editor.builtins.line_end;
         a.apply(invoke_motion(id));
-        assert_eq!(a.editor.cursor, Position::new(0, 11));
+        // On the last character: Normal mode's cursor rests on one, as vim's.
+        assert_eq!(a.editor.cursor, Position::new(0, 10));
     }
 
     #[test]

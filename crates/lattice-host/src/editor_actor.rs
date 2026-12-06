@@ -1067,8 +1067,11 @@ mod tests {
         use lattice_protocol::position::Position;
         let editor = Editor::default();
         let handle = spawn_editor_actor(editor);
+        // Byte 0: the barrier below is a dispatch, after which Normal mode
+        // rests a cursor past a line's last character back on it, and an
+        // empty buffer has none.
         handle
-            .mutate_async(Box::new(|e| e.cursor = Position::new(2, 1)))
+            .mutate_async(Box::new(|e| e.cursor = Position::new(2, 0)))
             .expect("mutate async succeeds");
         // Barrier: serial command processing means this returns
         // only after the prior Mutate runs.
@@ -1077,7 +1080,7 @@ mod tests {
             .expect("apply blocking barrier");
         assert_eq!(
             handle.render_state().active_document.load().cursor,
-            Position::new(2, 1)
+            Position::new(2, 0)
         );
     }
 

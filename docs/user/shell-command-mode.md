@@ -1,6 +1,6 @@
 ---
-summary: ":!cmd runs a one-off shell command and streams its output into *shell-command*; <C-c> stops it, gr runs it again. Separate from :compile — it never touches the build's output, command or error list."
-related: [ex-commands, compilation-mode, ex:shell-command, ex:shell-command-kill]
+summary: ":!cmd and g!{motion} run a one-off shell command and stream its output into *shell-command*; <C-c> stops it, gr or :!! runs it again, q! lists what ran. Separate from :compile — it never touches the build's output, command or error list."
+related: [ex-commands, compilation-mode, picker-shell-history, picker-filter-history, ex:shell-command, ex:shell-command-kill, ex:shell-command-rerun]
 ---
 
 # shell-command-mode
@@ -15,9 +15,8 @@ related: [ex-commands, compilation-mode, ex:shell-command, ex:shell-command-kill
 :shell-command du -sh *      " the same thing, spelled out
 ```
 
-The command line goes to your shell (`sh -c`; `cmd /C` on Windows), so
-pipes, quoting and globs work as they do in a terminal. It runs in the
-project of the buffer you ran it from.
+The command line goes to `sh -c`, so pipes, quoting and globs work as they
+do in a terminal. It runs in the project of the buffer you ran it from.
 
 The output streams in as the command produces it, and the editor stays
 responsive while it runs — you can switch away and come back.
@@ -26,7 +25,13 @@ responsive while it runs — you can switch away and come back.
 |--------------------------|----------------------------------------------|
 | `:!command`              | Run `command` and show its output            |
 | `:shell-command command` | The same, by name                            |
+| `:!!`                    | Run the last command again                   |
+| `:shell-command-rerun`   | The same, by name                            |
 | `:shell-command-kill`    | Stop the running command (what `<C-c>` runs) |
+| `:history shell`         | List the commands run, to edit and run again |
+
+`:!!` with nothing run yet says `E34: No previous command`. It takes nothing
+after it: `:!! more` is refused rather than handed to the shell.
 
 Inside the buffer:
 
@@ -37,6 +42,45 @@ Inside the buffer:
 
 The headerline shows the command and how it ended: running, `ok`,
 `failed` (a non-zero exit) or `killed`.
+
+## Running text from a buffer: `g!`
+
+`g!{motion}` runs the text the motion covers as a shell script, the way
+`:!` runs a typed one. It works in any buffer, read-only ones included,
+since it only reads the text:
+
+```
+g!!      " the cursor's line
+g!ip     " the paragraph, as one script
+3g!!     " three lines
+```
+
+In Visual mode, `g!` runs the selection. A linewise range runs as whole
+lines, a script of several lines runs as one script, and a block selection
+runs from its first line to its last, as `>` takes a block. Nothing to run
+but whitespace echoes `g!: nothing to run`.
+
+`g!` and not `!`: vim's `!{motion}` is the filter operator, which rewrites
+the lines. `g!` runs them and leaves them alone.
+
+## Running it again
+
+Every command run, typed or from `g!`, is kept for the session, the last
+100:
+
+| Key / command    | Does                                                        |
+|------------------|-------------------------------------------------------------|
+| `q!`             | Pick one, newest first; it lands on the `:` line to edit    |
+| `:history shell` | The same                                                    |
+| `:!!`            | Run the newest again                                        |
+| `gr`             | In `*shell-command*`, run its command again                 |
+
+Picking loads `!command` onto the `:` line **without running it**: edit it,
+then `<CR>`. A script `g!` ran loads whole; the `:` line shows its first
+line with `+N lines` after it, and `<C-x><C-e>` opens it to see the rest.
+See [`shell-history`](help:picker-shell-history).
+
+Filters (below) have a list of their own: `q|`, or `:history filter`.
 
 ## It is not `:compile`
 
@@ -63,9 +107,23 @@ for.
 
 With a range in front, `!` does something different: it pipes those lines
 through the command and replaces them with the output. See
-[shell commands](help:ex-commands) — `:%!sort`, `:.!date`.
+[shell commands](help:ex-commands#shell-commands) — `:%!sort`, `:.!date`.
+
+Filters are remembered apart from the commands run above, because they do
+a different job:
+
+| Key / command     | Does                                                      |
+|-------------------|-----------------------------------------------------------|
+| `q\|`             | Pick a filter, newest first; it lands as `.!command`      |
+| `:history filter` | The same                                                  |
+| `:{range}!!`      | Filter the range through the newest filter                |
+
+A picked filter loads as `.!command`, so `<CR>` filters the cursor's line;
+change the `.` for another range. See
+[`filter-history`](help:picker-filter-history).
 
 ## Not supported
 
-`%` and `#` in the command standing for file names, `:!!` to repeat the
-last command, and `:r !cmd` to read a command's output into the buffer.
+`%` and `#` in the command standing for file names, `!!` followed by more
+(vim appends it to the last command), and `:r !cmd` to read a command's
+output into the buffer.

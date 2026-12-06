@@ -441,8 +441,8 @@ first), `\/`, `\?` and `\&` (the last search or substitute pattern), and `*`.
 
 ## Shell commands (`:!`)
 
-`!` hands a command line to your shell (`sh -c`; `cmd /C` on Windows), so
-pipes, quoting and globs work as they do in a terminal.
+`!` hands a command line to your shell, so pipes, quoting and globs work as
+they do in a terminal: `sh -c`, or `cmd /C` for a filter on Windows.
 
 **With a range, it filters.** The lines of the range are the command's
 input, and what it prints replaces them:
@@ -480,8 +480,16 @@ and `gr` runs it again. `:shell-command` is the same command by name, and
 it never touches the build's output, error list or `:recompile` command.
 See [shell-command-mode](help:shell-command-mode).
 
-Not supported: `%` and `#` in the command standing for file names, `:!!`
-to repeat the last command, and `:r !cmd` to read a command's output in.
+**`!!` repeats.** `:!!` runs the last command run again, and `:{range}!!`
+filters the range through the last filter; each repeats its own kind, so a
+command run between two filters does not change which filter `!!` uses.
+With nothing to repeat it is `E34: No previous command`. `q!` and `q|`
+list everything run and filtered, to edit and run again (see
+[shell-command-mode](help:shell-command-mode#running-it-again)).
+
+Not supported: `%` and `#` in the command standing for file names, `!!`
+followed by more (vim appends it to the last command), and `:r !cmd` to
+read a command's output in.
 
 ## Aliases
 

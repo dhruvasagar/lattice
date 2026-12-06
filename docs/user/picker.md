@@ -142,6 +142,10 @@ executing on `<CR>`. Recalling a near-miss and fixing it is the
 common case; re-running something verbatim is what `<Up>` on the `:`
 line is already for.
 
+`q!` and `q|` keep the rule for shell commands and filters, where a
+mis-key costs most: a picked command or filter waits on the `:` line, and
+only `<CR>` there runs it. `:!!` and `:{range}!!` are for running the last
+one verbatim.
 
 Both **seed the filter** when the line is already open. Type `:magit-`,
 realise you want something you ran before, press `q:` — the picker

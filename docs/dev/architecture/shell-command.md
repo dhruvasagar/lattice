@@ -5,7 +5,7 @@ related: [shell-command, shell-command-mode, ex:shell-command, g!, history]
 
 # Shell commands — run text from the buffer, and remember what ran
 
-Slice plan: [`shell-command.md`](../operations/slice-plans/shell-command.md).
+Slice plan: [`shell-command.md`](../operations/slice-plans/archive/shell-command.md).
 Builds on [`compilation-mode.md`](compilation-mode.md) §8d, which runs a
 command off-thread into `*shell-command*`; this page adds three things on
 top of that run: an operator that runs buffer text, a history of what ran

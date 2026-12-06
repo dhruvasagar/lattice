@@ -618,7 +618,7 @@ pub fn build_plugin(
 /// link, the load failure names it and this line is there to explain why.
 ///
 /// `warn!` rather than `debug!` because it is one-shot and user-actionable:
-/// the answer is `:plugin-unpin` and a rebuild.
+/// the answer is to drop `pinned` from the plugin's `require` so it rebuilds.
 fn warn_if_api_skewed(stamped: Option<&Stamp>, name: &str) {
     let Some(stamped) = stamped else { return };
     if stamped.api != lattice_wit::api_generation() {
@@ -627,7 +627,7 @@ fn warn_if_api_skewed(stamped: Option<&Stamp>, name: &str) {
             built_against = %stamped.api,
             this_editor = %lattice_wit::api_generation(),
             "pinned artifact was built against another plugin API generation; \
-             loading it anyway — unpin to rebuild if it fails to load"
+             loading it anyway — drop `pinned` from its require to rebuild"
         );
     }
 }

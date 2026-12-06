@@ -39,8 +39,9 @@ include!(concat!(env!("OUT_DIR"), "/wit_assets.rs"));
 
 /// The plugin API generation this crate is: its `major.minor` (`"0.3"`),
 /// which is the WIT package's — `the_crate_versions_track_the_wit_package_version`
-/// holds the two together. A component built against `0.3.x` loads in any
-/// editor speaking `0.3`; the patch is the crates' own.
+/// holds the two together. A component built against `0.3.x` links in any
+/// editor speaking `0.3` that has what it imports: a patch adds to the API,
+/// a minor changes it.
 ///
 /// What a release asset's name carries (`org-0.2.0-api0.3.wasm`), so an editor
 /// picks — and refuses — a build before downloading it.

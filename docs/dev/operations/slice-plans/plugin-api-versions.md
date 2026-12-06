@@ -59,5 +59,5 @@ reaching release asset names.
 | WP.1b | ✅ | Pruning: a file an earlier refresh generated and the API has since dropped is deleted, rather than mistaken for the user's world and folded into the package. "Ours" is exactly what the previous `wit/.gitignore` listed. Only files declaring a `world` lose their package line. Carved out of WP.1 when the org-babel plan's release blocker named pruning as its open half. |
 | WP.2 | ✅ | Scaffolds (`--scaffold-init`, `--scaffold-plugin`): the user's world is written without a `package` line, and `wit/.gitignore` is written with the package. A test resolves the scaffolded `wit/` with `wit-parser`. |
 | WP.3 | ✅ | `lattice --wit-sync`: the same refresh as the build (version removal, `.gitignore`), so the repair path and the build agree. |
-| WP.4 | 📝 | Version policy: an addition to the API bumps the package patch (old components still link), a change or removal bumps the minor. `releasing.md`'s table and the bump procedure say so. |
+| WP.4 | ✅ | Version policy: an addition to the API bumps the package patch (old components still link), a change or removal bumps the minor. `releasing.md`'s table and the bump procedure say so. |
 | WP.5 | 📝 | `wit-ownership.md` revised (§2–§6) with this reasoning; `init.md` / `plugin-authoring.md` tell a user keeping their config in git to untrack the generated files once; CHANGELOG. |

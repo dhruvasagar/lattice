@@ -174,19 +174,29 @@ Two things to know:
 ## Changing the plugin seam
 
 Editing anything under `crates/lattice-wit/wit/` changes the API every plugin
-compiles against. Two separate consequences, and conflating them is the mistake
-to avoid:
+compiles against. The version says what kind of change it was, because the
+version is what decides what still loads:
 
-| Change | Effect | Needs a package bump? |
+| Change | Effect on existing plugins | Version |
 |---|---|---|
-| Any edit at all, including a doc comment | `ABI_FINGERPRINT` moves → every plugin's `.build-stamp` goes stale → they all **rebuild** | No |
-| Adding an interface, or a function to one | Existing plugins still compile and still link — they import only what they use | No |
-| Changing a signature, renaming a record field, removing a function | Existing plugins fail to **compile** on rebuild | Usually yes |
-| Bumping `package lattice:plugin-host@X.Y.Z` | Every existing component fails to **instantiate**, because the version is in the imported interface names | — |
+| A doc comment, formatting | None. Nothing rebuilds: a plugin's build stamp records the API **generation** (`0.8`), not the bytes. | No bump |
+| Adding an interface, or a function to one | Built components still link: wasmtime resolves an `@0.8.0` import against an `@0.8.1` definition, and a component imports only what it uses. A plugin that *uses* the addition needs an editor that has it, so it raises its `min_lattice`. | **Patch**: `0.8.0` → `0.8.1` |
+| Changing a signature, a record's fields or a variant's cases, removing anything | Components using what changed would fail to link, and source using it fails to compile. | **Minor**: `0.8.x` → `0.9.0` |
 
-A rebuild is cheap and automatic. A package bump is neither: it strands every
-plugin pinned to the old generation until its author bumps and releases. Spend
-it when the shape genuinely changed, not to mark that something was added.
+A minor bump is a new generation, and wasmtime will not link a component across
+generations, so it reaches every plugin, not only those using what changed:
+
+- Plugins the editor builds from source (`init.rs`, `local` and `git` sources)
+  rebuild by themselves on the next start, because their stamp's generation no
+  longer matches. Only code that used what changed has to change.
+- Core plugins are rebuilt in-tree by `cargo xtask build-core-plugins` and ship
+  with the binary.
+- Release and prebuilt plugins are downloaded per generation (`-api0.8.wasm`),
+  so each stays unavailable on the new editor until its author releases a build
+  for the new generation.
+
+That last cost is the reason to spend a minor only when a shape genuinely
+changed. An addition never needs one.
 
 ### Doing the bump
 
@@ -209,20 +219,27 @@ target a generation that is not on the index.
 
 The rule the guard enforces: **the crates' `major.minor` equals the WIT
 package's `major.minor`**, so `lattice-wit = "0.2"` means
-`lattice:plugin-host@0.2.x` and an author tracks one number. Patch is the
-crates' own — use it for a packaging fix that leaves the ABI alone.
+`lattice:plugin-host@0.2.x` and an author tracks one number. An API addition
+bumps the patch of both together (`cargo xtask bump-plugin-api 0.2.1`), so the
+version a component was built against says which additions it may use. A
+packaging fix that leaves the API alone bumps only the crates' patch, by hand.
 
 ### After a bump
 
 - In-tree plugins and fixtures rebuild on the next `cargo xtask
   build-core-plugins` / test run; nothing to do.
-- Out-of-tree plugins that **do not** declare a `lattice-wit` build-dependency
-  follow automatically — the loader refreshes their `wit/` from the running
-  editor.
-- Out-of-tree plugins that **do** declare one are pinned to the old generation
-  and will warn (`warn_if_abi_skewed`) and then fail to instantiate. That is
-  working as designed; the author bumps their pin. `lattice-org-plugin` is one
-  of these, so bump it in the same sitting.
+- Out-of-tree plugins built from source that **do not** declare a
+  `lattice-wit` build-dependency follow automatically: the loader refreshes
+  their `wit/` from the running editor, and on a new generation rebuilds them.
+  The user's own world file names no version, so nothing they wrote changes.
+- Out-of-tree plugins that **do** declare one build against the version they
+  pin. Across a patch that still links; across a minor it fails to
+  instantiate, which is working as designed: the author bumps their pin.
+  `lattice-org-plugin` is one of these, so bump it in the same sitting.
+- A plugin `require`d with `pinned: true` is never rebuilt while its artifact
+  exists. Across a
+  generation the loader warns (`warn_if_api_skewed`) and loads it anyway; the
+  load failure names it if it cannot link.
 
 ## Known gaps
 

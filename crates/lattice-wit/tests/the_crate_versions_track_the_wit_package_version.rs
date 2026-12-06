@@ -2,9 +2,10 @@
 //!
 //! **The rule.** `lattice-wit`, `lattice-plugin-sdk` and
 //! `lattice-plugin-sdk-derive` share one number, and its `major.minor` equals
-//! the `package lattice:plugin-host@X.Y.Z` declared by the `.wit` files. Patch
-//! is the crates' own, so a packaging fix does not have to masquerade as an ABI
-//! change.
+//! the `package lattice:plugin-host@X.Y.Z` declared by the `.wit` files. An
+//! API addition bumps both patches together; a packaging fix bumps only the
+//! crates', so it does not have to masquerade as an API change. Patch is
+//! therefore not checked here.
 //!
 //! **Why the crate version tracks the ABI and not the editor.** A plugin author
 //! writes one line — `lattice-wit = "0.2"` — and that line has to answer "which

@@ -518,7 +518,10 @@ this bump every scaffolded `init.rs` fails with "package identifier … does
 not match", as at 0.5.0, when it was fixed by hand. Either fix that first
 (rewrite a stale `package lattice:plugin-host@X;` line in non-canonical
 files; pruning needs a decision about what counts as ours) or ship with the
-CHANGELOG's manual step, which it now states. **Left for Dhruva**, because each
+CHANGELOG's manual step, which it now states. *Resolved since by the
+plugin-api-versions plan ([`plugin-api-versions.md`](plugin-api-versions.md)):
+WP.1 removes the version from the user's worlds, and WP.1b prunes what the
+API dropped, keyed on the generated `wit/.gitignore`.* **Left for Dhruva**, because each
 needs `main`, a push or crates.io credentials: the owed gates below, merge,
 `scripts/publish-plugin-api.sh --publish`, `scripts/release.sh patch`, push
 the tag. The plugin slices are built meanwhile against the local crates (an

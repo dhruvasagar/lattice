@@ -663,6 +663,7 @@ fn warn_if_api_skewed(stamped: Option<&Stamp>, name: &str) {
 pub fn refresh_wit_package(source_dir: &Path) {
     let dir = source_dir.join("wit");
     rescue_scaffolded_world(&dir);
+    prune_dropped_api_files(&dir);
     if let Err(error) = lattice_wit::write_to(&dir) {
         tracing::warn!(
             dir = %dir.display(),
@@ -692,6 +693,38 @@ fn generated_gitignore() -> String {
     text
 }
 
+/// Delete the files an earlier refresh generated that the API no longer has.
+///
+/// Left in place, such a file would look like one the user wrote: it would
+/// lose its package line and join the package, dangling references and all.
+/// Ours is exactly what the previous `wit/.gitignore` listed, so nothing the
+/// user wrote is touched; a `wit/` without one (written before the list
+/// existed) prunes nothing.
+fn prune_dropped_api_files(wit_dir: &Path) {
+    let Ok(listed) = std::fs::read_to_string(wit_dir.join(".gitignore")) else {
+        return;
+    };
+    for name in listed.lines().map(str::trim) {
+        let generated_wit =
+            name.ends_with(".wit") && !name.contains(['/', '\\']) && !name.starts_with('.');
+        if !generated_wit || is_generated_api_file(name) {
+            continue;
+        }
+        let path = wit_dir.join(name);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                tracing::debug!(path = %path.display(), "removed a file the plugin API no longer has")
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => tracing::warn!(
+                path = %path.display(),
+                %error,
+                "could not remove a file the plugin API no longer has; the build may fail on it"
+            ),
+        }
+    }
+}
+
 fn write_generated_gitignore(wit_dir: &Path) {
     let path = wit_dir.join(".gitignore");
     let wanted = generated_gitignore();
@@ -711,8 +744,9 @@ fn write_generated_gitignore(wit_dir: &Path) {
 /// moved with it and the user's file did not, and a package declared at two
 /// versions does not parse: `init.rs` stopped building. Without the line the
 /// file belongs to whatever version the generated files declare, so it never
-/// needs to change again. Only that one line goes; a world declaring a
-/// package of its own is left alone.
+/// needs to change again. Only that one line goes, and only from a file that
+/// declares a world, which every user world does; a world declaring a package
+/// of its own is left alone.
 fn unversion_user_worlds(wit_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(wit_dir) else {
         return;
@@ -727,6 +761,10 @@ fn unversion_user_worlds(wit_dir: &Path) {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
+        let declares_a_world = text.lines().any(|l| l.trim_start().starts_with("world "));
+        if !declares_a_world {
+            continue;
+        }
         let Some(unversioned) = without_api_package_line(&text) else {
             continue;
         };
@@ -1064,6 +1102,46 @@ mod tests {
             assert!(listed.contains(&name), "{name} is generated, so ignored");
         }
         assert!(!listed.contains(&"init.wit"), "the user's world is kept");
+    }
+
+    /// A file an earlier refresh generated and the API has since dropped is
+    /// removed, rather than mistaken for the user's and folded into the
+    /// package. Only what the previous `.gitignore` listed is ours.
+    #[test]
+    fn a_file_the_api_dropped_is_removed_and_the_users_are_kept() {
+        let dir = tempdir("prune");
+        let wit = dir.join("wit");
+        std::fs::create_dir_all(&wit).unwrap();
+        refresh_wit_package(&dir);
+        let ignore = wit.join(".gitignore");
+        let mut listed = std::fs::read_to_string(&ignore).unwrap();
+        listed.push_str("dropped.wit\n");
+        std::fs::write(&ignore, listed).unwrap();
+        let dropped = "package lattice:plugin-host@0.1.0;\ninterface dropped {}\n";
+        std::fs::write(wit.join("dropped.wit"), dropped).unwrap();
+        let unlisted = "package lattice:plugin-host@0.1.0;\ninterface mine {}\n";
+        std::fs::write(wit.join("mine.wit"), unlisted).unwrap();
+        std::fs::write(wit.join("init.wit"), "world init {}\n").unwrap();
+
+        refresh_wit_package(&dir);
+
+        assert!(
+            !wit.join("dropped.wit").exists(),
+            "ours, and gone from the API"
+        );
+        assert!(wit.join("init.wit").exists());
+        assert_eq!(
+            std::fs::read_to_string(wit.join("mine.wit")).unwrap(),
+            unlisted,
+            "not listed, so not ours; it declares no world, so it is not edited"
+        );
+        assert!(
+            !std::fs::read_to_string(&ignore)
+                .unwrap()
+                .lines()
+                .any(|l| l == "dropped.wit"),
+            "and the list no longer names it"
+        );
     }
 
     /// The generated API files are not source: rewriting one (as a new

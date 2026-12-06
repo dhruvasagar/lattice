@@ -438,6 +438,13 @@ pub fn source_stamp(source_dir: &Path) -> String {
             if dir == source_dir && is_in_place_product(&name, &entry) {
                 continue;
             }
+            // The API package the refresh writes into `wit/` is generated
+            // input, not source: it is rewritten whenever the editor's API
+            // changes, and a change within one API generation does not make
+            // an artifact stale. Its generation is the stamp's other half.
+            if dir == source_dir.join("wit") && is_generated_api_file(&name) {
+                continue;
+            }
             let path = entry.path();
             match entry.file_type() {
                 Ok(ft) if ft.is_dir() => stack.push(path),
@@ -466,6 +473,10 @@ pub fn source_stamp(source_dir: &Path) -> String {
 /// tell those apart. The self-inflicted rebuild is the one that fires on
 /// every boot, so that is the one ruled out — after a manual `cargo update`,
 /// `b` in `:plugins` rebuilds.
+fn is_generated_api_file(name: &str) -> bool {
+    lattice_wit::file_names().any(|generated| generated == name)
+}
+
 fn is_in_place_product(name: &str, entry: &std::fs::DirEntry) -> bool {
     let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
     match name {
@@ -475,25 +486,28 @@ fn is_in_place_product(name: &str, entry: &std::fs::DirEntry) -> bool {
     }
 }
 
-/// WT.3: what a cached artifact was built **from** and **against**.
+/// What a cached artifact was built **from** and **against**.
 ///
-/// The stamp used to record only the source fingerprint, which left one case
-/// unrepresentable and therefore invisible: a source that did not change, built
-/// against an ABI that did. That artifact looked current, was loaded, failed to
-/// instantiate, and said nothing — which is the whole reported failure.
+/// *Against* is the plugin API generation (`0.8`), not a hash of the package:
+/// a component links in any editor serving the same generation, because
+/// wasmtime resolves an `@0.8.0` import against an `@0.8.1` definition, so a
+/// change within a generation leaves a built artifact loadable. A new
+/// generation is a breaking change, and only then is the artifact rebuilt
+/// from an unchanged source. Keying on the whole package's fingerprint
+/// rebuilt every plugin on any edit to any `.wit` file, comments included.
 ///
-/// Rendered as two prefixed lines so it stays greppable by a human looking at a
-/// broken install, and so a later field can be added without another format
+/// Rendered as two prefixed lines so it stays greppable by a human looking at
+/// a broken install, and so a later field can be added without another format
 /// break:
 ///
 /// ```text
-/// abi:1c4e9f2a70b3d581
+/// api:0.8
 /// source:mtime:1756...:files:12
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stamp {
-    /// The `lattice-wit` package fingerprint the component was compiled against.
-    pub abi: String,
+    /// The plugin API generation the component was compiled against.
+    pub api: String,
     /// The source-tree fingerprint from [`source_stamp`].
     pub source: String,
 }
@@ -502,18 +516,18 @@ impl Stamp {
     /// The stamp for `source_dir` as built by *this* lattice, right now.
     pub fn current(source_dir: &Path) -> Self {
         Self {
-            abi: lattice_wit::ABI_FINGERPRINT.to_string(),
+            api: lattice_wit::api_generation().to_string(),
             source: source_stamp(source_dir),
         }
     }
 
     /// Parse a stamp file's contents.
     ///
-    /// `None` for anything without both fields — which includes every stamp
-    /// written by a lattice predating this slice. That is deliberate and is the
-    /// conservative direction: an unparseable stamp makes no claim, so the
-    /// artifact is rebuilt rather than trusted. Treating a legacy stamp as a
-    /// match would keep exactly the artifacts most likely to be skewed.
+    /// `None` for anything without both fields, which includes every stamp
+    /// written by an older lattice (a bare source fingerprint, or an `abi:`
+    /// package hash). That is the conservative direction: an unparseable
+    /// stamp makes no claim, so the artifact is rebuilt once rather than
+    /// trusted.
     pub fn parse(text: &str) -> Option<Self> {
         let field = |key: &str| {
             text.lines()
@@ -521,18 +535,18 @@ impl Stamp {
                 .map(str::to_string)
         };
         Some(Self {
-            abi: field("abi:")?,
+            api: field("api:")?,
             source: field("source:")?,
         })
     }
 
     /// Whether this artifact is current for `other` — both halves must agree.
     fn matches(&self, other: &Stamp) -> bool {
-        self.abi == other.abi && self.source == other.source
+        self.api == other.api && self.source == other.source
     }
 
     fn render(&self) -> String {
-        format!("abi:{}\nsource:{}\n", self.abi, self.source)
+        format!("api:{}\nsource:{}\n", self.api, self.source)
     }
 }
 
@@ -574,7 +588,7 @@ pub fn build_plugin(
 
     // Pinned + present: never look at the source at all.
     if pinned && has_artifact {
-        warn_if_abi_skewed(cached_stamp().as_ref(), name);
+        warn_if_api_skewed(cached_stamp().as_ref(), name);
         return BuildOutcome::Cached { artifact };
     }
 
@@ -599,77 +613,154 @@ pub fn build_plugin(
     }
 }
 
-/// WT.3: a pinned artifact built against a different ABI — say so, load anyway.
+/// A pinned artifact built against another API generation: say so, and load
+/// it anyway. A pin exists to say *keep this build*; if the component cannot
+/// link, the load failure names it and this line is there to explain why.
 ///
-/// **The plan proposed refusing here, and refusing is wrong.** The fingerprint
-/// hashes the whole package, so it moves when *any* file changes — including
-/// files the plugin never imports. A mismatch therefore means "this may not
-/// load", not "this cannot load", and refusing on it would stop plugins that
-/// work perfectly well. A pin exists precisely to say *keep this build*; the
-/// honest response to a coarse signal is to load it and put the skew on record.
-///
-/// `warn!` rather than `debug!` because it is one-shot and user-actionable: the
-/// answer is `:plugin-unpin` and a rebuild. If the component then fails to
-/// instantiate, WT.4 names that failure and this line is already there to
-/// explain it.
-fn warn_if_abi_skewed(stamped: Option<&Stamp>, name: &str) {
+/// `warn!` rather than `debug!` because it is one-shot and user-actionable:
+/// the answer is `:plugin-unpin` and a rebuild.
+fn warn_if_api_skewed(stamped: Option<&Stamp>, name: &str) {
     let Some(stamped) = stamped else { return };
-    if stamped.abi != lattice_wit::ABI_FINGERPRINT {
+    if stamped.api != lattice_wit::api_generation() {
         tracing::warn!(
             plugin = name,
-            built_against = %stamped.abi,
-            this_editor = %lattice_wit::ABI_FINGERPRINT,
-            "pinned artifact was built against a different plugin ABI; \
+            built_against = %stamped.api,
+            this_editor = %lattice_wit::api_generation(),
+            "pinned artifact was built against another plugin API generation; \
              loading it anyway — unpin to rebuild if it fails to load"
         );
     }
 }
 
-/// WT.2b: write the canonical `wit/` package into the source before cargo runs.
+/// Write the editor's plugin API package into the source's `wit/` before
+/// cargo runs.
 ///
-/// **This is where the plugin API stops being a folder someone remembered to
-/// copy.** `wit_bindgen::generate!` resolves its `path` at macro expansion, so
-/// the files must be on disk beside the crate — a build-time need, which the
-/// build is what should meet. Until this existed the copy was made once at
-/// scaffold time and never again: three ABI changes in one day left an
-/// `init.wasm` and the plugin it `require`d both unloadable, with no message
-/// anywhere.
+/// `wit_bindgen::generate!` resolves its `path` at macro expansion, so the
+/// package must be on disk beside the crate: a build-time need, met by the
+/// build. The process doing it is the one about to instantiate the component,
+/// so a component is always compiled against the API of the host that loads
+/// it. A source that declares a `lattice-wit` build-dependency writes the
+/// package again from its own `build.rs`, which runs after this, so a pin the
+/// source declares wins.
 ///
-/// Doing it *here* rather than in a dependency the scaffold declares is what
-/// makes the coupling exact. This is not the `lattice` binary that happens to be
-/// on `PATH` — it is the process that is about to instantiate the component it
-/// is compiling. `wit-ownership.md` §3(b) rejected an export path because it
-/// "ties the plugin's ABI to whichever lattice is on PATH"; that objection does
-/// not reach a refresh performed by the loader itself.
+/// **What is written here is generated input, and the user's files hold no
+/// API version.** The user's world (`init.wit`, `user-plugin.wit`) sits in the
+/// API package without a `package` line of its own, so an API generation
+/// change touches nothing the user wrote, and a world written by an older
+/// lattice has its now-stale `package lattice:plugin-host@X;` line removed
+/// (see [`unversion_user_worlds`]). The generated files are listed in a
+/// self-ignoring `wit/.gitignore`, so a config kept in git does not churn
+/// with every editor version.
 ///
-/// **Before the staleness check, and content-preserving.** `write_to` leaves a
-/// file already holding the right bytes untouched, so a warm boot moves no
-/// mtime and the stamp still matches — the cache survives. When the ABI has
-/// moved the rewrite does bump a mtime, which makes the source read as edited;
-/// that is a welcome side effect but it is not the mechanism relied upon, since
-/// it turns on filesystem timestamp resolution. WT.3's explicit ABI fingerprint
-/// in the stamp is the durable detector, and it also covers the case no mtime
-/// can reach: a prebuilt artifact with no source to rebuild from.
+/// **Content-preserving.** `write_to` leaves a file already holding the right
+/// bytes untouched, so a warm boot moves no mtime. The generated files are
+/// not part of the source fingerprint either; the stamp's API generation is
+/// what decides whether an API change makes an artifact stale.
 ///
-/// A source built out-of-tree may also carry a `lattice-wit` build-dependency
-/// doing the same write. That one wins, because `build.rs` runs after this — a
-/// pin the repo declares should override the ambient refresh, and WT.3's
-/// fingerprint is what makes the resulting mismatch legible rather than silent.
-///
-/// Failure is logged and skipped, never fatal: whatever `wit/` is already there
-/// may well be fine, and refusing to build a plugin because a cache refresh
-/// failed would turn a recoverable condition into a missing feature.
+/// Failure is logged and skipped, never fatal: whatever `wit/` is already
+/// there may well be fine, and refusing to build because a refresh failed
+/// would turn a recoverable condition into a missing feature.
 fn refresh_wit_package(source_dir: &Path) {
     let dir = source_dir.join("wit");
     rescue_scaffolded_world(&dir);
-    match lattice_wit::write_to(&dir) {
-        Ok(()) => tracing::debug!(dir = %dir.display(), "wit package refreshed"),
-        Err(error) => tracing::warn!(
+    if let Err(error) = lattice_wit::write_to(&dir) {
+        tracing::warn!(
             dir = %dir.display(),
             %error,
             "could not refresh the wit package; building against whatever is there"
-        ),
+        );
+        return;
     }
+    tracing::debug!(dir = %dir.display(), "wit package refreshed");
+    unversion_user_worlds(&dir);
+    write_generated_gitignore(&dir);
+}
+
+/// The `.gitignore` the refresh keeps in `wit/`: every generated file, and
+/// itself, so nothing it lists (and not the file itself) shows up in a
+/// repository the source lives in. A file the user wrote is not listed.
+fn generated_gitignore() -> String {
+    let mut text = String::from(
+        "# Written by lattice: the plugin API package, generated on every build.\n\
+         # Your own world file is not listed here; keep that one in git.\n\
+         .gitignore\n",
+    );
+    for name in lattice_wit::file_names() {
+        text.push_str(name);
+        text.push('\n');
+    }
+    text
+}
+
+fn write_generated_gitignore(wit_dir: &Path) {
+    let path = wit_dir.join(".gitignore");
+    let wanted = generated_gitignore();
+    if std::fs::read_to_string(&path).is_ok_and(|have| have == wanted) {
+        return;
+    }
+    if let Err(error) = std::fs::write(&path, wanted) {
+        tracing::debug!(path = %path.display(), %error, "could not write wit/.gitignore");
+    }
+}
+
+/// Remove the `package lattice:plugin-host@X;` line from each world file the
+/// user wrote in `wit_dir`.
+///
+/// A user's world used to declare the API package, version and all, beside
+/// the generated copy. When the API moved to a new version the generated files
+/// moved with it and the user's file did not, and a package declared at two
+/// versions does not parse: `init.rs` stopped building. Without the line the
+/// file belongs to whatever version the generated files declare, so it never
+/// needs to change again. Only that one line goes; a world declaring a
+/// package of its own is left alone.
+fn unversion_user_worlds(wit_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(wit_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.ends_with(".wit") || is_generated_api_file(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(unversioned) = without_api_package_line(&text) else {
+            continue;
+        };
+        match std::fs::write(&path, unversioned) {
+            Ok(()) => tracing::info!(
+                path = %path.display(),
+                "removed the plugin API version from your world file; \
+                 it now follows the API this editor serves"
+            ),
+            Err(error) => tracing::warn!(
+                path = %path.display(),
+                %error,
+                "could not remove the API version from your world file; \
+                 the build fails once the API version moves"
+            ),
+        }
+    }
+}
+
+/// `text` without its `package lattice:plugin-host@...;` line, or `None` when
+/// it has none.
+fn without_api_package_line(text: &str) -> Option<String> {
+    let mut removed = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if !removed && trimmed.starts_with("package lattice:plugin-host@") && trimmed.ends_with(';')
+        {
+            removed = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    removed.then(|| out.trim_start_matches(['\n', '\r']).to_string())
 }
 
 /// Where a scaffolded plugin keeps its own world. Named for the world it
@@ -905,10 +996,12 @@ mod tests {
 
         refresh_wit_package(&dir);
 
-        // The author's world is intact under its new name…
+        // The author's world is intact under its new name, less the API
+        // version it no longer names…
+        let unversioned = "world user-plugin {}\n";
         assert_eq!(
             std::fs::read_to_string(wit.join(USER_WORLD_FILE)).unwrap(),
-            world
+            unversioned
         );
         // …and `plugin.wit` is now the editor's, as the refresh intends.
         let canonical = std::fs::read_to_string(wit.join("plugin.wit")).unwrap();
@@ -919,8 +1012,91 @@ mod tests {
         refresh_wit_package(&dir);
         assert_eq!(
             std::fs::read_to_string(wit.join(USER_WORLD_FILE)).unwrap(),
-            world
+            unversioned
         );
+    }
+
+    /// A world written by an older lattice declared the API package at the
+    /// version it was scaffolded against. Once the API moved, the package was
+    /// declared at two versions and `init.rs` stopped building. The refresh
+    /// removes that one line, and leaves the rest of the file as it was.
+    #[test]
+    fn a_user_world_loses_its_stale_api_version_and_nothing_else() {
+        let dir = tempdir("unversion");
+        let wit = dir.join("wit");
+        std::fs::create_dir_all(&wit).unwrap();
+        let world = "package lattice:plugin-host@0.1.0;\n\n\
+                     // Your init.rs world.\n\
+                     world init {\n    import config;\n}\n";
+        std::fs::write(wit.join("init.wit"), world).unwrap();
+        let own = "package local:mine;\nworld mine {}\n";
+        std::fs::write(wit.join("mine.wit"), own).unwrap();
+
+        refresh_wit_package(&dir);
+
+        assert_eq!(
+            std::fs::read_to_string(wit.join("init.wit")).unwrap(),
+            "// Your init.rs world.\nworld init {\n    import config;\n}\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wit.join("mine.wit")).unwrap(),
+            own,
+            "a world in a package of its own is not the API's to edit"
+        );
+    }
+
+    /// The generated files are listed in a `.gitignore` that also ignores
+    /// itself, so a config kept in git does not change with each editor
+    /// version. The user's own world is not listed.
+    #[test]
+    fn the_generated_api_files_are_ignored_and_the_user_world_is_not() {
+        let dir = tempdir("gitignore");
+        let wit = dir.join("wit");
+        std::fs::create_dir_all(&wit).unwrap();
+        std::fs::write(wit.join("init.wit"), "world init {}\n").unwrap();
+
+        refresh_wit_package(&dir);
+
+        let ignore = std::fs::read_to_string(wit.join(".gitignore")).unwrap();
+        let listed: Vec<&str> = ignore.lines().filter(|l| !l.starts_with('#')).collect();
+        assert!(listed.contains(&".gitignore"));
+        for name in lattice_wit::file_names() {
+            assert!(listed.contains(&name), "{name} is generated, so ignored");
+        }
+        assert!(!listed.contains(&"init.wit"), "the user's world is kept");
+    }
+
+    /// The generated API files are not source: rewriting one (as a new
+    /// lattice serving the same API generation does) leaves the artifact
+    /// current. Editing the user's own world does not.
+    #[test]
+    fn only_the_users_files_count_as_source() {
+        let root = tempdir("generated");
+        let src = source(&root);
+        let user = root.join("user");
+        let b = FakeBuilder::ok();
+        std::fs::create_dir_all(src.join("wit")).unwrap();
+        std::fs::write(src.join("wit").join("init.wit"), "world init {}\n").unwrap();
+        build_plugin(&b, &src, "demo", &user, false);
+        let before = source_stamp(&src);
+
+        let generated = lattice_wit::file_names().next().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(
+            src.join("wit").join(generated),
+            "// another patch release\n",
+        )
+        .unwrap();
+        assert_eq!(source_stamp(&src), before, "a generated file is not source");
+        assert!(matches!(
+            build_plugin(&b, &src, "demo", &user, false),
+            BuildOutcome::Cached { .. }
+        ));
+        assert_eq!(b.calls(), 1, "no rebuild within an API generation");
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(src.join("wit").join("init.wit"), "world init { }\n").unwrap();
+        assert_ne!(source_stamp(&src), before, "the user's world is source");
     }
 
     #[test]
@@ -1321,17 +1497,17 @@ mod tests {
         );
     }
 
-    /// Rewrite the ABI half of a staged stamp, standing in for the editor's
-    /// `wit/` package having moved under an artifact that was already built.
-    /// The real change is a new lattice binary, which a unit test cannot have.
-    fn forge_abi(user_root: &Path, name: &str, abi: &str) {
+    /// Rewrite the API half of a staged stamp, standing in for an artifact
+    /// built by a lattice serving another API generation. The real change is a
+    /// new lattice binary, which a unit test cannot have.
+    fn forge_api(user_root: &Path, name: &str, api: &str) {
         let path = user_root.join(name).join(".build-stamp");
         let text = std::fs::read_to_string(&path).unwrap();
         let stamp = Stamp::parse(&text).unwrap();
         std::fs::write(
             &path,
             Stamp {
-                abi: abi.to_string(),
+                api: api.to_string(),
                 source: stamp.source,
             }
             .render(),
@@ -1339,33 +1515,31 @@ mod tests {
         .unwrap();
     }
 
-    /// **WT.3, the case that was unrepresentable.** A source nobody touched,
-    /// built against an ABI that has since moved, used to look `Cached`: it was
-    /// loaded, failed to instantiate, and said nothing. That is the entire
-    /// reported failure, and the source fingerprint alone cannot see it.
+    /// A source nobody touched, built against another API generation, cannot
+    /// link in this editor: it is rebuilt rather than loaded and left to fail.
     #[test]
-    fn an_artifact_built_against_another_abi_is_stale() {
-        let root = tempdir("abistale");
+    fn an_artifact_built_against_another_api_generation_is_stale() {
+        let root = tempdir("apistale");
         let src = source(&root);
         let user = root.join("user");
         let b = FakeBuilder::ok();
 
         build_plugin(&b, &src, "demo", &user, false);
-        forge_abi(&user, "demo", "0000deadbeef0000");
+        forge_api(&user, "demo", "0.0");
 
         let second = build_plugin(&b, &src, "demo", &user, false);
         assert!(
             matches!(second, BuildOutcome::Fresh { .. }),
-            "the untouched source is rebuilt against the current ABI: {second:?}"
+            "the untouched source is rebuilt against the current API: {second:?}"
         );
         assert_eq!(b.calls(), 2);
 
-        // And the rebuild records the ABI it actually built against, or the
+        // And the rebuild records the generation it built against, or the
         // next boot would rebuild all over again.
         let text = std::fs::read_to_string(user.join("demo").join(".build-stamp")).unwrap();
         assert_eq!(
-            Stamp::parse(&text).unwrap().abi,
-            lattice_wit::ABI_FINGERPRINT
+            Stamp::parse(&text).unwrap().api,
+            lattice_wit::api_generation()
         );
         assert!(matches!(
             build_plugin(&b, &src, "demo", &user, false),
@@ -1374,10 +1548,9 @@ mod tests {
         assert_eq!(b.calls(), 2, "and settles back to a pure load");
     }
 
-    /// A stamp written by a lattice predating the ABI field cannot say what its
-    /// artifact was built against. It must not therefore be read as agreement —
-    /// `Cached` is precisely the false reassurance that hid the failure, and the
-    /// artifacts carrying legacy stamps are the ones most likely to be skewed.
+    /// A stamp written by an older lattice cannot say which API generation its
+    /// artifact was built against, so it is not read as agreement: the
+    /// artifact is rebuilt once.
     #[test]
     fn a_legacy_stamp_does_not_support_a_cached_claim() {
         let root = tempdir("legacy");
@@ -1395,20 +1568,18 @@ mod tests {
         assert_eq!(b.calls(), 2, "rebuilt rather than trusted");
     }
 
-    /// **A pin means keep this build, and the fingerprint is a coarse signal.**
-    /// It hashes the whole package, so it moves when a file the plugin never
-    /// imports changes — a mismatch means "may not load", not "cannot". The
-    /// plan proposed refusing here; refusing would stop plugins that work. The
-    /// skew is warned about and the artifact still loads.
+    /// **A pin means keep this build.** An artifact pinned across an API
+    /// generation is warned about and still loaded; if it cannot link, the
+    /// load failure names it.
     #[test]
-    fn a_pinned_artifact_with_a_skewed_abi_still_loads() {
+    fn a_pinned_artifact_from_another_api_generation_still_loads() {
         let root = tempdir("pinskew");
         let src = source(&root);
         let user = root.join("user");
         let b = FakeBuilder::ok();
 
         build_plugin(&b, &src, "demo", &user, false);
-        forge_abi(&user, "demo", "0000deadbeef0000");
+        forge_api(&user, "demo", "0.0");
 
         let second = build_plugin(&b, &src, "demo", &user, true);
         assert!(
@@ -1421,13 +1592,15 @@ mod tests {
     #[test]
     fn a_stamp_round_trips_and_a_legacy_one_does_not_parse() {
         let stamp = Stamp {
-            abi: "1c4e9f2a70b3d581".into(),
+            api: "0.8".into(),
             source: "mtime:42:files:3".into(),
         };
         assert_eq!(Stamp::parse(&stamp.render()).unwrap(), stamp);
-        // The pre-WT.3 format, and a truncated write.
+        // The older formats (a bare source fingerprint; a package hash with
+        // the source), and a truncated write.
         assert!(Stamp::parse("mtime:42:files:3").is_none());
-        assert!(Stamp::parse("abi:1c4e9f2a70b3d581").is_none());
+        assert!(Stamp::parse("abi:1c4e9f2a70b3d581\nsource:mtime:42:files:3").is_none());
+        assert!(Stamp::parse("api:0.8").is_none());
         assert!(Stamp::parse("").is_none());
     }
 

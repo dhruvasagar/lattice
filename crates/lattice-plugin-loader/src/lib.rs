@@ -521,9 +521,9 @@ fn build_state_of(record: &LoadedRecord, activity: Option<&BuildActivity>) -> Bu
     let Some(dir) = record.source_dir.as_ref() else {
         return BuildState::NotBuilt;
     };
-    // The stamp records what the artifact was built from and (WT.3) against;
-    // the source and this editor's ABI are what they stand at now. PM.5 owns
-    // both halves of that comparison.
+    // The stamp records what the artifact was built from and the plugin API
+    // generation it was built against; the source and this editor's API
+    // generation are what they stand at now.
     let stamp_path = dir.join(".build-stamp");
     let Ok(text) = std::fs::read_to_string(&stamp_path) else {
         // No stamp: the artifact was placed by hand or by a lattice predating
@@ -531,10 +531,9 @@ fn build_state_of(record: &LoadedRecord, activity: Option<&BuildActivity>) -> Bu
         return BuildState::NotBuilt;
     };
     let Some(stamped) = crate::build::Stamp::parse(&text) else {
-        // WT.3: a stamp from a lattice predating the ABI field. It cannot say
-        // what the artifact was built against, so it cannot support a `cached`
-        // claim — and `cached` is exactly the false reassurance that made the
-        // original failure invisible.
+        // A stamp from an older lattice. It cannot say which API generation
+        // the artifact was built against, so it cannot support a `cached`
+        // claim.
         return BuildState::NotBuilt;
     };
     let build_dir = match &source {
@@ -548,9 +547,9 @@ fn build_state_of(record: &LoadedRecord, activity: Option<&BuildActivity>) -> Bu
     if stamped == crate::build::Stamp::current(&build_dir) {
         BuildState::Cached
     } else {
-        // Either the source moved or the ABI did. Both are answered the same
-        // way — rebuild from source — so `:plugins` does not need to
-        // distinguish them, and the build log says which it was.
+        // Either the source moved or the API generation did. Both are
+        // answered the same way — rebuild from source — so `:plugins` does
+        // not need to distinguish them, and the build log says which it was.
         BuildState::Stale
     }
 }

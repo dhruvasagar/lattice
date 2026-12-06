@@ -2060,6 +2060,42 @@ mod reported_vim_grammar_2026_09_11 {
         assert_eq!(a.editor.document.text(), before, "`dd` still refused");
     }
 
+    /// `dd` is refused out loud, as `x` is: a key that changes nothing and
+    /// says nothing reads as broken.
+    #[test]
+    fn dd_in_a_read_only_buffer_says_why_it_did_nothing() {
+        let mut a = app_with("origin\n", 10);
+        a.mutate_editor(|e: &mut lattice_host::editor::Editor| {
+            e.open_synthetic_buffer("*plugin-trace*", "plugin-trace-mode");
+            let b = e.buffers.by_name("*plugin-trace*").expect("exists");
+            if let Some(h) = e.buffers.document_handle(b) {
+                let _ = lattice_runtime::block_on(h.apply_edit_batch(vec![
+                    lattice_protocol::edit::Edit::insert(
+                        lattice_protocol::position::Position::new(0, 0),
+                        "hello world\n",
+                    ),
+                ]));
+            }
+        });
+        a.mutate_editor(|e: &mut lattice_host::editor::Editor| {
+            let _ = e.run_tick_pending();
+        });
+        let before = a.editor.document.text();
+        assert!(before.starts_with("hello"), "precondition: {before:?}");
+        a.editor.last_message = None;
+
+        press_chars(&mut a, "dd");
+
+        assert_eq!(a.editor.document.text(), before);
+        let echo = a
+            .editor
+            .last_message
+            .as_ref()
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        assert!(echo.contains("read-only"), "echo was {echo:?}");
+    }
+
     /// **Reported 2026-09-11:** files could not be deleted from an oil buffer
     /// in Visual mode.
     ///

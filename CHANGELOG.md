@@ -22,6 +22,7 @@
 - **`:w <path>` in an oil listing writes a copy instead of applying the edits.** It used to ignore the path and change the directory, as a bare `:w` does. It now writes the listing's text to `path`, as `:w <path>` does from any buffer, and leaves the directory alone. A bare `:w` still applies.
 
 ### Fixed
+- **In Normal mode the cursor rests on the last character, never past it.** `$` left the cursor on the line break after the last character, and so did `j` or `k` onto a shorter line. From there `ciw` took the line break and joined the next line on. Insert mode still goes past the last character (`A`, `<End>`), and `$jj` and `jj` across a short line keep the column they were aiming for.
 - **`dd` on an empty line deletes it, and `yy` there yanks it.** Both did nothing: the line has no text, and the operators stopped at the empty range before taking in its line break. `p` after such a `yy` put back whatever the register held before.
 - **`}`, `ip` and `ap` reach the last line of the last paragraph.** In a file ending with a newline, which is nearly every file, the last paragraph was taken to end one line early: `}` did not move off it, and `dip`, `yip` or `vip` on it took only its first line.
 - **`<C-h>` in the `:customize` picker opens its own help page.** It opened the general picker page instead.

@@ -912,6 +912,57 @@ mod tests {
         assert_eq!(body(&a), "one\n\n\ntwo\n");
     }
 
+    /// In Normal mode the cursor rests on a character, never on the line
+    /// break after the last one: `$` lands on the last character.
+    #[test]
+    fn dollar_lands_on_the_last_character() {
+        let mut a = at("hello world\nnext\n", 0, 0);
+        press_chars(&mut a, "$");
+        assert_eq!(cursor(&a), (0, 10));
+    }
+
+    /// After `$` the goal is each line's end, and each line is entered on its
+    /// last character, the short one included.
+    #[test]
+    fn dollar_then_j_lands_on_each_lines_last_character() {
+        let mut a = at("abcdefghijkl\nab\nabcdefghijkl\n", 0, 0);
+        press_chars(&mut a, "$j");
+        assert_eq!(cursor(&a), (1, 1));
+        press_chars(&mut a, "j");
+        assert_eq!(cursor(&a), (2, 11));
+    }
+
+    /// `j` onto a shorter line lands on its last character, and the column
+    /// the cursor came from is still the goal for the next `j`.
+    #[test]
+    fn j_onto_a_shorter_line_lands_on_its_last_character() {
+        let mut a = at("abcdefghijkl\nab\nabcdefghijkl\n", 0, 0);
+        press_chars(&mut a, "9lj");
+        assert_eq!(cursor(&a), (1, 1));
+        press_chars(&mut a, "j");
+        assert_eq!(cursor(&a), (2, 9));
+    }
+
+    /// `$ciw` changes the last word of the line and leaves the next line
+    /// where it was.
+    #[test]
+    fn dollar_ciw_changes_the_last_word_only() {
+        let mut a = at("foo bar\nnext\n", 0, 0);
+        press_chars(&mut a, "$ciwX");
+        press_esc(&mut a);
+        assert_eq!(body(&a), "foo X\nnext\n");
+    }
+
+    /// Insert mode still goes past the last character: `A` appends there.
+    #[test]
+    fn append_still_types_after_the_last_character() {
+        let mut a = at("hello\n", 0, 0);
+        press_chars(&mut a, "A!");
+        press_esc(&mut a);
+        assert_eq!(body(&a), "hello!\n");
+        assert_eq!(cursor(&a), (0, 5), "Esc steps back onto the `!`");
+    }
+
     /// vim: `>>` from 1,5 → 1,5 — the first non-blank of the line it shifted,
     /// which moved right with the indent. Verified against vim 9.2.
     ///
@@ -1058,7 +1109,7 @@ mod tests {
     fn jj_across_a_short_line_returns_to_the_goal_column() {
         let mut a = at_ragged(0, 8);
         press_chars(&mut a, "j");
-        assert_eq!(cursor(&a), (1, 2), "clamped to the short line");
+        assert_eq!(cursor(&a), (1, 1), "on the short line's last character");
         press_chars(&mut a, "j");
         assert_eq!(cursor(&a), (2, 8), "and back to the column we started in");
     }
@@ -1072,11 +1123,12 @@ mod tests {
     }
 
     /// vim: any horizontal move re-sets the goal — `j h j` lands on `h`'s
-    /// column, not on the one `j` was aiming at.
+    /// column, not on the one `j` was aiming at. `j` rests on the short
+    /// line's last character (1), so `h` goes to 0.
     #[test]
     fn a_horizontal_motion_resets_the_goal_column() {
         let mut a = at_ragged(0, 8);
         press_chars(&mut a, "jhj");
-        assert_eq!(cursor(&a), (2, 1));
+        assert_eq!(cursor(&a), (2, 0));
     }
 }

@@ -668,6 +668,7 @@ impl Editor {
 
         let mut out = DispatchOutcome::default();
         handle_action(self, action, &mut out);
+        self.rest_normal_cursor_on_a_character();
 
         // Auto-dismiss check. Requires:
         //   - popup was in State A pre-dispatch (shown, never focused)
@@ -9285,6 +9286,35 @@ impl Editor {
         if self.cursor.byte > len {
             self.cursor.byte = len;
         }
+    }
+
+    /// Normal mode's rule, as vim's: the cursor rests ON a character, never
+    /// on the line break after the last one.
+    ///
+    /// Motions may still target that position, and must: `$` aims past the
+    /// last character so `d$` and `c$` reach the end of the line, and `j` onto
+    /// a shorter line clamps its goal column to the line's length. Insert mode
+    /// needs it too (`A`, `<End>`). So the rule is the mode's, applied once a
+    /// dispatch is done, rather than any one motion's. Leaving the cursor on
+    /// the line break let `ciw` there take the break and join the next line.
+    ///
+    /// Only the cursor moves; the goal column is left alone, so `$jj` stays
+    /// at each line's end and `jj` across a short line returns to its column.
+    pub fn rest_normal_cursor_on_a_character(&mut self) {
+        if self.modal != ModalState::Normal || self.cursor.byte == 0 {
+            return;
+        }
+        let buffer = self.active_text();
+        if self.cursor.byte < buffer.line_byte_len(self.cursor.line) {
+            return;
+        }
+        let text = buffer.line(self.cursor.line).unwrap_or_default();
+        // A CRLF line's `\r` is part of its break, not a character to rest on.
+        let text = text.strip_suffix('\r').unwrap_or(&text);
+        self.cursor.byte = text
+            .char_indices()
+            .next_back()
+            .map_or(0, |(start, _)| start as u32);
     }
 
     /// Legacy alias for [`Self::clamp_cursor_to_active_buffer`] used

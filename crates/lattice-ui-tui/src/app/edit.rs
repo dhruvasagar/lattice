@@ -1042,7 +1042,8 @@ mod tests {
         a.editor.cursor = Position::new(0, 2);
         a.apply(Action::ToggleCaseAtCursor);
         assert_eq!(a.editor.document.text(), "hi");
-        assert_eq!(a.editor.cursor, Position::new(0, 2));
+        // Nothing toggled; Normal mode then rests the cursor on the `i`.
+        assert_eq!(a.editor.cursor, Position::new(0, 1));
     }
 
     #[test]
@@ -1222,7 +1223,8 @@ mod tests {
         a.editor.cursor = Position::new(0, 5);
         a.apply(Action::PasteText(" world".into()));
         assert_eq!(a.editor.document.text(), "hello world");
-        assert_eq!(a.editor.cursor, Position::new(0, 11));
+        // On the last character pasted, as vim's `i<paste><Esc>` leaves it.
+        assert_eq!(a.editor.cursor, Position::new(0, 10));
         // One bracketed-paste = one undo unit.
         a.apply(Action::Undo);
         assert_eq!(a.editor.document.text(), "hello");
@@ -1283,7 +1285,8 @@ mod tests {
         a.editor.cursor = Position::new(0, 1);
         a.apply(Action::PasteText("\nb\nc".into()));
         assert_eq!(a.editor.document.text(), "a\nb\nc");
-        assert_eq!(a.editor.cursor, Position::new(2, 1));
+        // On the last character pasted, the `c`.
+        assert_eq!(a.editor.cursor, Position::new(2, 0));
     }
 
     fn enter_block_visual(text: &str, anchor: Position, head: Position) -> App {

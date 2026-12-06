@@ -34,6 +34,7 @@
 
 pub mod global_mode;
 pub mod modes;
+pub mod options;
 pub mod source;
 
 pub use global_mode::{OilGlobalMode, register_oil_global_mode};
@@ -125,33 +126,12 @@ impl OilSnapshot {
     /// sync bug where post-navigate state could drift (the
     /// buffer-local IS the state).
     pub fn apply(&mut self, dir: &Path, current_text: &str) -> std::io::Result<()> {
-        let current_names: Vec<String> = current_text
-            .lines()
-            .map(|l| l.trim().to_owned())
-            .filter(|l| !l.is_empty())
-            .collect();
-
-        let snap_names: std::collections::HashSet<&str> =
-            self.entries.iter().map(|e| e.name.as_str()).collect();
-        let curr_set: std::collections::HashSet<&str> =
-            current_names.iter().map(|s| s.as_str()).collect();
-
-        let deleted: Vec<&OilEntry> = self
-            .entries
-            .iter()
-            .filter(|e| !curr_set.contains(e.name.as_str()))
-            .collect();
-
-        let created: Vec<&str> = current_names
-            .iter()
-            .map(|s| s.as_str())
-            .filter(|name| !snap_names.contains(*name))
-            .collect();
+        let (deleted, created) = self.diff(current_text);
 
         // Rename heuristic: exactly 1 delete + 1 create → use fs::rename
         if deleted.len() == 1 && created.len() == 1 {
             let from = dir.join(&deleted[0].name);
-            let to = dir.join(created[0]);
+            let to = dir.join(&created[0]);
             std::fs::rename(&from, &to)?;
         } else {
             for entry in &deleted {
@@ -177,6 +157,51 @@ impl OilSnapshot {
         // Refresh from disk so the next diff is against reality.
         self.entries = read_dir_entries(dir)?;
         Ok(())
+    }
+
+    /// The directories [`Self::apply`] would delete that still hold
+    /// something, by name, in listing order. A lone delete paired with a lone
+    /// create is a rename and deletes nothing. A directory whose contents
+    /// cannot be read counts as non-empty: when in doubt, ask.
+    pub fn non_empty_dirs_to_delete(&self, dir: &Path, current_text: &str) -> Vec<String> {
+        let (deleted, created) = self.diff(current_text);
+        if deleted.len() == 1 && created.len() == 1 {
+            return Vec::new();
+        }
+        deleted
+            .into_iter()
+            .filter(|entry| entry.is_dir)
+            .filter(|entry| {
+                std::fs::read_dir(dir.join(&entry.name))
+                    .map_or(true, |mut children| children.next().is_some())
+            })
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
+    /// The listing's edits against the snapshot: the entries whose rows are
+    /// gone, and the names of rows that are new.
+    fn diff(&self, current_text: &str) -> (Vec<&OilEntry>, Vec<String>) {
+        let current_names: Vec<String> = current_text
+            .lines()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let snap_names: std::collections::HashSet<&str> =
+            self.entries.iter().map(|e| e.name.as_str()).collect();
+        let curr_set: std::collections::HashSet<&str> =
+            current_names.iter().map(|s| s.as_str()).collect();
+        let deleted = self
+            .entries
+            .iter()
+            .filter(|e| !curr_set.contains(e.name.as_str()))
+            .collect();
+        let created = current_names
+            .iter()
+            .filter(|name| !snap_names.contains(name.as_str()))
+            .cloned()
+            .collect();
+        (deleted, created)
     }
 }
 

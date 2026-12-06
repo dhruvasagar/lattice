@@ -57,6 +57,10 @@ fn register_oil_commands(registry: &mut CommandRegistry) {
             crate::oil::modes::OIL_WRITE_ACTION,
             "oil `:w`: apply the listing's renames, deletes and creates to its directory.",
         ),
+        (
+            crate::oil::modes::OIL_WRITE_CONFIRMED_ACTION,
+            "oil `:w`, answered yes: apply the listing's edits, deleting the non-empty directories it asked about.",
+        ),
     ] {
         registry.register_action(
             name,

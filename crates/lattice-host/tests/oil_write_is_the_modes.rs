@@ -105,3 +105,96 @@ fn w_with_a_path_writes_a_copy_of_the_listing_and_applies_nothing() {
         "c.txt\nb.txt"
     );
 }
+
+/// A listing of a directory holding `a.txt` and a directory `sub`, with the
+/// `sub` row (line 0, directories sort first) deleted. `sub` holds a file
+/// when `full`.
+fn listing_with_a_directory_deleted(dir: &std::path::Path, full: bool) -> Editor {
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    if full {
+        std::fs::write(dir.join("sub").join("keep.txt"), "precious\n").unwrap();
+    }
+    std::fs::write(dir.join("a.txt"), "").unwrap();
+    let mut editor = boot();
+    editor.do_open_oil(Some(dir.to_path_buf()));
+    assert_eq!(listing_text(&editor), "sub\na.txt");
+    let row = Range::new(Position::new(0, 0), Position::new(1, 0));
+    lattice_runtime::block_on(editor.document.apply_edit(Edit::delete(row))).unwrap();
+    editor.cursor = Position::new(0, 0);
+    editor
+}
+
+fn dialog_open(editor: &Editor) -> bool {
+    editor
+        .picker
+        .as_ref()
+        .is_some_and(|p| p.transient.is_some())
+}
+
+fn key(editor: &mut Editor, chord: lattice_protocol::chord::KeyChord) {
+    let mut partial = Vec::new();
+    let _ = editor.dispatch_chord(chord, &mut partial);
+}
+
+#[test]
+fn w_asks_before_deleting_a_directory_that_holds_something() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = listing_with_a_directory_deleted(dir.path(), true);
+
+    let _ = ex(&mut editor, "w");
+
+    assert!(
+        dialog_open(&editor),
+        "`:w` asks first; echo: {}",
+        echo(&editor)
+    );
+    assert!(
+        dir.path().join("sub/keep.txt").exists(),
+        "nothing is deleted before the answer"
+    );
+    key(&mut editor, lattice_protocol::chord::KeyChord::char('y'));
+    assert!(
+        !dir.path().join("sub").exists(),
+        "`y` deletes it; echo: {}",
+        echo(&editor)
+    );
+}
+
+#[test]
+fn escaping_the_question_deletes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = listing_with_a_directory_deleted(dir.path(), true);
+
+    let _ = ex(&mut editor, "w");
+    assert!(dialog_open(&editor));
+    key(
+        &mut editor,
+        lattice_protocol::chord::KeyChord::special(lattice_protocol::chord::SpecialKey::Esc),
+    );
+
+    assert!(!dialog_open(&editor));
+    assert!(dir.path().join("sub/keep.txt").exists());
+}
+
+#[test]
+fn w_deletes_an_empty_directory_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = listing_with_a_directory_deleted(dir.path(), false);
+
+    let _ = ex(&mut editor, "w");
+
+    assert!(!dialog_open(&editor));
+    assert!(!dir.path().join("sub").exists(), "{}", echo(&editor));
+}
+
+#[test]
+fn with_confirm_delete_off_w_does_not_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = listing_with_a_directory_deleted(dir.path(), true);
+    let _ = ex(&mut editor, "set nooil.confirm-delete");
+
+    let _ = ex(&mut editor, "w");
+
+    assert!(!dialog_open(&editor));
+    assert!(!dir.path().join("sub").exists(), "{}", echo(&editor));
+}

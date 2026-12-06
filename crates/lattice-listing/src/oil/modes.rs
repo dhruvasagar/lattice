@@ -139,7 +139,11 @@ impl Mode for OilMode {
             oil_open_in_target("action:oil-follow-tab", OpenTarget::Tab),
             ActionHandlerContribution {
                 action_name: OIL_WRITE_ACTION,
-                handler: Arc::new(|ctx: &ActionContext<'_>| Some(oil_write(ctx))),
+                handler: Arc::new(|ctx: &ActionContext<'_>| Some(oil_write(ctx, true))),
+            },
+            ActionHandlerContribution {
+                action_name: OIL_WRITE_CONFIRMED_ACTION,
+                handler: Arc::new(|ctx: &ActionContext<'_>| Some(oil_write(ctx, false))),
             },
         ]
     }
@@ -178,6 +182,10 @@ pub(crate) fn oil_parent_directory(ctx: &ActionContext<'_>) -> Option<Effect> {
 /// The action `:w` runs in an oil buffer ([`Mode::write_action`]).
 pub(crate) const OIL_WRITE_ACTION: &str = "action:oil-write";
 
+/// The `y` of the question `:w` asks before deleting a directory that still
+/// holds something: the same write, without asking again.
+pub(crate) const OIL_WRITE_CONFIRMED_ACTION: &str = "action:oil-write-confirmed";
+
 /// `:w` in an oil buffer: apply the listing's edits — renames, deletes,
 /// creates, derived by diffing its text against the snapshot it was rendered
 /// from — to the directory, then re-list it with the cursor on the entry it was
@@ -187,7 +195,12 @@ pub(crate) const OIL_WRITE_ACTION: &str = "action:oil-write";
 /// listing from a source that cannot be written (a revision's tree) refuses
 /// before anything reaches the disk, and a failed apply names the error and
 /// leaves the edits in the buffer.
-fn oil_write(ctx: &ActionContext<'_>) -> Effect {
+///
+/// With `ask` set and `oil.confirm-delete` on, a write that would delete a
+/// directory still holding something touches nothing and asks instead; its
+/// `y` runs this again without asking. Answering anything else cannot reach
+/// the disk, because the code that deletes is never run.
+fn oil_write(ctx: &ActionContext<'_>, ask: bool) -> Effect {
     let error = |text: String| Effect::Echo {
         level: lattice_grammar::EchoLevel::Error,
         text,
@@ -211,6 +224,17 @@ fn oil_write(ctx: &ActionContext<'_>) -> Effect {
         .buffer_local::<OilSnapshotLocal>()
         .map(|s| s.0.clone())
         .unwrap_or_default();
+    if ask && confirm_delete(ctx) {
+        let doomed = snapshot.non_empty_dirs_to_delete(&dir, &text);
+        if !doomed.is_empty() {
+            return Effect::Confirm {
+                prompt: delete_prompt(&doomed),
+                yes_action: OIL_WRITE_CONFIRMED_ACTION.to_string(),
+                no_action: None,
+                args: lattice_grammar::Args::None,
+            };
+        }
+    }
     if let Err(e) = snapshot.apply(&dir, &text) {
         return error(format!("oil apply error: {e}"));
     }
@@ -233,6 +257,35 @@ fn oil_write(ctx: &ActionContext<'_>) -> Effect {
             text: format!("oil: applied changes in {}", dir.display()),
         },
     ])
+}
+
+/// Whether `:w` asks before deleting a non-empty directory. A missing config
+/// registry resolves to the option's default.
+fn confirm_delete(ctx: &ActionContext<'_>) -> bool {
+    ctx.services
+        .get::<Arc<lattice_config::ConfigRegistry>>()
+        .and_then(|config| config.get_typed::<super::options::OilConfirmDelete>())
+        .is_none_or(|on| *on)
+}
+
+/// The question for deleting `dirs`, naming them so it can be answered
+/// without looking away from it.
+fn delete_prompt(dirs: &[String]) -> String {
+    const NAMED: usize = 3;
+    match dirs {
+        [one] => format!("Delete directory {one}/ and everything in it?"),
+        _ => {
+            let mut names: Vec<String> = dirs.iter().take(NAMED).map(|d| format!("{d}/")).collect();
+            if dirs.len() > NAMED {
+                names.push(format!("and {} more", dirs.len() - NAMED));
+            }
+            format!(
+                "Delete {} directories and everything in them: {}?",
+                dirs.len(),
+                names.join(", ")
+            )
+        }
+    }
 }
 
 /// The source this oil buffer lists from — the filesystem unless the

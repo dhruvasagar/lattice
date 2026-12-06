@@ -39958,9 +39958,11 @@ impl Editor {
                         events: &self.event_bus,
                         prompt_value: None,
                         args,
-                        // LM.1: transient/confirm execute path — not a
-                        // listing chord; no buffer-locals read needed.
-                        buffer_locals: None,
+                        // The buffer the transient was opened over. A
+                        // confirm's execute half acts on it, and a listing
+                        // reads its state from its locals: oil's `:w`
+                        // finds its directory and snapshot there.
+                        buffer_locals: self.buffer_locals.get(&self.document_buffer_id),
                     };
                     if let Some(effect) = handler(&ctx) {
                         // `apply_effect_host` already pushes non-`None`

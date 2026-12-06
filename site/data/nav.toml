@@ -178,6 +178,7 @@ description = "Shells as buffers, one-off shell commands, and background-work no
 docs = [
   "terminal-mode",
   "shell-command-mode",
+  "shell-exec-mode",
   "notifications",
 ]
 
@@ -202,6 +203,7 @@ title = "Configuring"
 docs = [
   "options",
   "customize",
+  "customize-mode",
   "init",
   "emacs-keys-mode",
   "troubleshooting-keys",
@@ -467,6 +469,8 @@ docs = [
 "lsp-mode"             = "The lsp-mode gate"
 "compilation-mode"     = "Compilation"
 "shell-command-mode"   = "Shell commands"
+"shell-exec-mode"      = "g! — run text as a command"
+"customize-mode"       = "The customize view's keys"
 "project"              = "Projects"
 "error-list"           = "The error list"
 "magit-status-mode"    = "The status buffer"

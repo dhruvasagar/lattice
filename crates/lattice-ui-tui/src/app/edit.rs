@@ -2134,6 +2134,50 @@ mod reported_vim_grammar_2026_09_11 {
         );
     }
 
+    /// An operator says several things at once, and an oil listing gets all
+    /// of them: `cc` clears the row AND leaves you in Insert to type the new
+    /// name. The listing used to get only the edit, so `cc` dropped straight
+    /// back to Normal.
+    #[test]
+    fn cc_in_an_oil_buffer_clears_the_row_and_types_its_new_name() {
+        use crate::app::test_helpers::{press, press_chars};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("alpha.txt"), "").unwrap();
+        std::fs::write(dir.path().join("bravo.txt"), "").unwrap();
+        let mut a = app_with("scratch\n", 20);
+        a.do_open_oil(Some(dir.path().to_path_buf()));
+        assert_eq!(a.editor.document.text(), "alpha.txt\nbravo.txt");
+
+        press_chars(&mut a, "ggcc");
+        assert_eq!(
+            a.editor.modal,
+            lattice_grammar::ModalState::Insert,
+            "`cc` leaves you typing"
+        );
+        press_chars(&mut a, "charlie.txt");
+        press(&mut a, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(a.editor.document.text(), "charlie.txt\nbravo.txt");
+    }
+
+    /// `dd` in an oil listing yanks the row it deletes, so `p` moves it.
+    #[test]
+    fn dd_then_p_moves_a_row_in_an_oil_buffer() {
+        use crate::app::test_helpers::press_chars;
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("alpha.txt"), "").unwrap();
+        std::fs::write(dir.path().join("bravo.txt"), "").unwrap();
+        let mut a = app_with("scratch\n", 20);
+        a.do_open_oil(Some(dir.path().to_path_buf()));
+        assert_eq!(a.editor.document.text(), "alpha.txt\nbravo.txt");
+
+        press_chars(&mut a, "ggddp");
+
+        let text = a.editor.document.text();
+        assert_eq!(text.lines().collect::<Vec<_>>(), ["bravo.txt", "alpha.txt"]);
+    }
+
     /// Is the oil failure oil-specific, or is `V` linewise-delete broken
     /// everywhere? Same keys, plain buffer.
     #[test]

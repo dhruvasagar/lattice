@@ -48573,6 +48573,18 @@ fn apply_effect_host(
     }
 }
 
+/// `effect` as the list of its non-`Many` leaves, in order.
+fn flatten_effect(effect: lattice_grammar::Effect, into: &mut Vec<lattice_grammar::Effect>) {
+    match effect {
+        lattice_grammar::Effect::Many(parts) => {
+            for part in parts {
+                flatten_effect(part, into);
+            }
+        }
+        other => into.push(other),
+    }
+}
+
 /// 5.5.G.23: read-only-motion / oil / help / file-tree dispatch
 /// runners. Migrated from `lattice-ui-tui::app::dispatch` alongside
 /// the keystone `Action::Invoke` slice. Pre- and post-effect work
@@ -48680,40 +48692,44 @@ impl Editor {
         let new_text = temp_doc.buffer().as_string();
         self.replace_owned_buffer(oil_id, &new_text);
         let mut should_exit_visual = false;
-        match &effect {
-            Effect::Edits(edits) => {
-                if let Some(first) = edits.first() {
-                    self.cursor = first.original_range.start;
+        // An operator says several things at once through `Effect::Many`:
+        // `cc` edits, yanks and enters Insert; `dd` edits, yanks and moves the
+        // cursor. Every leaf is applied, in order.
+        let mut leaves = Vec::new();
+        flatten_effect(effect, &mut leaves);
+        for leaf in &leaves {
+            match leaf {
+                Effect::Edits(edits) => {
+                    if let Some(first) = edits.first() {
+                        self.cursor = first.original_range.start;
+                    }
+                    self.last_change = Some(inv_for_repeat.clone());
+                    should_exit_visual = true;
                 }
-                self.last_change = Some(inv_for_repeat);
-                should_exit_visual = true;
+                Effect::CursorMove(pos) => {
+                    self.cursor = *pos;
+                }
+                Effect::SelectionChange(set) => {
+                    let primary = set.primary();
+                    self.cursor = primary.head;
+                }
+                Effect::Yank {
+                    register,
+                    content,
+                    kind,
+                    explicit_yank,
+                } => {
+                    self.store_yank(*register, content.clone(), *kind, *explicit_yank);
+                    should_exit_visual = true;
+                }
+                Effect::EnterMode(modal) => {
+                    self.modal = *modal;
+                }
+                // Ex-command effects and the other variants are not produced
+                // by a motion, operator or text object against an oil buffer;
+                // they reach it through the ex-command dispatcher.
+                _ => {}
             }
-            Effect::CursorMove(pos) => {
-                self.cursor = *pos;
-            }
-            Effect::SelectionChange(set) => {
-                let primary = set.primary();
-                self.cursor = primary.head;
-            }
-            Effect::Yank {
-                register,
-                content,
-                kind,
-                explicit_yank,
-            } => {
-                self.store_yank(*register, content.clone(), *kind, *explicit_yank);
-                should_exit_visual = true;
-            }
-            Effect::EnterMode(modal) => {
-                self.modal = *modal;
-            }
-            Effect::None => {}
-            // Ex-command effects + other variants don't apply
-            // to oil's keystroke path; they route through the
-            // ex-command dispatcher (do_write / etc.) and are
-            // never produced by motion / operator / text-object
-            // invocations against an oil buffer.
-            _ => {}
         }
         if was_visual && should_exit_visual && matches!(self.modal, ModalState::Visual(_)) {
             self.do_exit_visual();

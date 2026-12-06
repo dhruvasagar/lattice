@@ -12,8 +12,8 @@ reproduce is marked ❌ with what was tried.
 
 | Slice | Status | What |
 |---|---|---|
-| BQ.1 | 📝 | `dd` on an empty line does nothing; it must delete the line. |
-| BQ.2 | 📝 | `$` then `ciw` at the end of a line joins the next line on (suspected; reproduce first). |
+| BQ.1 | ✅ | `dd` on an empty line does nothing; it must delete the line. `yy` there yanked nothing either: both operators returned on the empty range before the linewise extension took in the line break. |
+| BQ.2 | 📝 | In Normal mode the cursor can rest past the last character, on the line break: `$` lands there, and so does `j`/`k` onto a shorter line. From there `ciw` takes the line break and joins the next line on (reported 2026-12-05 as `$ciw`; the resting place reported 2026-12-06). |
 | BQ.3 | 📝 | `dd` and the other operators in a read-only buffer are refused without a word; the echo line should say why. |
 | BQ.4 | 📝 | oil: `cc` drops out of Insert instead of leaving the line empty to type into. |
 | BQ.5 | 📝 | The `oil.confirm-delete` option is registered but nothing reads it. |

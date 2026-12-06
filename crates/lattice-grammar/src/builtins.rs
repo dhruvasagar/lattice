@@ -3375,7 +3375,9 @@ fn text_object_around_brackets(
 // and the yank in a single dispatched commit.
 
 fn operator_delete(ctx: &mut OperatorContext) -> Result<Effect, CommandError> {
-    if ctx.range.is_empty() {
+    // An empty line's linewise range is empty too, and `dd` still takes
+    // the line: what it deletes is the line break the extension adds.
+    if ctx.range.is_empty() && !ctx.linewise {
         return Ok(Effect::None);
     }
     // Slice 8.i.4.g: vim's `dd` / `Ndd` consumes the line(s) AND
@@ -3402,24 +3404,26 @@ fn operator_delete(ctx: &mut OperatorContext) -> Result<Effect, CommandError> {
     } else {
         ctx.document.buffer().slice(ctx.range)?
     };
-    let edit = Edit::delete(edit_range);
-    let applied = ctx.document.apply_edit(edit)?;
     let yank_kind = if ctx.linewise {
         YankKind::Linewise
     } else {
         YankKind::Charwise
     };
-    let mut effects = vec![
-        Effect::Edits(vec![applied]),
-        Effect::Yank {
-            register: ctx.register,
-            content: yanked,
-            kind: yank_kind,
-            // Delete populates registers but is NOT an explicit yank —
-            // it must not mirror to the system clipboard (yank-only rule).
-            explicit_yank: false,
-        },
-    ];
+    let mut effects = Vec::new();
+    // Nothing to remove only when the buffer is one empty line: there is
+    // no line break to take. The line is still yanked, as vim does.
+    if !edit_range.is_empty() {
+        let applied = ctx.document.apply_edit(Edit::delete(edit_range))?;
+        effects.push(Effect::Edits(vec![applied]));
+    }
+    effects.push(Effect::Yank {
+        register: ctx.register,
+        content: yanked,
+        kind: yank_kind,
+        // Delete populates registers but is NOT an explicit yank —
+        // it must not mirror to the system clipboard (yank-only rule).
+        explicit_yank: false,
+    });
     // VM.3m: after a LINEWISE delete vim puts the cursor on the first non-blank
     // of the line that moved up (`dd` from 1,6 lands on 1,5 of a 4-indented
     // line; `dk` and `2dj` likewise). A charwise delete leaves it at the edit's
@@ -3521,7 +3525,8 @@ fn operator_replace_char(ctx: &mut OperatorContext) -> Result<Effect, CommandErr
 // touching the buffer.
 
 fn operator_yank(ctx: &mut OperatorContext) -> Result<Effect, CommandError> {
-    if ctx.range.is_empty() {
+    // `yy` on an empty line yanks it: a linewise "\n".
+    if ctx.range.is_empty() && !ctx.linewise {
         return Ok(Effect::None);
     }
     // Slice 8.i.4.g: vim's `yy` / `Nyy` yanks line(s) WITH the
@@ -8002,8 +8007,10 @@ mod tests {
         assert_eq!(doc.text(), original);
     }
 
+    /// `:%y` on an empty buffer yanks its one empty line, as vim does: a
+    /// linewise "\n", so a `p` after it puts an empty line.
     #[test]
-    fn yank_empty_range_returns_none() {
+    fn yanking_an_empty_buffer_yanks_one_empty_line() {
         let (registry, b, mut doc) = fixture("");
         let inv = CommandInvocation::of(b.yank.0).with_range(crate::range::Range::Whole);
         let effect = execute(
@@ -8015,8 +8022,16 @@ mod tests {
             &CancellationToken::never(),
         )
         .unwrap();
-        // Empty buffer / empty range -> Effect::None.
-        assert!(matches!(effect, Effect::None));
+        match effect {
+            Effect::Many(parts) => match &parts[0] {
+                Effect::Yank { kind, content, .. } => {
+                    assert_eq!(*kind, YankKind::Linewise);
+                    assert_eq!(content, "\n");
+                }
+                other => panic!("expected a linewise Yank, got {other:?}"),
+            },
+            other => panic!("expected Many, got {other:?}"),
+        }
     }
 
     // ---- delete-yanks-into-register (composite verification) ----

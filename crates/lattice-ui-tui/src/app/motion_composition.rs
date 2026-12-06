@@ -882,6 +882,36 @@ mod tests {
         assert_eq!(cursor(&a), (0, 4));
     }
 
+    /// `dd` on an empty line deletes it, as on any other; the line below
+    /// moves up and the cursor goes to its first non-blank.
+    #[test]
+    fn dd_on_an_empty_line_deletes_it() {
+        let mut a = at(SIXI, 2, 0);
+        press_chars(&mut a, "dd");
+        assert_eq!(body(&a), "  one a\n    two b\n  four d\n  five e\n  six f");
+        assert_eq!(cursor(&a), (2, 2));
+    }
+
+    /// The same in a file that ends with a newline, which is nearly every
+    /// file: the empty line in the middle goes, the last line stays.
+    #[test]
+    fn dd_on_an_empty_line_of_a_newline_ended_file_deletes_it() {
+        let mut a = at("one\n\ntwo\n", 1, 0);
+        press_chars(&mut a, "dd");
+        assert_eq!(body(&a), "one\ntwo\n");
+        assert_eq!(cursor(&a), (1, 0));
+    }
+
+    /// `yy` on an empty line yanks it, so `p` puts another empty line below
+    /// rather than whatever the register held before.
+    #[test]
+    fn yy_on_an_empty_line_yanks_it() {
+        let mut a = at("one\n\ntwo\n", 0, 0);
+        press_chars(&mut a, "yyj");
+        press_chars(&mut a, "yyp");
+        assert_eq!(body(&a), "one\n\n\ntwo\n");
+    }
+
     /// vim: `>>` from 1,5 → 1,5 — the first non-blank of the line it shifted,
     /// which moved right with the indent. Verified against vim 9.2.
     ///

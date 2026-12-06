@@ -482,9 +482,26 @@ fn customize_reset_writes_the_default_for_w_to_apply() {
     );
 }
 
-/// `gr` on a view with edits `:w` has not applied keeps them.
-#[test]
-fn reading_the_values_again_keeps_unapplied_edits() {
+/// Type `keys` in Normal mode as one chord sequence, the way `gr` arrives
+/// from a keyboard: through the shared `refreshable-view-mode` binding.
+fn press(editor: &mut Editor, keys: &str) {
+    let mut partial = Vec::new();
+    for c in keys.chars() {
+        let _ = editor.dispatch_chord(lattice_protocol::chord::KeyChord::char(c), &mut partial);
+    }
+}
+
+/// The question on screen, if a dialog is open.
+fn question(editor: &Editor) -> Option<String> {
+    editor
+        .picker
+        .as_ref()
+        .and_then(|p| p.transient.as_ref())
+        .map(|t| t.title.clone())
+}
+
+/// A view with one edit `:w` has not applied.
+fn edited_view() -> (Editor, String) {
     let mut editor = boot();
     let _ = ex(&mut editor, "customize window");
     let _ = ex(
@@ -492,7 +509,84 @@ fn reading_the_values_again_keeps_unapplied_edits() {
         "%s/start-maximized = false/start-maximized = true/",
     );
     let edited = text(&editor);
-    let _ = editor.invoke_command_named(lattice_mode::modes::customize::REFRESH_ACTION, Args::None);
+    (editor, edited)
+}
+
+/// `gr` over edits `:w` has not applied asks before it throws them away,
+/// rather than doing nothing; `n` keeps them.
+#[test]
+fn gr_over_unapplied_edits_asks_and_no_keeps_them() {
+    let (mut editor, edited) = edited_view();
+
+    press(&mut editor, "gr");
+
+    assert_eq!(
+        question(&editor).as_deref(),
+        Some("Discard 1 change :w has not applied, and read the values again?"),
+        "echo: {}",
+        echo(&editor)
+    );
+    assert_eq!(text(&editor), edited, "nothing is lost before the answer");
+    press(&mut editor, "n");
+    assert_eq!(question(&editor), None);
+    assert_eq!(text(&editor), edited);
+    assert!(dirty(&editor), "the edit still waits for :w");
+}
+
+/// `y` reads the values again over the edits, and applies none of them.
+#[test]
+fn gr_then_yes_reads_the_values_again() {
+    let (mut editor, _) = edited_view();
+
+    press(&mut editor, "gr");
+    press(&mut editor, "y");
+
+    assert_eq!(question(&editor), None);
+    assert!(
+        text(&editor).contains("\nui.window.start-maximized = false\n"),
+        "{}",
+        text(&editor)
+    );
+    assert!(!dirty(&editor), "the view is its values again");
+    assert_eq!(option(&editor, "ui.window.start-maximized"), "false");
+}
+
+/// A view with nothing unapplied is read again at once: `gr` asks only when
+/// there is something to lose. The option is set behind the view's back, so
+/// only `gr` can bring the new value in.
+#[test]
+fn gr_on_a_clean_view_reads_the_values_without_asking() {
+    let mut editor = boot();
+    let _ = ex(&mut editor, "customize window");
+    editor
+        .config
+        .lookup("ui.window.start-maximized")
+        .unwrap()
+        .set_value(&lattice_config::ConfigValue::Bool(true))
+        .unwrap();
+    assert!(text(&editor).contains("\nui.window.start-maximized = false\n"));
+
+    press(&mut editor, "gr");
+
+    assert_eq!(question(&editor), None);
+    assert!(
+        text(&editor).contains("\nui.window.start-maximized = true\n"),
+        "{}",
+        text(&editor)
+    );
+}
+
+/// Opening a view again is not a request to replace what was typed in it:
+/// the edits stay, and nothing asks.
+#[test]
+fn opening_an_edited_view_again_keeps_its_edits() {
+    let (mut editor, edited) = edited_view();
+    let _ = ex(&mut editor, "b 1");
+
+    let _ = ex(&mut editor, "customize window");
+
+    assert_eq!(active_name(&editor).as_deref(), Some("*customize:window*"));
+    assert_eq!(question(&editor), None);
     assert_eq!(text(&editor), edited);
 }
 

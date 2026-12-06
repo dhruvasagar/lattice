@@ -147,6 +147,14 @@ Two things it must say rather than hide:
 saving writes what the options hold, so text not yet applied would be silently
 left out.
 
+Nothing reaches an option before `:w`. Typing, completion, a click on a field
+and `:customize-reset` all edit the text; `:w` is the one path to `:set`.
+Reading the values again respects the same line from the other side: a re-open
+or an option changed elsewhere leaves unapplied edits alone, and `gr`, the one
+explicit request to re-read, asks before discarding them. Refusing silently
+would read as a dead key; discarding without asking would lose typing to one
+stray chord.
+
 ## 4. Help while editing
 
 Editing text means knowing the values. The mode supplies what a form would:

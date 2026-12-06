@@ -38516,6 +38516,16 @@ impl Editor {
         if !wants {
             return;
         }
+        // A view holding edits is shown as it was left: re-reading it would
+        // replace what the user typed, and a re-open is not a request to.
+        // `gr` is, and a view's refresh may ask before it discards them.
+        if self
+            .buffers
+            .document_handle(buffer_id)
+            .is_some_and(|handle| handle.dirty())
+        {
+            return;
+        }
         let Some(command) = self.resolve_refresh_action(buffer_id) else {
             // Declared `refresh_on_open` with no `refresh_action` to run.
             // The two are read together, so this is a mode-wiring gap

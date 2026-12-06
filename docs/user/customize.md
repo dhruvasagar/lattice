@@ -83,10 +83,11 @@ they work the same in the terminal and the window.
 
 ### Reading the values again
 
-`gr`, or opening the view again, reads the values again, except in a view
-holding changes `:w` has not applied, which keeps them. A value changed
-elsewhere (`:set`, a plugin) shows in an open view without your pressing a
-key.
+`gr`, or opening the view again, reads the values again. In a view holding
+changes `:w` has not applied, opening it again keeps them, and `gr` asks
+first: `y` throws them away and reads the values, `n` or `Esc` keeps them. A
+value changed elsewhere (`:set`, a plugin) shows in an open view without your
+pressing a key, and leaves your unapplied changes as they are.
 
 ## Keeping values
 

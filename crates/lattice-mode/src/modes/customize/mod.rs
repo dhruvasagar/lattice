@@ -69,6 +69,10 @@ pub const SAVE_ACTION: &str = "action:customize-save";
 /// the one refresh that reports what was applied.
 const AFTER_APPLY: &str = "after-apply";
 
+/// [`REFRESH_ACTION`]'s argument once the user has agreed to lose the
+/// view's unapplied edits.
+const DISCARD: &str = "discard";
+
 /// The id of the picker over views.
 pub const PICKER_SOURCE: &str = "customize";
 
@@ -531,9 +535,12 @@ fn write_text(store: &BufferStoreHandle, id: lattice_core::BufferId, text: &str)
 }
 
 /// [`REFRESH_ACTION`]'s body: render the view this buffer shows and write it
-/// in, unless the text holds edits `:w` has not applied, which a re-read
-/// would throw away. Self-contained, as a body `refresh_on_open` runs must
-/// be; the one effect it returns is the report of a `:w` it completes.
+/// in. A view holding edits `:w` has not applied, which a re-read would
+/// throw away, is not re-read until the user says to: `gr` asks, and the
+/// yes comes back here with [`DISCARD`]. A re-open never reaches this with
+/// edits (the host skips the re-read of a modified view), so the body stays
+/// self-contained there, as `refresh_on_open` requires. The other effect it
+/// returns is the report of a `:w` it completes.
 fn refresh(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
     let here = match view_here(ctx)? {
         Ok(here) => here,
@@ -542,15 +549,55 @@ fn refresh(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
     let rendered = view::render(&here.view, &here.config);
     // Only the refresh a `:w` queues reports what it applied; `gr` and a
     // re-open never read a `:w`'s values, whatever is left in the marks.
-    let after_apply = matches!(&ctx.args, Args::String(a) if a == AFTER_APPLY);
+    let after_apply = refresh_then(&ctx.args) == Some(AFTER_APPLY);
     let applied = after_apply
         .then(|| marks_for(marks, here.id).take_applied())
         .flatten();
-    if !after_apply && holds_unapplied(&here.store, here.id, &rendered) {
-        return None;
+    let discard = refresh_then(&ctx.args) == Some(DISCARD);
+    if !after_apply && !discard && holds_unapplied(&here.store, here.id, &rendered) {
+        return Some(ask_to_discard(&here));
     }
     write_text(&here.store, here.id, &rendered);
     applied.map(|applied| report_applied(&here.config, &applied))
+}
+
+/// [`REFRESH_ACTION`]'s `then` argument. A direct dispatch passes it bare;
+/// a confirm's yes passes it as its schema's one-item list.
+fn refresh_then(args: &Args) -> Option<&str> {
+    match args {
+        Args::String(then) => Some(then),
+        Args::List(values) => values.first().and_then(|v| v.as_str()),
+        _ => None,
+    }
+}
+
+/// The question `gr` asks of a view holding edits `:w` has not applied.
+/// Its yes reads the values again over them; no, `q` and Esc leave them.
+fn ask_to_discard(here: &ViewHere) -> Effect {
+    let changes = here
+        .store
+        .handle_for(here.id)
+        .map(|h| {
+            apply::check(&h.snapshot().buffer.as_string(), &here.view)
+                .changes
+                .len()
+        })
+        .unwrap_or(0);
+    let prompt = match changes {
+        0 => "Discard your edits and read the values again?".to_string(),
+        1 => "Discard 1 change :w has not applied, and read the values again?".to_string(),
+        n => format!("Discard {n} changes :w has not applied, and read the values again?"),
+    };
+    Effect::Confirm {
+        prompt,
+        yes_action: REFRESH_ACTION.to_string(),
+        no_action: None,
+        // Positional against the action's schema: a confirm seeds its
+        // dialog from a list, and drops anything else.
+        args: Args::List(vec![lattice_grammar::args::ArgValue::String(
+            DISCARD.to_string(),
+        )]),
+    }
 }
 
 /// Whether the view in `id` holds text that differs from `rendered`, the
@@ -876,7 +923,6 @@ pub fn register_customize_commands(registry: &mut CommandRegistry) {
             OPEN_ACTION,
             "customize: open a view by name, or the picker over views with no name.",
         ),
-        (REFRESH_ACTION, "customize: read the view's values again."),
         (
             APPLY_ACTION,
             "customize: apply the view's text to its options, all or none (`:w`).",
@@ -903,6 +949,22 @@ pub fn register_customize_commands(registry: &mut CommandRegistry) {
             },
         );
     }
+    // Declared, because a confirm carries its yes-action's arguments only
+    // through the action's schema: `gr`'s "discard your edits?" reaches the
+    // re-read through it.
+    registry.register_action(
+        REFRESH_ACTION,
+        "customize: read the view's values again.",
+        ActionSpec {
+            apply: Arc::new(|_| Ok(Effect::None)),
+            args_schema: vec![ArgSpec::optional(
+                "then",
+                ArgKind::String,
+                "Why the view is read again: after a `:w`, or over edits the user \
+                 agreed to discard. Empty for `gr` and a re-open.",
+            )],
+        },
+    );
     registry.register_ex_command(
         "customize",
         "Show a group of options, or the options a mode sets, as a buffer \

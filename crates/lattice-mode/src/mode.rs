@@ -795,7 +795,9 @@ pub trait Mode: Send + Sync + 'static {
     /// [`refresh_action`](Self::refresh_action) after an open that
     /// **reused** an existing buffer. First opens are untouched:
     /// `on_activate` has just built the content, and refreshing again
-    /// would be a second scan for the same answer.
+    /// would be a second scan for the same answer. Neither is a buffer
+    /// with unsaved edits: a re-open is not a request to replace what
+    /// the user typed, so it is shown as it was left.
     ///
     /// **Opt-in, and only for content derived from outside the editor.**
     /// A view whose content is authored in the editor (a help page, a

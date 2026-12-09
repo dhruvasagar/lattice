@@ -271,6 +271,7 @@ docs = [
   "architecture/dashboard",
   "architecture/tutor-mode",
   "architecture/autoread",
+  "architecture/report-issue",
 ]
 
 [[section]]

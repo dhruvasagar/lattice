@@ -473,7 +473,7 @@ it wrote to stderr is shown. A command still running after 60 seconds is
 stopped. It runs in the directory of the file being edited.
 
 **With no range, it runs the command and shows its output.** `:!git
-status` streams into the `*shell-command*` buffer; `<C-c>` there stops it
+status` streams into the `*shell-command*` buffer; `<C-g>` stops it
 and `gr` runs it again. `:shell-command` is the same command by name, and
 `:shell-command-kill` stops it from anywhere. It is deliberately separate from
 [`:compile`](help:compilation-mode): nothing in the output is parsed, and

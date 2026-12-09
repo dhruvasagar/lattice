@@ -281,10 +281,10 @@ Press the prefix and wait, and which-key lists these (`which-key.delay`,
 300 ms by default); the next key still runs its chord, so typing quickly
 never waits. A value that is not keys is refused and the chords stay put.
 
-A buffer that binds the prefix's first key by itself wins over the llm
-chords in that buffer: with `<C-c>.`, that is `*compilation*` and shell
-output, where `<C-c>` stops the command. Use `:llm-ask` there, or a prefix
-that does not start with `<C-c>`.
+A buffer that bound the prefix's first key by itself would win over the
+llm chords in that buffer. No bundled mode does: their stops are `<C-g>`,
+so `<C-c>.` works in `*compilation*` and shell output too. With a prefix
+of your own, check that no mode you use binds its first key alone.
 
 ## Context: more text with each request
 

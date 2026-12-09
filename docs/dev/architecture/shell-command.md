@@ -17,7 +17,7 @@ several lines can be submitted whole ([`rich-minibuffer.md`](rich-minibuffer.md)
 `:!cmd` runs a command you type. Often the command is already on screen: a
 line in a README, a block in a note, an example in a help page. `g!{motion}`
 runs that text as it stands, through the same path, so its output lands in
-`*shell-command*` with `<C-c>` to stop it and `gr` to run it again.
+`*shell-command*` with `<C-g>` to stop it and `gr` to run it again.
 
 What ran is worth keeping. The shell history lists every command run,
 newest first; picking one puts it back on the `:` line to edit, and `:!!`

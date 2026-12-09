@@ -380,8 +380,8 @@ prefix = "<C-c>."
 | `k` | `:llm-stop` |
 
 Press the prefix and wait and which-key lists them; the next key still runs its chord,
-so typing quickly never waits. A buffer that binds the prefix's first key itself wins in
-that buffer: with `<C-c>.`, that is `*compilation*`, where `<C-c>` stops the command.
+so typing quickly never waits. A buffer that bound the prefix's first key by itself would
+win in that buffer; no bundled mode does, so `<C-c>.` works everywhere.
 
 Reference: [`llm-mode`](help:llm-mode).
 
@@ -952,7 +952,7 @@ See [`ai-conversation-mode`](help:ai-conversation-mode),
 | Tool run stops with a message about rounds | `llm.tool_rounds` was reached; send again to go on |
 | `:q` will not quit | A request is running. `:llm-stop`, or `:q!` |
 | A project setting ignored | `.lattice/llm.toml` tried a key a project may not set; `:messages` names it |
-| The llm chords do nothing in one buffer | That buffer binds the prefix's first key itself (`<C-c>` in `*compilation*`) |
+| The llm chords do nothing in one buffer | A mode there binds the prefix's first key by itself; `:describe-key` on it names the mode |
 
 When the cause is not obvious, `:llm-inspect` shows what was sent and `:messages` holds the
 warnings the layer raised.

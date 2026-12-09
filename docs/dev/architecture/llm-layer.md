@@ -82,9 +82,10 @@ same layer the dispatcher walks, so it can never list a chord that will not fire
 transient on the bare prefix was weighed and deferred: it needs the prefix node to be both
 bound and a prefix, resolved by a vim-style `timeoutlen`, and an effect that starts an
 operator from a menu row. Both are generic host mechanisms (which-key.md §7 names the
-escalation as its intended follow-up), not llm features. Until then, a buffer that binds the
-prefix's first key by itself (`<C-c>` in `*compilation*`) shadows the llm chords there, by the
-trie's terminal-wins rule.
+escalation as its intended follow-up), not llm features. Until then, a buffer that bound the
+prefix's first key by itself would shadow the llm chords there, by the trie's terminal-wins
+rule; `every_mode_chord_resolves.rs` refuses a mode binding the start of a universal mode's
+chord.
 
 ## 3. The dedicated buffer
 

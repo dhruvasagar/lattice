@@ -14,7 +14,7 @@ point it at a compiler, a linter, a test runner, `grep`, or any CLI
 tool that prints locations, and you can jump straight to each one.
 
 > **Status:** `:compile` / `:recompile` / `:make`, live line-by-line streaming,
-> the status headerline, `gr` recompile, `<CR>` jump-to-location, `<C-c>`
+> the status headerline, `gr` recompile, `<CR>` jump-to-location, `<C-g>`
 > kill (process-group, kills entire pipeline), severity gutter marks,
 > location-line highlighting, and the `*problems*` multibuffer view are
 > shipped. Custom per-tool parsers (beyond the four built-in matchers)
@@ -31,8 +31,8 @@ tool that prints locations, and you can jump straight to each one.
 | `:make [args]` | Vim-style alias for `:compile` (runs the build command) |
 | `gr` | (in `*compilation*`) Re-run the last command |
 | `<CR>` | (in `*compilation*`) Jump to the location on the cursor line |
-| `<C-c>` | (in `*compilation*`) Kill the running command |
-| `:compilation-kill` | Kill the running command (what `<C-c>` runs) |
+| `<C-g>` | Kill the running command (from any buffer: it is the editor's cancel) |
+| `:compilation-kill` | Kill the running command |
 | `:error-list` / `:cl` | Open the parsed locations in a fuzzy **picker** |
 | `:problems` / `:problems-close` | Open / close the [`*problems*`](#the-problems-view) grouped view |
 | `:next-error` / `:previous-error` / … | Walk the parsed locations — see [error list](help:error-list) |
@@ -55,8 +55,8 @@ cleared and the error list reset.
 a build runs, the **same** command again is refused (*"already running"*)
 and the build carries on; a **different** command stops it — its whole
 process tree — and starts. To restart the same build, press **`<C-g>`**
-and run it again. To just stop it, press **`<C-g>`**, or **`<C-c>`** in
-`*compilation*` (`:compilation-kill`): a "terminated" line is appended.
+and run it again. To just stop it, press **`<C-g>`** (or run `:compilation-kill`): a "terminated" line is
+appended.
 `:!cmd` follows the same rules.
 
 A **status headerline** sits at the top of `*compilation*` — a sticky
@@ -67,7 +67,7 @@ bar showing a state icon, the quoted command, and a status badge:
 | Running | `⟳ "cargo build --release" …` |
 | Finished clean | `✔ "cargo build --release" ok` |
 | Finished with errors | `✗ "cargo build --release" 3e 2w` |
-| Killed (`<C-c>`) | `■ "cargo build --release" killed` |
+| Killed (`<C-g>`) | `■ "cargo build --release" killed` |
 
 The spinner turns grey, the checkmark green, and the cross/square red.
 The command is double-quoted and highlighted in warm yellow. Error

@@ -53,7 +53,7 @@ fn count_newlines(text: &str) -> u32 {
 /// `*shell-command*` for `:!cmd`.
 ///
 /// One mode type, registered once per [`RunTarget`]. The two buffers behave
-/// the same — streamed, read-only, reading cues, `<CR>` jumps, `<C-c>`
+/// the same — streamed, read-only, reading cues, `<CR>` jumps, `<C-g>`
 /// stops, `gr` runs it again — and differ only in which run they show and
 /// which commands those chords name. Carrying that as a field keeps it one
 /// implementation; two copies of a 300-line `on_activate` would drift.
@@ -91,6 +91,11 @@ impl CompilationMode {
 ///   (see `on_activate`) intercepts, parses the line, and emits
 ///   `AppEffect::CompileJumpToLocation`.
 ///
+/// No stop chord: `<C-g>`, the editor's cancel, stops a run from any
+/// buffer, as it stops every foreground operation. A bare `<C-c>` here
+/// would also hide every global `<C-c>…` chord (magit's `<C-c>g`) in these
+/// buffers, since the keymap resolves a bound chord at once.
+///
 /// The host's `translate_mode_keymaps` pass auto-pushes these as a
 /// `MajorMode(compilation-mode)` layer; K.1.c scopes them to
 /// `*compilation*` buffers.
@@ -98,15 +103,9 @@ fn compilation_keymap_entries(target: RunTarget) -> &'static [KeymapEntry] {
     static COMPILE: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
     static SHELL: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
     if target == RunTarget::Shell {
-        // `<C-c>` stops THIS buffer's command. No `<CR>` jump: nothing in
-        // this buffer is parsed, so there is nothing to jump from.
-        return SHELL.get_or_init(|| {
-            vec![keymap_entry! {
-                mode: Normal, chord: "<C-c>",
-                doc: "Stop the running shell command",
-                cmd: "shell-command-kill"
-            }]
-        });
+        // No `<CR>` jump: nothing in this buffer is parsed, so there is
+        // nothing to jump from.
+        return SHELL.get_or_init(Vec::new);
     }
     COMPILE.get_or_init(|| {
         // RV.2 (2026-08-10): `gr` is NOT declared here. It lives once on
@@ -114,18 +113,11 @@ fn compilation_keymap_entries(target: RunTarget) -> &'static [KeymapEntry] {
         // via `Mode::refresh_action()` below, and the shared minor
         // arrives through the implies cascade. The handler body
         // (`action:compilation-recompile`) is unchanged.
-        vec![
-            keymap_entry! {
-                mode: Normal, chord: "<C-c>",
-                doc: "Kill the running compilation",
-                cmd: "compilation-kill"
-            },
-            keymap_entry! {
-                mode: Normal, chord: "<CR>",
-                doc: "Jump to the source location on the cursor line (syncs the error list index)",
-                cmd: "action:compilation-jump"
-            },
-        ]
+        vec![keymap_entry! {
+            mode: Normal, chord: "<CR>",
+            doc: "Jump to the source location on the cursor line (syncs the error list index)",
+            cmd: "action:compilation-jump"
+        }]
     })
 }
 
@@ -331,7 +323,7 @@ impl Mode for CompilationMode {
         CapabilitySet::empty()
     }
 
-    /// `<C-c>` kill + `<CR>` jump-to-location. Resolved at host
+    /// `<CR>` jump-to-location (`<C-g>` stops a run). Resolved at host
     /// translation time via `CommandRegistry` against the names
     /// registered by `lattice-host::actions::populate`.
     ///

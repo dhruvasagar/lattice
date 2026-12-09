@@ -96,9 +96,9 @@ output appears in real time; the per-tick cadence is the natural
 debounce window.
 
 Lifecycle: `:recompile` kills the prior child before relaunching; the
-buffer is cleared and re-streamed. **`<C-c>` in `*compilation*`** kills
-a still-running build on demand (`:compilation-kill` →
-`CompilationService::kill()`). On Unix the child is launched in its own
+buffer is cleared and re-streamed. **`<C-g>`** kills
+a still-running build on demand (through the foreground-cancel token; or
+`:compilation-kill` → `CompilationService::kill()`). On Unix the child is launched in its own
 process group (`pre_exec` + `setpgid(0,0)`) so `killpg(-pgid, SIGKILL)`
 terminates the shell AND every pipeline grandchild (`seq | while …`
 doesn't leave orphans keeping pipes open). On Windows `TerminateProcess`
@@ -129,7 +129,7 @@ Rendered forms:
   ⟳ "cargo build --release" …            (running)
   ✔ "cargo build --release" ok           (finished clean)
   ✗ "cargo build --release" 3e 2w        (finished with errors)
-  ■ "cargo build --release" killed       (explicitly killed / <C-c>)
+  ■ "cargo build --release" killed       (explicitly killed / <C-g>)
 ```
 
 The drain owns the state: a `Reset` chunk sets `command` + `running =
@@ -309,12 +309,16 @@ wait-free; production is entirely off-thread — paramount #1 intact.
 |------------|-----------------------------------------------------|
 | `gr`       | recompile (mirrors project-search's `gr` refresh)   |
 | `<CR>`     | jump to location on the cursor line (syncs error-list index) |
-| `<C-c>`    | kill the running compilation (→ `:compilation-kill`) |
 | `]qq`/`[qq`| next/prev error entry (Builtin; global, any buffer) |
 
-`<C-c>` is a **mode-dispatchable** chord: it is no longer a universal
-Quit hatch, so `compilation-mode` claims it (the binding + the handler
-both live with the mode, per `feedback_mode_owns_its_surface`).
+There is no stop chord of the mode's own. A run is a foreground operation
+(`cancellation.md`), so `<C-g>` stops it from any buffer, and
+`:compilation-kill` / `:shell-command-kill` name the same stop. A bare
+`<C-c>` was the stop here once; it cannot be, because the keymap resolves
+a bound chord at once even when longer chords start with it, so it hid
+the universal `<C-c>…` chords (magit's `<C-c>g` / `<C-c>f`, the llm
+prefix) in these buffers (`cancellation.md` §4.5.1).
+`every_mode_chord_resolves.rs` refuses a chord like that.
 
 Read-only, `NoFile`; `:q` never warns unsaved, `:w` is a no-op (mode
 `options()`), consistent with `*messages*`/terminal.
@@ -328,8 +332,7 @@ Read-only, `NoFile`; `:q` never warns unsaved, `:w` is a no-op (mode
 - `:make` — vim-canonical alias (runs the configured build command,
   populates the error list).
 - `:compilation-kill` — kill the running compilation child
-  (`CompilationService::kill()`), bound to `<C-c>` in `compilation-mode`
-  (§6). Subsystem-coupled but not LSP; the dashed name is the single
+  (`CompilationService::kill()`), what `<C-g>` does to a run (§6). Subsystem-coupled but not LSP; the dashed name is the single
   alias (no collapsed / generic-name forms).
 - The **error-list** navigation commands (`:next-error` family +
   `:error-list` / `:problems`) and their vim `:c*` aliases live with the
@@ -510,7 +513,7 @@ four is a diagnostic.
 ## 8d. Run targets: the build, and `:!cmd`
 
 `:!cmd` wants what this subsystem already is — a command run off-thread,
-its output streamed into a read-only buffer, `<C-c>` to stop it — and
+its output streamed into a read-only buffer, `<C-g>` to stop it — and
 must not be the build. A one-off `:!git status` between a `:compile` and
 its `:recompile` would otherwise become the command that is recompiled,
 overwrite the build's output and replace the error list.
@@ -521,7 +524,7 @@ target is carried, not branched on at the edges:
 - **One service type, two instances.** The instance *is* the state that
   must not be shared: the last command and the child process. `:recompile`
   re-runs the build's; `gr` in `*shell-command*` re-runs that buffer's;
-  `<C-c>` stops the one whose buffer you are in.
+  `:shell-command-kill` stops only the `:!` one.
 - **One event, stamped.** `CompilationOutputPushed` carries its target.
   Every output buffer's drain hears every chunk and keeps its own.
 - **One mode type, registered twice** (`compilation-mode`,

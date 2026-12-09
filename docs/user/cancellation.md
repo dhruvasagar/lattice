@@ -31,6 +31,8 @@ registers or yank ring.
 | Hover (`K`), go-to-definition (`gd` / `gD` / `gy` / `gI`), references (`gr`) | Abandons the request |
 | Document + workspace symbols, call hierarchy, type hierarchy | Abandons the request |
 | Rename, format, code actions, expand-region | Abandons the request |
+| A build (`:compile`) or a `:!` command | Kills it, its whole process tree |
+| The `:claude` agent, from its own buffer in Normal | Interrupts its turn, then cancels as usual |
 
 A cancelled search leaves what it had already found. That is the useful
 behaviour — you stopped it because you had seen enough, not because you
@@ -92,10 +94,12 @@ fires the moment you press it, and everything underneath becomes
 unreachable. Binding `<C-c>` to cancel would have silently deleted all
 of those chords.
 
-Individual modes still use `<C-c>` for their own more specific stop:
-`compilation-mode` kills the build, an AI conversation interrupts the
-turn, and the `:` and `/` lines cancel that line. Those are scoped to
-the buffer you're in.
+So the stops live on `<C-g>` too. A build (`:compile`) and a `:!`
+command are foreground operations, which `<C-g>` stops from any buffer,
+and in a `:claude` buffer `<C-g>` interrupts the agent before doing its
+usual cancel. A bare `<C-c>` survives only where nothing starts with
+it: an AI conversation's Insert-mode interrupt, and cancelling the `:`
+and `/` lines.
 
 ## `<C-g>` in Visual and Select
 

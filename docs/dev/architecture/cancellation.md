@@ -240,12 +240,20 @@ This is what CM.3d meant by "`<C-c>` belongs to modes" when it removed
 the hardcoded `<C-c>` → quit hatch — a point worth restating, because
 the surface reading ("quit was too destructive") is only half of it.
 
-A mode owning `<C-c>` terminally is still fine, and several do
-(`compilation-mode` → kill the build, the minibuffer modes → cancel that
-line). Those layers are scoped by K.1.c to buffers where the mode is
-active, so they shadow nothing elsewhere. `Builtin` has no such scope.
-The regression net is
-`lattice_ui_tui::app::cancel::builtin_never_binds_ctrl_c_terminally`.
+A mode owning `<C-c>` terminally is fine only where nothing it would
+hide can be typed. K.1.c scopes a mode's layer to its own buffers, so it
+shadows nothing elsewhere, but inside them it hides every universal
+`<C-c>…` chord as surely as `Builtin` would everywhere. `compilation-mode`
+and `claude-code-mode` did exactly that: their Normal `<C-c>` stops made
+magit's `<C-c>g` dead in `*compilation*`, `*shell-command*` and `:claude`.
+Their stops are `<C-g>` now: a run is foreground work `<C-g>` already
+stops, and the agent's interrupt is a `fall_through` `<C-g>` that then
+cancels as everywhere. What keeps a bare `<C-c>` are the minibuffer modes
+(Command / Search / Prompt) and the AI conversations' Insert interrupt,
+binding-modes no universal `<C-c>…` chord lives in. The regression nets
+are `lattice_ui_tui::app::cancel::builtin_never_binds_ctrl_c_terminally`
+and `every_mode_chord_resolves.rs`'s
+`no_mode_hides_a_universal_chord_behind_its_first_keys`.
 
 Making `<C-c>` work would mean teaching the trie vim's `timeoutlen`
 prefix-vs-terminal disambiguation. That is a genuinely better keymap

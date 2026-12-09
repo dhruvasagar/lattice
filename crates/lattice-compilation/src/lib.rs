@@ -192,7 +192,7 @@ pub fn buffer_name(target: RunTarget) -> &'static str {
 /// Each target has its own instance, because the instance *is* the state
 /// that must not be shared: the last command (`:recompile` re-runs the
 /// build's, `gr` in `*shell-command*` re-runs that buffer's) and the child
-/// process (`<C-c>` stops the one whose buffer you are in).
+/// process.
 pub fn service_for(
     services: &lattice_mode::ServiceRegistry,
     target: RunTarget,

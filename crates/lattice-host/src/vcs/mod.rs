@@ -3,7 +3,7 @@
 //! Automatically registers a `DiffSession` with a `GitBaseline`
 //! (file content at HEAD) when a file is opened inside a git
 //! repository. Gutter signs appear immediately, showing changes
-//! since the last commit.
+//! since the last commit, and follow HEAD when it moves ([`head_watch`]).
 //!
 //! Controlled by the `git.auto-head-diff` typed option.
 //!
@@ -11,17 +11,20 @@
 //! and `docs/dev/operations/slice-plans/magit.md` VCS.2.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lattice_core::BufferId;
 use lattice_diff::subsystem::{BufferSource, BufferTextProvider, DiffDescriptor, DiffSubsystem};
 use lattice_protocol::event::{Event, EventKind};
 use lattice_runtime::EventBus;
-use lattice_vcs::Repository;
+use lattice_vcs::{BlobId, Repository};
 
 use self::baseline::GitBaseline;
+use self::head_watch::{HeadWatch, WatchDir};
 
 pub mod baseline;
+mod head_watch;
 pub mod options;
 
 /// A buffer this subsystem diffs against HEAD. The `BufferId` is the map
@@ -39,6 +42,37 @@ struct TrackedSession {
     /// The HEAD session is not registered: an explicit diff holds the
     /// buffer.
     yielded: bool,
+    /// Where the repository keeps HEAD and its refs, watched while the
+    /// file is tracked.
+    head_dirs: Vec<WatchDir>,
+    /// What HEAD held for the file when HEAD was last read for it. HEAD
+    /// moving recomputes the gutter only when this changes.
+    at_head: AtHead,
+}
+
+/// A file's content at HEAD, as far as it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtHead {
+    /// HEAD could not be read: the next move recomputes, whatever it did.
+    Unknown,
+    /// The file's blob at HEAD; `None` when HEAD does not hold the file.
+    Known(Option<BlobId>),
+}
+
+/// What HEAD holds for `rel_path` in `repo`.
+fn at_head(repo: &Repository, rel_path: &Path) -> AtHead {
+    match repo.head_blobs(&[rel_path]) {
+        Ok(blobs) => blobs.first().map_or(AtHead::Unknown, |b| AtHead::Known(*b)),
+        Err(e) => {
+            tracing::debug!(
+                target: "lattice_host::vcs",
+                path = %rel_path.display(),
+                error = %e,
+                "cannot read the file at HEAD; its gutter follows every HEAD move",
+            );
+            AtHead::Unknown
+        }
+    }
 }
 
 /// The buffer a document event is about.
@@ -229,6 +263,89 @@ impl VcsSubsystem {
         }
     }
 
+    /// HEAD or a branch moved, at one of `paths`, or anywhere when `rescan`
+    /// (the watcher lost events): recompute the gutter of each file tracked
+    /// in that repository whose content at HEAD changed. The rest already
+    /// compare with the right content, so a commit recomputes the files it
+    /// committed, not every file open.
+    ///
+    /// One read of HEAD's tree per repository, in process and off the async
+    /// runtime. A stepped-aside file's diff is the explicit diff's: what
+    /// HEAD holds for it is noted, so it is right once the file is
+    /// re-armed, but nothing is recomputed.
+    async fn head_moved(
+        &self,
+        paths: &[PathBuf],
+        rescan: bool,
+        diff_subsystem: &Arc<DiffSubsystem>,
+    ) {
+        let mut repos: HashMap<PathBuf, Vec<(BufferId, PathBuf)>> = HashMap::new();
+        {
+            let Ok(sessions) = self.sessions.lock() else {
+                return;
+            };
+            for (id, t) in sessions.iter() {
+                if rescan
+                    || paths
+                        .iter()
+                        .any(|p| head_watch::moves_head(p, &t.head_dirs))
+                {
+                    repos
+                        .entry(t.workdir.clone())
+                        .or_default()
+                        .push((*id, t.rel_path.clone()));
+                }
+            }
+        }
+        let mut recompute: Vec<BufferId> = Vec::new();
+        for (workdir, files) in repos {
+            let rel: Vec<PathBuf> = files.iter().map(|(_, p)| p.clone()).collect();
+            let blobs = tokio::task::spawn_blocking(move || {
+                let paths: Vec<&Path> = rel.iter().map(PathBuf::as_path).collect();
+                Repository::discover(&workdir)
+                    .and_then(|repo| repo.head_blobs(&paths))
+                    .map_err(|e| {
+                        tracing::debug!(
+                            target: "lattice_host::vcs",
+                            workdir = %workdir.display(),
+                            error = %e,
+                            "cannot read HEAD; recomputing every gutter in the repository",
+                        );
+                    })
+                    .ok()
+            })
+            .await
+            .ok()
+            .flatten();
+            let Ok(mut sessions) = self.sessions.lock() else {
+                return;
+            };
+            for (i, (buffer_id, _)) in files.iter().enumerate() {
+                // Closed while HEAD was read.
+                let Some(tracked) = sessions.get_mut(buffer_id) else {
+                    continue;
+                };
+                let now = blobs
+                    .as_ref()
+                    .and_then(|b| b.get(i))
+                    .map_or(AtHead::Unknown, |b| AtHead::Known(*b));
+                let unchanged = matches!(now, AtHead::Known(_)) && now == tracked.at_head;
+                tracked.at_head = now;
+                if !unchanged && !tracked.yielded {
+                    recompute.push(*buffer_id);
+                }
+            }
+        }
+        tracing::debug!(
+            target: "lattice_host::vcs",
+            files = recompute.len(),
+            "HEAD moved; recomputing the gutters whose file it changed",
+        );
+        for buffer_id in recompute {
+            diff_subsystem.note_buffer_edited(buffer_id);
+        }
+    }
+
     /// Bind the subsystem to the event bus. Spawns a drainer task
     /// that listens for `DocumentOpened` / `DocumentClosed` events
     /// and auto-registers / tears down diff sessions.
@@ -253,7 +370,26 @@ impl VcsSubsystem {
         let this = Arc::clone(&self);
         let drainer = tokio::task::spawn(async move {
             let this = this;
-            while let Some(event) = rx.recv().await {
+            let (moved_tx, mut moved) = tokio::sync::mpsc::unbounded_channel::<Vec<PathBuf>>();
+            let mut head_watch = HeadWatch::new(moved_tx);
+            loop {
+                let event = tokio::select! {
+                    event = rx.recv() => match event {
+                        Some(event) => event,
+                        None => break,
+                    },
+                    Some(mut paths) = moved.recv() => {
+                        // A commit writes several of the watched files; one
+                        // read of HEAD covers them all.
+                        let mut rescan = paths.is_empty();
+                        while let Ok(more) = moved.try_recv() {
+                            rescan |= more.is_empty();
+                            paths.extend(more);
+                        }
+                        this.head_moved(&paths, rescan, &diff_subsystem).await;
+                        continue;
+                    }
+                };
                 match event {
                     Event::DocumentOpened { id, path, .. } => {
                         let Some(path) = path else { continue };
@@ -289,6 +425,7 @@ impl VcsSubsystem {
                             Some(w) => w.to_path_buf(),
                             None => continue,
                         };
+                        let head_dirs = head_watch::head_dirs(&repo);
 
                         // Compute path relative to repo root
                         let Some(rel_path) = repo.relative_path(&path) else {
@@ -315,6 +452,11 @@ impl VcsSubsystem {
                             continue;
                         }
 
+                        // Watched before HEAD is read for the file, so a
+                        // commit landing after the read is seen.
+                        head_watch.add(&head_dirs);
+                        let at_head = at_head(&repo, &rel_path);
+
                         // A file opened BY an explicit diff (`:diffsplit`
                         // opening its other side, a conflict opening the
                         // working file) is already in that session by the
@@ -329,6 +471,7 @@ impl VcsSubsystem {
                         // explicit diff's claim ([`VcsHold`]) sees either
                         // all of it or none.
                         let Ok(mut sessions) = this.sessions.lock() else {
+                            head_watch.remove(&head_dirs);
                             continue;
                         };
                         let yielded = diff_subsystem.lookup_diff_for(buffer_id).is_some();
@@ -345,24 +488,34 @@ impl VcsSubsystem {
                             // until the user types.
                             diff_subsystem.note_buffer_edited(buffer_id);
                         }
-                        sessions.insert(
+                        let previous = sessions.insert(
                             buffer_id,
                             TrackedSession {
                                 workdir,
                                 rel_path,
                                 yielded,
+                                head_dirs,
+                                at_head,
                             },
                         );
+                        if let Some(previous) = previous {
+                            head_watch.remove(&previous.head_dirs);
+                        }
                     }
                     Event::DocumentClosed { id } => {
                         let Some(buffer_id) = buffer_of(id) else {
                             continue;
                         };
+                        let Ok(mut sessions) = this.sessions.lock() else {
+                            continue;
+                        };
+                        let Some(tracked) = sessions.remove(&buffer_id) else {
+                            continue;
+                        };
+                        head_watch.remove(&tracked.head_dirs);
                         // A stepped-aside buffer's session is the explicit
                         // diff's, not ours to drop.
-                        if let Ok(mut sessions) = this.sessions.lock()
-                            && sessions.remove(&buffer_id).is_some_and(|t| !t.yielded)
-                        {
+                        if !tracked.yielded {
                             diff_subsystem.drop_session(buffer_id);
                         }
                     }

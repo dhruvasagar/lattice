@@ -12,8 +12,11 @@ to show, which is in two places:
 - **A tracked file.** A file git tracks, committed or staged with
   `git add`, is compared against `HEAD` as soon as you open it, so its
   edits show in the gutter. A file git ignores, or a new one you have
-  not added yet, has no `HEAD` side and no gutter. Set
-  `git.auto-head-diff = false` to turn the comparison off.
+  not added yet, has no `HEAD` side and no gutter. The gutter follows
+  `HEAD`: after a commit, pull, checkout or reset, made in magit, a
+  terminal or anywhere else, it redraws against the new `HEAD` without
+  you touching the file. Set `git.auto-head-diff = false` to turn the
+  comparison off.
 - **A diff.** Every buffer in a [diff](help:diff-mode) has this mode as
   well as `diff-mode`.
 

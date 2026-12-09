@@ -12,6 +12,7 @@
 - **`:w` commits in magit's commit buffer, and a refused commit keeps your message.** The commit, note and rebase-todo buffers are forms: `:w` does what `C-c C-c` does, `:wq` commits and closes, and `:q` refuses to drop a message you typed. The buffer now closes once git has taken the message rather than the moment the commit starts, so when git refuses (a failing hook, nothing staged) the buffer stays open with your message, ready to fix and commit again.
 
 ### Fixed
+- **The gutter follows commits and pulls.** A tracked file's change signs compare it with `HEAD`, but they were recomputed only when the file was edited, so after a commit, pull, checkout or reset they kept showing changes that were already committed until you typed. The repository's `HEAD` and refs are now watched, and the gutter redraws on its own, whether the commit was made in magit, a terminal or another program.
 - **A link nothing can open now says so.** Where no program can open a web page (over SSH, or with no `xdg-open`), following a link or a language server's request to show a page used to fail silently; the echo line now says it could not be opened.
 
 ## 0.10.11 — 2026-12-06

@@ -46,7 +46,7 @@ pub use index::Index;
 pub use note::{Note, NoteMergeStrategy};
 pub use reference::{RefEntry, RefKind, Reference, parse_for_each_ref};
 pub use remote::{Remote, RemoteEntry, parse_remote_v};
-pub use repository::Repository;
+pub use repository::{BlobId, Repository};
 pub use stash::Stash;
 pub use submodule::{Submodule, SubmoduleEntry, SubmoduleState, parse_submodule_status};
 pub use tree::{Tree, TreeEntry};

@@ -97,8 +97,9 @@ can host serious, production-grade functionality.
                          │ consumes
 ┌────────────────────────▼─────────────────────────────────────┐
 │  Layer 2 — lattice-host::vcs subsystem                       │
-│    RepositoryWatcher (tokio fs-watcher on .git/HEAD, index,  │
-│    refs/heads/*). Fires RepositoryEvent on event bus.        │
+│    Watches HEAD, packed-refs and refs/ of each repository    │
+│    with a tracked file open; HEAD moving recomputes those    │
+│    files' gutters. (No RepositoryEvent on the bus yet.)      │
 │    Auto-registers a gutter DiffSession [GitBaseline(HEAD,    │
 │    path), the buffer] on DocumentOpened and computes it at   │
 │    once — gutter signs appear immediately. The buffer gets   │
@@ -117,6 +118,25 @@ can host serious, production-grade functionality.
 │    Zero lattice-* dependencies. Leaf crate.                  │
 └──────────────────────────────────────────────────────────────┘
 ```
+
+**The HEAD diff follows HEAD.** A session recomputes when a buffer it
+watches is edited, and a commit, pull, checkout or reset edits nothing:
+it moves HEAD. So the subsystem watches where HEAD lives (the git
+directory's `HEAD` and `packed-refs`, the common directory's `refs/heads`
+tree, for a linked worktree both, and a reftable repository's table list),
+once per repository with a tracked file open. A change there reads
+HEAD's tree once for that repository, in process and off the runtime, and
+recomputes only the gutters of tracked files whose blob at HEAD changed
+(each file keeps the blob id it last compared with): a commit recomputes
+what it committed, not every file open, so the cost follows the change and
+not the number of open files. The recompute re-reads the file at HEAD. It
+covers commits made anywhere, a terminal or another program as well as
+magit. What cannot move HEAD is not watched: not the index, which the
+gutter does not compare with and `git status` rewrites constantly, and
+not remote branches, tags or the stash, which every fetch rewrites. A
+watcher that lost events (a queue overflow) recomputes every tracked
+file. Where the platform's watcher cannot start, the gutter follows HEAD
+only on the next edit (`lattice-host/src/vcs/head_watch.rs`).
 
 **The HEAD diff yields to an explicit one.** A buffer is in at most one
 diff session, and the HEAD session holds every tracked file from the

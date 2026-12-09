@@ -170,6 +170,18 @@ jobs:
         # test binary, so a failure in an early crate hides every later
         # crate's result and each CI round surfaces only one problem.
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Delete the linked test binaries (Linux)
+        # Every test target links a static debug executable, and together
+        # they fill the Linux runner's disk before the steps below finish
+        # ("No space left on device"). Clippy and the type check after it
+        # read metadata only, so once the tests have run the executables
+        # are dead weight. They are the extensionless files in `deps`;
+        # rlibs, rmetas, proc-macro `.so`s and build scripts stay.
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          df -h /
+          find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -delete
+          df -h /
       - name: cargo clippy --workspace --all-targets
         # `--all-targets` also type-checks every bench, so a refactor that
         # breaks one fails here. Nothing in this workflow links or runs the

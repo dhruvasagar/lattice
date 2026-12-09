@@ -840,6 +840,9 @@ impl Editor {
         // declare.
         lattice_mode::register_foldable_view_actions(boot.commands_mut());
         lattice_mode::register_form_actions(boot.commands_mut());
+        // The bus a form's background submit (a git commit) settles on, so
+        // the form closes the moment the work ends rather than on a key.
+        lattice_mode::install_form_settle_bus(&mut boot);
 
         // TB.1: and `table-mode`'s eleven. All real bodies — pipe-table
         // editing is generic, so there is nothing per-major to declare and no

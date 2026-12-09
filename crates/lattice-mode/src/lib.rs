@@ -328,8 +328,8 @@ pub use crate::foldable_view_mode::{
 // The one lifecycle for every form buffer — the chords live here, each
 // form's mode declares its own `form()` spec.
 pub use crate::form_mode::{
-    FORM_DISCARD_ACTION, FORM_SUBMIT_ACTION, FormKind, FormMode, FormSpec, register_form_actions,
-    register_form_mode,
+    FORM_DISCARD_ACTION, FORM_SUBMIT_ACTION, FormKind, FormMode, FormSettle, FormSettleBus,
+    FormSpec, install_form_settle_bus, register_form_actions, register_form_mode,
 };
 // ML.0a: configurable-modeline element model + descriptor registry.
 pub use crate::foreground_cancel::{

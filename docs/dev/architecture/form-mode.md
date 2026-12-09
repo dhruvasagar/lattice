@@ -1,6 +1,6 @@
 # Form buffers (`form-mode`)
 
-**Status:** 🚧 FM.1 ✅ (native contract and lifecycle); FM.2–FM.4 📝. Slice plan:
+**Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit); FM.3–FM.4 📝. Slice plan:
 [`slice-plans/form-mode.md`](../operations/slice-plans/form-mode.md).
 User page: `docs/user/form-mode.md` (`:help form-mode`).
 
@@ -118,6 +118,14 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
   inbound bus. It names its buffer, because by then the user may be
   anywhere. A pending submit's task settles when it reports; a question's
   yes-action settles when it has run.
+  - The bus is `form-mode`'s own: `FormSettleBus`, installed once at
+    boot and looked up as a service. A task sends `FormSettle { buffer,
+    outcome }` and the send wakes the editor, so a form closes the
+    moment its work ends, with no keypress. Every native owner of a
+    background submit (magit, the issue filer) uses it, rather than
+    each owning a bus for one effect.
+  - A body seeds its form's opening text and marks it clean: a seed is
+    not a change, so an untouched form closes on `:q` without `!`.
   - `Done` settles the way the entry point that started the work would
     have finished: a compose form closes; a view is marked clean, or
     closes if a `:wq` was waiting on it.

@@ -560,8 +560,8 @@ mod compose_buffers_are_not_browsers {
     ///
     /// `magit-core`'s `q` already carried this fix (see the comment at
     /// `action:magit-close`); the three COMPOSE modes were missed, which
-    /// is how a fixed bug came back on a different chord. `BuryBuffer`
-    /// restores the buffer the compose view displaced and cannot exit.
+    /// is how a fixed bug came back on a different chord. They are forms
+    /// now, and `form-mode` closes a compose form without ever quitting.
     ///
     /// Checked against the sources because the handlers are closures
     /// needing a full `ActionContext` to invoke — the same mechanical
@@ -578,7 +578,7 @@ mod compose_buffers_are_not_browsers {
             assert!(
                 !src.contains("Effect::QuitEditor"),
                 "{name} returns `Effect::QuitEditor` — on a single-pane layout that \
-                 exits lattice. Compose buffers close with `Effect::KillBuffer`."
+                 exits lattice. Compose buffers are forms, which `form-mode` closes."
             );
         }
     }

@@ -1109,8 +1109,9 @@ mod confirm_seeding {
     }
 }
 
-/// Compose buffers (commit, note, rebase-todo) END on finish and cancel —
-/// `Effect::KillBuffer`, not `BuryBuffer`.
+/// Compose buffers (commit, note, rebase-todo) are forms: they END on finish
+/// and cancel (killed, not buried), close only once git has taken the
+/// message, and keep it when git refuses.
 #[cfg(test)]
 mod compose_buffers {
     use crate::app::Action;
@@ -1288,8 +1289,10 @@ mod compose_buffers {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        // The close follows git's answer through the settle bus, with no
+        // keypress.
         assert!(
-            app.editor.buffers.by_name(&name).is_none(),
+            settle_woken(&mut app, |a| a.editor.buffers.by_name(&name).is_none()).await,
             "`{name}` must be gone after C-c C-c, not buried"
         );
 
@@ -1306,6 +1309,148 @@ mod compose_buffers {
                 .contains("first message"),
             "the next commit must not reopen the previous one's message"
         );
+    }
+
+    /// Open `repo`'s commit buffer from `file` and type `message` into it.
+    /// Returns its name; refuses one not scoped to `repo`, so a fallback to
+    /// the working directory can never commit into the suite's checkout.
+    async fn compose_in(app: &mut crate::app::App, repo_label: &str, message: &str) -> String {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        app.apply(Action::EnterCommandLine);
+        press_chars(app, "magit-commit");
+        app.apply(Action::CommandLineSubmit);
+        assert!(
+            settle_mode(app, "magit-commit-mode").await,
+            "precondition: commit buffer open"
+        );
+        let id = app.editor.active_pane_buffer_id();
+        let name = app.editor.buffers.name_of(id).expect("named");
+        assert!(
+            name.contains(repo_label),
+            "refusing to commit: `{name}` is not scoped to the throwaway repo"
+        );
+        assert!(
+            settle_seeded(app, &name).await,
+            "precondition: the compose buffer is seeded"
+        );
+        press(app, KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        press_chars(app, message);
+        press(app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        name
+    }
+
+    fn ex(app: &mut crate::app::App, line: &str) {
+        app.apply(Action::EnterCommandLine);
+        press_chars(app, line);
+        app.apply(Action::CommandLineSubmit);
+    }
+
+    /// `:w` commits, as `C-c C-c` does: the commit buffer is a form.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn colon_w_commits() {
+        let repo = scratch_repo("form-w-repo");
+        std::fs::write(repo.join("f.txt"), "base\nmore\n").unwrap();
+        git_in(&repo, &["add", "f.txt"]);
+        let mut app = app_with_path("base\nmore\n", 20, repo.join("f.txt"));
+        let name = compose_in(&mut app, "form-w-repo", "written with w").await;
+
+        ex(&mut app, "w");
+
+        assert!(
+            settle_woken(&mut app, |a| a.editor.buffers.by_name(&name).is_none()).await,
+            "the commit buffer closes once git has taken the message"
+        );
+        assert_eq!(
+            git_in(&repo, &["log", "-1", "--format=%s"]),
+            "written with w"
+        );
+    }
+
+    /// A commit git refuses keeps its message, and the `:wq` that asked
+    /// for it neither closes the buffer nor quits. The commit buffer used
+    /// to close the moment the commit was started, so a refusal lost what
+    /// was typed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_commit_keeps_its_message_and_wq_does_not_quit() {
+        // Nothing staged: `git commit` refuses.
+        let repo = scratch_repo("form-refused-repo");
+        let mut app = app_with_path("base\n", 20, repo.join("f.txt"));
+        let name = compose_in(&mut app, "form-refused-repo", "keep me").await;
+
+        ex(&mut app, "wq");
+
+        assert!(
+            settle_woken(&mut app, |a| a.editor.pending_forms.is_empty()).await,
+            "the commit settles without a keypress"
+        );
+        assert!(
+            commit_text(&app, &name).is_some_and(|t| t.contains("keep me")),
+            "the refused message is still in the buffer"
+        );
+        assert_eq!(
+            app.editor
+                .buffers
+                .name_of(app.editor.active_pane_buffer_id()),
+            Some(name),
+            "the commit buffer is still where it was"
+        );
+        assert!(!app.editor.should_quit, "a refused `:wq` does not quit");
+        assert_eq!(git_in(&repo, &["log", "-1", "--format=%s"]), "base");
+    }
+
+    /// The rebase todo's discard asks before aborting a rebase in progress,
+    /// and the question holds the todo open. The yes aborts the rebase and
+    /// closes the todo: its yes-action settles the form.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn discarding_the_todo_mid_rebase_asks_then_aborts_and_closes() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let repo = scratch_repo("rebase-discard-repo");
+        std::fs::write(repo.join("g.txt"), "g\n").unwrap();
+        git_in(&repo, &["add", "g.txt"]);
+        git_in(&repo, &["commit", "-q", "-m", "to edit"]);
+        let out = std::process::Command::new("git")
+            .args(["rebase", "-i", "HEAD~1"])
+            // `-i.bak`, not `-i`: BSD sed (macOS) reads the word after a
+            // bare `-i` as the backup suffix and swallows the script.
+            .env("GIT_SEQUENCE_EDITOR", "sed -i.bak 's/^pick/edit/'")
+            .current_dir(&repo)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "precondition: rebase stopped to edit");
+
+        let mut app = app_with_path("g\n", 20, repo.join("g.txt"));
+        ex(&mut app, "magit-rebase HEAD~1");
+        assert!(
+            settle_mode(&mut app, "magit-rebase-mode").await,
+            "precondition: the todo is open"
+        );
+        let todo = app.editor.active_pane_buffer_id();
+
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        press(&mut app, ctrl('c'));
+        press(&mut app, ctrl('k'));
+        assert!(
+            app.editor.picker.is_some(),
+            "a rebase in progress asks first"
+        );
+        assert!(
+            app.editor.buffers.contains(todo),
+            "the question holds the todo open"
+        );
+
+        press_chars(&mut app, "y");
+        assert!(
+            !app.editor.buffers.contains(todo),
+            "the yes closes the todo"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while repo.join(".git/rebase-merge").exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the rebase was never aborted"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     fn git_in(dir: &std::path::Path, args: &[&str]) -> String {

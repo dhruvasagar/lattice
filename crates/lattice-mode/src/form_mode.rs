@@ -24,6 +24,13 @@
 //! interception of their own: they and the ex-commands meet in one place,
 //! the host's form lifecycle.
 //!
+//! ## Submits that finish later
+//!
+//! A submit whose work runs off the editor thread (a git commit, an issue
+//! filed over the network) reports `Pending`, and sends the real outcome on
+//! the [`FormSettleBus`] when the work ends. The bus is an inbound bus, so
+//! the form closes, or stays open with its text, without a keypress.
+//!
 //! ## Activation
 //!
 //! Automatic: declaring a form pulls this minor in through the implies
@@ -35,7 +42,11 @@
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
+use lattice_grammar::FormOutcome;
 use lattice_grammar::effect::Effect;
+
+use crate::SubsystemBoot;
+use crate::inbound::InboundBus;
 
 use crate::registry::ModeRegistry;
 use crate::{
@@ -57,7 +68,7 @@ pub enum FormKind {
     /// does every quit; it never closes a pane or quits the editor.
     Compose,
     /// A view edited and applied repeatedly: customize, oil. A submit leaves
-    /// it open and clean, and the quits keep their vim meaning.
+    /// it open and clean, and its quits are the ordinary ones.
     View,
 }
 
@@ -202,6 +213,53 @@ pub fn register_form_actions(registry: &mut lattice_grammar::CommandRegistry) {
             args_schema: vec![],
         },
     );
+}
+
+/// A pending submit's outcome, on its way back to the editor thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormSettle {
+    /// The form whose submit reported `Pending`.
+    pub buffer: lattice_core::BufferId,
+    /// `Done` closes a compose form (or marks a view clean); `Kept` leaves
+    /// it open with its text.
+    pub outcome: FormOutcome,
+}
+
+/// The bus a pending submit settles on. Service alias: register and look
+/// up through this exact type (`ServiceRegistry` keys on the type).
+pub type FormSettleBus = Arc<InboundBus<FormSettle>>;
+
+/// Install the settle bus and register it as a service. Each settle
+/// becomes [`Effect::FormSettled`], drained off-keystroke: the send wakes
+/// the editor, so a form closes the moment its work ends.
+pub fn install_form_settle_bus(boot: &mut impl SubsystemBoot) -> FormSettleBus {
+    let bus: FormSettleBus = Arc::new(boot.inbound::<FormSettle, _>(|settle| {
+        vec![Effect::FormSettled {
+            buffer: settle.buffer,
+            outcome: settle.outcome,
+        }]
+    }));
+    boot.register_service::<FormSettleBus>(bus.clone());
+    bus
+}
+
+/// Send `buffer`'s outcome on `bus`.
+///
+/// A missing bus is a wiring bug, logged at `warn!`: the form would stay
+/// pending and refuse every later submit. A closed bus means the editor is
+/// going away, so there is no form left to settle.
+pub fn settle(bus: Option<&FormSettleBus>, buffer: lattice_core::BufferId, outcome: FormOutcome) {
+    let Some(bus) = bus else {
+        tracing::warn!(
+            buffer = buffer.0,
+            ?outcome,
+            "form: no settle bus is installed; the form stays pending"
+        );
+        return;
+    };
+    if bus.send(FormSettle { buffer, outcome }).is_err() {
+        tracing::debug!(buffer = buffer.0, "form: settled after the editor stopped");
+    }
 }
 
 #[cfg(test)]

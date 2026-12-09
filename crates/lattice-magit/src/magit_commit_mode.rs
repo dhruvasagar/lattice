@@ -1,16 +1,17 @@
-//! MG.4: magit-commit major mode.
+//! magit-commit major mode.
 //!
-//! Shows the staged diff (read-only top region) and an editable
-//! message region below. C-c C-c commits, C-c C-k aborts.
+//! An editable message on top and the staged diff, for reference, below.
+//! The buffer is a compose form (`form-mode`): `:w` and `C-c C-c` commit,
+//! `C-c C-k` and `:q!` drop the message, and the buffer closes once git
+//! has taken the message, or stays open with it when git refuses.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use lattice_config;
-use lattice_grammar::Effect;
+use lattice_grammar::{EchoLevel, Effect};
 use lattice_mode::{
-    ActionContext, ActionHandlerContribution, BufferStoreHandle, CapabilitySet, Keymap,
-    KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, OptionOverrideSet,
-    keymap_entry,
+    ActionContext, ActionHandlerContribution, BufferStoreHandle, CapabilitySet, FormSpec,
+    LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, OptionOverrideSet,
 };
 use lattice_vcs::{Commit, Repository};
 
@@ -35,17 +36,8 @@ impl MagitCommitMode {
 /// while you write, which is what "below" means.
 const DIFF_MARKER: &str = "--- Staged diff (review only — not part of the message) ---";
 
-fn magit_commit_keymap_entries() -> &'static [KeymapEntry] {
-    static ENTRIES: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
-    ENTRIES.get_or_init(|| {
-        vec![
-            keymap_entry! { mode: Insert, chord: "<C-c><C-c>", doc: "Confirm commit", cmd: "action:magit-commit-confirm" },
-            keymap_entry! { mode: Insert, chord: "<C-c><C-k>", doc: "Abort commit", cmd: "action:magit-commit-abort" },
-            keymap_entry! { mode: Normal, chord: "<C-c><C-c>", doc: "Confirm commit", cmd: "action:magit-commit-confirm" },
-            keymap_entry! { mode: Normal, chord: "<C-c><C-k>", doc: "Abort commit", cmd: "action:magit-commit-abort" },
-        ]
-    })
-}
+/// The form's submit: commit the message above [`DIFF_MARKER`].
+pub(crate) const CONFIRM_ACTION: &str = "action:magit-commit-confirm";
 
 /// MG.42-E1: what the compose buffer is FOR.
 ///
@@ -310,8 +302,11 @@ impl Mode for MagitCommitMode {
     fn required_capabilities(&self) -> CapabilitySet {
         CapabilitySet::empty()
     }
-    fn keymap(&self) -> Keymap {
-        Keymap::from_entries(magit_commit_keymap_entries())
+
+    /// A compose form: dropping a message needs no cleanup, so there is
+    /// no discard action.
+    fn form(&self) -> Option<FormSpec> {
+        Some(FormSpec::compose(CONFIRM_ACTION))
     }
 
     /// MG.13: boot-registered — see `buffer_state`'s module docs.
@@ -324,9 +319,9 @@ impl Mode for MagitCommitMode {
     /// yet.
     fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
         vec![
-            // ── confirm (C-c C-c) ──────────────────────
+            // ── the form's submit (`:w`, `C-c C-c`) ────
             ActionHandlerContribution {
-                action_name: "action:magit-commit-confirm",
+                action_name: CONFIRM_ACTION,
                 handler: Arc::new(|ctx: &ActionContext<'_>| {
                     let s = state(ctx)?;
                     let (message, workdir, intent) = {
@@ -348,34 +343,21 @@ impl Mode for MagitCommitMode {
                         (message, g.workdir.clone(), g.intent.clone())
                     };
                     if message.trim().is_empty() {
-                        // Fail loud instead of silently doing nothing —
-                        // an empty subject used to just no-op the chord
-                        // with no feedback.
-                        return Some(Effect::Echo {
-                            level: lattice_grammar::EchoLevel::Error,
+                        return Some(crate::magit_global_mode::form_kept(Effect::Echo {
+                            level: EchoLevel::Error,
                             text: "magit: commit message is empty".to_string(),
-                        });
+                        }));
                     }
-                    // Commit is a bounded, single-object git write
-                    // (unlike `git status`/`git diff`, it never scans
-                    // the working tree) — but it's still disk I/O, so it
-                    // stays off the actor thread like every other
-                    // mutation. The buffer is KILLED, not buried: a
-                    // buried `*magit:commit*` is reused by the next
-                    // commit without being re-seeded, which brought the
-                    // previous message back. It closes optimistically;
-                    // the outcome is reported through `finish_task`
-                    // (CG.7b — it used to reach only `tracing::error!`,
-                    // and open views never refreshed after a commit).
-                    //
-                    // CG.7b: it also takes its turn with every other
-                    // change to the repository, so a commit confirmed
-                    // while a stage is still queued lands after it.
+                    // Off the actor thread like every other mutation,
+                    // taking its turn with them, so a commit confirmed
+                    // while a stage is still queued lands after it. The
+                    // form stays open until git answers: it closes once
+                    // the message is taken and keeps it when git refuses
+                    // (a failed hook, nothing staged).
                     let label = intent.label();
-                    let identity = label.clone();
-                    let commit = crate::magit_global_mode::spawn_repo_task(
+                    Some(crate::magit_global_mode::submit_compose(
+                        ctx,
                         workdir,
-                        &identity,
                         label,
                         move |workdir| {
                             let repo = Repository::discover(workdir)
@@ -410,21 +392,7 @@ impl Mode for MagitCommitMode {
                             };
                             result.map(|()| String::new()).map_err(|e| e.to_string())
                         },
-                    );
-                    // Refused only if this same commit is still running;
-                    // the buffer stays open so nothing typed is lost.
-                    if let Err(refused) = commit {
-                        return Some(refused);
-                    }
-                    Some(Effect::KillBuffer)
-                }),
-            },
-            // ── abort (C-c C-k) ─────────────────────────
-            ActionHandlerContribution {
-                action_name: "action:magit-commit-abort",
-                handler: Arc::new(|ctx: &ActionContext<'_>| {
-                    let _ = state(ctx)?;
-                    Some(Effect::KillBuffer)
+                    ))
                 }),
             },
             // <CR> — visit the file at cursor AS STAGED (the index
@@ -583,7 +551,7 @@ impl Mode for MagitCommitMode {
                 )
                 .as_ref(),
             );
-            crate::buffer_io::replace_buffer_text(&handle, initial).await;
+            crate::buffer_io::seed_form_text(&handle, initial).await;
             if let Some(ph) = ctx.service::<lattice_mode::PendingSyntheticHighlights>() {
                 ph.store_and_wake(buffer_id, spans);
             }

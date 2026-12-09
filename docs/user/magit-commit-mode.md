@@ -1,6 +1,6 @@
 ---
-summary: "magit-commit-mode: the commit compose buffer — a read-only staged diff on top, an editable message below, C-c C-c to commit and C-c C-k to abort."
-related: [magit, magit-commit, magit-amend, ex:magit-commit]
+summary: "magit-commit-mode: the commit compose buffer — an editable message on top, a read-only staged diff below; :w or C-c C-c commits, C-c C-k aborts."
+related: [magit, magit-commit, magit-amend, ex:magit-commit, form-mode]
 ---
 
 # magit-commit-mode
@@ -18,7 +18,7 @@ anywhere.
 │ [read-only] diff of staged changes          │
 │ (scrollable, background-tinted)             │
 │                                             │
-│ C-c C-c commit   C-c C-k abort              │
+│ :w / C-c C-c commit   C-c C-k abort         │
 └─────────────────────────────────────────────┘
 ```
 
@@ -35,12 +35,16 @@ previous commit rather than add one.
 
 | Chord | Action |
 |---|---|
-| `C-c C-c` | Create the commit with the entered message |
-| `C-c C-k` | Abort (close the buffer without committing) |
+| `:w`, `C-c C-c` | Create the commit with the entered message |
+| `:wq`, `:x` | Commit, then close once git has taken it |
+| `C-c C-k`, `:q!` | Abort (close the buffer without committing) |
+| `:q` | Close, refused while you have typed a message you have not committed |
 | `<CR>` | Visit the file at cursor, **as staged** — only below the diff marker; in the message it does nothing rather than jumping away mid-sentence. From [`magit-hunk-mode`](help:magit-hunk-mode) |
 
 `gr` / `q` / `]]` / `[[` and the rest come from
-[`magit-core-mode`](help:magit-core-mode).
+[`magit-core-mode`](help:magit-core-mode). The buffer is a form: the
+rules every form shares are under [`:help form-mode`](help:form-mode).
+None of these quits ever closes your window or lattice.
 
 ## The two regions
 
@@ -117,8 +121,11 @@ are looking at.
 
 - **Empty subject is rejected.** Pressing `C-c C-c` with a blank
   subject line reports an error rather than silently doing nothing.
-- **The buffer closes when the commit is *kicked off*,** not when git
-  confirms it landed; the outcome arrives as a notification.
+- **The buffer closes once git has taken the message.** If git refuses
+  (a failing hook, nothing staged), the buffer stays open with your
+  message so you can fix the cause and commit again; the reason arrives
+  as a notification. While the commit runs a second `:w` says
+  `form: already submitting`.
 
 ## See also
 

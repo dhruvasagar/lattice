@@ -123,8 +123,8 @@ customize, oil, issue draft): the mode supplies submit and discard
 bodies; `form-mode` owns `:w`, `:wq`, `:x`, `:q`, `:q!`,
 `C-c C-c`, `C-c C-k`, closing and marking clean. Replaces
 `write_action` and the copied magit / org-capture chords. Plugin API
-0.9.0 (breaking: `form-spec` on `mode-declaration`). FM.1 ✅,
-FM.2–FM.4 📝.
+0.9.0 (breaking: `form-spec` on `mode-declaration`). FM.1 and FM.2 ✅,
+FM.3–FM.4 📝.
 Design: [`../architecture/form-mode.md`](../architecture/form-mode.md).
 See [`slice-plans/form-mode.md`](slice-plans/form-mode.md).
 

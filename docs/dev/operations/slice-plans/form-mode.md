@@ -5,7 +5,7 @@ Design: [`docs/dev/architecture/form-mode.md`](../../architecture/form-mode.md).
 | Slice | What | Status |
 |---|---|---|
 | FM.1 | The contract and the lifecycle, native: `Mode::form()`, `form-mode`, outcomes, every entry point, close-by-id; `write_action` removed and its three users (`llm-system`, customize, oil) moved over | ✅ |
-| FM.2 | Magit's commit, notes and rebase-todo buffers declare forms; their 12 copied bindings and hand-written closes go | 📝 |
+| FM.2 | Magit's commit, notes and rebase-todo buffers declare forms; their 12 copied bindings and hand-written closes go | ✅ |
 | FM.3 | WIT: `form-spec` on `mode-declaration`, the outcome effects, loader and SDK; plugin API 0.9.0 | 📝 |
 | FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; re-pin to 0.9.0 | 📝 |
 
@@ -79,7 +79,30 @@ publish.
   - `mode-architecture.md` §5.5 names `form()` beside `refresh_action`;
   - CHANGELOG.
 
+## FM.1 follow-up: a view's `:q`
+
+Dhruva, after FM.1: `:q` in oil quits the editor as it did before. A
+view's quits are now exactly the ordinary ones, dirty guard included;
+the form's own `:q` refusal and the `:qa` check cover compose forms
+only. Customize keeps its `nofile` quit.
+
 ## FM.2
+
+Landed as planned, plus:
+
+- **`FormSettleBus`** in `lattice-mode` (`form_mode.rs`): one inbound
+  bus, installed at boot, that a background submit settles on. Owned by
+  `form-mode` rather than magit because the issue filer (RI.3) needs
+  the same thing.
+- **magit's `submit_compose`**: runs the repository task through
+  `spawn_repo_task_then` and settles `Done` on success or a stop (the
+  message was consumed), `Kept` on failure.
+- **Seeds are clean** (`buffer_io::seed_form_text`), so an untouched
+  commit buffer closes on `:q`.
+- The commit and note aborts only closed, so they are deleted; the
+  rebase abort is the declared discard.
+
+The plan as written:
 
 - `magit-commit-mode`, `magit-notes-mode` and `magit-rebase-mode` declare
   `Compose` forms.

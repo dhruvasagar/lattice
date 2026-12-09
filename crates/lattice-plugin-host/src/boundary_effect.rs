@@ -625,6 +625,9 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
         NativeEffect::SaveAllBuffers => {
             return Err("Effect::SaveAllBuffers (`:wa`) has no WIT mirror yet".to_string());
         }
+        NativeEffect::Form(_) | NativeEffect::FormSettled { .. } | NativeEffect::FormDiscard => {
+            return Err("the form effects have no WIT mirror yet".to_string());
+        }
         NativeEffect::QuitEditor { force, scope } => WitEffect::QuitEditor(WitQuitPayload {
             force: *force,
             scope: scope.to_wit()?,

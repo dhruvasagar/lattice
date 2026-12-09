@@ -161,6 +161,27 @@ pub enum QuitScope {
     All,
 }
 
+/// How a form's submit or discard went, as the body reports it with
+/// [`Effect::Form`] and an async completion with [`Effect::FormSettled`].
+///
+/// `form-mode` reads the outcome, not the effects around it, to decide
+/// what follows: whether the form closes, is marked clean, or stays open
+/// with the user's text. See `docs/dev/architecture/form-mode.md` §3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FormOutcome {
+    /// Finished. A compose form closes; a view is marked clean.
+    Done,
+    /// Nothing here ends the form, and the body has said why: a refusal,
+    /// a hand-off elsewhere, a yes/no question. The form stays open and
+    /// modified, and a `:wq` does not quit.
+    Kept,
+    /// Work started that always reports back with
+    /// [`Effect::FormSettled`]. A question that can be declined is
+    /// [`Self::Kept`], never this: a declined question reports nothing, and
+    /// a form left pending would refuse every later submit.
+    Pending,
+}
+
 /// BC.8c: a UTF-16 code-unit column on a given line. LSP's default
 /// position encoding counts UTF-16 code units, not bytes; converting to
 /// Lattice's byte offset (`lattice_protocol::Position.byte`) needs the
@@ -1117,6 +1138,32 @@ pub enum Effect {
     /// closing between an action and its effect is an ordinary race, not a
     /// producer bug.
     FocusBuffer(u32),
+    /// How the form submit or discard that returned this went. Read by
+    /// `form-mode`'s lifecycle in the host, which decides from it whether
+    /// the form closes, is marked clean, or keeps the user's text; applied
+    /// as an effect it does nothing. A submit body that reports none counts
+    /// as [`FormOutcome::Kept`], so a wiring bug never costs the text.
+    Form(FormOutcome),
+    /// A pending form's work finished, or a question it asked was answered
+    /// yes and acted on. Names its buffer because by then the user may be
+    /// anywhere.
+    ///
+    /// **Host-applied**, so it works off-keystroke from an inbound bus.
+    /// [`FormOutcome::Done`] finishes the form as its entry point would
+    /// have (a compose form closes, wherever it is shown, without moving
+    /// focus; a view is marked clean); [`FormOutcome::Kept`] leaves it open.
+    /// [`FormOutcome::Pending`] here is a producer bug, logged and ignored.
+    FormSettled {
+        /// The form buffer.
+        buffer: lattice_core::BufferId,
+        /// [`FormOutcome::Done`] or [`FormOutcome::Kept`].
+        outcome: FormOutcome,
+    },
+    /// Discard the active form: run its declared discard body, then close
+    /// it. `C-c C-k`'s effect; `:q!` in a compose form reaches the same
+    /// lifecycle. **Host-applied.** Outside a form it echoes that there is
+    /// nothing to discard.
+    FormDiscard,
     /// CD.3d: run a registered command after the effects before this one.
     ///
     /// An action is dispatched with `args` typed; anything else runs as an ex

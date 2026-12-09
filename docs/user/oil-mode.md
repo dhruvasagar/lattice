@@ -60,6 +60,10 @@ cursor on the entry it was on.
 `path`, as `:w <path>` does from any buffer, and the directory is left
 alone.
 
+The listing is a form: `C-c C-c` applies it as `:w` does, `C-c C-k` closes
+it and drops the edits, and `:q` refuses while it holds edits not yet
+applied. See [`:help form-mode`](help:form-mode).
+
 ## Navigation
 
 | Key | Action |

@@ -1,4 +1,4 @@
-//! `:w` in an oil listing is oil-mode's: its `write_action` applies the
+//! `:w` in an oil listing is oil-mode's: its form submit applies the
 //! listing's edits to the directory, through the same seam any form buffer
 //! uses, rather than through a branch on the buffer's kind inside the host's
 //! file write.

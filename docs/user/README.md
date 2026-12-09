@@ -60,6 +60,7 @@ same surface).
 | Multibuffer views          | [`multibuffer-mode`](help:multibuffer-mode) | ✅      |
 |   — `gr` refresh          | [`refreshable-view-mode`](help:refreshable-view-mode) | ✅      |
 |   — `<Tab>` fold a block   | [`foldable-view-mode`](help:foldable-view-mode) | ✅      |
+| Forms (`:w` / `C-c C-c` submit) | [`form-mode`](help:form-mode)  | ✅      |
 | Image buffers              | [`image-mode`](help:image-mode) | ✅      |
 | PDF buffers                | [`pdf-mode`](help:pdf-mode)     | ✅      |
 |   — `q` / `R` / `gx`       | [`viewer-mode`](help:viewer-mode) | ✅    |

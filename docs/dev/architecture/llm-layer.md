@@ -770,9 +770,10 @@ a non-mutating operator `.` repeats, its prompt replayed pre-filled), operator b
 a subsystem's check names work it would lose, so a request in flight is never dropped silently),
 a displayed-buffer query (`BufferStore::is_displayed`, LL.14d: the host records which buffers
 the current tab shows on each publish, so a chat answering behind a closed window can say so and
-one in view stays quiet), and `Mode::write_action` (a form buffer such as `:llm-system` is
-submitted, not saved, so a mode must be able to claim a bare `:w` the way it claims `gr`
-through `refresh_action`, rather than the host knowing system prompts).
+one in view stays quiet), and a way for a mode to claim a bare `:w` (a form buffer such as
+`:llm-system` is submitted, not saved). That seam is now `Mode::form` and `form-mode`
+(`form-mode.md`), which owns the whole lifecycle of every form so the host never knows
+system prompts.
 
 ## 11. Open questions
 

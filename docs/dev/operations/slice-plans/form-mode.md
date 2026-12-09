@@ -4,7 +4,7 @@ Design: [`docs/dev/architecture/form-mode.md`](../../architecture/form-mode.md).
 
 | Slice | What | Status |
 |---|---|---|
-| FM.1 | The contract and the lifecycle, native: `Mode::form()`, `form-mode`, outcomes, every entry point, close-by-id; `write_action` removed and its three users (`llm-system`, customize, oil) moved over | 📝 |
+| FM.1 | The contract and the lifecycle, native: `Mode::form()`, `form-mode`, outcomes, every entry point, close-by-id; `write_action` removed and its three users (`llm-system`, customize, oil) moved over | ✅ |
 | FM.2 | Magit's commit, notes and rebase-todo buffers declare forms; their 12 copied bindings and hand-written closes go | 📝 |
 | FM.3 | WIT: `form-spec` on `mode-declaration`, the outcome effects, loader and SDK; plugin API 0.9.0 | 📝 |
 | FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; re-pin to 0.9.0 | 📝 |
@@ -23,24 +23,31 @@ publish.
 - **`lattice-mode`:**
   - `FormSpec`, `FormKind`, `Mode::form()`;
   - `form-mode` (Manual, four keymap entries);
-  - the implies-cascade pull-in beside refresh and fold toggle;
-  - `refresh_action` and `fold_toggle_action` return `Option<&str>`.
+  - the implies-cascade pull-in beside refresh and fold toggle.
+  - `FormSpec` holds `Cow<'static, str>` names, so a plugin's runtime
+    strings fit in FM.3; `refresh_action` / `fold_toggle_action` keep
+    `&'static str`.
 - **`lattice-grammar`:**
-  - `Effect::Form(FormOutcome)` and `Effect::FormSettled { buffer,
-    outcome }`;
-  - both are host-applied;
-  - both are listed in `effect_completeness.rs`;
+  - `Effect::Form(FormOutcome)`, `Effect::FormSettled { buffer,
+    outcome }` and `Effect::FormDiscard` (`C-c C-k`'s effect);
+  - all three are host-applied;
+  - all three are listed in `effect_completeness.rs` (the safe `false`
+    band);
   - both peers' classifiers are audited in the same commit (`grep -rn
-    'Effect::Form' crates/lattice-ui-gpui crates/lattice-ui-tui`).
+    'Effect::Form' crates/lattice-ui-gpui crates/lattice-ui-tui`);
+  - the WIT boundary refuses them until FM.3.
 - **`lattice-host`:**
   - spec resolution (most specific wins);
-  - the `action:form-submit` / `action:form-discard` rewrite;
-  - the lifecycle table for `:w`, `:wq`, `:x`, `ZZ`, `:q`, `:q!`,
-    `C-c C-c` and `C-c C-k`;
+  - `action:form-submit` evaluates to a bare `SaveBuffer`, and
+    `action:form-discard` to `FormDiscard`, so the chords need no
+    interception;
+  - the lifecycle table for `:w`, `:wq`, `:x`, `:q`, `:q!`, `:qa`,
+    `C-c C-c` and `C-c C-k`, in `lattice-host/src/form.rs`;
   - close-by-id after the body's effects;
   - mark clean;
   - pending state per form;
-  - `:wa` and `:wqa` skip forms;
+  - `:wa` skips forms (it writes only buffers with a path);
+  - `:qa` refuses while a form holds unsubmitted text;
   - seeded text counts as clean.
   - `effect_closes_buffer` and its `:wq` special case are deleted.
 - **Migrations** (delete each mode's own close):
@@ -58,8 +65,11 @@ publish.
     keypress;
   - the focus-moving body;
   - modified `:q`;
-  - `:wa` and `:wqa`;
-  - table realign.
+  - `:qa`.
+  - Moved out: the chord guard goes to FM.2, since it can only pass once
+    magit's copied `<C-c><C-c>` / `<C-c><C-k>` are gone; the table-realign
+    test goes to RI.1, whose issue draft is the first native markdown
+    form.
   - The existing suites for `llm-system`, customize and oil run
     unchanged apart from closing.
 - **Docs:**
@@ -75,8 +85,12 @@ publish.
   `Compose` forms.
 - Delete their `<C-c><C-c>` and `<C-c><C-k>` bindings (12) and the
   `KillBuffer` in their bodies.
-- Confirm bodies report `Submitted`, or `Kept` when git refuses: an
-  empty message, a failed hook.
+- The chord guard (design §5): a source test, like
+  `gr_is_declared_once.rs`, that only `form-mode` and `table-mode` bind
+  `<C-c><C-c>` / `<C-c><C-k>`.
+- Confirm bodies report `Pending`; the git task settles with
+  `FormSettled` (`Done`, or `Kept` when git refuses: an empty message,
+  a failed hook), so a refused commit no longer loses its message.
 - Audit each abort: one that only closed is deleted; one that restores
   state stays as the declared discard.
 - **Tests:**

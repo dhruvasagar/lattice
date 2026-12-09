@@ -4745,24 +4745,20 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         // didSave fan-out host-side and returns no renderer signals; the
         // keystroke `:w` path is unchanged (the peers now no-op SaveBuffer).
         Effect::SaveBuffer { path } => {
-            // A mode that owns `:w` (a form to submit, not a file to keep)
-            // runs its action instead and nothing reaches the disk. Only a
-            // bare `:w` is claimed; `:w <path>` still writes a copy.
-            match path.is_none().then(|| editor.run_write_action()).flatten() {
-                Some(effect) => {
-                    // A claimed write that closes its own buffer ends the
-                    // sequence it was in: a `:wq` / `:x` quit that followed
-                    // would be spent on whichever buffer the close left
-                    // focused, not on the form that was submitted.
-                    let closes = effect_closes_buffer(&effect);
-                    apply_effect_host(editor, effect, out);
-                    if closes {
-                        out.write_failed = true;
-                    }
-                }
-                None => editor.do_write(path),
+            // A bare `:w` in a form (a buffer to submit, not a file to keep)
+            // submits it through `form-mode`'s lifecycle and nothing reaches
+            // the disk; `:w <path>` still writes a copy.
+            if path.is_some() || !crate::form::submit_active_form(editor, out) {
+                editor.do_write(path);
             }
         }
+        // How a form body went: read by `form-mode`'s lifecycle from the
+        // effect tree before it is applied, nothing to do here.
+        Effect::Form(_) => {}
+        Effect::FormSettled { buffer, outcome } => {
+            crate::form::settle_form(editor, buffer, outcome, out);
+        }
+        Effect::FormDiscard => crate::form::discard_active_form(editor, out),
         Effect::SaveAllBuffers => editor.save_all_buffers(),
         Effect::BufferDelete { force } => {
             // 5.5.F.4.4: `:bd[elete]` -- close the active buffer. The
@@ -33531,8 +33527,8 @@ impl Editor {
     /// `save_blocking` / `save_as_blocking` against the document actor.
     ///
     /// A buffer whose text is a form over something else (an oil listing
-    /// over its directory) never reaches here for a bare `:w`: its mode's
-    /// `write_action` claims it first (`Editor::run_write_action`).
+    /// over its directory) never reaches here for a bare `:w`: `form-mode`'s
+    /// lifecycle submits it instead (`crate::form`).
     pub fn do_write(&mut self, path: Option<std::path::PathBuf>) {
         // `:w <path>` takes a path the USER typed, so it is resolved the way
         // every other user-typed path is: `~` expands and a relative path
@@ -45932,7 +45928,7 @@ impl Editor {
     /// The teardown half of `:bd`, shared with [`Self::kill_buffer`] so the
     /// two cannot drift: a buffer ended by a mode (`Effect::KillBuffer`) must
     /// leave no more behind than one ended by the user.
-    fn forget_buffer(&mut self, to_remove: BufferId) {
+    pub(crate) fn forget_buffer(&mut self, to_remove: BufferId) {
         // Detach from LSP before dropping the buffer registry
         // entry so the supervisor sees the URI go away while the
         // BufferId is still mapped.
@@ -47416,6 +47412,9 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::SetOption { .. }
         | Effect::SetLocalOption { .. }
@@ -47593,6 +47592,9 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::SetOption { .. }
         | Effect::SetLocalOption { .. }
@@ -48545,16 +48547,11 @@ async fn ask_for_folding_ranges(
 ///
 /// Only a failed *write* stops a batch. A failed `ApplyEdit` does not — those
 /// are independent edits, and XF.0's tests pin that a list keeps going past one.
-/// Does `effect` close the buffer it was run in? Looks through `Many`.
-fn effect_closes_buffer(effect: &lattice_grammar::Effect) -> bool {
-    match effect {
-        lattice_grammar::Effect::BufferDelete { .. } => true,
-        lattice_grammar::Effect::Many(parts) => parts.iter().any(effect_closes_buffer),
-        _ => false,
-    }
-}
-
-fn apply_effect_host(
+///
+/// A quit in a form goes to `form-mode`'s lifecycle first: one it handles
+/// (a compose form closing, an unsubmitted form refusing) never reaches the
+/// peers, which would otherwise close a pane or the editor.
+pub(crate) fn apply_effect_host(
     editor: &mut Editor,
     effect: lattice_grammar::Effect,
     out: &mut DispatchOutcome,
@@ -48569,6 +48566,11 @@ fn apply_effect_host(
             true
         }
         other => {
+            if let lattice_grammar::Effect::QuitEditor { force, scope } = other
+                && crate::form::quit_form(editor, force, scope, out)
+            {
+                return true;
+            }
             handle_effect(editor, other.clone(), out);
             // Effect::None is a no-op — don't push it to out.effects,
             // otherwise the fused-path guard (can_fuse) would always

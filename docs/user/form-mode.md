@@ -1,0 +1,68 @@
+---
+summary: "form-mode: one way in and out of every buffer that is a form to submit — :w and C-c C-c submit, C-c C-k discards, :q never loses typed text."
+related: [customize-mode, oil-mode, foldable-view-mode, refreshable-view-mode, ex:write, ex:quit]
+---
+
+# form-mode
+
+Some buffers are not files. A system prompt (`:llm-system`), the customize
+view and an oil listing are **forms**: their text is something to submit,
+and writing it to disk would mean nothing. This mode gives every form the
+same keys and the same rules, so you learn them once.
+
+## Keybindings
+
+In Normal and Insert:
+
+- `C-c C-c` — submit the form. Exactly what a bare `:w` does.
+- `C-c C-k` — discard the form and close it.
+
+## Two kinds of form
+
+A **compose** form is written once and then it is gone: the system prompt is
+one. Submitting it closes it and returns you to where you opened it from.
+
+A **view** is edited and applied again and again: customize and oil. Submitting
+it applies your edits and leaves it open.
+
+## What each command does
+
+| Command | Compose form | View |
+|---|---|---|
+| `:w`, `C-c C-c` | submit, then close | submit, stay open |
+| `:wq`, `:x` | submit, then close | submit, then the usual `:q` |
+| `C-c C-k` | discard, close | discard, close |
+| `:q` | close (refused with unsubmitted text) | the usual `:q` (refused with unsubmitted text) |
+| `:q!` | discard, close | discard, the usual `:q!` |
+
+A compose form never closes your window, your tab or the editor: every way out
+of it puts back what was there before.
+
+If a submit is refused — a value customize cannot apply, an oil change it has
+to ask you about — the form stays open with your text, and a `:wq` does not
+quit. Some forms submit in the background; while one is submitting, a second
+`:w` says `form: already submitting`, and a `:q` waits for it to land.
+
+`:q` on a form with text you have not submitted says
+`form has unsubmitted changes (:w submits, :q! or C-c C-k discards)`. Text a form
+opened with does not count: closing an untouched form needs no `!`. `:qa` treats
+a form with unsubmitted text the way it treats a file with unsaved changes.
+
+`:w <path>` still writes a copy of the text to a file, as in vim, and submits
+nothing. `:wa` never submits a form.
+
+## Activation
+
+Automatic. A mode whose buffers are forms says so, and this mode comes with it;
+it never attaches to an ordinary file.
+
+## Options
+
+None.
+
+## See also
+
+- [customize-mode](help:customize-mode) and [oil-mode](help:oil-mode) — the views.
+- [foldable-view-mode](help:foldable-view-mode) and
+  [refreshable-view-mode](help:refreshable-view-mode) — the same shape, for
+  `<Tab>` and `gr`.

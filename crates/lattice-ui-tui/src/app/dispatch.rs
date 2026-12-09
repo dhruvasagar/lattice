@@ -1157,6 +1157,10 @@ impl App {
             | Effect::OpenBufferAtColumn { .. }
             // I5.1: terminal spawn is host-applied; the peer no-ops it.
             | Effect::SpawnTerminal { .. }
+            // `form-mode`'s lifecycle is host-applied; the peer no-ops it.
+            | Effect::Form(_)
+            | Effect::FormSettled { .. }
+            | Effect::FormDiscard
             // D-fix.4: terminal input (`:claude-interrupt`) is host-applied.
             | Effect::TerminalInput(_)
             // CR.0: host's `handle_effect` translates `ApplyEdit` into
@@ -1550,6 +1554,9 @@ fn effect_mutates_or_yanks(effect: &Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::OpenBufferAt { .. }
         // LM.0: opens a buffer in a target pane — same class as OpenBufferAt.
@@ -1722,6 +1729,9 @@ fn effect_mutates(effect: &Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::OpenBufferAt { .. }
         // LM.0: opens a buffer in a target pane — same class as OpenBufferAt.

@@ -54,7 +54,10 @@ works: RI.1 is the whole feature for a user without `gh`, and RI.3 makes
   - a second `:report-issue foo` shows the existing draft and says so;
   - the draft is covered by form-mode's registry-generated conformance
     test, with no lifecycle test of its own;
-  - `:report-issue-in-browser` outside a draft echoes an error.
+  - `:report-issue-in-browser` outside a draft echoes an error;
+  - `C-c C-c` inside a markdown table in the draft realigns it, and
+    outside the table submits (form-mode design §5; the draft is the
+    first native markdown form).
 - **Docs:** user page `docs/user/report-issue.md` (`:help
   report-issue`), a row in `docs/user/README.md`, a CHANGELOG entry, and
   the `implementation.md` entry moved to 🚧.

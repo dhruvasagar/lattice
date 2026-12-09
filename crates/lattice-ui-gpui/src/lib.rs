@@ -1507,6 +1507,10 @@ impl GpuiApp {
             Effect::Declined
             | Effect::None
             | Effect::Edits(_)
+            // `form-mode`'s lifecycle is host-applied; parity with the TUI.
+            | Effect::Form(_)
+            | Effect::FormSettled { .. }
+            | Effect::FormDiscard
             // CR.0: host's `handle_effect` translates `ApplyEdit` into
             // `Action::ApplyEdit`; the renderer has nothing to do (parity
             // with the TUI peer per [[feedback_tui_gpui_parity]]).

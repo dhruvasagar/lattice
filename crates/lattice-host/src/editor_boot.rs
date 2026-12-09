@@ -839,6 +839,7 @@ impl Editor {
         // and "cycle every fold" are generic and have nothing per-view to
         // declare.
         lattice_mode::register_foldable_view_actions(boot.commands_mut());
+        lattice_mode::register_form_actions(boot.commands_mut());
 
         // TB.1: and `table-mode`'s eleven. All real bodies — pipe-table
         // editing is generic, so there is nothing per-major to declare and no

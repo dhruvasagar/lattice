@@ -785,6 +785,23 @@ guards: nobody binds the chords themselves (a source property, because a second
 binding shadows rather than conflicts — which is how the copies accumulated),
 and nobody joins the cascade without declaring a target.
 
+### 5.5b Forms: the same declaration, one lifecycle wider
+
+A buffer that is a form to submit rather than a file to keep — a commit
+message, a system prompt, the customize view, an oil listing — declares it with
+`Mode::form()`, a `FormSpec` naming its kind (compose or view), its submit
+action and optional discard cleanup. Declaring one pulls in `form-mode` through
+the same implies cascade, and `form-mode` owns `C-c C-c` / `C-c C-k`.
+
+The difference from `gr` and `<Tab>` is that the verb is not one chord but a
+lifecycle: `:w`, `:wq`, `:x`, `:q`, `:q!`, `:qa` and both chords, plus what
+follows each — closing the form by id, marking it clean, holding a pending
+submit, refusing a `:q` that would lose typed text. So the host owns the
+lifecycle (`lattice-host/src/form.rs`) and the mode owns only the bodies, which
+report how they went with `Effect::Form(outcome)` instead of closing their own
+buffer. A body that closed itself was the failure this replaces: each form had
+a different hole for `:wq`. See `form-mode.md`.
+
 ## 6. Option resolution
 
 ### 6.1 Layers (highest to lowest priority)

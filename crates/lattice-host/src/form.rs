@@ -235,8 +235,9 @@ pub(crate) fn quit_form(
     out: &mut DispatchOutcome,
 ) -> bool {
     if scope == QuitScope::All {
-        // `:qa` treats a modified form as it treats a modified file, which
-        // the ordinary guard does not: compose buffers opt out of it.
+        // `:qa` treats a modified compose form as it treats a modified file,
+        // which the ordinary guard does not: compose buffers opt out of it.
+        // Views keep the ordinary guard's answer.
         if !force && let Some(form) = first_modified_form(editor) {
             editor.set_message(
                 EchoLevel::Error,
@@ -255,14 +256,14 @@ pub(crate) fn quit_form(
         editor.set_message(EchoLevel::Info, "form: closes when the submit lands");
         return true;
     }
-    if !force && editor.buffers.document_dirty(buffer) {
-        editor.set_message(EchoLevel::Error, UNSUBMITTED);
-        return true;
-    }
     match spec.kind {
         // A compose form never quits a pane, a tab or the editor: every way
         // out of it returns to where it came from.
         FormKind::Compose => {
+            if !force && editor.buffers.document_dirty(buffer) {
+                editor.set_message(EchoLevel::Error, UNSUBMITTED);
+                return true;
+            }
             if force {
                 discard_form(editor, buffer, &spec, out);
             } else {
@@ -270,7 +271,10 @@ pub(crate) fn quit_form(
             }
             true
         }
-        // A view's quits keep their vim meaning, after its discard cleanup.
+        // A view's quits are the ordinary ones, dirty guard included: a
+        // listing is a buffer the user lives in, so `:q` closes its pane or
+        // quits the editor as it would anywhere else. `:q!` runs the
+        // discard cleanup first.
         FormKind::View => {
             if force && let Some(cleanup) = &spec.discard {
                 let cleanup = cleanup.clone();
@@ -328,13 +332,17 @@ pub(crate) fn settle_form(
     }
 }
 
-/// The first open buffer that is a form holding unsubmitted text.
+/// The first open compose form holding unsubmitted text.
 fn first_modified_form(editor: &Editor) -> Option<BufferId> {
     let mut forms: Vec<BufferId> = editor
         .active_modes
         .keys()
         .copied()
-        .filter(|id| editor.form_spec(*id).is_some())
+        .filter(|id| {
+            editor
+                .form_spec(*id)
+                .is_some_and(|spec| spec.kind == FormKind::Compose)
+        })
         .collect();
     forms.sort_by_key(|id| id.0);
     forms

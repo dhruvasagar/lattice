@@ -250,8 +250,8 @@ fn form(&self) -> Option<FormSpec> {
 
 Everything around the apply is `form-mode`'s, as it is for every form
 (`form-mode.md`): `:w` and `C-c C-c` run it with the buffer's locals, `C-c C-k`
-closes the view, `:q` refuses while edits are unapplied, and a `:wq` quits only
-once the apply reported done. The apply reports how it went: `Done` when the
+closes the view, `:q` is the ordinary quit, and a `:wq` quits only once the
+apply reported done. The apply reports how it went: `Done` when the
 values were applied (or there was nothing to apply), `Kept` when a line refused,
 so a refused `:wq` leaves the user's edits on screen. `:w <path>` still writes a
 copy, as it does from any buffer.

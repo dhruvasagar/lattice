@@ -289,20 +289,32 @@ fn oil_with_a_rename(dir: &std::path::Path) -> Editor {
 }
 
 #[test]
-fn q_on_a_modified_view_refuses_with_the_form_message() {
+fn q_on_a_view_is_the_ordinary_quit() {
     let dir = tempfile::tempdir().unwrap();
     let mut editor = oil_with_a_rename(dir.path());
-    let listing = editor.active_pane_buffer_id();
 
     let out = ex(&mut editor, "q");
 
-    assert!(!quits(&out));
-    assert_eq!(editor.active_pane_buffer_id(), listing);
     assert!(
-        echo(&editor).contains("form has unsubmitted changes"),
+        quits(&out),
+        "a view's `:q` reaches the peer's quit, which closes the pane or \
+         quits the editor under the ordinary dirty guard"
+    );
+    assert!(
+        !echo(&editor).contains("form has unsubmitted changes"),
         "{}",
         echo(&editor)
     );
+}
+
+#[test]
+fn qa_leaves_a_modified_view_to_the_ordinary_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = oil_with_a_rename(dir.path());
+
+    let out = ex(&mut editor, "qa");
+
+    assert!(quits(&out), "the form check covers compose forms only");
 }
 
 #[test]

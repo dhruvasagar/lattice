@@ -32,7 +32,7 @@ it applies your edits and leaves it open.
 | `:w`, `C-c C-c` | submit, then close | submit, stay open |
 | `:wq`, `:x` | submit, then close | submit, then the usual `:q` |
 | `C-c C-k` | discard, close | discard, close |
-| `:q` | close (refused with unsubmitted text) | the usual `:q` (refused with unsubmitted text) |
+| `:q` | close (refused with unsubmitted text) | the usual `:q` |
 | `:q!` | discard, close | discard, the usual `:q!` |
 
 A compose form never closes your window, your tab or the editor: every way out
@@ -43,10 +43,15 @@ to ask you about — the form stays open with your text, and a `:wq` does not
 quit. Some forms submit in the background; while one is submitting, a second
 `:w` says `form: already submitting`, and a `:q` waits for it to land.
 
-`:q` on a form with text you have not submitted says
+`:q` on a compose form with text you have not submitted says
 `form has unsubmitted changes (:w submits, :q! or C-c C-k discards)`. Text a form
 opened with does not count: closing an untouched form needs no `!`. `:qa` treats
-a form with unsubmitted text the way it treats a file with unsaved changes.
+a compose form with unsubmitted text the way it treats a file with unsaved
+changes.
+
+A view's `:q` is the one you know from every other buffer: it closes the window,
+or on the last window quits lattice, under the usual unsaved-changes check. Oil
+opened at startup still quits lattice on `:q`.
 
 `:w <path>` still writes a copy of the text to a file, as in vim, and submits
 nothing. `:wa` never submits a form.

@@ -21,8 +21,8 @@ The major mode of the buffer [`:customize`](help:customize) opens, named
 Opening the same view again reads the values again too, unless it holds
 edits `:w` has not applied.
 
-The view is a form: `:q` refuses while it holds edits `:w` has not applied,
-and `:wq` quits only once they did. The rules every form shares are under
+The view is a form: `:wq` quits only once `:w` applied its edits, and `:q`
+leaves it as it leaves any view. The rules every form shares are under
 [`:help form-mode`](help:form-mode).
 
 How the view is laid out, and what each line means, is under

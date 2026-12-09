@@ -149,8 +149,10 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
 - **A compose form never quits a pane, a tab or the editor.** Every way
   out of it returns to where it came from. A commit buffer that replaced
   your only pane cannot quit lattice by `:q` or `:wq`.
-- **A view's quits keep their vim meaning:** `:q` in oil opened at
-  startup still quits lattice. A view is a place, not a message.
+- **A view's quits are the ordinary ones**, dirty guard included: `:q`
+  in oil opened at startup still quits lattice, and with several panes
+  it closes the pane. A view is a place, not a message; its quits are
+  exactly what they were before it was a form.
 - **"Mark clean"** clears the modified flag, as writing a file does, so
   `:q` after `:w` goes through.
 - **`Kept` stops the sequence:** the form stays open and modified, and
@@ -161,16 +163,21 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
 - **`:wa` never submits a form.** A form is not a file, and submitting
   every open form as a side effect of saving files would create commits
   and post issues nobody asked for. `:qa` treats a modified form as it
-  treats a modified file.
+  treats a modified file; a view is left to the ordinary guard.
 
-### 4.1 `:q` on a modified form
+### 4.1 `:q` on a modified compose form
 
-Refused in every form, whatever the pane layout, with vim's E37 wording
+Refused in every compose form, whatever the pane layout, with vim's E37 wording
 adapted: `form has unsubmitted changes (:w submits, :q! or C-c C-k
 discards)`. A form usually holds text the user typed, and `:q` landing by
 habit must not destroy it. The seeded text a form opens with does not
 count as a change: an owner's seed is marked clean (a template, git's
 proposed message, the issue environment block).
+
+A view gets no refusal of its own. Its `:q` was the ordinary quit before
+it was a form, and a listing the user lives in should not change how it
+is left: oil keeps vim's guard (and its pane close with several panes),
+customize keeps its `nofile` quit.
 
 ## 5. Chords
 
@@ -274,7 +281,8 @@ vocabulary, mirroring §3.
   form, not the focused buffer. A form settling while the user is in
   another pane leaves that pane and focus untouched.
 - **Quits:**
-  - `:q` on a modified form is refused, with one pane and with several;
+  - `:q` on a modified compose form is refused, with one pane and with
+    several; a view's `:q` is the ordinary quit;
   - on a seeded but untouched compose form, `:q` returns to the origin;
   - in a compose form on the only pane, `:wq` does not quit lattice;
   - in a view on the only pane, `:q` quits.

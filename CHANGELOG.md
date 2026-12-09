@@ -6,7 +6,7 @@
 - **`C-c C-c` and `C-c C-k` in every form.** A form is a buffer you submit rather than save: the `:llm-system` prompt, a `:customize` view and an oil listing today. In each, `C-c C-c` submits exactly as `:w` does, and `C-c C-k` discards the form and closes it. See [`form-mode`](help:form-mode).
 
 ### Changed
-- **Forms follow one set of rules for `:w`, `:wq`, `:q` and `:q!`.** A form you write once, such as the `:llm-system` prompt, closes when submitted and on every quit, and returns you to the buffer you opened it from: a quit in it never closes your window or the editor. A view you apply again and again, such as `:customize` or oil, stays open when submitted and keeps vim's quits. In every form `:q` refuses while you have typed text you have not submitted, saying `form has unsubmitted changes (:w submits, :q! or C-c C-k discards)`, and `:qa` refuses while any form holds such text. A refused submit leaves your text and does not let `:wq` quit.
+- **Forms follow one set of rules for `:w`, `:wq`, `:q` and `:q!`.** A form you write once, such as the `:llm-system` prompt, closes when submitted and on every quit, and returns you to the buffer you opened it from: a quit in it never closes your window or the editor. A view you apply again and again, such as `:customize` or oil, stays open when submitted and keeps its quits exactly as before. In a form you write once, `:q` refuses while you have typed text you have not submitted, saying `form has unsubmitted changes (:w submits, :q! or C-c C-k discards)`, and `:qa` refuses while any such form holds that text. A refused submit leaves your text and does not let `:wq` quit.
 
 ## 0.10.11 — 2026-12-06
 

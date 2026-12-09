@@ -61,8 +61,8 @@ cursor on the entry it was on.
 alone.
 
 The listing is a form: `C-c C-c` applies it as `:w` does, `C-c C-k` closes
-it and drops the edits, and `:q` refuses while it holds edits not yet
-applied. See [`:help form-mode`](help:form-mode).
+it and drops the edits, and `:q` is the usual quit: it closes the window, or
+on the last one quits lattice unless the listing has unapplied edits. See [`:help form-mode`](help:form-mode).
 
 ## Navigation
 

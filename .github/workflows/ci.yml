@@ -175,12 +175,16 @@ jobs:
         # they fill the Linux runner's disk before the steps below finish
         # ("No space left on device"). Clippy and the type check after it
         # read metadata only, so once the tests have run the executables
-        # are dead weight. They are the extensionless files in `deps`;
-        # rlibs, rmetas, proc-macro `.so`s and build scripts stay.
+        # are dead weight. A test executable is named `<target>-<16 hex
+        # digit hash>` with no extension, in `deps` or, under cargo's newer
+        # build layout, in `build/<crate>/<hash>/out`; rlibs, rmetas,
+        # proc-macro `.so`s, build scripts and their outputs stay.
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           df -h /
-          find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -delete
+          find target/debug -type f -perm -u+x ! -name '*.*' \
+            ! -name 'build_script_*' -regextype posix-extended -regex '.*/[A-Za-z0-9_]+-[0-9a-f]{16}' \
+            -print -delete | wc -l
           df -h /
       - name: cargo clippy --workspace --all-targets
         # `--all-targets` also type-checks every bench, so a refactor that

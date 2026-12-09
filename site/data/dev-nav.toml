@@ -272,6 +272,7 @@ docs = [
   "architecture/tutor-mode",
   "architecture/autoread",
   "architecture/report-issue",
+  "architecture/form-mode",
 ]
 
 [[section]]

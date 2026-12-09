@@ -17,9 +17,11 @@ it is not. Lattice links no GitHub library and never holds a credential.
 
 One minor, **`report-issue-mode`**, in
 `lattice-mode/src/modes/report_issue/`, beside `version-mode`. It owns the
-whole surface: `:report-issue`, `:report-issue-in-browser`, the draft
-buffer's production, the submit and abort chords and their handler
-bodies, the filer, and what each outcome does.
+surface that is particular to it: `:report-issue`,
+`:report-issue-in-browser`, the draft buffer's production, the submit
+body, the filer, and what each outcome does. The draft is a `Compose`
+form ([`form-mode.md`](form-mode.md)): `:w`, `:wq`, `C-c C-c`, `C-c C-k`,
+`:q` and closing on success are `form-mode`'s, not this mode's.
 
 - **Beside `version-mode`, because the environment block is its page.**
   `version-mode` exists to describe the build for a bug report
@@ -30,9 +32,9 @@ bodies, the filer, and what each outcome does.
   `std::process` and effects that already exist. There is no boundary to
   enforce structurally.
 - **Not `lattice-host`.** The mode-ownership acid test holds: the feature
-  adds no `Editor::` method and no `Action` variant. Its single host
-  addition is a generic effect, `Effect::KillBufferIn` (§6), which any
-  async producer can use.
+  adds no `Editor::` method, no `Action` variant and no effect. Closing
+  the draft when an async filing lands is `form-mode`'s
+  `Effect::FormSettled`.
 - **Not a core plugin.** The environment block is held natively. A plugin
   would need it exposed over WIT, which means an API publish for one
   feature, and it would need a process-spawn capability granted only to
@@ -72,10 +74,12 @@ Open a file with `* ` on its own line, press `za`.
   draft without re-seeding it (`Effect::OpenSyntheticBuffer` already
   behaves this way). If the second call carries text, an echo says the
   text was not added, rather than dropping it silently.
-- **Chords.** `:w` and `C-c C-c` file the draft. `:w` is claimed through
-  `Mode::write_action`, so nothing touches the disk. `C-c C-k` and `:q!`
-  discard it. Both chords are on the mode's own keymap layer, and are the
-  same pair the magit commit buffer and capture drafts use.
+- **Lifecycle.** The mode declares `form()`: kind `Compose`, submit
+  `action:report-issue-submit`, no discard body. `:w`, `C-c C-c`, `:wq`
+  and `:x` file the draft; `C-c C-k` and `:q!` discard it; `:q` on a
+  draft the user has typed in is refused. All of that is `form-mode`'s
+  (`form-mode.md` §4), the same lifecycle as the commit buffer and
+  org-capture. Nothing touches the disk.
 - **Convention.** Emacs's `report-emacs-bug` also composes in a buffer
   with the environment pre-filled. VS Code's issue reporter posts
   directly when signed in and falls back to a pre-filled browser page
@@ -143,7 +147,7 @@ What each outcome does:
 
 | `gh` | Result |
 |---|---|
-| exits 0 and prints an issue URL | The draft closes (`KillBufferIn`, §6). The echo says `report-issue: filed <url>` at `Info`, so `*messages*` keeps it |
+| exits 0 and prints an issue URL | `FormSettled(Submitted)`: `form-mode` closes the draft wherever it is. The echo says `report-issue: filed <url>` at `Info`, so `*messages*` keeps it |
 | cannot be started (not installed) | Browser fallback (§4.2) |
 | exits 4 (`gh`'s documented "authentication required") | Browser fallback; the echo names `gh auth login` |
 | exits 0 without a URL | Draft kept; warns that it may have been filed and to check before retrying |
@@ -155,10 +159,12 @@ failure or a timeout may already have created the issue on the server,
 and falling back would then post it twice. In those cases the user
 decides, with `:report-issue-in-browser` available.
 
-**One submit at a time.** While a filing is in flight, a second `:w`
-echoes `report-issue: already filing` and does nothing. Draft text
-changed after submitting does not affect what is sent: the text is
-snapshotted when `:w` runs.
+**The submit reports `Pending`** when it starts `gh`, and every "draft
+kept" row above settles as `Kept`. A second submit while one is in
+flight is refused by `form-mode`. Draft text changed after submitting
+does not affect what is sent: the text is snapshotted when `:w` runs. A
+`:wq` waits for the filing: it closes the draft only if the filing
+succeeds.
 
 ### 4.2 Through the browser
 
@@ -176,9 +182,10 @@ set. That is about fifteen lines, so it adds no `url` dependency.
   clipboard (`Effect::Yank` to `Register::System`, as `:version`'s `Y`
   does), and the URL carries a one-line body asking the user to paste
   it. The echo says the clipboard now holds the report.
-- **The draft stays open.** Lattice cannot know whether the browser form
-  was submitted, and a browser that failed to start is only logged. The
-  echo says to close the draft with `:q!` once the issue is posted.
+- **The draft stays open** (the submit reports `Kept`). Lattice cannot
+  know whether the browser form was submitted, and a browser that failed
+  to start is only logged. The echo says to close the draft with `:q!`
+  once the issue is posted.
 - **`:report-issue-in-browser`** takes this path without trying `gh`.
   Ex-commands get no buffer context, so it returns
   `Effect::InvokeCommand` naming the mode's
@@ -200,32 +207,17 @@ reaches the screen without the user pressing anything. Off-keystroke
 effects go through `handle_effect`, and anything left for a renderer is
 queued for both peers. Neither peer needs code for this feature.
 
-## 6. `Effect::KillBufferIn { buffer }`
+## 6. Closing when the filing lands
 
-The filing lands seconds after `:w`. By then the user may be in another
-buffer, and `Effect::KillBuffer` and `BufferDelete` both act on the
-*active* one. `KillBufferIn` closes the named buffer wherever it is:
+The filing lands seconds after `:w`, by which time the user may be in
+another buffer. The outcome goes back as `Effect::FormSettled { buffer,
+outcome }`, and `form-mode` closes the draft by id wherever it is shown,
+without moving focus (`form-mode.md` §3–4).
 
-- If it is active, it behaves exactly as `KillBuffer`: the pane returns
-  to where it came from.
-- If it is shown in another pane, that pane falls back to its previous
-  buffer and focus does not move.
-- If it is shown nowhere, it is removed from the registry.
-- An id that no longer names a buffer is a no-op logged at `debug!`, as
-  for `FocusBuffer`.
-
-It is host-applied, so it works off-keystroke. It is the `CursorMoveIn`
-of buffer lifetime, and is generic: capture drafts and anything else that
-closes its buffer when async work finishes can use it.
-
-**Rejected:**
-- **`FocusBuffer(draft)` then `KillBuffer`.** It moves the user's view to
-  the draft for one application, then returns the pane to the draft's
-  origin rather than to where the user was. That is a visible change to
-  content the user did not touch.
-- **Leaving the filed draft open, marked as filed.** A stale buffer that
-  looks editable invites a second `:w`. Closing the compose buffer is
-  also the convention (`report-emacs-bug`, the commit buffer).
+An earlier version of this design added its own `Effect::KillBufferIn`
+for this. It was absorbed into `form-mode` before it was built, because
+closing a form when an async submit completes is part of every form's
+lifecycle, not this one's.
 
 ## 7. Target repository
 
@@ -254,15 +246,17 @@ lattice's bugs go", and an option would be surface nobody needs.
 - **UX (higher court):** a draft is never lost. Every failure path keeps
   it open and says why. Success closes it without moving the user's view
   (§6). Nothing on screen changes except the draft and the echo line.
+  The lifecycle is the one every other form has.
 - **#1 Performance:** nothing here is on the typing path. Building and
   parsing the draft is one `O(draft)` pass when `:w` runs. The process
   runs on the blocking pool. No benchmark is added, for the same reason
   `goto-file` adds none: there is no hot path to ratchet.
-- **#2 Extensibility:** `KillBufferIn` is a generic effect. A plugin that
-  wants a bug-report flow of its own can already emit `InvokeCommand`
-  with `report-issue`.
+- **#2 Extensibility:** a plugin that wants a bug-report flow of its own
+  can emit `InvokeCommand` with `report-issue`. A plugin form of its own
+  gets the same lifecycle through WIT's `form-spec`.
 - **#3 Modal editing:** the draft is an ordinary markdown buffer with the
-  full grammar. Its two chords live on the mode's own layer.
+  full grammar, and `:w`, `:wq` and `:q` mean what they mean in every
+  form.
 - **#4 Async:** the result comes back through the inbound primitive, the
   sanctioned way to wake without a keypress.
 

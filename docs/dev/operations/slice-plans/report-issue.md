@@ -4,14 +4,14 @@ Design: [`docs/dev/architecture/report-issue.md`](../../architecture/report-issu
 
 | Slice | What | Status |
 |---|---|---|
-| RI.1 | `report-issue-mode`, the draft, `parse_draft`, the `IssueFiler` seam, and filing through the browser: usable on its own, with no `gh` needed | 📝 |
-| RI.2 | `Effect::KillBufferIn { buffer }`: a host-applied close of a named buffer, wherever it is shown | 📝 |
-| RI.3 | Filing through `gh`, with the browser as fallback only when `gh` certainly filed nothing; the draft closes on success | 📝 |
+| RI.1 | `report-issue-mode`, the draft as a `Compose` form, `parse_draft`, the `IssueFiler` seam, and filing through the browser: usable on its own, with no `gh` needed | 📝 |
+| RI.2 | `Effect::KillBufferIn` | ❌ absorbed into form-mode before it was built: closing a form when an async submit lands is `FormSettled`, part of every form's lifecycle |
+| RI.3 | Filing through `gh`, with the browser as fallback only when `gh` certainly filed nothing; `Pending`, then `FormSettled` closes the draft on success | 📝 |
 
-Ordered so each slice ships something that works. RI.1 is the whole
-feature for a user without `gh`. RI.2 is groundwork with no change a
-user sees. RI.3 makes `gh` the primary path. Nothing here touches WIT, so
-there is no API publish.
+**Depends on FM.1** ([`form-mode.md`](form-mode.md)), which supplies the
+lifecycle the draft declares. Ordered so each slice ships something that
+works: RI.1 is the whole feature for a user without `gh`, and RI.3 makes
+`gh` the primary path. Nothing here touches WIT.
 
 ## RI.1
 
@@ -21,9 +21,10 @@ there is no API publish.
   `Effect::OpenSyntheticBuffer` seeded with the guidance comment, the
   text, and the environment block (`version_page()`, headings demoted
   two levels).
-- **Chords on the mode's layer:** `C-c C-c` and `write_action` (`:w`)
-  submit; `C-c C-k` discards. `:report-issue-in-browser` returns
-  `Effect::InvokeCommand` naming `action:report-issue-browser`.
+- **The form declaration:** `form()` returns `Compose` with
+  `action:report-issue-submit` and no discard body. The browser path
+  reports `Kept`, so the draft stays open. `:report-issue-in-browser`
+  returns `Effect::InvokeCommand` naming `action:report-issue-browser`.
 - **Pure functions, unit-tested:**
   - `parse_draft`: both title rules, the `#` strip, the 72-character
     cut at a word boundary, the 256-character fallback to a paragraph,
@@ -49,9 +50,10 @@ there is no API publish.
   - `:w` records the URL with the title and body, and the draft stays
     open;
   - an over-budget body records a clipboard yank plus the short URL;
-  - an empty report is refused;
+  - an empty report is refused (`Kept`), including through `:wq`;
   - a second `:report-issue foo` shows the existing draft and says so;
-  - `C-c C-k` discards;
+  - the draft is covered by form-mode's registry-generated conformance
+    test, with no lifecycle test of its own;
   - `:report-issue-in-browser` outside a draft echoes an error.
 - **Docs:** user page `docs/user/report-issue.md` (`:help
   report-issue`), a row in `docs/user/README.md`, a CHANGELOG entry, and
@@ -59,21 +61,9 @@ there is no API publish.
 
 ## RI.2
 
-- `Effect::KillBufferIn { buffer: BufferId }` in `lattice-grammar`,
-  host-applied in `handle_effect`, listed in `effect_completeness.rs`.
-  Audit both peers' effect classifiers (`grep -rn KillBufferIn
-  crates/lattice-ui-gpui crates/lattice-ui-tui`) in the same commit.
-- **Tests (`lattice-host`):**
-  - active buffer: behaves exactly as `KillBuffer`, returning to the
-    origin;
-  - shown in a non-active pane: that pane falls back, focus does not
-    move, and the active pane's pixels are untouched;
-  - shown in no pane: removed from the registry, `:ls` no longer lists
-    it;
-  - stale id: no-op, no panic;
-  - applied from an inbound bus with no keypress after it.
-- Design note only: the effect's doc comment names the async-producer
-  case it exists for.
+Dropped (❌). Its `Effect::KillBufferIn` became `form-mode`'s
+`FormSettled` and close-by-id (FM.1), because closing a form when an
+async submit lands is every form's lifecycle, not this feature's.
 
 ## RI.3
 
@@ -86,10 +76,11 @@ there is no API publish.
 - **The outcome mapping** (design §4.1 table) as a pure function from
   `FileOutcome` to effects, unit-tested row by row. Only *not installed*
   and *exit 4* fall back to the browser.
-- **The in-flight guard:** a second submit while one is running echoes
-  `already filing`.
-- **Results through `SubsystemBoot::inbound`;** success emits
-  `KillBufferIn` for the draft and an `Info` echo with the URL.
+- **The submit reports `Pending`** when `gh` starts. `form-mode`'s
+  in-flight guard refuses a second submit.
+- **Results through `SubsystemBoot::inbound`:** success emits
+  `FormSettled { draft, Submitted }` and an `Info` echo with the URL;
+  every "draft kept" row settles as `Kept`.
 - **Peer-conformance scenarios** with a recording filer:
   - success closes the draft and echoes the URL **without another
     keypress** (the test asserts before dispatching anything else, so it
@@ -100,7 +91,7 @@ there is no API publish.
   - exit 4 → browser plus a `gh auth login` echo;
   - exit 1 → draft kept, stderr line echoed;
   - timeout and exit 0 without a URL → draft kept, warning, no browser;
-  - double submit refused.
+  - `:wq` while filing: closes on success, keeps the draft on failure.
 - **A real-`gh` check by hand,** not in CI: an `#[ignore]` test that
   runs the `gh` filer against a scratch repository named by
   `LATTICE_REPORT_ISSUE_SMOKE_REPO`, so verifying the real path never

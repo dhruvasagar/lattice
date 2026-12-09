@@ -26,14 +26,16 @@ fn every_declared_mode_action_names_a_registered_command() {
     let mut checked = 0;
     for (mode_id, mode) in registry.iter() {
         let form = mode.form();
+        let refresh = mode.refresh_action();
+        let fold = mode.fold_toggle_action();
         for (verb, action) in [
             ("form.submit", form.as_ref().map(|f| f.submit.as_ref())),
             (
                 "form.discard",
                 form.as_ref().and_then(|f| f.discard.as_deref()),
             ),
-            ("refresh_action", mode.refresh_action()),
-            ("fold_toggle_action", mode.fold_toggle_action()),
+            ("refresh_action", refresh.as_deref()),
+            ("fold_toggle_action", fold.as_deref()),
         ] {
             let Some(action) = action else { continue };
             checked += 1;

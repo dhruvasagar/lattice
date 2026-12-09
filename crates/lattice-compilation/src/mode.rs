@@ -348,19 +348,22 @@ impl Mode for CompilationMode {
     /// handler body is unchanged — `action:compilation-recompile` is the
     /// same command the mode's own `gr` entry used to name directly.
     /// See `docs/dev/architecture/mode-architecture.md` §5.5.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(match self.0 {
-            RunTarget::Compilation => "action:compilation-recompile",
-            // `gr` in `*shell-command*` runs that command again.
-            RunTarget::Shell => "action:shell-command-rerun",
-        })
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(
+            match self.0 {
+                RunTarget::Compilation => "action:compilation-recompile",
+                // `gr` in `*shell-command*` runs that command again.
+                RunTarget::Shell => "action:shell-command-rerun",
+            }
+            .into(),
+        )
     }
 
     /// OA.4b: this view folds by blocks, so `<Tab>` / `<S-Tab>` come from the
     /// shared `foldable-view-mode`. Nothing special to do on a block, so it
     /// names the generic body.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
-        Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION)
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION.into())
     }
 
     /// CM.3c: severity gutter marks for the `*compilation*` buffer. Reads

@@ -311,13 +311,13 @@ impl Mode for CustomizeMode {
     }
 
     /// `<Tab>` folds the option at the cursor: its doc, leaving its value.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
-        Some(crate::FOLD_TOGGLE_DEFAULT_ACTION)
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(crate::FOLD_TOGGLE_DEFAULT_ACTION.into())
     }
 
     /// `gr` reads the values again.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(REFRESH_ACTION)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(REFRESH_ACTION.into())
     }
 
     /// A view shows what the options hold, so opening it again shows what

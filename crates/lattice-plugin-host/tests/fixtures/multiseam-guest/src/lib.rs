@@ -21,11 +21,12 @@ use lattice::plugin_host::buffer::Document;
 use lattice::plugin_host::config::OptionType;
 use lattice::plugin_host::tree_sitter::TreeSnapshot;
 use lattice::plugin_host::modes::{
-    ActivationPolicy, BindingMode, ModeCapabilities, ModeDeclaration, ModeKeymapBinding, ModeKind,
+    ActivationPolicy, BindingMode, FormKind, FormSpec, ModeCapabilities, ModeDeclaration,
+    ModeKeymapBinding, ModeKind,
 };
 use lattice::plugin_host::types::{
     ActionContext, ActionSpec, ApplyEditPayload, Args, EchoLevel, EchoPayload, Edit, EditKind,
-    ExCommandSpec, LatencyClass, SurfaceForm,
+    ExCommandSpec, FormOutcome, LatencyClass, SurfaceForm,
     Effect, ExCommandContext, MotionContext, MotionResult, MotionSpec, OperatorContext,
     OperatorSpec, Position,
     Range, TextObjectContext, TextObjectSpec,
@@ -274,6 +275,22 @@ impl Guest for Component {
             &spec(),
             40,
         );
+        // A form's submit and its discard cleanup, declared by
+        // `multiseam-form-mode` below. The submit reads the form's own text,
+        // so a host test can tell it ran against the form rather than some
+        // other buffer.
+        grammar::register_action(
+            "multiseam-form-submit",
+            "submit the form: echo its first line, keep it when empty",
+            &spec(),
+            41,
+        );
+        grammar::register_action(
+            "multiseam-form-cleanup",
+            "a form's discard cleanup: echo a marker",
+            &spec(),
+            42,
+        );
     }
 
     /// modes seam — a minor mode binding `x` (Normal) to the declining action, so
@@ -293,6 +310,9 @@ impl Guest for Component {
             target_language: None,
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // AP.0.2 two-hop: a SECOND mode binding the same chord to an action
         // that handles it. Whichever of the two layers the host orders higher,
@@ -312,6 +332,9 @@ impl Guest for Component {
             target_language: None,
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // OB.3c: a mode scoped to a major, the only kind `buffer-text`'s gate
         // counts. The modes above are `global`, which reach every buffer and
@@ -324,6 +347,9 @@ impl Guest for Component {
             keymap: vec![],
             target_language: None,
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // OS.0: a THIRD mode, owning Insert-mode bindings — the shape eight
         // later org bindings depend on. `<M-CR>` binds to an action that
@@ -351,6 +377,49 @@ impl Guest for Component {
             ],
             target_language: None,
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
+        });
+        // A compose form whose submit and cleanup are this plugin's own
+        // grammar actions, and whose `gr` is one too: `form-mode` and
+        // `refreshable-view-mode` arrive through the implies cascade, as
+        // they do for a native mode.
+        // @example modes.register-mode: Declare a mode whose buffers are forms, submitted and discarded through the plugin's own actions
+        modes::register_mode(&ModeDeclaration {
+            id: "multiseam-form-mode".to_string(),
+            kind: ModeKind::Minor,
+            activation_policy: ActivationPolicy::Manual,
+            capabilities: ModeCapabilities::empty(),
+            keymap: vec![],
+            target_language: None,
+            options: vec![],
+            form: Some(FormSpec {
+                kind: FormKind::Compose,
+                submit: "multiseam-form-submit".to_string(),
+                discard: Some("multiseam-form-cleanup".to_string()),
+            }),
+            refresh_action: Some("multiseam-read".to_string()),
+            fold_toggle_action: None,
+        });
+        // @end-example
+        // Every command it names is unregistered: each declaration is
+        // dropped, and the mode still registers.
+        modes::register_mode(&ModeDeclaration {
+            id: "multiseam-unknown-commands-mode".to_string(),
+            kind: ModeKind::Minor,
+            activation_policy: ActivationPolicy::Manual,
+            capabilities: ModeCapabilities::empty(),
+            keymap: vec![],
+            target_language: None,
+            options: vec![],
+            form: Some(FormSpec {
+                kind: FormKind::View,
+                submit: "multiseam-no-such-submit".to_string(),
+                discard: None,
+            }),
+            refresh_action: Some("multiseam-no-such-refresh".to_string()),
+            fold_toggle_action: Some("multiseam-no-such-fold".to_string()),
         });
     }
 
@@ -728,6 +797,35 @@ impl GrammarCallbacks for Component {
                 level: EchoLevel::Info,
                 text: "multiseam-insert-fired".to_string(),
             })]),
+            41 => {
+                // @example grammar-callbacks.apply-action: A form's submit: read the form's text and report whether it was taken
+                let first = doc.line(0).unwrap_or_default();
+                let first = first.trim_end();
+                if first.is_empty() {
+                    return Ok(vec![
+                        Effect::Echo(EchoPayload {
+                            level: EchoLevel::Warn,
+                            text: "multiseam-form: nothing to submit".to_string(),
+                        }),
+                        Effect::Form(FormOutcome::Kept),
+                    ]);
+                }
+                Ok(vec![
+                    Effect::Echo(EchoPayload {
+                        level: EchoLevel::Info,
+                        text: format!("multiseam-form submitted: {first}"),
+                    }),
+                    Effect::Form(FormOutcome::Done),
+                ])
+                // @end-example
+            }
+            42 => Ok(vec![
+                Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text: "multiseam-form-cleaned".to_string(),
+                }),
+                Effect::Form(FormOutcome::Done),
+            ]),
             other => Err(format!("multiseam: unknown action callback {other}")),
         }
     }

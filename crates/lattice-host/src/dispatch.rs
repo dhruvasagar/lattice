@@ -49038,63 +49038,7 @@ impl Editor {
         if let Some(spec) = reg.lookup(inv.command)
             && matches!(spec.kind, lattice_grammar::CommandKind::Action)
         {
-            let cancel = lattice_protocol::CancellationToken::never();
-            let pos = self.cursor;
-            // Native `CommandKind::Action` evaluators don't MUTATE the document
-            // (they return `Effect::AppAction(_)` / `ApplyEdit`, applied
-            // separately), but a PLUGIN grammar action may READ it via the AP.0.1
-            // `document` handle (auto-pair's close-skip peeks the char after the
-            // caret). So feed the REAL active buffer, not an empty scratch — else
-            // the read sees an empty document and close-skip always inserts. O(1):
-            // `active_text()` is a wait-free ropey clone, and `execute` only reads
-            // it here (the action's edits target the real buffer via `ApplyEdit`).
-            let mut doc = lattice_core::Document::from_buffer(self.active_text());
-            // OM.6b: and its path, from the SAME buffer the text came from, so
-            // `document.path()` answers in a plugin action. Without this the
-            // throwaway document reports "unsaved buffer" for every file the
-            // user has open, and `<leader>o$` has no `<file>_archive` to name.
-            if let Some(path) = self.active_document_path() {
-                doc.set_path_shared(path);
-            }
-            // TS.1: acquire the active buffer's tree-sitter snapshot AT THE SAME
-            // INSTANT as the buffer above (both from the active pane) so the
-            // plugin's `tree-snapshot` handle and its `document` handle read the
-            // same point-in-time versions (§7). `self.syntax` is the active
-            // pane's `SyntaxHandle`; `snapshot()` is an O(1) `ArcSwap::load_full`
-            // bump (no parse on the dispatch thread — paramount #1). Type-erased
-            // to `Arc<dyn Any>` so `lattice-grammar` stays syntax-free; the
-            // trampoline downcasts it. `None` when the buffer has no parse.
-            //
-            // OT.7: and `None` when the parse is STALE. "Same instant" bounds
-            // the read against a concurrent republish; it does not make an
-            // off-thread reparse finish. After an edit the published snapshot
-            // still describes the previous text, and a grammar action handed
-            // that tree edits at line numbers that have moved. Same
-            // `tree_reflects` gate `dispatch_blocking` and the `=` indent
-            // resolver use, for the same reason.
-            let syntax_any: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> =
-                self.syntax.as_ref().and_then(|h| {
-                    let snapshot = h.snapshot();
-                    let fresh = snapshot.tree_reflects(self.document.text_version());
-                    fresh.then_some(snapshot as std::sync::Arc<dyn std::any::Any + Send + Sync>)
-                });
-            let env = lattice_grammar::GrammarEnv {
-                syntax: syntax_any.as_ref(),
-                // OS.2: the SAME resolver that fills
-                // `lattice_mode::ActionContext::selection` (MG.18e). One answer
-                // to "what is the region", quoted twice, never re-derived.
-                selection: self.active_region(),
-                ..Default::default()
-            };
-            match lattice_grammar::execute_with_env(
-                &reg,
-                &mut doc,
-                self.document_buffer_id,
-                pos,
-                inv,
-                &cancel,
-                env,
-            ) {
+            match self.execute_grammar_action(&reg, inv) {
                 // AP.0.2: a declined action did nothing — flag it so
                 // `dispatch_chord` re-resolves the chord at the next keymap layer
                 // (fall through), rather than applying an effect.
@@ -49111,6 +49055,74 @@ impl Editor {
         // Document path: motions / operators / text-objects on
         // a Document buffer.
         self.run_document_invocation(inv, out);
+    }
+
+    /// Evaluate a `CommandKind::Action` command against the active buffer:
+    /// a native action's evaluator, or a plugin's grammar action. The
+    /// action reads a copy of the active buffer's text and path, its fresh
+    /// syntax tree and the live region; its edits come back as effects.
+    pub(crate) fn execute_grammar_action(
+        &self,
+        reg: &lattice_grammar::CommandRegistry,
+        inv: lattice_grammar::CommandInvocation,
+    ) -> lattice_grammar::GrammarResult<lattice_grammar::Effect> {
+        let cancel = lattice_protocol::CancellationToken::never();
+        let pos = self.cursor;
+        // Native `CommandKind::Action` evaluators don't MUTATE the document
+        // (they return `Effect::AppAction(_)` / `ApplyEdit`, applied
+        // separately), but a PLUGIN grammar action may READ it via the AP.0.1
+        // `document` handle (auto-pair's close-skip peeks the char after the
+        // caret). So feed the REAL active buffer, not an empty scratch — else
+        // the read sees an empty document and close-skip always inserts. O(1):
+        // `active_text()` is a wait-free ropey clone, and `execute` only reads
+        // it here (the action's edits target the real buffer via `ApplyEdit`).
+        let mut doc = lattice_core::Document::from_buffer(self.active_text());
+        // OM.6b: and its path, from the SAME buffer the text came from, so
+        // `document.path()` answers in a plugin action. Without this the
+        // throwaway document reports "unsaved buffer" for every file the
+        // user has open, and `<leader>o$` has no `<file>_archive` to name.
+        if let Some(path) = self.active_document_path() {
+            doc.set_path_shared(path);
+        }
+        // TS.1: acquire the active buffer's tree-sitter snapshot AT THE SAME
+        // INSTANT as the buffer above (both from the active pane) so the
+        // plugin's `tree-snapshot` handle and its `document` handle read the
+        // same point-in-time versions (§7). `self.syntax` is the active
+        // pane's `SyntaxHandle`; `snapshot()` is an O(1) `ArcSwap::load_full`
+        // bump (no parse on the dispatch thread — paramount #1). Type-erased
+        // to `Arc<dyn Any>` so `lattice-grammar` stays syntax-free; the
+        // trampoline downcasts it. `None` when the buffer has no parse.
+        //
+        // OT.7: and `None` when the parse is STALE. "Same instant" bounds
+        // the read against a concurrent republish; it does not make an
+        // off-thread reparse finish. After an edit the published snapshot
+        // still describes the previous text, and a grammar action handed
+        // that tree edits at line numbers that have moved. Same
+        // `tree_reflects` gate `dispatch_blocking` and the `=` indent
+        // resolver use, for the same reason.
+        let syntax_any: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> =
+            self.syntax.as_ref().and_then(|h| {
+                let snapshot = h.snapshot();
+                let fresh = snapshot.tree_reflects(self.document.text_version());
+                fresh.then_some(snapshot as std::sync::Arc<dyn std::any::Any + Send + Sync>)
+            });
+        let env = lattice_grammar::GrammarEnv {
+            syntax: syntax_any.as_ref(),
+            // OS.2: the SAME resolver that fills
+            // `lattice_mode::ActionContext::selection` (MG.18e). One answer
+            // to "what is the region", quoted twice, never re-derived.
+            selection: self.active_region(),
+            ..Default::default()
+        };
+        lattice_grammar::execute_with_env(
+            reg,
+            &mut doc,
+            self.document_buffer_id,
+            pos,
+            inv,
+            &cancel,
+            env,
+        )
     }
 
     /// 5.5.G.23: mainline document-dispatch runner. Reads pending

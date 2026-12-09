@@ -35,8 +35,8 @@ use lattice_grammar::source::SourceLocation;
 use lattice_grammar::{CommandInvocation, CommandRegistry};
 use lattice_keymap::{BindingMode, KeymapCapability, KeymapHandle, KeymapLayer};
 use lattice_mode::{
-    ActivationPolicy, CapabilitySet, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind,
-    ModeRegistry, OptionOverride, OptionOverrideSet, OverridePriority,
+    ActivationPolicy, CapabilitySet, FormSpec, LifecycleFuture, Mode, ModeContext, ModeId,
+    ModeKind, ModeRegistry, OptionOverride, OptionOverrideSet, OverridePriority,
 };
 
 use crate::{
@@ -88,6 +88,14 @@ pub(crate) struct PluginModeDecl {
     /// same reason `keymap`'s command names are: a declaration is data, and the
     /// registry it must agree with is native.
     pub options: Vec<PluginModeOverride>,
+    /// The mode's form, if its buffers are forms. Its command names are
+    /// checked against the `CommandRegistry` before registration
+    /// ([`check_declared_commands`]).
+    pub form: Option<FormSpec>,
+    /// The command `gr` runs in this mode's buffers.
+    pub refresh_action: Option<String>,
+    /// The command `<Tab>` runs in this mode's buffers.
+    pub fold_toggle_action: Option<String>,
 }
 
 /// MO.1: one option override a mode declares — the native projection of the WIT
@@ -143,6 +151,12 @@ struct PluginMode {
     /// activation and every buffer switch. Doing registry lookups and value
     /// parsing there would put string work on a path that currently does none.
     options: OptionOverrideSet,
+    /// The form its buffers are, with names already checked.
+    form: Option<FormSpec>,
+    /// What `gr` runs, already checked.
+    refresh_action: Option<String>,
+    /// What `<Tab>` runs, already checked.
+    fold_toggle_action: Option<String>,
 }
 
 impl Mode for PluginMode {
@@ -177,8 +191,69 @@ impl Mode for PluginMode {
         self.options.clone()
     }
 
+    /// The same contract a native mode's declarations have: `form-mode`,
+    /// `refreshable-view-mode` and `foldable-view-mode` arrive through the
+    /// implies cascade, and the host runs the named commands, which a plugin
+    /// registered through the grammar seam.
+    fn form(&self) -> Option<FormSpec> {
+        self.form.clone()
+    }
+
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        self.refresh_action.clone().map(Into::into)
+    }
+
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        self.fold_toggle_action.clone().map(Into::into)
+    }
+
     fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// Drop each command a mode declares (its form's submit and discard, its
+/// refresh and fold toggle) that `commands` does not know, warning with the
+/// mode and the field. Resolved as a keymap binding's command is, and skipped
+/// the same way: an unknown name costs the mode that one declaration, never
+/// its registration.
+///
+/// A form whose submit is unknown is dropped whole, since a form that cannot
+/// submit would refuse every `:w`; one whose discard cleanup is unknown keeps
+/// the form and closes without cleanup.
+pub(crate) fn check_declared_commands(commands: &CommandRegistry, decl: &mut PluginModeDecl) {
+    let known = |field: &str, name: &str| {
+        let found = commands.id_by_name(name).is_some();
+        if !found {
+            tracing::warn!(
+                mode = %decl.id,
+                field,
+                command = name,
+                "register-mode: declared command is not registered; the declaration is dropped"
+            );
+        }
+        found
+    };
+    if let Some(form) = &decl.form
+        && !known("form.submit", &form.submit)
+    {
+        decl.form = None;
+    }
+    if let Some(form) = &mut decl.form
+        && let Some(discard) = &form.discard
+        && !known("form.discard", discard)
+    {
+        form.discard = None;
+    }
+    if let Some(action) = &decl.refresh_action
+        && !known("refresh-action", action)
+    {
+        decl.refresh_action = None;
+    }
+    if let Some(action) = &decl.fold_toggle_action
+        && !known("fold-toggle-action", action)
+    {
+        decl.fold_toggle_action = None;
     }
 }
 
@@ -291,6 +366,9 @@ pub(crate) fn register_plugin_mode(
         caps: decl.caps,
         target_language,
         options: resolve_mode_options(config, &decl.id, &decl.options),
+        form: decl.form.clone(),
+        refresh_action: decl.refresh_action.clone(),
+        fold_toggle_action: decl.fold_toggle_action.clone(),
     };
     // CI.3: a plugin mode registers **available but not enabled** — the user
     // enables it (`enable-mode` / init.rs), the plugin author does not seize
@@ -450,7 +528,8 @@ impl PluginHost {
         // keymap (its layer never exists).
         let recorded = store.data_mut().mode_contributions.take();
         let mut ids = Vec::with_capacity(recorded.len());
-        for decl in recorded {
+        for mut decl in recorded {
+            check_declared_commands(commands, &mut decl);
             if let Some(id) = register_plugin_mode(registry, config, &decl) {
                 // OB.3c: provenance for `buffer-text`'s gate — recorded only
                 // once the registry has accepted the mode, and only for a
@@ -500,6 +579,9 @@ mod tests {
             keymap: Vec::new(),
             target_language: None,
             options: Vec::new(),
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         }
     }
 
@@ -513,7 +595,56 @@ mod tests {
             keymap: Vec::new(),
             target_language: Some(lang.to_string()),
             options: Vec::new(),
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         }
+    }
+
+    /// An unknown discard cleanup costs the form only its cleanup; an
+    /// unknown submit costs the whole form; each action field goes alone.
+    #[test]
+    fn unknown_declared_commands_are_dropped_one_declaration_at_a_time() {
+        let mut commands = CommandRegistry::new();
+        let _ = lattice_grammar::ex_commands::populate(&mut commands);
+        let known = "ex:write";
+        assert!(commands.id_by_name(known).is_some());
+
+        let mut decl = minor("form-mode-test");
+        decl.form = Some(FormSpec::compose(known).with_discard("no-such-cleanup"));
+        decl.refresh_action = Some(known.to_string());
+        decl.fold_toggle_action = Some("no-such-fold".to_string());
+        check_declared_commands(&commands, &mut decl);
+        let form = decl.form.as_ref().expect("a known submit keeps the form");
+        assert!(form.discard.is_none(), "the unknown cleanup is dropped");
+        assert_eq!(decl.refresh_action.as_deref(), Some(known));
+        assert!(decl.fold_toggle_action.is_none());
+
+        let mut decl = minor("form-mode-test");
+        decl.form = Some(FormSpec::compose("no-such-submit").with_discard(known));
+        check_declared_commands(&commands, &mut decl);
+        assert!(decl.form.is_none(), "a form that cannot submit is dropped");
+    }
+
+    /// What the plugin declared is what the registered mode answers.
+    #[test]
+    fn a_registered_plugin_mode_answers_its_declarations() {
+        let mut registry = ModeRegistry::new();
+        let mut decl = minor("declares-all-mode");
+        decl.form = Some(FormSpec::view("ex:write"));
+        decl.refresh_action = Some("ex:edit".to_string());
+        decl.fold_toggle_action = Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION.to_string());
+        let id = register_plugin_mode(&mut registry, None, &decl).unwrap();
+        let mode = registry.get(id).unwrap();
+        assert_eq!(
+            mode.form().map(|f| f.submit.to_string()).as_deref(),
+            Some("ex:write")
+        );
+        assert_eq!(mode.refresh_action().as_deref(), Some("ex:edit"));
+        assert_eq!(
+            mode.fold_toggle_action().as_deref(),
+            Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION)
+        );
     }
 
     #[test]
@@ -667,6 +798,9 @@ mod tests {
             keymap: Vec::new(),
             target_language: None,
             options: Vec::new(),
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         };
         let id = register_plugin_mode(&mut registry, None, &decl).unwrap();
         let mode = registry.get(id).expect("registered");

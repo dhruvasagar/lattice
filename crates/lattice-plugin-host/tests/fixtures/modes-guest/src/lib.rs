@@ -43,6 +43,9 @@ impl Guest for Component {
             target_language: None,
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // A universal minor mode requiring LSP + diagnostics, no keymap.
         modes::register_mode(&ModeDeclaration {
@@ -54,6 +57,9 @@ impl Guest for Component {
             target_language: None,
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // A mis-suffixed id — the registry's `-mode` gate rejects it, so it never
         // lands in the registry (the host reports only the accepted ids).
@@ -66,6 +72,9 @@ impl Guest for Component {
             target_language: None,
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // OM.2: a MAJOR claiming a language. This is the org shape — a plugin
         // that contributes a language contributes its major too, which is the
@@ -97,6 +106,9 @@ impl Guest for Component {
                     priority: OverridePriority::Normal,
                 },
             ],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // OM.2: a MINOR claiming a language. It registers, but the claim is
         // dropped — a buffer has exactly one major, and honouring this would
@@ -110,6 +122,9 @@ impl Guest for Component {
             target_language: Some("fixturelang".to_string()),
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
     }
 }

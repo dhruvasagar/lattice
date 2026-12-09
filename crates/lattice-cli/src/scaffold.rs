@@ -317,6 +317,9 @@ impl Guest for Plugin {
             // options for its buffers. Both are the normal empty case.
             target_language: None,
             options: Vec::new(),
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
     }
 }

@@ -1,6 +1,6 @@
 # Form buffers (`form-mode`)
 
-**Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit); FM.3–FM.4 📝. Slice plan:
+**Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit), FM.3 ✅ (WIT, plugin API 0.9.0); FM.4 📝. Slice plan:
 [`slice-plans/form-mode.md`](../operations/slice-plans/form-mode.md).
 User page: `docs/user/form-mode.md` (`:help form-mode`).
 
@@ -227,8 +227,8 @@ commit that git refuses leaves the message in its buffer.
 
 ## 7. Plugin modes: WIT
 
-`mode-declaration` gains a `form` field, and plugin effects gain the
-outcomes:
+`mode-declaration` gains a `form` field, the two view verbs that sit beside
+it, and plugin effects gain the outcomes:
 
 ```wit
 enum form-kind { compose, view }
@@ -248,11 +248,27 @@ record mode-declaration {
 	// ... existing fields ...
 	/// Makes this mode's buffers forms; pulls in `form-mode`.
 	form: option<form-spec>,
+	/// What `gr` runs; pulls in `refreshable-view-mode`.
+	refresh-action: option<string>,
+	/// What `<Tab>` runs; pulls in `foldable-view-mode`.
+	fold-toggle-action: option<string>,
 }
+
+record form-settled-payload { buffer: u32, outcome: form-outcome }
 ```
 
-Plus `form(form-outcome)` and `form-settled(…)` in the plugin effect
-vocabulary, mirroring §3.
+Plus `form(form-outcome)` and `form-settled(form-settled-payload)` in the
+plugin effect vocabulary, mirroring §3. `form-discard` does not cross: it
+is `C-c C-k`'s own effect, raised by `form-mode`'s native action, and a
+plugin's say in a discard is the cleanup its form names.
+
+A plugin's submit is a grammar action, not an action handler. The host
+runs a form's commands the way a chord runs them: a mode's action handler
+if one is registered under the name, else the command's grammar
+evaluation against the active buffer, which is the form whenever one of
+its ways in or out runs. Natively, `Mode::refresh_action` and
+`fold_toggle_action` return `Cow<'static, str>` so a plugin mode can
+answer with a name it was handed at load.
 
 - **A breaking change, chosen deliberately** (2026-12-09). Fields on the
   record keep a mode's whole declaration in one value. The rejected
@@ -261,15 +277,17 @@ vocabulary, mirroring §3.
   `releasing.md`. Every external plugin re-pins and re-releases,
   including `org` and `org-clients`, and the user's `init.rs` world if it
   registers modes.
-- **Names resolve as keymap commands do.** The loader resolves `submit`
-  and `discard` through the path `bind_mode_keymap` uses, so
-  `"org-capture-finalize"` means the same action in both places. An
-  unknown name drops the form declaration with a `warn!` naming the mode
-  and the field, and the mode still registers.
-- **Open before FM.3:** whether `refresh-action` and `fold-toggle-action`
-  ride this break too. No plugin needs them today (org's agenda gets
-  `<Tab>` and `gr` from its native view mode). The question is whether to
-  carry them now so a later need costs no second break.
+- **Names resolve as keymap commands do.** The loader checks every
+  declared name against the `CommandRegistry` `bind_mode_keymap` binds
+  through, so `"org-capture-finalize"` means the same command in both
+  places. An unknown name drops that one declaration with a `warn!` naming
+  the mode and the field, and the mode still registers: an unknown submit
+  drops the whole form (a form that cannot submit would refuse every
+  `:w`), an unknown discard leaves the form closing without cleanup.
+- **`refresh-action` and `fold-toggle-action` ride the same break**
+  (decided 2026-12-09, "one break is enough"). No plugin needs them today:
+  org's agenda gets `<Tab>` and `gr` from its native view mode. Carrying
+  them now means a later need costs no second generation.
 
 ## 8. Tests
 

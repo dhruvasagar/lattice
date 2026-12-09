@@ -408,6 +408,9 @@ impl Guest for Component {
             target_language: None,
             // MO.1: this mode sets no options for its buffers.
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
     }
 

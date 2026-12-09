@@ -6,7 +6,7 @@ Design: [`docs/dev/architecture/form-mode.md`](../../architecture/form-mode.md).
 |---|---|---|
 | FM.1 | The contract and the lifecycle, native: `Mode::form()`, `form-mode`, outcomes, every entry point, close-by-id; `write_action` removed and its three users (`llm-system`, customize, oil) moved over | ✅ |
 | FM.2 | Magit's commit, notes and rebase-todo buffers declare forms; their 12 copied bindings and hand-written closes go | ✅ |
-| FM.3 | WIT: `form-spec` on `mode-declaration`, the outcome effects, loader and SDK; plugin API 0.9.0 | 📝 |
+| FM.3 | WIT: `form-spec`, `refresh-action` and `fold-toggle-action` on `mode-declaration`, the outcome effects, loader; plugin API 0.9.0 | ✅ |
 | FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; re-pin to 0.9.0 | 📝 |
 
 FM.1 removes `write_action` outright, so it cannot compile without moving
@@ -26,7 +26,7 @@ publish.
   - the implies-cascade pull-in beside refresh and fold toggle.
   - `FormSpec` holds `Cow<'static, str>` names, so a plugin's runtime
     strings fit in FM.3; `refresh_action` / `fold_toggle_action` keep
-    `&'static str`.
+    `&'static str` until FM.3 moves them to `Cow` too.
 - **`lattice-grammar`:**
   - `Effect::Form(FormOutcome)`, `Effect::FormSettled { buffer,
     outcome }` and `Effect::FormDiscard` (`C-c C-k`'s effect);
@@ -125,20 +125,35 @@ The plan as written:
 
 ## FM.3
 
-Decide first: whether `refresh-action` and `fold-toggle-action` ride
-this break (design §7).
+Decided: `refresh-action` and `fold-toggle-action` ride this break
+(design §7, 2026-12-09).
 
-- **`lattice-wit`:** `form-kind`, `form-spec`, the `form` field on
-  `mode-declaration`, and the `form` / `form-settled` effects.
-- **`lattice-plugin-host`:** `PluginMode` carries the spec; the names
-  resolve through `bind_mode_keymap`'s path; an unknown name drops the
-  form with a `warn!`.
-- **SDK:** the builder field, plus the generated plugin-API reference
-  (`scripts/docs-check.sh`).
-- **Version:** plugin API 0.9.0 per `releasing.md`, and the user world
-  (`init.wit`) checked for mode registration.
-- **Tests:** a fixture guest declaring a form, driven through every entry
-  point; the unknown-name skip.
+- **`lattice-wit`:** `form-kind`, `form-spec`, and the `form`,
+  `refresh-action` and `fold-toggle-action` fields on `mode-declaration`
+  (`modes.wit`); the `form` / `form-settled` effects and `form-outcome`
+  (`types.wit`). `form-discard` stays native.
+- **`lattice-mode`:** `Mode::refresh_action` / `fold_toggle_action`
+  return `Option<Cow<'static, str>>`; every implementor and the host's
+  two resolvers follow.
+- **`lattice-plugin-host`:** `PluginModeDecl` and `PluginMode` carry the
+  three declarations; `check_declared_commands` drops each unknown name
+  with a `warn!` before registration (an unknown submit drops the form, an
+  unknown discard only the cleanup); `boundary_effect.rs` maps the form
+  effects both ways.
+- **`lattice-host`:** a form's command runs a mode's action handler, else
+  the command's grammar evaluation (`execute_grammar_action`, extracted
+  from the dispatcher's Action gate), so a plugin's submit is its grammar
+  action.
+- **SDK:** nothing to add. Guests build the WIT record directly, and the
+  SDK has no mode builder.
+- **Version:** plugin API 0.9.0 (`cargo xtask bump-plugin-api 0.9.0`),
+  prose pins by hand. The init world imports `modes`, so the CHANGELOG's
+  re-pin note covers `init.rs`.
+- **Tests:** `multiseam-guest` declares `multiseam-form-mode` (a compose
+  form, a plugin `gr`) and `multiseam-unknown-commands-mode`;
+  `lattice-host/tests/plugin_form.rs` drives `:w`, `:wq` on a kept
+  submit, `C-c C-k` and `gr`, and checks the unknown-name drop; unit tests
+  in `mode_host.rs` and `boundary_effect.rs`.
 - **CHANGELOG:** the break and the re-pin note for plugin authors.
 
 ## FM.4

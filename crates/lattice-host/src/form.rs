@@ -72,22 +72,27 @@ impl Editor {
     }
 
     /// Run the action named `action` against `buffer` and return what it
-    /// asks for. `None` when no handler is registered under that name, a
-    /// wiring bug logged at `warn!`.
+    /// asks for: a mode's action handler, else a plugin's grammar action.
+    /// `None` when the name resolves to neither, a wiring bug logged at
+    /// `warn!`.
     fn run_form_action(&mut self, buffer: BufferId, action: &str) -> Option<Effect> {
-        let command = self
+        let commands = self
             .services
             .get::<lattice_grammar::CommandRegistryHandle>()?
-            .load()
-            .id_by_name(action);
-        let handler = command.and_then(|id| {
-            self.services
-                .get::<lattice_mode::ActionHandlerRegistryHandle>()?
-                .lookup(id)
-        });
-        let Some(handler) = handler else {
-            tracing::warn!(action, "a form names an action with no handler");
+            .load_full();
+        let Some(command) = commands.id_by_name(action) else {
+            tracing::warn!(action, "a form names a command nothing registered");
             return None;
+        };
+        let handler = self
+            .services
+            .get::<lattice_mode::ActionHandlerRegistryHandle>()
+            .and_then(|handlers| handlers.lookup(command));
+        let Some(handler) = handler else {
+            // A plugin's submit is a grammar action, evaluated as its chord
+            // would be. The form is the active buffer whenever one of its
+            // ways in or out runs, so the action reads the form's own text.
+            return self.run_form_grammar_action(buffer, &commands, command, action);
         };
         let ctx = lattice_mode::ActionContext {
             buffer_id: lattice_protocol::ids::BufferId::new(buffer.0 as u64),
@@ -104,6 +109,40 @@ impl Editor {
         Some(handler(&ctx).unwrap_or(Effect::None))
     }
 
+    fn run_form_grammar_action(
+        &mut self,
+        buffer: BufferId,
+        commands: &lattice_grammar::CommandRegistry,
+        command: lattice_protocol::ids::CommandId,
+        action: &str,
+    ) -> Option<Effect> {
+        // A grammar action reads the active buffer; reading any other would
+        // hand the plugin the wrong form's text.
+        debug_assert_eq!(
+            buffer, self.document_buffer_id,
+            "a form's grammar action runs only in the active form"
+        );
+        let is_action = commands
+            .lookup(command)
+            .is_some_and(|spec| matches!(spec.kind, lattice_grammar::CommandKind::Action));
+        if !is_action {
+            tracing::warn!(action, "a form names a command that is not an action");
+            return None;
+        }
+        let inv = lattice_grammar::CommandInvocation::of(command);
+        match self.execute_grammar_action(commands, inv) {
+            Ok(Effect::Declined) => Some(Effect::None),
+            Ok(effect) => Some(effect),
+            Err(e) => {
+                tracing::warn!(action, error = ?e, "a form's action failed");
+                self.set_message(EchoLevel::Error, format!("form: `{action}` failed: {e:?}"));
+                // A failed submit keeps the text; so does a failed discard
+                // cleanup, which may not have done what the close relies on.
+                Some(Effect::Form(FormOutcome::Kept))
+            }
+        }
+    }
+
     fn mark_form_clean(&self, buffer: BufferId) {
         if let Some(handle) = self.buffers.document_handle(buffer) {
             let _ = lattice_runtime::block_on(handle.mark_clean());
@@ -114,7 +153,25 @@ impl Editor {
     /// is. In the active pane it returns to where it came from, as
     /// `KillBuffer` does; in another pane that pane does the same while the
     /// active one stays put; shown nowhere, it just leaves the registry.
+    ///
+    /// The echo line is left as it was unless the close itself warns. The
+    /// close is the form's consequence, not a switch the user asked for, so
+    /// its `switched to buffer` echo must not bury what the submit or
+    /// cleanup just said (`[main abc123] message`); a close that went wrong
+    /// still says so.
     pub(crate) fn close_form(&mut self, buffer: BufferId, out: &mut DispatchOutcome) {
+        let said = self.last_message.clone();
+        self.close_form_buffer(buffer, out);
+        let close_warned = self
+            .last_message
+            .as_ref()
+            .is_some_and(|m| matches!(m.level, EchoLevel::Warn | EchoLevel::Error));
+        if !close_warned {
+            self.last_message = said;
+        }
+    }
+
+    fn close_form_buffer(&mut self, buffer: BufferId, out: &mut DispatchOutcome) {
         self.pending_forms.remove(&buffer);
         if self.active_pane_buffer_id() == buffer {
             if self.kill_buffer() {

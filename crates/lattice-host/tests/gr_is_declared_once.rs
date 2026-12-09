@@ -93,7 +93,7 @@ fn gr_is_bound_in_exactly_the_two_allowed_places() {
         "`gr` must be declared once, on `refreshable-view-mode`.\n\
          These files bind it directly: {offenders:?}\n\n\
          A synthetic view does NOT bind `gr`. It declares\n\
-         `fn refresh_action(&self) -> Option<&'static str>` naming its own\n\
+         `fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>>` naming its own\n\
          action, and the shared minor arrives through the implies cascade.\n\
          See docs/dev/architecture/mode-architecture.md §5.5."
     );

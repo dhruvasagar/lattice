@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.8.0;
+package lattice:plugin-host@0.9.0;
 
 /// Shared boundary records/variants — the owned, WIT-serializable mirrors of
 /// the native grammar + picker/completion types (plugin-host.md §4). Every
@@ -1084,6 +1084,31 @@ interface types {
         /// inside the plugin's `fs` grants, as a posted open must. Appended
         /// last so existing variant indices do not move.
         display-buffer(display-buffer-payload),
+        /// What a form's submit or discard cleanup did, reported among the
+        /// effects it returns: `done` closes a compose form (or marks a view
+        /// clean), `kept` leaves it open with its text, `pending` holds it
+        /// until a `form-settled` for it arrives. Appended last so existing
+        /// variant indices do not move.
+        form(form-outcome),
+        /// A pending submit finished, or a question a body asked was answered
+        /// and acted on. Names its buffer, because by then the user may be
+        /// anywhere.
+        form-settled(form-settled-payload),
+    }
+
+    /// How a form's submit went — mirrors `lattice_grammar::FormOutcome`.
+    enum form-outcome {
+        done,
+        kept,
+        pending,
+    }
+
+    /// `effect::form-settled`'s fields.
+    record form-settled-payload {
+        /// The form, as `focus-buffer` names a buffer.
+        buffer: u32,
+        /// `done` or `kept`; `pending` is ignored with a warning.
+        outcome: form-outcome,
     }
 
     // ---- The `app-effect` variant mirror (PH7.3b2) ----

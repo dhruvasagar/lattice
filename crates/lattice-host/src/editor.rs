@@ -2554,7 +2554,7 @@ impl Editor {
     ) -> Option<lattice_protocol::ids::CommandId> {
         let modes = self.active_modes.get(&buffer_id)?;
         let registry = self.mode_registry.load();
-        let mut declared: Option<&'static str> = None;
+        let mut declared: Option<std::borrow::Cow<'static, str>> = None;
         // Walk minors (most-recently-activated first), then the major.
         // The walk does NOT stop at the first hit: continuing costs a
         // handful of `Option` reads over the buffer's active modes and
@@ -2576,27 +2576,28 @@ impl Editor {
             let Some(action) = mode.refresh_action() else {
                 continue;
             };
-            match declared {
-                None => declared = Some(action),
-                Some(winner) => tracing::debug!(
+            if let Some(winner) = &declared {
+                tracing::debug!(
                     %mode_id,
-                    shadowed = action,
-                    winner,
+                    shadowed = %action,
+                    %winner,
                     "several active modes declare a refresh action; the most specific wins"
-                ),
+                );
+            } else {
+                declared = Some(action);
             }
         }
         let action = declared?;
         let cmd_reg = self
             .services
             .get::<lattice_grammar::CommandRegistryHandle>()?;
-        let id = cmd_reg.load().id_by_name(action);
+        let id = cmd_reg.load().id_by_name(&action);
         if id.is_none() {
             // A mode declared an action name the command registry does
             // not know. Loud at debug rather than a silent dead key —
             // this is a wiring bug in the declaring crate.
             tracing::debug!(
-                action,
+                %action,
                 "refresh_action names an unregistered command; `gr` will report nothing to refresh"
             );
         }
@@ -2632,7 +2633,7 @@ impl Editor {
     ) -> Option<lattice_protocol::ids::CommandId> {
         let modes = self.active_modes.get(&buffer_id)?;
         let registry = self.mode_registry.load();
-        let mut declared: Option<&'static str> = None;
+        let mut declared: Option<std::borrow::Cow<'static, str>> = None;
         let candidates = modes
             .minors()
             .iter()
@@ -2644,24 +2645,25 @@ impl Editor {
             let Some(action) = mode.fold_toggle_action() else {
                 continue;
             };
-            match declared {
-                None => declared = Some(action),
-                Some(winner) => tracing::debug!(
+            if let Some(winner) = &declared {
+                tracing::debug!(
                     %mode_id,
-                    shadowed = action,
-                    winner,
+                    shadowed = %action,
+                    %winner,
                     "several active modes declare a fold toggle; the most specific wins"
-                ),
+                );
+            } else {
+                declared = Some(action);
             }
         }
         let action = declared?;
         let cmd_reg = self
             .services
             .get::<lattice_grammar::CommandRegistryHandle>()?;
-        let id = cmd_reg.load().id_by_name(action);
+        let id = cmd_reg.load().id_by_name(&action);
         if id.is_none() {
             tracing::debug!(
-                action,
+                %action,
                 "fold_toggle_action names an unregistered command; `<Tab>` will do nothing"
             );
         }

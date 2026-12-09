@@ -802,6 +802,9 @@ impl Guest for Component {
                 .collect(),
             target_language: None,
             options: vec![],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
     }
 

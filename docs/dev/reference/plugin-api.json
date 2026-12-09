@@ -1,5 +1,5 @@
 {
-  "package": "lattice:plugin-host@0.8.0",
+  "package": "lattice:plugin-host@0.9.0",
   "interfaces": [
     {
       "name": "buffer",
@@ -1636,6 +1636,13 @@
               "source": "plugins/auto-pair/src/lib.rs",
               "language": "rust",
               "code": "fn apply_action(\n    callback: u32,\n    ctx: ActionContext,\n    doc: &Document,\n    tree: Option<&TreeSnapshot>,\n) -> Result<Vec<Effect>, String> {\n    // In `manual` style the pair keys (1..=9) self-insert — the action\n    // DECLINES so the typed char lands via the builtin, and only the close key\n    // + backspace act. In `auto` style the close key declines instead.\n    let manual = is_manual();\n    if manual && (CB_OPEN_ROUND..=CB_QUOTE_BACKTICK).contains(&callback) {\n        return Ok(vec![Effect::Declined]);\n    }\n    Ok(match callback {\n        CB_OPEN_ROUND => insert_pair(&ctx, \"(\", \")\"),\n        CB_OPEN_SQUARE => insert_pair(&ctx, \"[\", \"]\"),\n        CB_OPEN_CURLY => insert_pair(&ctx, \"{\", \"}\"),\n        CB_CLOSE_ROUND => close(&ctx, doc, \")\"),\n        CB_CLOSE_SQUARE => close(&ctx, doc, \"]\"),\n        CB_CLOSE_CURLY => close(&ctx, doc, \"}\"),\n        CB_QUOTE_DOUBLE => quote(&ctx, doc, \"\\\"\"),\n        CB_QUOTE_SINGLE => quote(&ctx, doc, \"'\"),\n        CB_QUOTE_BACKTICK => quote(&ctx, doc, \"`\"),\n        // The manual close key acts only in `manual` style; in `auto` it\n        // declines so `<C-j>` does whatever else it's bound to.\n        CB_CLOSE_MANUAL if manual => manual_close(&ctx, doc, tree),\n        CB_CLOSE_MANUAL => vec![Effect::Declined],\n        CB_BACKSPACE => backspace(&ctx, doc),\n        other => return Err(format!(\"auto-pair: unknown action callback {other}\")),\n    })\n}"
+            },
+            {
+              "id": "multiseam-guest:grammar-callbacks.apply-action",
+              "caption": "A form's submit: read the form's text and report whether it was taken",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let first = doc.line(0).unwrap_or_default();\nlet first = first.trim_end();\nif first.is_empty() {\n    return Ok(vec![\n        Effect::Echo(EchoPayload {\n            level: EchoLevel::Warn,\n            text: \"multiseam-form: nothing to submit\".to_string(),\n        }),\n        Effect::Form(FormOutcome::Kept),\n    ]);\n}\nOk(vec![\n    Effect::Echo(EchoPayload {\n        level: EchoLevel::Info,\n        text: format!(\"multiseam-form submitted: {first}\"),\n    }),\n    Effect::Form(FormOutcome::Done),\n])"
             }
           ]
         },
@@ -3568,7 +3575,14 @@
               "caption": "Declare a global minor mode that owns the plugin's surface",
               "source": "plugins/comment/src/lib.rs",
               "language": "rust",
-              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"comment-mode\".to_string(),\n    kind: ModeKind::Minor,\n    // `global`, not `universal`: every DOCUMENT buffer. `gc` over\n    // user-edited text is the point; `gc` in `*messages*`, the file\n    // tree or a help popup is noise.\n    activation_policy: ActivationPolicy::Global,\n    capabilities: ModeCapabilities::empty(),\n    // Not language-scoped: `gc` works in every document buffer, and\n    // which leader to use is decided per-buffer from the path.\n    target_language: None,\n    // No option overrides — the mode changes how keys behave, not how\n    // its buffers behave.\n    options: Vec::new(),\n    // No keymap here. The operator's chord is bound by the host into\n    // the operator-pending layer — a plain binding could not\n    // give `gc` a motion, and would kill `gcc` besides.\n    keymap: Vec::new(),\n});"
+              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"comment-mode\".to_string(),\n    kind: ModeKind::Minor,\n    // `global`, not `universal`: every DOCUMENT buffer. `gc` over\n    // user-edited text is the point; `gc` in `*messages*`, the file\n    // tree or a help popup is noise.\n    activation_policy: ActivationPolicy::Global,\n    capabilities: ModeCapabilities::empty(),\n    // Not language-scoped: `gc` works in every document buffer, and\n    // which leader to use is decided per-buffer from the path.\n    target_language: None,\n    // No option overrides — the mode changes how keys behave, not how\n    // its buffers behave.\n    options: Vec::new(),\n    // No keymap here. The operator's chord is bound by the host into\n    // the operator-pending layer — a plain binding could not\n    // give `gc` a motion, and would kill `gcc` besides.\n    keymap: Vec::new(),\n    form: None,\n    refresh_action: None,\n    fold_toggle_action: None,\n});"
+            },
+            {
+              "id": "multiseam-guest:modes.register-mode",
+              "caption": "Declare a mode whose buffers are forms, submitted and discarded through the plugin's own actions",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"multiseam-form-mode\".to_string(),\n    kind: ModeKind::Minor,\n    activation_policy: ActivationPolicy::Manual,\n    capabilities: ModeCapabilities::empty(),\n    keymap: vec![],\n    target_language: None,\n    options: vec![],\n    form: Some(FormSpec {\n        kind: FormKind::Compose,\n        submit: \"multiseam-form-submit\".to_string(),\n        discard: Some(\"multiseam-form-cleanup\".to_string()),\n    }),\n    refresh_action: Some(\"multiseam-read\".to_string()),\n    fold_toggle_action: None,\n});"
             }
           ]
         }
@@ -3778,10 +3792,53 @@
           "examples": []
         },
         {
+          "name": "form-kind",
+          "kind": "enum",
+          "doc": "What a submit does to a form afterwards, and what the quits mean in\nit — mirrors `lattice_mode::FormKind`.",
+          "definition": "enum form-kind {\n    compose,\n    view,\n}",
+          "members": [
+            {
+              "name": "compose",
+              "type": null,
+              "doc": "Written once, then gone: a capture, a commit message. A submit\ncloses it, and so does every quit; it never closes a pane or quits\nthe editor. `:q` refuses while it holds text that was typed and not\nsubmitted."
+            },
+            {
+              "name": "view",
+              "type": null,
+              "doc": "A view edited and applied repeatedly. A submit leaves it open and\nclean, and its quits are the ordinary ones."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "form-spec",
+          "kind": "record",
+          "doc": "A mode's declaration that its buffers are forms — mirrors\n`lattice_mode::FormSpec`. `form-mode` then owns every way in and out\nof them: `:w`, `:wq`, `:x`, `:q`, `:q!`, `C-c C-c` and `C-c C-k`.\n\nThe names are commands, resolved as a keymap binding's `command` is.\nThe submit reports how it went with `effect::form`; one that reports\nnothing counts as `kept` (the form stays open with its text). A submit\nwhose work finishes later reports `pending` and posts\n`effect::form-settled` when it does.",
+          "definition": "record form-spec {\n    kind: form-kind,\n    submit: string,\n    discard: option<string>,\n}",
+          "members": [
+            {
+              "name": "kind",
+              "type": "form-kind",
+              "doc": null
+            },
+            {
+              "name": "submit",
+              "type": "string",
+              "doc": "The command that submits."
+            },
+            {
+              "name": "discard",
+              "type": "option<string>",
+              "doc": "Cleanup to run before a discard closes the form; `none` when\nclosing is all a discard takes. A cleanup reporting `kept` (it\nasked a question) leaves the form open."
+            }
+          ],
+          "examples": []
+        },
+        {
           "name": "mode-declaration",
           "kind": "record",
           "doc": "A mode declaration. `id` must carry the conventional `-mode` suffix (the\n`ModeRegistry::register` gate, e.g. `git-blame-mode`); a bare or\nmis-suffixed id is rejected at registration. `keymap` bindings land at\n`KeymapLayer::MinorMode(id)` gated by `KeymapCapability::OwnedLayer{id}` —\na plugin mode can write ONLY its own layer (PH7.11b write-gate).",
-          "definition": "record mode-declaration {\n    id: string,\n    kind: mode-kind,\n    activation-policy: activation-policy,\n    capabilities: mode-capabilities,\n    keymap: list<mode-keymap-binding>,\n    target-language: option<string>,\n    options: list<mode-option-override>,\n}",
+          "definition": "record mode-declaration {\n    id: string,\n    kind: mode-kind,\n    activation-policy: activation-policy,\n    capabilities: mode-capabilities,\n    keymap: list<mode-keymap-binding>,\n    target-language: option<string>,\n    options: list<mode-option-override>,\n    form: option<form-spec>,\n    refresh-action: option<string>,\n    fold-toggle-action: option<string>,\n}",
           "members": [
             {
               "name": "id",
@@ -3817,6 +3874,21 @@
               "name": "options",
               "type": "list<mode-option-override>",
               "doc": "MO.1: options this mode sets for its own buffers.\n\nUntil this existed a plugin mode owned its keymap, its handlers and\nits lifecycle but NOT the options deciding how its buffers actually\nbehave — whether they are writable, whether they wrap, how they fold.\nThat was a hole in the mode-ownership rule, and org was standing in\nit: org folding worked only because the user happened to set\n`foldmethod` globally, making it correct by coincidence on one\nmachine and wrong everywhere else.\n\nEmpty is the normal case and costs nothing."
+            },
+            {
+              "name": "form",
+              "type": "option<form-spec>",
+              "doc": "Makes this mode's buffers forms and pulls in `form-mode`. A submit\nor discard naming no registered command drops the form, with a\nwarning naming the mode; the mode still registers."
+            },
+            {
+              "name": "refresh-action",
+              "type": "option<string>",
+              "doc": "The command `gr` runs in this mode's buffers, and the declaration\nthat pulls in `refreshable-view-mode`, the shared minor owning the\nchord. `none` for a buffer with nothing to refresh."
+            },
+            {
+              "name": "fold-toggle-action",
+              "type": "option<string>",
+              "doc": "The command `<Tab>` runs in this mode's buffers, and the\ndeclaration that pulls in `foldable-view-mode`.\n`\"action:view-fold-toggle-default\"` is the ordinary \"cycle the fold at the\ncursor\"; `none` keeps `<Tab>` as jump-list-forward."
             }
           ],
           "examples": []
@@ -7626,6 +7698,49 @@
           "examples": []
         },
         {
+          "name": "form-outcome",
+          "kind": "enum",
+          "doc": "How a form's submit went — mirrors `lattice_grammar::FormOutcome`.",
+          "definition": "enum form-outcome {\n    done,\n    kept,\n    pending,\n}",
+          "members": [
+            {
+              "name": "done",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "kept",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "pending",
+              "type": null,
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "form-settled-payload",
+          "kind": "record",
+          "doc": "`effect::form-settled`'s fields.",
+          "definition": "record form-settled-payload {\n    buffer: u32,\n    outcome: form-outcome,\n}",
+          "members": [
+            {
+              "name": "buffer",
+              "type": "u32",
+              "doc": "The form, as `focus-buffer` names a buffer."
+            },
+            {
+              "name": "outcome",
+              "type": "form-outcome",
+              "doc": "`done` or `kept`; `pending` is ignored with a warning."
+            }
+          ],
+          "examples": []
+        },
+        {
           "name": "viewport-pos",
           "kind": "variant",
           "doc": "Mirrors `lattice_grammar::app_effect::ViewportPos` (`H`/`M`/`L`).",
@@ -8607,7 +8722,7 @@
           "name": "effect",
           "kind": "variant",
           "doc": "Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;\n`Many`/`Global`/`AppAction` are absent by design (see the note above).",
-          "definition": "variant effect {\n    none,\n    declined,\n    edits(list<applied-edit>),\n    apply-edit(apply-edit-payload),\n    write-to-file(write-to-file-payload),\n    selection-change(selection-set),\n    cursor-move(position),\n    confirm(confirm-payload),\n    open-prompt(open-prompt-payload),\n    open-transient(open-transient-payload),\n    yank(yank-payload),\n    enter-mode(modal-state),\n    save-buffer(option<string>),\n    quit-editor(quit-payload),\n    open-buffer(open-buffer-payload),\n    open-buffer-at(open-buffer-at-payload),\n    open-external-uri(string),\n    open-buffer-at-column(open-buffer-at-column-payload),\n    spawn-terminal(spawn-terminal-payload),\n    terminal-input(list<u8>),\n    set-option(string),\n    set-local-option(string),\n    set-global-option(string),\n    clear-search-highlight,\n    set-colorscheme(string),\n    echo(echo-payload),\n    show-diagnostics-popup(list<tuple<string, u8>>),\n    lsp(lsp-request),\n    echo-registers,\n    echo-marks,\n    substitute(substitute-payload),\n    delete-current-line,\n    describe-command(describe-command-payload),\n    describe-buffer,\n    apropos(string),\n    describe-key(string),\n    list-keymap,\n    buffer-next,\n    buffer-prev,\n    list-buffers,\n    open-buffer-picker,\n    open-picker(open-picker-payload),\n    buffer-delete(bool),\n    open-file-tree(option<string>),\n    close-file-tree,\n    open-oil(option<string>),\n    describe-option(string),\n    describe-element(string),\n    list-options,\n    describe-plugin-api(option<string>),\n    list-plugin-apis,\n    export-plugin-api(option<string>),\n    list-commands,\n    describe-plugin(string),\n    list-plugins,\n    open-hover(string),\n    dismiss-popup,\n    dismiss-popup-named(string),\n    open-popup(open-popup-payload),\n    open-help-topic(option<string>),\n    list-diagnostics,\n    next-diagnostic,\n    prev-diagnostic,\n    open-lsp-log(option<string>),\n    open-messages,\n    open-dashboard,\n    toggle-lsp-trace(string),\n    open-lsp-trace-log(option<string>),\n    lsp-status,\n    lsp-server-log-listing,\n    lsp-restart(string),\n    lsp-progress-cancel(option<string>),\n    lsp-expand-region,\n    lsp-shrink-region,\n    set-lsp-log-level(set-lsp-log-level-payload),\n    lsp-log-clear(option<string>),\n    lsp-document-symbol,\n    lsp-workspace-symbol(string),\n    lsp-incoming-calls,\n    lsp-outgoing-calls,\n    lsp-supertypes,\n    lsp-subtypes,\n    lsp-moniker,\n    lsp-code-lens,\n    lsp-color-presentation,\n    lsp-format,\n    lsp-format-range,\n    lsp-signature-help,\n    lsp-complete,\n    lsp-rename(string),\n    lsp-code-action(code-action-request),\n    expand-snippet(range),\n    expand-snippet-over(expand-snippet-over-payload),\n    reload-snippets,\n    describe-events,\n    describe-diff,\n    diff-open,\n    diff-off(bool),\n    diffthis,\n    diffsplit(diffsplit-payload),\n    diff-get-cmd(option<u32>),\n    diff-put-cmd(option<u32>),\n    diff-accept,\n    diff-reject,\n    diff-accept-all,\n    diff-reject-all,\n    close-session-diffs(close-session-diffs-payload),\n    close-all-session-diffs(u64),\n    next-hunk,\n    prev-hunk,\n    describe-event(string),\n    list-modes,\n    describe-mode(string),\n    describe-active-modes,\n    describe-active-bindings,\n    describe-option-resolution(string),\n    customize(option<string>),\n    tutor(option<u32>),\n    toggle-mode(string),\n    app-action(app-effect),\n    record-jump,\n    open-ai-log(option<string>),\n    open-synthetic-buffer(open-synthetic-buffer-payload),\n    focus-buffer(u32),\n    invoke-command(command-ref),\n    track-range(track-range-payload),\n    untrack-range(untrack-range-payload),\n    insert-snippet(insert-snippet-payload),\n    display-buffer(display-buffer-payload),\n}",
+          "definition": "variant effect {\n    none,\n    declined,\n    edits(list<applied-edit>),\n    apply-edit(apply-edit-payload),\n    write-to-file(write-to-file-payload),\n    selection-change(selection-set),\n    cursor-move(position),\n    confirm(confirm-payload),\n    open-prompt(open-prompt-payload),\n    open-transient(open-transient-payload),\n    yank(yank-payload),\n    enter-mode(modal-state),\n    save-buffer(option<string>),\n    quit-editor(quit-payload),\n    open-buffer(open-buffer-payload),\n    open-buffer-at(open-buffer-at-payload),\n    open-external-uri(string),\n    open-buffer-at-column(open-buffer-at-column-payload),\n    spawn-terminal(spawn-terminal-payload),\n    terminal-input(list<u8>),\n    set-option(string),\n    set-local-option(string),\n    set-global-option(string),\n    clear-search-highlight,\n    set-colorscheme(string),\n    echo(echo-payload),\n    show-diagnostics-popup(list<tuple<string, u8>>),\n    lsp(lsp-request),\n    echo-registers,\n    echo-marks,\n    substitute(substitute-payload),\n    delete-current-line,\n    describe-command(describe-command-payload),\n    describe-buffer,\n    apropos(string),\n    describe-key(string),\n    list-keymap,\n    buffer-next,\n    buffer-prev,\n    list-buffers,\n    open-buffer-picker,\n    open-picker(open-picker-payload),\n    buffer-delete(bool),\n    open-file-tree(option<string>),\n    close-file-tree,\n    open-oil(option<string>),\n    describe-option(string),\n    describe-element(string),\n    list-options,\n    describe-plugin-api(option<string>),\n    list-plugin-apis,\n    export-plugin-api(option<string>),\n    list-commands,\n    describe-plugin(string),\n    list-plugins,\n    open-hover(string),\n    dismiss-popup,\n    dismiss-popup-named(string),\n    open-popup(open-popup-payload),\n    open-help-topic(option<string>),\n    list-diagnostics,\n    next-diagnostic,\n    prev-diagnostic,\n    open-lsp-log(option<string>),\n    open-messages,\n    open-dashboard,\n    toggle-lsp-trace(string),\n    open-lsp-trace-log(option<string>),\n    lsp-status,\n    lsp-server-log-listing,\n    lsp-restart(string),\n    lsp-progress-cancel(option<string>),\n    lsp-expand-region,\n    lsp-shrink-region,\n    set-lsp-log-level(set-lsp-log-level-payload),\n    lsp-log-clear(option<string>),\n    lsp-document-symbol,\n    lsp-workspace-symbol(string),\n    lsp-incoming-calls,\n    lsp-outgoing-calls,\n    lsp-supertypes,\n    lsp-subtypes,\n    lsp-moniker,\n    lsp-code-lens,\n    lsp-color-presentation,\n    lsp-format,\n    lsp-format-range,\n    lsp-signature-help,\n    lsp-complete,\n    lsp-rename(string),\n    lsp-code-action(code-action-request),\n    expand-snippet(range),\n    expand-snippet-over(expand-snippet-over-payload),\n    reload-snippets,\n    describe-events,\n    describe-diff,\n    diff-open,\n    diff-off(bool),\n    diffthis,\n    diffsplit(diffsplit-payload),\n    diff-get-cmd(option<u32>),\n    diff-put-cmd(option<u32>),\n    diff-accept,\n    diff-reject,\n    diff-accept-all,\n    diff-reject-all,\n    close-session-diffs(close-session-diffs-payload),\n    close-all-session-diffs(u64),\n    next-hunk,\n    prev-hunk,\n    describe-event(string),\n    list-modes,\n    describe-mode(string),\n    describe-active-modes,\n    describe-active-bindings,\n    describe-option-resolution(string),\n    customize(option<string>),\n    tutor(option<u32>),\n    toggle-mode(string),\n    app-action(app-effect),\n    record-jump,\n    open-ai-log(option<string>),\n    open-synthetic-buffer(open-synthetic-buffer-payload),\n    focus-buffer(u32),\n    invoke-command(command-ref),\n    track-range(track-range-payload),\n    untrack-range(untrack-range-payload),\n    insert-snippet(insert-snippet-payload),\n    display-buffer(display-buffer-payload),\n    form(form-outcome),\n    form-settled(form-settled-payload),\n}",
           "members": [
             {
               "name": "none",
@@ -9253,6 +9368,16 @@
               "name": "display-buffer",
               "type": "display-buffer-payload",
               "doc": "Show a buffer in a pane other than the active one and leave focus\nwhere it is: emacs's `display-buffer`, where the opens are\n`switch-to-buffer`. For output that lands while the user works\nelsewhere, as an export finishing after its chord does; a window\nthat moved under the keys would lose them. A pane already showing\nthe buffer, in any tab, is left as it is; a synthetic buffer also\nreuses a non-active pane whose major is its `mode-id`; otherwise a\npane is made at `target`. A posted `file` must be an absolute path\ninside the plugin's `fs` grants, as a posted open must. Appended\nlast so existing variant indices do not move."
+            },
+            {
+              "name": "form",
+              "type": "form-outcome",
+              "doc": "What a form's submit or discard cleanup did, reported among the\neffects it returns: `done` closes a compose form (or marks a view\nclean), `kept` leaves it open with its text, `pending` holds it\nuntil a `form-settled` for it arrives. Appended last so existing\nvariant indices do not move."
+            },
+            {
+              "name": "form-settled",
+              "type": "form-settled-payload",
+              "doc": "A pending submit finished, or a question a body asked was answered\nand acted on. Names its buffer, because by then the user may be\nanywhere."
             }
           ],
           "examples": []

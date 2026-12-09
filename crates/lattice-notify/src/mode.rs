@@ -141,8 +141,8 @@ impl Mode for NotificationsMode {
     /// activates because this returns `Some`; the handler body for
     /// `action:notification-refresh` is unchanged. See
     /// `docs/dev/architecture/mode-architecture.md` §5.5.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some("action:notification-refresh")
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some("action:notification-refresh".into())
     }
 
     fn action_handlers(&self) -> Vec<ActionHandlerContribution> {

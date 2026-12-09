@@ -158,7 +158,7 @@ fn tab_is_bound_in_exactly_the_one_allowed_place() {
         "`<Tab>` / `<S-Tab>` in a Normal-mode view are `foldable-view-mode`'s.\n\
          These files bind them directly: {offenders:?}\n\n\
          A foldable view does NOT bind the chord. It declares\n\
-         `fn fold_toggle_action(&self) -> Option<&'static str>` naming its own\n\
+         `fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>>` naming its own\n\
          action (or `FOLD_TOGGLE_DEFAULT_ACTION`), and the shared minor\n\
          arrives through the implies cascade."
     );

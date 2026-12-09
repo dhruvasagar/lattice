@@ -1122,8 +1122,8 @@ mod tests {
         fn activation_policy(&self) -> crate::ActivationPolicy {
             self.policy.clone()
         }
-        fn refresh_action(&self) -> Option<&'static str> {
-            self.refresh
+        fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+            self.refresh.map(Into::into)
         }
         fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
             self.activate_calls.fetch_add(1, Ordering::SeqCst);

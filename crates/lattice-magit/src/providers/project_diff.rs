@@ -428,8 +428,8 @@ impl Mode for MagitProjectDiffMode {
     /// at, which is the only reason it surfaced — a chord that resolves
     /// to nothing produces no error, no log line and no failing test.
     /// `refreshable_views_declare_their_refresh.rs` now guards the class.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(REFRESH_ACTION)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(REFRESH_ACTION.into())
     }
 
     /// The refresh body, in the crate that owns the view — the other
@@ -1585,7 +1585,7 @@ mod tests {
             "the chord arrives through the cascade"
         );
         assert_eq!(
-            m.refresh_action(),
+            m.refresh_action().as_deref(),
             Some(REFRESH_ACTION),
             "…and it must have a target"
         );

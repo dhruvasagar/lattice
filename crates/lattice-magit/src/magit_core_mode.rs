@@ -1386,8 +1386,8 @@ impl Mode for MagitCoreMode {
     /// pulled in by the implies cascade because this returns `Some`; the
     /// handler body is untouched. See
     /// `docs/dev/architecture/mode-architecture.md` §5.5.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some("action:magit-refresh")
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some("action:magit-refresh".into())
     }
 
     /// OA.4b: `<Tab>` comes from `foldable-view-mode` now; magit declares
@@ -1399,8 +1399,8 @@ impl Mode for MagitCoreMode {
     /// `action:magit-cycle-sections` body was literally
     /// `Effect::AppAction(AppEffect::CycleFoldsGlobal)`, which is what the
     /// shared mode's own action evaluates to. The copy is deleted.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
-        Some("action:magit-toggle-fold")
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some("action:magit-toggle-fold".into())
     }
 
     /// Re-opening a magit buffer re-runs that refresh.

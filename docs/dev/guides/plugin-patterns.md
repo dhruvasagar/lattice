@@ -474,11 +474,73 @@ modes::register_mode(&ModeDeclaration {
     // the operator-pending layer — a plain binding could not
     // give `gc` a motion, and would kill `gcc` besides.
     keymap: Vec::new(),
+    form: None,
+    refresh_action: None,
+    fold_toggle_action: None,
 });
 ```
 
 List the mode in the manifest's `default_modes` and the loader registers a
 `<plugin-id>.enabled` option that gates it, on by default.
+
+### A buffer that is a form
+
+A buffer the user fills in and submits, such as a capture or a message, is a
+form. Declare one with `form` and `form-mode` owns every way in and out of it:
+`:w` and `C-c C-c` submit, `C-c C-k` discards and closes, and a compose form's
+`:q` refuses to lose text that was typed and not submitted. The names are the
+plugin's own commands, checked when the mode loads. A name nothing registered
+drops that declaration with a warning, and the mode still loads.
+`refresh-action` and `fold-toggle-action` name what `gr` and `<Tab>` run, the
+same way:
+
+<!-- example: multiseam-guest:modes.register-mode -->
+```rust
+modes::register_mode(&ModeDeclaration {
+    id: "multiseam-form-mode".to_string(),
+    kind: ModeKind::Minor,
+    activation_policy: ActivationPolicy::Manual,
+    capabilities: ModeCapabilities::empty(),
+    keymap: vec![],
+    target_language: None,
+    options: vec![],
+    form: Some(FormSpec {
+        kind: FormKind::Compose,
+        submit: "multiseam-form-submit".to_string(),
+        discard: Some("multiseam-form-cleanup".to_string()),
+    }),
+    refresh_action: Some("multiseam-read".to_string()),
+    fold_toggle_action: None,
+});
+```
+
+The submit is an ordinary grammar action that reads the form's text and
+reports how it went with `effect::form`: `done` closes a compose form, `kept`
+leaves it open with its text. It never closes its own buffer. A submit whose
+work finishes later reports `pending` and posts `effect::form-settled` when it
+does:
+
+<!-- example: multiseam-guest:grammar-callbacks.apply-action -->
+```rust
+let first = doc.line(0).unwrap_or_default();
+let first = first.trim_end();
+if first.is_empty() {
+    return Ok(vec![
+        Effect::Echo(EchoPayload {
+            level: EchoLevel::Warn,
+            text: "multiseam-form: nothing to submit".to_string(),
+        }),
+        Effect::Form(FormOutcome::Kept),
+    ]);
+}
+Ok(vec![
+    Effect::Echo(EchoPayload {
+        level: EchoLevel::Info,
+        text: format!("multiseam-form submitted: {first}"),
+    }),
+    Effect::Form(FormOutcome::Done),
+])
+```
 
 Options the plugin owns are registered in `register-options` through
 `config.register-option`. The host namespaces the name by plugin id, so this

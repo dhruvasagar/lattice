@@ -1104,6 +1104,16 @@ impl PluginState {
         )
     }
 
+    /// Which forms this plugin may settle: those where one of its own modes
+    /// is active, read from the editor's live state at settle time.
+    fn form_scope(&self) -> effect_authorizer::FormScope {
+        effect_authorizer::FormScope::new(
+            self.plugin_name.clone().unwrap_or_default(),
+            self.active_modes.clone(),
+            self.mode_owners.clone(),
+        )
+    }
+
     /// PMF.15: is this instance the user's `init.rs`?
     fn is_config_authority(&self) -> bool {
         let guard = self
@@ -1700,7 +1710,8 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
             EffectAuthorizer::new(&self.grant, plugin.clone())
                 .with_option_bound(bound)
                 .with_range_space(self.range_space)
-                .with_command_gate(self.command_gate()),
+                .with_command_gate(self.command_gate())
+                .with_form_scope(self.form_scope()),
         );
         let native = grammar_trampoline::effect_from_guest(&authorizer, effects).map_err(|e| {
             tracing::warn!(plugin = %plugin, error = %e, "post-effects: unreadable effect");
@@ -3854,7 +3865,7 @@ impl crate::mode_host::bindings::lattice::plugin_host::modes::Host for PluginSta
         decl: crate::mode_host::bindings::lattice::plugin_host::modes::ModeDeclaration,
     ) {
         use crate::mode_host::bindings::lattice::plugin_host::modes::{
-            ActivationPolicy as WitPolicy, BindingMode as WitBindingMode,
+            ActivationPolicy as WitPolicy, BindingMode as WitBindingMode, FormKind as WitFormKind,
             ModeCapabilities as WitCaps, ModeKind as WitKind,
             OverridePriority as WitOverridePriority,
         };
@@ -3951,6 +3962,18 @@ impl crate::mode_host::bindings::lattice::plugin_host::modes::Host for PluginSta
             // indexes it.
             target_language: decl.target_language,
             options,
+            // Names cross as strings and are checked against the
+            // `CommandRegistry` at drain, as the keymap's are.
+            form: decl.form.map(|f| lattice_mode::FormSpec {
+                kind: match f.kind {
+                    WitFormKind::Compose => lattice_mode::FormKind::Compose,
+                    WitFormKind::View => lattice_mode::FormKind::View,
+                },
+                submit: f.submit.into(),
+                discard: f.discard.map(Into::into),
+            }),
+            refresh_action: decl.refresh_action,
+            fold_toggle_action: decl.fold_toggle_action,
         });
     }
 

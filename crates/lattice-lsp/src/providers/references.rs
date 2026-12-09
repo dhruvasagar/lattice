@@ -214,15 +214,15 @@ impl Mode for LspReferencesMode {
 
     /// Declaring the target is what pulls in the shared `gr` minor
     /// through the implies cascade.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(REFRESH_ACTION)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(REFRESH_ACTION.into())
     }
 
     /// OA.4b: this view folds by blocks, so `<Tab>` / `<S-Tab>` come from the
     /// shared `foldable-view-mode`. Nothing special to do on a block, so it
     /// names the generic body.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
-        Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION)
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION.into())
     }
 
     /// LR.3: the refresh handler. Mode owns the *decision*; the host
@@ -524,7 +524,10 @@ mod tests {
     fn mode_declares_a_refresh_and_binds_no_chord() {
         let m = LspReferencesMode;
         assert_eq!(m.kind(), ModeKind::Minor);
-        assert_eq!(m.refresh_action(), Some("action:lsp-references-refresh"));
+        assert_eq!(
+            m.refresh_action().as_deref(),
+            Some("action:lsp-references-refresh")
+        );
         // `gr` comes from the shared minor. A chord here would be the
         // sixth copy — the thing RV.2 removed.
         assert!(m.keymap().entries.is_empty() && m.keymap().bindings.is_empty());

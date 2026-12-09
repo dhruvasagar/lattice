@@ -1595,15 +1595,15 @@ impl lattice_mode::Mode for ScanViewMode {
     /// `refreshable-view-mode` in through the implies cascade, and that mode
     /// owns the chord. One line, no second thing to remember — which matters,
     /// because forgetting the second thing kills the chord silently.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(REFRESH_ACTION)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(REFRESH_ACTION.into())
     }
 
     /// OA.4b: this view folds by blocks, so `<Tab>` / `<S-Tab>` come from the
     /// shared `foldable-view-mode`. Nothing special to do on a block, so it
     /// names the generic body.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
-        Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION)
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(lattice_mode::FOLD_TOGGLE_DEFAULT_ACTION.into())
     }
 
     /// OA.16: `cr` toggles the clock report.
@@ -3087,7 +3087,7 @@ mod tests {
         // kill the chord as silently as the three copied `gr` keymaps it
         // replaced (RV.1). One line is the whole contract, and this is it.
         assert_eq!(
-            m.refresh_action(),
+            m.refresh_action().as_deref(),
             Some(REFRESH_ACTION),
             "the chord arrives through the cascade because this is Some"
         );

@@ -744,7 +744,7 @@ pub trait Mode: Send + Sync + 'static {
     /// swallowed, so the absence is spoken.
     ///
     /// See `docs/dev/architecture/mode-architecture.md` §5.5.
-    fn refresh_action(&self) -> Option<&'static str> {
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         None
     }
 
@@ -778,7 +778,7 @@ pub trait Mode: Send + Sync + 'static {
     ///
     /// `None` — the default — means this mode's buffers keep `<Tab>` as
     /// jump-list-forward, which is what every ordinary document wants.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         None
     }
 
@@ -959,11 +959,11 @@ pub trait DynMode: Send + Sync + 'static {
     /// Forwards to [`Mode::invocation_runner`].
     fn invocation_runner(&self) -> Option<ModeId>;
     /// Forwards to [`Mode::refresh_action`].
-    fn refresh_action(&self) -> Option<&'static str>;
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>>;
     /// Forwards to [`Mode::form`].
     fn form(&self) -> Option<crate::form_mode::FormSpec>;
     /// Forwards to [`Mode::fold_toggle_action`].
-    fn fold_toggle_action(&self) -> Option<&'static str>;
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>>;
     /// Forwards to [`Mode::refresh_on_open`].
     fn refresh_on_open(&self) -> bool;
     /// Forwards to [`Mode::activation_policy`].
@@ -1030,13 +1030,13 @@ impl<M: Mode> DynMode for M {
     fn invocation_runner(&self) -> Option<ModeId> {
         <M as Mode>::invocation_runner(self)
     }
-    fn refresh_action(&self) -> Option<&'static str> {
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         <M as Mode>::refresh_action(self)
     }
     fn form(&self) -> Option<crate::form_mode::FormSpec> {
         <M as Mode>::form(self)
     }
-    fn fold_toggle_action(&self) -> Option<&'static str> {
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         <M as Mode>::fold_toggle_action(self)
     }
     fn refresh_on_open(&self) -> bool {

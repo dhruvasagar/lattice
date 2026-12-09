@@ -85,6 +85,54 @@ pub struct EffectAuthorizer {
     range_space: u32,
     /// OB.3a: what the plugin may name for the host to run.
     gate: CommandGate,
+    /// Which forms the plugin may settle.
+    forms: FormScope,
+}
+
+/// Which forms a plugin may settle: those in a buffer where one of its own
+/// modes is active, the rule `buffer-text` reads by.
+///
+/// `form-settled` names a buffer, and settling `done` closes a compose form
+/// with whatever text it holds or marks a view clean. A plugin naming
+/// another's form could throw away text the user typed, so the buffer is
+/// checked here, where the plugin is still known. **Default closed:** unset,
+/// every settle is refused.
+#[derive(Clone, Debug, Default)]
+pub struct FormScope {
+    plugin: String,
+    active_modes: Option<lattice_mode::ActiveModesQueryHandle>,
+    owners: Option<crate::ModeOwnersHandle>,
+}
+
+impl FormScope {
+    /// The scope for `plugin`, reading which modes are active on a buffer
+    /// from `active_modes` and whose they are from `owners`.
+    pub fn new(
+        plugin: impl Into<String>,
+        active_modes: Option<lattice_mode::ActiveModesQueryHandle>,
+        owners: crate::ModeOwnersHandle,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            active_modes,
+            owners: Some(owners),
+        }
+    }
+
+    /// May the plugin settle the form in `buffer`?
+    pub fn permits(&self, buffer: lattice_core::BufferId) -> bool {
+        let (Some(active_modes), Some(owners)) = (&self.active_modes, &self.owners) else {
+            return false;
+        };
+        let active = active_modes.active_on(buffer);
+        match owners.lock() {
+            Ok(owners) => crate::owns_an_active_mode(&owners, &self.plugin, &active),
+            Err(_) => {
+                tracing::warn!("form-settled: mode-owner table poisoned; refusing");
+                false
+            }
+        }
+    }
 }
 
 /// OB.3a: which commands, options and programs a plugin may name in what it
@@ -356,6 +404,7 @@ impl EffectAuthorizer {
                 proc_spawn: grant.proc_spawn,
                 ..CommandGate::default()
             },
+            forms: FormScope::default(),
         }
     }
 
@@ -365,6 +414,12 @@ impl EffectAuthorizer {
     /// asks for.
     pub fn with_command_gate(mut self, gate: CommandGate) -> Self {
         self.gate = gate;
+        self
+    }
+
+    /// Which forms this plugin may settle. Unset, it may settle none.
+    pub fn with_form_scope(mut self, forms: FormScope) -> Self {
+        self.forms = forms;
         self
     }
 
@@ -638,6 +693,23 @@ impl EffectAuthorizer {
                     )
                 }
             },
+            NativeEffect::FormSettled { buffer, .. } if !self.forms.permits(buffer) => {
+                tracing::info!(
+                    plugin = %self.plugin,
+                    buffer = buffer.0,
+                    "form-settled refused: none of this plugin's modes is active there"
+                );
+                (
+                    NativeEffect::Echo {
+                        level: EchoLevel::Warn,
+                        text: format!(
+                            "{}: may not settle buffer #{}, which none of its modes runs in",
+                            self.plugin, buffer.0
+                        ),
+                    },
+                    true,
+                )
+            }
             // RF.4d: the id came across in the unassigned space; this is the
             // one place that knows whose it is.
             NativeEffect::TrackRange {
@@ -725,7 +797,9 @@ impl EffectAuthorizer {
     ///   has passed the command gate already, as a returned confirm's does.
     ///   It is the one entry that can catch keys: a dialog raised while the
     ///   user types takes the next key, so a plugin should post it only as
-    ///   the direct answer to a chord the user just pressed.
+    ///   the direct answer to a chord the user just pressed;
+    /// - `form-settled` — finishing a submit that reported `pending`, for a
+    ///   form [`FormScope`] lets the plugin settle.
     ///
     /// Anything else becomes a warning naming it, and ends the batch: what
     /// followed may presume it happened, as after a denied write.
@@ -756,7 +830,10 @@ impl EffectAuthorizer {
             | NativeEffect::UntrackRange { .. }
             | NativeEffect::OpenSyntheticBuffer { .. }
             | NativeEffect::Echo { .. }
-            | NativeEffect::Confirm { .. }) => (allowed, false),
+            | NativeEffect::Confirm { .. }
+            // How a submit that reported `pending` finishes. `authorize` has
+            // already held the buffer to the plugin's own forms.
+            | NativeEffect::FormSettled { .. }) => (allowed, false),
             NativeEffect::OpenBuffer { path, force }
             | NativeEffect::OpenBufferAtColumn {
                 path,
@@ -930,6 +1007,90 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lattice-xf4-{tag}-{nanos}-{n}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Buffer 3 runs `capture-mode`, which plugin `org` registered.
+    #[derive(Debug)]
+    struct CaptureInBufferThree;
+    impl lattice_mode::ActiveModesQuery for CaptureInBufferThree {
+        fn active_on(&self, buffer: lattice_core::BufferId) -> Vec<lattice_mode::ModeId> {
+            if buffer.0 == 3 {
+                vec![lattice_mode::ModeId::new("capture-mode")]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    fn form_scope(plugin: &str) -> FormScope {
+        let owners: crate::ModeOwnersHandle = Default::default();
+        owners
+            .lock()
+            .unwrap()
+            .insert("capture-mode".to_string(), "org".to_string());
+        FormScope::new(
+            plugin,
+            Some(std::sync::Arc::new(CaptureInBufferThree)),
+            owners,
+        )
+    }
+
+    fn settle(buffer: u32) -> NativeEffect {
+        NativeEffect::FormSettled {
+            buffer: lattice_core::BufferId(buffer),
+            outcome: lattice_grammar::FormOutcome::Done,
+        }
+    }
+
+    /// A plugin settles only a form its own mode runs in; another plugin's,
+    /// or one in a buffer none of its modes runs in, is refused, and an
+    /// authorizer given no scope refuses every settle.
+    #[test]
+    fn a_plugin_settles_only_its_own_forms() {
+        let org = EffectAuthorizer::new(&CapabilityGrant::default(), "org")
+            .with_form_scope(form_scope("org"));
+        assert!(matches!(
+            org.authorize(settle(3)),
+            NativeEffect::FormSettled { .. }
+        ));
+        assert!(matches!(
+            org.authorize(settle(4)),
+            NativeEffect::Echo {
+                level: EchoLevel::Warn,
+                ..
+            }
+        ));
+
+        let other = EffectAuthorizer::new(&CapabilityGrant::default(), "other")
+            .with_form_scope(form_scope("other"));
+        assert!(matches!(
+            other.authorize(settle(3)),
+            NativeEffect::Echo {
+                level: EchoLevel::Warn,
+                ..
+            }
+        ));
+
+        let unscoped = EffectAuthorizer::new(&CapabilityGrant::default(), "org");
+        assert!(matches!(
+            unscoped.authorize(settle(3)),
+            NativeEffect::Echo {
+                level: EchoLevel::Warn,
+                ..
+            }
+        ));
+    }
+
+    /// A pending submit finishes from a background job, so a settle may be
+    /// posted.
+    #[test]
+    fn a_settle_may_be_posted() {
+        let org = EffectAuthorizer::new(&CapabilityGrant::default(), "org")
+            .with_form_scope(form_scope("org"));
+        assert!(matches!(
+            org.restrict_posted(settle(3)),
+            NativeEffect::FormSettled { .. }
+        ));
     }
 
     fn write_effect(path: &Path) -> NativeEffect {

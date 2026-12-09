@@ -42,7 +42,7 @@ fn every_mode_that_inherits_gr_declares_what_it_refreshes() {
         "these modes pull in `refreshable-view-mode` (so `gr` is bound in \
          their buffers) but declare no `refresh_action()`, leaving `gr` \
          resolving to nothing: {silent:?}\n\n\
-         Either declare `fn refresh_action(&self) -> Option<&'static str>` \
+         Either declare `fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>>` \
          naming an action the mode's own crate registers, or stop implying \
          `refreshable-view-mode` — inheriting a chord you cannot answer is \
          worse than not having it, because it reads as a broken key rather \

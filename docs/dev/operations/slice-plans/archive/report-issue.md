@@ -1,14 +1,14 @@
 # Slice plan: reporting an issue from the editor (RI)
 
-Design: [`docs/dev/architecture/report-issue.md`](../../architecture/report-issue.md).
+Design: [`docs/dev/architecture/report-issue.md`](../../../architecture/report-issue.md).
 
 | Slice | What | Status |
 |---|---|---|
 | RI.1 | `report-issue-mode`, the draft as a `Compose` form, `parse_draft`, and filing through the browser: usable on its own, with no `gh` needed | ✅ |
 | RI.2 | `Effect::KillBufferIn` | ❌ absorbed into form-mode before it was built: closing a form when an async submit lands is `FormSettled`, part of every form's lifecycle |
-| RI.3 | The `IssueFiler` seam and filing through `gh`, with the browser as fallback only when `gh` certainly filed nothing; `Pending`, then `FormSettled` closes the draft on success | 📝 |
+| RI.3 | The `IssueFiler` seam and filing through `gh`, with the browser as fallback only when `gh` certainly filed nothing; `Pending`, then `FormSettled` closes the draft on success | ✅ |
 
-**Depends on FM.1** ([`form-mode.md`](form-mode.md)), which supplies the
+**Depends on FM.1** ([`form-mode.md`](../form-mode.md)), which supplies the
 lifecycle the draft declares. Ordered so each slice ships something that
 works: RI.1 is the whole feature for a user without `gh`, and RI.3 makes
 `gh` the primary path. Nothing here touches WIT.
@@ -131,3 +131,38 @@ async submit lands is every form's lifecycle, not this feature's.
   posts to lattice's tracker. Its result goes in the commit message.
 - **Docs:** the user page gains the `gh` path and the fallback rules; a
   CHANGELOG entry.
+
+**As built (2026-12-09):**
+
+- **The service is a slot, `IssueFilerHandle = Arc<IssueFilerSlot>`,**
+  holding the filer behind a mutex, not `Arc<dyn IssueFiler>` as the design
+  first said. The service registry is fixed once the editor runs, and the
+  peer-conformance `boot` must put a "not installed" filer in `gh`'s place
+  for every scenario, so a draft written in a test can never file a real
+  issue; the slot is what makes the swap possible after boot. Closures
+  implement `IssueFiler`, so a scenario's filer is a closure.
+- **The success settle is `FormOutcome::Done`;** the design's `Submitted`
+  was a placeholder name from before form-mode settled its vocabulary.
+- **The process path is tested without `gh`:** `GhFiler` takes the program
+  and the deadline, and Unix unit tests run it against shell scripts that
+  print a URL, exit 4, fail with stderr, print nothing, or sleep past a
+  200 ms deadline. The argument test passes a title of `Crash; rm -rf
+  $HOME` and checks it arrives as one uninterpreted argument.
+- **From review:** a filer that panics settles as a failure
+  (`file_guarded`), since the form would otherwise stay pending for good;
+  `gh`'s output is collected over a channel for two seconds after it
+  exits or is stopped, as a grandchild holding a pipe pinned the blocking
+  thread and kept `TimedOut` from ever landing; the stdin writer is not
+  joined, for the same reason; a draft discarded while filing gets no
+  browser fallback; the failure echo says to check before filing again;
+  `GH_DEBUG` is not passed on; the fake-`gh` tests serialise behind a lock
+  (writing an executable while another test forks makes exec fail with
+  "text file busy").
+- **The real-`gh` check** (`real_gh_files_an_issue`, `#[ignore]`, needs
+  `LATTICE_REPORT_ISSUE_SMOKE_REPO`) was **not run**: it posts a real issue,
+  so it waits for a scratch repository to be named.
+- **Scenarios:** the seven listed above, plus a draft discarded while
+  filing (with a second `:w` refused), as seven functions (failure and
+  timeout share one), plus the RI.1 set adapted: `:w` without `gh` now
+  lands asynchronously, and the budget and opener-failure scenarios use
+  `:report-issue-in-browser`.

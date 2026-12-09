@@ -1,8 +1,7 @@
 # Reporting an issue from the editor (`:report-issue`)
 
-**Status:** 🚧 RI.1 ✅ (the draft, filing through the browser); RI.3 📝
-(`gh`). Slice plan:
-[`slice-plans/report-issue.md`](../operations/slice-plans/report-issue.md).
+**Status:** ✅ built 2026-12-09 (RI.1, RI.3). Slice plan:
+[`slice-plans/archive/report-issue.md`](../operations/slice-plans/archive/report-issue.md).
 User page: `docs/user/report-issue-mode.md` (`:help report-issue-mode`).
 
 `:report-issue` opens a draft, and writing the draft files it as a GitHub
@@ -118,10 +117,12 @@ tested without an editor.
 ## 4. Filing
 
 The filer sits behind a service, **`IssueFilerHandle =
-Arc<dyn IssueFiler>`** (the ServiceRegistry `Arc` convention), with the
-real implementation registered at install. Tests and peer-conformance
-boots swap in a recorder, as they already do for `ExternalOpener`, so no
-test runs `gh` or opens a browser.
+Arc<IssueFilerSlot>`** (the ServiceRegistry `Arc` convention): a slot
+holding an `Arc<dyn IssueFiler>`, with the `gh` filer put in it at
+install. The registry is fixed once the editor runs, and the slot is what
+lets tests and peer-conformance boots swap in a recorder afterwards, as
+they already do for `ExternalOpener`, so no test runs `gh` or opens a
+browser.
 
 ### 4.1 Through `gh`
 
@@ -150,12 +151,23 @@ What each outcome does:
 
 | `gh` | Result |
 |---|---|
-| exits 0 and prints an issue URL | `FormSettled(Submitted)`: `form-mode` closes the draft wherever it is. The echo says `report-issue: filed <url>` at `Info`, so `*messages*` keeps it |
+| exits 0 and prints an issue URL | `FormSettled(Done)`: `form-mode` closes the draft wherever it is. The echo says `report-issue: filed <url>` at `Info`, so `*messages*` keeps it |
 | cannot be started (not installed) | Browser fallback (§4.2) |
 | exits 4 (`gh`'s documented "authentication required") | Browser fallback; the echo names `gh auth login` |
 | exits 0 without a URL | Draft kept; warns that it may have been filed and to check before retrying |
-| exits with any other code | Draft kept; error echo with `gh`'s last stderr line and a pointer to `:report-issue-in-browser` |
+| exits with any other code | Draft kept; error echo with `gh`'s last stderr line, saying it may have filed anyway and to check before filing again (`:w` or `:report-issue-in-browser`) |
 | deadline passes | Draft kept; warns that it may have been filed and to check before retrying |
+
+**Every filing settles the form.** A filer that panics is caught and
+settles as a failure, and `gh`'s output is waited for only briefly once
+it has exited or been stopped: a process it started (a credential helper,
+an ssh master) can hold its pipes open long after, and waiting on them
+would leave the draft pending, refusing every later `:w`, for as long as
+that process lived.
+
+**A draft discarded while `gh` runs is not sent anywhere else.** If `gh`
+then turns out to be missing or signed out, the echo says nothing was
+filed instead of opening the browser.
 
 **The fallback runs only when `gh` certainly filed nothing.** A network
 failure or a timeout may already have created the issue on the server,

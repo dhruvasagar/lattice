@@ -16,7 +16,7 @@ publish for the whole feature, which Dhruva makes. FM.4 waits on that
 publish.
 
 `report-issue` builds on FM.1: its draft declares a `Compose` form (see
-[`report-issue.md`](report-issue.md)).
+[`report-issue.md`](archive/report-issue.md)).
 
 ## FM.1
 

@@ -140,7 +140,11 @@ fn git_out(repo: &Path, index: &Path, args: &[&str]) -> String {
         .current_dir(repo)
         .output()
         .unwrap();
-    assert!(out.status.success(), "git {args:?}");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
@@ -150,7 +154,9 @@ async fn head_moving_to_where_the_file_already_is_clears_the_gutter() {
     // A commit holding what the buffer holds, made on a scratch index so
     // nothing in the working tree is touched: what a pull that brought
     // this very change would leave HEAD at.
-    let index = f.repo.join(".git").join("scratch-index");
+    // Relative to the repository `git` runs in: on Windows the canonical
+    // repository path carries a `\\?\` prefix that `GIT_INDEX_FILE` rejects.
+    let index = Path::new(".git").join("scratch-index");
     git_out(&f.repo, &index, &["read-tree", "HEAD"]);
     let blob = git_out(&f.repo, &index, &["hash-object", "-w", "a.txt"]);
     git_out(

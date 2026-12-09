@@ -89,9 +89,13 @@ fn the_form_chords_are_bound_only_by_form_mode_and_table_mode() {
             .unwrap_or(&file)
             .to_string_lossy()
             .replace('\\', "/");
-        // Test modules legitimately construct bindings to exercise
-        // dispatch; only production declarations are constrained.
-        if ALLOWED.contains(&rel.as_str()) || rel.contains("/tests/") {
+        // Tests, and the peer-conformance scenarios every renderer runs,
+        // press the chords or construct bindings to exercise dispatch;
+        // only production declarations are constrained.
+        if ALLOWED.contains(&rel.as_str())
+            || rel.contains("/tests/")
+            || rel.starts_with("crates/lattice-host/src/peer_conformance/")
+        {
             continue;
         }
         offenders.push(rel);

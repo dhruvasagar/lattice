@@ -292,9 +292,14 @@ pub fn a_text_change_asks_for_each_lsp_feature_once<P: PeerUnderTest>() {
 /// refreshes came.
 pub fn refreshes_while_waiting_ask_once_more<P: PeerUnderTest>() {
     let (mut peer, server) = serve_every_feature::<P>("lsp-refresh", "fn main() {}\n");
-    server.slow_down(Duration::from_millis(50));
+    // Every refresh must come while the first answers are still on their
+    // way, so the delay is far longer than the refresh rounds take even on
+    // a slow runner; a refresh after an answer lands rightly asks again.
+    let delay = Duration::from_millis(500);
+    server.slow_down(delay);
 
     let before = server.asked();
+    let sent = std::time::Instant::now();
     press(&mut peer, "x");
     for _ in 0..3 {
         for feature in &FEATURES {
@@ -302,10 +307,12 @@ pub fn refreshes_while_waiting_ask_once_more<P: PeerUnderTest>() {
         }
         wake(&mut peer);
     }
+    let refreshing = sent.elapsed();
     assert!(
         settle_woken(&mut peer, |p| all_answered(p.editor())
             && asked_since(&server, before) == [2; FEATURES.len()]),
-        "each is asked for again after the answer on its way; asked {:?}",
+        "each is asked for again after the answer on its way; asked {:?} \
+         (the refreshes took {refreshing:?} of the {delay:?} the answers took)",
         asked_since(&server, before)
     );
     wake(&mut peer);

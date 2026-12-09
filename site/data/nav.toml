@@ -417,6 +417,7 @@ docs = [
   "plugin-trace-mode",
   "plugin-output-mode",
   "version-mode",
+  "report-issue-mode",
 ]
 
 [[section.group]]

@@ -4971,9 +4971,18 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         // slot swap is reflected by the next render-state publish on the
         // async wake.
         Effect::OpenExternalUri { uri } => {
-            // Optimistic ack already sent by the handler; ignore the spawn
-            // result here (a failure is logged via tracing).
-            let _ = editor.open_external_uri(&uri);
+            // An LSP `showDocument` was acked optimistically before this
+            // runs; whoever asked, a handler that never started is said on
+            // the echo line, since nothing else on screen would show it (a
+            // headless or SSH session has no handler).
+            if !editor.open_external_uri(&uri) {
+                let shown: String = uri.chars().take(60).collect();
+                let more = if shown.len() < uri.len() { "…" } else { "" };
+                editor.set_message(
+                    crate::action::EchoLevel::Warn,
+                    format!("could not open {shown}{more}: no program to open it with"),
+                );
+            }
         }
         Effect::OpenBufferAtColumn {
             path,

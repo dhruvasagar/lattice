@@ -1,8 +1,9 @@
 # Reporting an issue from the editor (`:report-issue`)
 
-**Status:** 📝 designed 2026-12-09, not started. Slice plan:
+**Status:** 🚧 RI.1 ✅ (the draft, filing through the browser); RI.3 📝
+(`gh`). Slice plan:
 [`slice-plans/report-issue.md`](../operations/slice-plans/report-issue.md).
-User page, when it lands: `docs/user/report-issue.md` (`:help report-issue`).
+User page: `docs/user/report-issue-mode.md` (`:help report-issue-mode`).
 
 `:report-issue` opens a draft, and writing the draft files it as a GitHub
 issue on lattice's repository. The draft already carries the `:version`
@@ -92,9 +93,11 @@ Open a file with `* ` on its own line, press `za`.
 `parse_draft(text) -> Result<Draft, DraftError>` is a pure function,
 tested without an editor.
 
-- **The guidance comment** is dropped when it is byte-for-byte the seeded
-  one. An edited copy is sent as written; GitHub does not render HTML
-  comments.
+- **The guidance comment** is dropped, edited or not: a comment the report
+  opens with, up to its first `-->`. Kept, it would be the first line and
+  so the title, `<!-- Describe…`. A comment elsewhere in the report is the
+  user's and is sent as written; GitHub does not render it. An unclosed
+  opening comment is sent as written too, since where it ends is a guess.
 - **Report and environment.** Everything above the `<details>` marker
   line is the report. The marker and everything below it are sent
   unchanged after it. If the marker has been deleted, the whole text is
@@ -177,14 +180,17 @@ function that percent-encodes everything outside RFC 3986's unreserved
 set. That is about fifteen lines, so it adds no `url` dependency.
 
 - **Length budget.** GitHub refuses a new-issue URL well short of what
-  browsers accept (HTTP 414). RI.1 measures the actual ceiling and sets
-  the budget below it. Over budget, the full body goes to the system
+  browsers accept. Measured 2026-12-09, logged out: a 6,855-byte URL
+  loads, a 6,955-byte one answers 500, longer ones drop the connection,
+  and from about 8,250 bytes the answer is 414. The budget is 6,000 bytes
+  of encoded URL. Over budget, the full body goes to the system
   clipboard (`Effect::Yank` to `Register::System`, as `:version`'s `Y`
   does), and the URL carries a one-line body asking the user to paste
   it. The echo says the clipboard now holds the report.
 - **The draft stays open** (the submit reports `Kept`). Lattice cannot
-  know whether the browser form was submitted, and a browser that failed
-  to start is only logged. The echo says to close the draft with `:q!`
+  know whether the browser form was submitted. A browser that failed to
+  start is said on the echo line by the host, after the draft's own echo,
+  so the failure has the last word. The echo says to close the draft with `:q!`
   once the issue is posted.
 - **`:report-issue-in-browser`** takes this path without trying `gh`.
   Ex-commands get no buffer context, so it returns

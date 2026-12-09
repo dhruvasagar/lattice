@@ -228,6 +228,7 @@ same surface).
 | Picker preview             | [`preview-mode`](help:preview-mode) | ✅      |
 | The `*messages*` log       | [`messages-mode`](help:messages-mode) | ✅      |
 | The `*version*` page       | [`version-mode`](help:version-mode)   | ✅      |
+| Reporting an issue         | [`report-issue-mode`](help:report-issue-mode) | ✅      |
 | Plugins                    | [`plugins`](help:plugins)                | ✅      |
 |   — the manager buffer     | [`plugins-mode`](help:plugins-mode) | ✅      |
 |   — the boundary trace     | [`plugin-trace-mode`](help:plugin-trace-mode) | ✅      |

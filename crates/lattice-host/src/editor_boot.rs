@@ -764,6 +764,9 @@ impl Editor {
         // by the binary before boot (`set_version_report`); the mode owns the
         // buffer, the command and `Y`.
         lattice_mode::modes::version::install(&mut boot);
+        // `:report-issue`: a draft GitHub issue carrying the `:version`
+        // page, filed through the browser.
+        lattice_mode::modes::report_issue::install(&mut boot);
         // `:customize`: `customize-mode`, its picker's action and the command.
         // The picker source itself joins the picker registry below, once the
         // mode registry it lists modes from is frozen.

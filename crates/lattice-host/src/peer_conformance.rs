@@ -52,6 +52,8 @@ mod goto_file;
 pub use goto_file::*;
 mod oil;
 pub use oil::*;
+mod report_issue;
+pub use report_issue::*;
 
 /// A renderer peer, as the scenarios see it.
 ///
@@ -605,6 +607,14 @@ macro_rules! peer_conformance_tests {
             visual_gf_opens_the_selected_name,
             a_modes_own_gx_wins,
             oil_w_applies_the_listing_and_lists_the_directory_again,
+            report_issue_opens_a_draft_with_the_text_and_the_version_page,
+            w_in_the_draft_opens_the_prefilled_page_and_keeps_it,
+            a_report_over_the_budget_goes_on_the_clipboard,
+            a_page_nothing_can_open_is_said_and_the_draft_kept,
+            an_empty_report_is_refused_and_kept,
+            a_second_report_issue_shows_the_open_draft_and_says_so,
+            report_issue_in_browser_outside_the_draft_is_an_error,
+            ctrl_c_ctrl_c_in_a_drafts_table_realigns_it_and_elsewhere_submits,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

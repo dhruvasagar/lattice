@@ -4,9 +4,9 @@ Design: [`docs/dev/architecture/report-issue.md`](../../architecture/report-issu
 
 | Slice | What | Status |
 |---|---|---|
-| RI.1 | `report-issue-mode`, the draft as a `Compose` form, `parse_draft`, the `IssueFiler` seam, and filing through the browser: usable on its own, with no `gh` needed | 📝 |
+| RI.1 | `report-issue-mode`, the draft as a `Compose` form, `parse_draft`, and filing through the browser: usable on its own, with no `gh` needed | ✅ |
 | RI.2 | `Effect::KillBufferIn` | ❌ absorbed into form-mode before it was built: closing a form when an async submit lands is `FormSettled`, part of every form's lifecycle |
-| RI.3 | Filing through `gh`, with the browser as fallback only when `gh` certainly filed nothing; `Pending`, then `FormSettled` closes the draft on success | 📝 |
+| RI.3 | The `IssueFiler` seam and filing through `gh`, with the browser as fallback only when `gh` certainly filed nothing; `Pending`, then `FormSettled` closes the draft on success | 📝 |
 
 **Depends on FM.1** ([`form-mode.md`](form-mode.md)), which supplies the
 lifecycle the draft declares. Ordered so each slice ships something that
@@ -58,9 +58,39 @@ works: RI.1 is the whole feature for a user without `gh`, and RI.3 makes
   - `C-c C-c` inside a markdown table in the draft realigns it, and
     outside the table submits (form-mode design §5; the draft is the
     first native markdown form).
-- **Docs:** user page `docs/user/report-issue.md` (`:help
-  report-issue`), a row in `docs/user/README.md`, a CHANGELOG entry, and
+- **Docs:** user page `docs/user/report-issue-mode.md` (`:help
+  report-issue-mode`), a row in `docs/user/README.md`, a CHANGELOG entry, and
   the `implementation.md` entry moved to 🚧.
+
+**As built (2026-12-09):**
+
+- **`IssueFiler` moved to RI.3.** With the browser as the only filer, the
+  seam would have had one implementation and no caller that swaps it: the
+  browser path is already `Effect::OpenExternalUri`, recorded through the
+  host's `ExternalOpener` in tests. It lands with `gh`, its first real
+  second implementation.
+- **`:report-issue` hands over to a mode action.** Ex-commands get no
+  services, and telling a fresh draft from one already open needs the
+  buffer store, so `:report-issue [text]` returns `InvokeCommand` naming
+  `action:report-issue-open`, as `:report-issue-in-browser` does for its
+  action.
+- **The ceiling,** measured 2026-12-09 against a public repository's
+  `issues/new`, logged out: 6,855 bytes load, 6,955 answer 500, then
+  dropped connections, then 414 from about 8,250. Budget: 6,000 bytes of
+  encoded URL (`browser::URL_BUDGET`).
+- **The user page** is `report-issue-mode.md`, named for the mode as its
+  siblings are (`version-mode`, `form-mode`).
+- **The guidance comment names the repository** from
+  `CARGO_PKG_REPOSITORY`, so a fork's draft names the fork.
+- **The opening comment is dropped edited or not** (design updated). The
+  design kept an edited copy, which the title rule then made the title.
+- **A link nothing can open is said.** The host's `OpenExternalUri` arm
+  discarded the opener's answer, so a headless session was told the page
+  had opened. It now warns on the echo line, for every caller, and the
+  draft orders its own echo first so the warning has the last word.
+- **Scenarios:** the seven listed above, plus the opener failing, in
+  `lattice-host/src/peer_conformance/report_issue.rs`, run by both peers.
+  The form lifecycle itself is form-mode's, covered by its own suites.
 
 ## RI.2
 

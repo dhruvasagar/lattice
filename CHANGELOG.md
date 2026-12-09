@@ -3,12 +3,16 @@
 ## Unreleased
 
 ### Added
+- **`:report-issue` files a GitHub issue from inside the editor.** It opens `*report-issue*`, a markdown draft that already carries the `:version` page; write what went wrong and `:w` (or `C-c C-c`) opens GitHub's new-issue page in your browser with the title and description filled in. A first line followed by a blank line is the title, as in a commit message; otherwise the first sentence is. A report too long to pre-fill goes on the clipboard to paste into the page. `:q!` discards the draft. See [`report-issue-mode`](help:report-issue-mode).
 - **`C-c C-c` and `C-c C-k` in every form.** A form is a buffer you submit rather than save: the `:llm-system` prompt, a `:customize` view, an oil listing, and magit's commit, note and rebase-todo buffers. In each, `C-c C-c` submits exactly as `:w` does, and `C-c C-k` discards the form and closes it. See [`form-mode`](help:form-mode).
 - **Plugin API 0.9.0 — breaking.** The crates (`lattice-wit`, `lattice-plugin-sdk`, `lattice-plugin-sdk-derive`) and the WIT package (`lattice:plugin-host@0.9.0`) let a plugin mode declare what a native mode can: `mode-declaration` gains `form` (its buffers are forms, submitted with `:w` or `C-c C-c` and discarded with `C-c C-k`), `refresh-action` (what `gr` runs) and `fold-toggle-action` (what `<Tab>` runs), each naming one of the plugin's commands. A submit reports how it went with the new `form` effect, and one that finishes later posts `form-settled`. A name no command answers to drops that declaration with a warning, and the mode still loads. The new fields change a record plugins send, so a plugin built for 0.8 does not load: move its pin to `lattice-wit = "0.9"` and rebuild, passing `form: None, refresh_action: None, fold_toggle_action: None` where it registers a mode. Your `init.rs` needs the same if it registers modes, and its `wit/init.wit` package line moves to `@0.9.0` by hand.
 
 ### Changed
 - **Forms follow one set of rules for `:w`, `:wq`, `:q` and `:q!`.** A form you write once, such as the `:llm-system` prompt, closes when submitted and on every quit, and returns you to the buffer you opened it from: a quit in it never closes your window or the editor. A view you apply again and again, such as `:customize` or oil, stays open when submitted and keeps its quits exactly as before. In a form you write once, `:q` refuses while you have typed text you have not submitted, saying `form has unsubmitted changes (:w submits, :q! or C-c C-k discards)`, and `:qa` refuses while any such form holds that text. A refused submit leaves your text and does not let `:wq` quit.
 - **`:w` commits in magit's commit buffer, and a refused commit keeps your message.** The commit, note and rebase-todo buffers are forms: `:w` does what `C-c C-c` does, `:wq` commits and closes, and `:q` refuses to drop a message you typed. The buffer now closes once git has taken the message rather than the moment the commit starts, so when git refuses (a failing hook, nothing staged) the buffer stays open with your message, ready to fix and commit again.
+
+### Fixed
+- **A link nothing can open now says so.** Where no program can open a web page (over SSH, or with no `xdg-open`), following a link or a language server's request to show a page used to fail silently; the echo line now says it could not be opened.
 
 ## 0.10.11 — 2026-12-06
 

@@ -125,17 +125,17 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - name: Free disk space (Linux)
-        # The runner leaves ~14 GB free and preinstalls SDKs and docker
-        # images this job never touches. Rust comes from rustup and the
-        # actions run on the runner's own node, so the hosted tool cache
-        # goes whole.
+        # The runner preinstalls SDKs this job never touches. Rust comes
+        # from rustup and the actions run on the runner's own node, so the
+        # hosted tool cache goes whole. Docker images stay: the Discord
+        # step is a container action, and its image is built when the job
+        # is set up, before this step, so pruning images deletes it.
         if: runner.os == 'Linux'
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift \
             /usr/local/share/boost /usr/local/share/powershell
-          sudo docker image prune --all --force > /dev/null || true
           df -h /
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1

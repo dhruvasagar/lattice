@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.12 — 2026-12-10
 
 ### Added
 - **`:report-issue` files a GitHub issue from inside the editor.** It opens `*report-issue*`, a markdown draft that already carries the `:version` page; write what went wrong and `:w` (or `C-c C-c`). With the GitHub CLI, `gh`, installed and signed in, the issue is filed in the background, the draft closes and the echo line gives the issue's address; without it, GitHub's new-issue page opens in your browser with the title and description filled in, and a report too long to pre-fill goes on the clipboard to paste there. If `gh` fails or times out, nothing is retried, since the issue may already exist: the draft stays for you to check and file again, or to send through the browser with `:report-issue-in-browser`. A first line followed by a blank line is the title, as in a commit message; otherwise the first sentence is. `:q!` discards the draft. See [`report-issue-mode`](help:report-issue-mode).

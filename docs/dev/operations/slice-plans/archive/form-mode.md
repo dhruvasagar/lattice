@@ -1,13 +1,16 @@
 # Slice plan: form buffers (FM)
 
-Design: [`docs/dev/architecture/form-mode.md`](../../architecture/form-mode.md).
+Design: [`docs/dev/architecture/form-mode.md`](../../../architecture/form-mode.md).
 
 | Slice | What | Status |
 |---|---|---|
 | FM.1 | The contract and the lifecycle, native: `Mode::form()`, `form-mode`, outcomes, every entry point, close-by-id; `write_action` removed and its three users (`llm-system`, customize, oil) moved over | ✅ |
 | FM.2 | Magit's commit, notes and rebase-todo buffers declare forms; their 12 copied bindings and hand-written closes go | ✅ |
 | FM.3 | WIT: `form-spec`, `refresh-action` and `fold-toggle-action` on `mode-declaration`, the outcome effects, loader; plugin API 0.9.0 | ✅ |
-| FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; re-pin to 0.9.0 | 📝 |
+| FM.4a | A submit whose write fails keeps its form (the outcome after a stopped batch never landed) | ✅ |
+| FM.4b | `C-c C-c` gets its own effect, `FormSubmit`; a compose form that is a file of its own keeps `:w`, `:wq` and `:x` for the file | ✅ |
+| FM.4c | A form closed from Insert returns to Normal, even when its body moved focus first | ✅ |
+| FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; org and org-clients re-pin to 0.9.0 | ✅ |
 
 FM.1 removes `write_action` outright, so it cannot compile without moving
 that declaration's three users with it. Those migrations are mechanical
@@ -16,7 +19,7 @@ publish for the whole feature, which Dhruva makes. FM.4 waits on that
 publish.
 
 `report-issue` builds on FM.1: its draft declares a `Compose` form (see
-[`report-issue.md`](archive/report-issue.md)).
+[`report-issue.md`](report-issue.md)).
 
 ## FM.1
 
@@ -155,6 +158,27 @@ Decided: `refresh-action` and `fold-toggle-action` ride this break
   submit, `C-c C-k` and `gr`, and checks the unknown-name drop; unit tests
   in `mode_host.rs` and `boundary_effect.rs`.
 - **CHANGELOG:** the break and the re-pin note for plugin authors.
+
+## FM.4a and FM.4b
+
+Found while starting FM.4, both host-side, so neither touches the WIT:
+
+- **FM.4a.** Org's finalize puts its outcome after its write, relying on
+  a failed write stopping the batch. The lifecycle read the outcome
+  before applying the batch and closed the form anyway. Every body now
+  goes through one apply that keeps the form when its batch stopped.
+- **FM.4b.** A capture is a draft file, and `:w` saves it
+  (`org-capture-drafts.md` §2). A compose form whose buffer has a path
+  keeps `:w`, `:wq` and `:x` for its file, and `C-c C-c` raises its own
+  `FormSubmit` so it can still submit. Decided by Dhruva 2026-12-10 over
+  a WIT flag or a third form kind: the buffer's path already says it.
+  Design: `form-mode.md` §4.2.
+- **FM.4c.** Org's test of filing from Insert caught it: the editor stayed
+  in Insert after the form closed. Org's own close used to go through
+  `BufferDelete`, which leaves Insert first; form-mode's close did not,
+  and a body that focuses another buffer (org's caller, `:llm-system`'s
+  session) would have left Insert in the wrong buffer anyway. A closing
+  submit or discard now leaves Insert before its body runs.
 
 ## FM.4
 

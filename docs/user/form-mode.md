@@ -36,11 +36,12 @@ it applies your edits and leaves it open.
 | `:q!` | discard, close | discard, the usual `:q!` |
 
 A compose form never closes your window, your tab or the editor: every way out
-of it puts back what was there before.
+of it puts back what was there before. `C-c C-c` and `C-c C-k` work in Insert
+mode too, and a form that closes returns you to Normal mode.
 
 If a submit is refused — a value customize cannot apply, an oil change it has
-to ask you about — the form stays open with your text, and a `:wq` does not
-quit. Some forms submit in the background; while one is submitting, a second
+to ask you about, a file it could not write to — the form stays open with your
+text, and a `:wq` does not quit. Some forms submit in the background; while one is submitting, a second
 `:w` says `form: already submitting`, and a `:q` waits for it to land.
 
 `:q` on a compose form with text you have not submitted says
@@ -55,6 +56,14 @@ opened at startup still quits lattice on `:q`.
 
 `:w <path>` still writes a copy of the text to a file, as in vim, and submits
 nothing. `:wa` never submits a form.
+
+## A form that is also a file
+
+An org capture is a draft saved as a file. In a form like that, `:w` saves
+the draft, as it would any file, so you can close it and come back to it
+later. `C-c C-c` is what submits it. `:wq` saves and closes without
+submitting, and `:q` with unsaved text says
+`form has unsaved changes (:w saves, C-c C-c submits, :q! or C-c C-k discards)`.
 
 ## Activation
 

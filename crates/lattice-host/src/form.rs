@@ -13,7 +13,7 @@
 //! See `docs/dev/architecture/form-mode.md`.
 
 use lattice_core::BufferId;
-use lattice_grammar::{Effect, FormOutcome, QuitScope};
+use lattice_grammar::{Effect, FormOutcome, ModalState, QuitScope};
 
 use crate::action::EchoLevel;
 use lattice_mode::{FormKind, FormSpec};
@@ -23,6 +23,11 @@ use crate::editor::Editor;
 
 /// What `:q` says on a form holding text that was never submitted.
 const UNSUBMITTED: &str = "form has unsubmitted changes (:w submits, :q! or C-c C-k discards)";
+
+/// What `:q` says on a compose form that is a file of its own, holding
+/// text that was neither saved nor submitted.
+const UNSAVED: &str =
+    "form has unsaved changes (:w saves, C-c C-c submits, :q! or C-c C-k discards)";
 
 /// A form whose submit reported [`FormOutcome::Pending`] and has not settled.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,7 +46,67 @@ fn reported_outcome(effect: &Effect) -> Option<FormOutcome> {
     }
 }
 
+/// Apply a body's `effect` and return the outcome it reported, `silence`
+/// when it reported none.
+///
+/// A write that does not land stops the batch it is in, and nothing after
+/// it is applied; a body puts its outcome after its write for exactly that
+/// reason. An outcome in a stopped batch therefore never landed, and the
+/// form is kept: a capture whose filing failed stays on screen with its
+/// text rather than closing over it.
+fn apply_body(
+    editor: &mut Editor,
+    effect: Effect,
+    silence: FormOutcome,
+    out: &mut DispatchOutcome,
+) -> FormOutcome {
+    let outcome = reported_outcome(&effect).unwrap_or(silence);
+    if apply_effect_host(editor, effect, out) {
+        outcome
+    } else {
+        FormOutcome::Kept
+    }
+}
+
 impl Editor {
+    /// Leave Insert (or Replace) if `buffer` is the one being typed in, as
+    /// it is about to close.
+    ///
+    /// The modal state is the editor's, not the buffer's, so a closed form
+    /// left in Insert would hand the next keystrokes to whatever buffer is
+    /// shown next, as text. This runs while the form is still active, so
+    /// the insert session is torn down against the form's own document. A
+    /// body may move focus before the close (org's capture returns to its
+    /// caller), which is why a submit or discard that will close the form
+    /// leaves Insert before its body runs, not after.
+    fn leave_insert_in(&mut self, buffer: BufferId) {
+        if self.active_pane_buffer_id() == buffer
+            && matches!(self.modal, ModalState::Insert | ModalState::Replace)
+        {
+            self.enter_mode(ModalState::Normal);
+        }
+    }
+
+    /// Is `buffer` a compose form that is also a file of its own? Its `:w`,
+    /// `:wq` and `:x` keep their file meanings, and only `C-c C-c` submits.
+    /// An org capture is a draft file: `:w` saves it to come back to, and
+    /// `C-c C-c` files the entry where it belongs. A view is never one: its
+    /// buffer may name a directory, and its `:w` is its apply.
+    fn form_is_its_own_file(&self, buffer: BufferId) -> bool {
+        self.form_spec(buffer)
+            .is_some_and(|spec| spec.kind == FormKind::Compose)
+            && self.buffers.document_path(buffer).is_some()
+    }
+
+    /// What `:q` says when `buffer`, a compose form, refuses to close.
+    fn unsubmitted_message(&self, buffer: BufferId) -> &'static str {
+        if self.form_is_its_own_file(buffer) {
+            UNSAVED
+        } else {
+            UNSUBMITTED
+        }
+    }
+
     /// The form `buffer`'s modes declare, most specific first: minors
     /// most-recently-activated, then the major. `None` for an ordinary
     /// buffer.
@@ -173,6 +238,7 @@ impl Editor {
 
     fn close_form_buffer(&mut self, buffer: BufferId, out: &mut DispatchOutcome) {
         self.pending_forms.remove(&buffer);
+        self.leave_insert_in(buffer);
         if self.active_pane_buffer_id() == buffer {
             if self.kill_buffer() {
                 out.renderer_signals.extend(self.activate_buffer_state());
@@ -199,6 +265,19 @@ impl Editor {
     }
 }
 
+/// Does a bare `:w` in the active buffer write its file rather than submit
+/// it? Only in a compose form that is a file of its own.
+pub(crate) fn writes_its_own_file(editor: &Editor) -> bool {
+    editor.form_is_its_own_file(editor.document_buffer_id)
+}
+
+/// `C-c C-c` (`Effect::FormSubmit`): submit the active form.
+pub(crate) fn submit_chord(editor: &mut Editor, out: &mut DispatchOutcome) {
+    if !submit_active_form(editor, out) {
+        editor.set_message(EchoLevel::Info, "nothing to submit here");
+    }
+}
+
 /// A bare `:w` in the active buffer, or `C-c C-c`: submit it if it is a
 /// form. `false` when it is not, so the caller writes the file.
 pub(crate) fn submit_active_form(editor: &mut Editor, out: &mut DispatchOutcome) -> bool {
@@ -222,15 +301,17 @@ pub(crate) fn submit_active_form(editor: &mut Editor, out: &mut DispatchOutcome)
         out.write_failed = true;
         return true;
     };
-    let outcome = reported_outcome(&effect).unwrap_or_else(|| {
-        tracing::warn!(
+    match reported_outcome(&effect) {
+        None => tracing::warn!(
             submit = %spec.submit,
             "a form's submit reported no outcome; keeping the form and its text"
-        );
-        FormOutcome::Kept
-    });
-    apply_effect_host(editor, effect, out);
-    match outcome {
+        ),
+        Some(FormOutcome::Done) if spec.kind == FormKind::Compose => {
+            editor.leave_insert_in(buffer);
+        }
+        Some(_) => {}
+    }
+    match apply_body(editor, effect, FormOutcome::Kept, out) {
         FormOutcome::Done => match spec.kind {
             FormKind::Compose => {
                 editor.close_form(buffer, out);
@@ -264,9 +345,10 @@ pub(crate) fn discard_form(
         && let Some(effect) = editor.run_form_action(buffer, cleanup)
     {
         // Losing the text is what a discard is for, so silence means done.
-        let outcome = reported_outcome(&effect).unwrap_or(FormOutcome::Done);
-        apply_effect_host(editor, effect, out);
-        if outcome != FormOutcome::Done {
+        if reported_outcome(&effect).is_none_or(|o| o == FormOutcome::Done) {
+            editor.leave_insert_in(buffer);
+        }
+        if apply_body(editor, effect, FormOutcome::Done, out) != FormOutcome::Done {
             return;
         }
     }
@@ -298,7 +380,7 @@ pub(crate) fn quit_form(
         if !force && let Some(form) = first_modified_form(editor) {
             editor.set_message(
                 EchoLevel::Error,
-                format!("{UNSUBMITTED} in buffer #{}", form.0),
+                format!("{} in buffer #{}", editor.unsubmitted_message(form), form.0),
             );
             return true;
         }
@@ -318,7 +400,8 @@ pub(crate) fn quit_form(
         // out of it returns to where it came from.
         FormKind::Compose => {
             if !force && editor.buffers.document_dirty(buffer) {
-                editor.set_message(EchoLevel::Error, UNSUBMITTED);
+                let message = editor.unsubmitted_message(buffer);
+                editor.set_message(EchoLevel::Error, message);
                 return true;
             }
             if force {
@@ -335,12 +418,10 @@ pub(crate) fn quit_form(
         FormKind::View => {
             if force && let Some(cleanup) = &spec.discard {
                 let cleanup = cleanup.clone();
-                if let Some(effect) = editor.run_form_action(buffer, &cleanup) {
-                    let outcome = reported_outcome(&effect).unwrap_or(FormOutcome::Done);
-                    apply_effect_host(editor, effect, out);
-                    if outcome != FormOutcome::Done {
-                        return true;
-                    }
+                if let Some(effect) = editor.run_form_action(buffer, &cleanup)
+                    && apply_body(editor, effect, FormOutcome::Done, out) != FormOutcome::Done
+                {
+                    return true;
                 }
             }
             editor.pending_forms.remove(&buffer);

@@ -1,7 +1,7 @@
 # Form buffers (`form-mode`)
 
 **Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit), FM.3 ✅ (WIT, plugin API 0.9.0); FM.4 📝. Slice plan:
-[`slice-plans/form-mode.md`](../operations/slice-plans/form-mode.md).
+[`slice-plans/archive/form-mode.md`](../operations/slice-plans/archive/form-mode.md).
 User page: `docs/user/form-mode.md` (`:help form-mode`).
 
 Some buffers hold a form to submit rather than a file to keep: a commit
@@ -108,6 +108,11 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
     A wiring bug must never cost the user their text.
   - **for a discard, counts as `Done`.** Losing the text is what a
     discard is for.
+- **An outcome counts only if it landed.** A write that does not land
+  stops the batch it is in, so a body puts its outcome after its write.
+  An outcome in a stopped batch never landed, and the form is kept: a
+  capture whose filing failed stays on screen with its text instead of
+  closing over it.
 - **A question is `Kept`, not `Pending`.** Oil's "delete these
   directories?" and the rebase abort's "abort the rebase in progress?"
   can be declined, and a declined question reports nothing. A pending
@@ -154,6 +159,13 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
     (`llm-system` focuses the session it applied to) without the close
     landing on the wrong buffer. This replaces `effect_closes_buffer` and
     every hand-written close.
+- **A form that closes leaves no Insert behind.** The modal state is
+  the editor's, not the buffer's, so a form closed from Insert would hand
+  the next keys to the buffer shown next, as text. A submit or discard
+  whose outcome will close the form leaves Insert before its body runs,
+  in the form's own document, because a body may move focus first (a
+  capture returns to its caller). The close itself leaves Insert too, for
+  a settle or a quit.
 - **A compose form never quits a pane, a tab or the editor.** Every way
   out of it returns to where it came from. A commit buffer that replaced
   your only pane cannot quit lattice by `:q` or `:wq`.
@@ -187,14 +199,35 @@ it was a form, and a listing the user lives in should not change how it
 is left: oil keeps vim's guard (and its pane close with several panes),
 customize keeps its `nofile` quit.
 
+### 4.2 A compose form that is a file of its own
+
+An org capture is a draft file: `:w` saves it to come back to later
+(`org-capture-drafts.md` §2), and `C-c C-c` files the entry where it
+belongs. Making `:w` submit there would take away the only way to save a
+draft. So in a compose form whose buffer has a path:
+
+| Entry point | Does |
+|---|---|
+| `:w` | writes the file; the form stays open, clean |
+| `:wq`, `:x` | writes the file, then closes the form; nothing is submitted |
+| `C-c C-c` | submits; on `Done`, closes the form |
+| `C-c C-k`, `:q!` | discard; close the form |
+| `:q` | closes the form; refused while unsaved, saying `:w` saves and `C-c C-c` submits |
+
+The test is a property of the buffer, a path, not of the mode, so any
+compose form backed by a file gets it and no form declares it (decided
+2026-12-10). It needed no WIT change. A view never qualifies: its buffer
+may name a directory, and its `:w` is its apply.
+
 ## 5. Chords
 
 `form-mode`'s keymap is four entries: `<C-c><C-c>` and `<C-c><C-k>`,
 each in Normal and Insert, naming the generic `action:form-submit` and
-`action:form-discard`. The host rewrites those invocations to the
-declared bodies, in the same place it rewrites `action:view-refresh`.
+`action:form-discard`, which evaluate to `FormSubmit` and `FormDiscard`.
 `:w`, `:wq`, `:q` and `:q!` reach the same lifecycle through the host's
-handling of `SaveBuffer` and `QuitEditor`.
+handling of `SaveBuffer` and `QuitEditor`. `C-c C-c` has an effect of its
+own, not `:w`'s, because in a form that is a file of its own the two do
+different things (§4.2).
 
 - **Insert mode is safe** for the reason org-capture's comment gives:
   `<C-c>` is a prefix there, not a terminal (`keymap_insert` binds no

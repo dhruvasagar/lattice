@@ -108,6 +108,11 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
     A wiring bug must never cost the user their text.
   - **for a discard, counts as `Done`.** Losing the text is what a
     discard is for.
+- **An outcome counts only if it landed.** A write that does not land
+  stops the batch it is in, so a body puts its outcome after its write.
+  An outcome in a stopped batch never landed, and the form is kept: a
+  capture whose filing failed stays on screen with its text instead of
+  closing over it.
 - **A question is `Kept`, not `Pending`.** Oil's "delete these
   directories?" and the rebase abort's "abort the rebase in progress?"
   can be declined, and a declined question reports nothing. A pending

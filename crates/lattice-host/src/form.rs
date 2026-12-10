@@ -41,6 +41,28 @@ fn reported_outcome(effect: &Effect) -> Option<FormOutcome> {
     }
 }
 
+/// Apply a body's `effect` and return the outcome it reported, `silence`
+/// when it reported none.
+///
+/// A write that does not land stops the batch it is in, and nothing after
+/// it is applied; a body puts its outcome after its write for exactly that
+/// reason. An outcome in a stopped batch therefore never landed, and the
+/// form is kept: a capture whose filing failed stays on screen with its
+/// text rather than closing over it.
+fn apply_body(
+    editor: &mut Editor,
+    effect: Effect,
+    silence: FormOutcome,
+    out: &mut DispatchOutcome,
+) -> FormOutcome {
+    let outcome = reported_outcome(&effect).unwrap_or(silence);
+    if apply_effect_host(editor, effect, out) {
+        outcome
+    } else {
+        FormOutcome::Kept
+    }
+}
+
 impl Editor {
     /// The form `buffer`'s modes declare, most specific first: minors
     /// most-recently-activated, then the major. `None` for an ordinary
@@ -222,15 +244,13 @@ pub(crate) fn submit_active_form(editor: &mut Editor, out: &mut DispatchOutcome)
         out.write_failed = true;
         return true;
     };
-    let outcome = reported_outcome(&effect).unwrap_or_else(|| {
+    if reported_outcome(&effect).is_none() {
         tracing::warn!(
             submit = %spec.submit,
             "a form's submit reported no outcome; keeping the form and its text"
         );
-        FormOutcome::Kept
-    });
-    apply_effect_host(editor, effect, out);
-    match outcome {
+    }
+    match apply_body(editor, effect, FormOutcome::Kept, out) {
         FormOutcome::Done => match spec.kind {
             FormKind::Compose => {
                 editor.close_form(buffer, out);
@@ -264,9 +284,7 @@ pub(crate) fn discard_form(
         && let Some(effect) = editor.run_form_action(buffer, cleanup)
     {
         // Losing the text is what a discard is for, so silence means done.
-        let outcome = reported_outcome(&effect).unwrap_or(FormOutcome::Done);
-        apply_effect_host(editor, effect, out);
-        if outcome != FormOutcome::Done {
+        if apply_body(editor, effect, FormOutcome::Done, out) != FormOutcome::Done {
             return;
         }
     }
@@ -335,12 +353,10 @@ pub(crate) fn quit_form(
         FormKind::View => {
             if force && let Some(cleanup) = &spec.discard {
                 let cleanup = cleanup.clone();
-                if let Some(effect) = editor.run_form_action(buffer, &cleanup) {
-                    let outcome = reported_outcome(&effect).unwrap_or(FormOutcome::Done);
-                    apply_effect_host(editor, effect, out);
-                    if outcome != FormOutcome::Done {
-                        return true;
-                    }
+                if let Some(effect) = editor.run_form_action(buffer, &cleanup)
+                    && apply_body(editor, effect, FormOutcome::Done, out) != FormOutcome::Done
+                {
+                    return true;
                 }
             }
             editor.pending_forms.remove(&buffer);

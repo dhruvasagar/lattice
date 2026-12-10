@@ -342,3 +342,117 @@ fn a_view_q_bang_keeps_its_vim_meaning() {
     );
     assert!(dir.path().join("a.txt").exists(), "nothing applied");
 }
+
+/// A compose form whose submit files its text into `target` and reports
+/// `Done` after the write, the way org's capture does.
+struct FilingForm;
+
+const FILING_SUBMIT: &str = "test-filing-form-submit";
+
+impl lattice_mode::Mode for FilingForm {
+    type Guard = ();
+    fn id(&self) -> lattice_mode::ModeId {
+        lattice_mode::ModeId::new("test-filing-form-mode")
+    }
+    fn kind(&self) -> lattice_mode::ModeKind {
+        lattice_mode::ModeKind::Minor
+    }
+    fn activation_policy(&self) -> lattice_mode::ActivationPolicy {
+        lattice_mode::ActivationPolicy::Manual
+    }
+    fn form(&self) -> Option<lattice_mode::FormSpec> {
+        Some(lattice_mode::FormSpec::compose(FILING_SUBMIT))
+    }
+    fn on_activate(
+        &self,
+        _ctx: lattice_mode::ModeContext,
+    ) -> lattice_mode::LifecycleFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Register [`FilingForm`], with a submit writing into `target`, and open
+/// a form of it; returns (origin, form).
+fn filing_form(
+    editor: &mut Editor,
+    target: std::path::PathBuf,
+) -> (lattice_core::BufferId, lattice_core::BufferId) {
+    let mut modes = (**editor.mode_registry.load()).clone();
+    modes.register(FilingForm).unwrap();
+    editor.mode_registry.store(std::sync::Arc::new(modes));
+    let handle = editor
+        .services
+        .get::<lattice_grammar::CommandRegistryHandle>()
+        .unwrap();
+    let mut commands = (**handle.load()).clone();
+    commands.register_action(
+        FILING_SUBMIT,
+        "file the form's text, then report done",
+        lattice_grammar::registry::ActionSpec {
+            apply: std::sync::Arc::new(move |_| {
+                Ok(Effect::Many(vec![
+                    Effect::WriteToFile {
+                        path: target.clone(),
+                        anchor: lattice_grammar::FileAnchor::End,
+                        text: "* Filed\n".to_string(),
+                        cut: None,
+                        create_parents: false,
+                        save: false,
+                    },
+                    Effect::Form(FormOutcome::Done),
+                ]))
+            }),
+            args_schema: vec![],
+        },
+    );
+    handle.store(std::sync::Arc::new(commands));
+
+    let origin = editor.active_pane_buffer_id();
+    editor.open_synthetic_buffer_seeded(
+        "*filing-form*",
+        "text-mode",
+        None,
+        None,
+        Some("test-filing-form-mode"),
+    );
+    let form = editor.active_pane_buffer_id();
+    assert_ne!(form, origin, "the form opened");
+    assert!(editor.form_spec(form).is_some(), "the form is declared");
+    (origin, form)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_submit_whose_write_lands_closes_the_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = boot();
+    let (origin, form) = filing_form(&mut editor, dir.path().join("notes.org"));
+    type_into_form(&mut editor, "a note");
+
+    keys(&mut editor, "<C-c><C-c>");
+
+    assert!(!editor.buffers.contains(form), "filed, so the form closes");
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_submit_whose_write_fails_keeps_the_form_and_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = boot();
+    // A missing folder: the write is refused, and the batch stops there.
+    let target = dir.path().join("missing").join("notes.org");
+    let (_, form) = filing_form(&mut editor, target);
+    type_into_form(&mut editor, "a note");
+
+    let out = ex(&mut editor, "wq");
+
+    assert!(
+        editor.buffers.contains(form),
+        "the `Done` after a failed write never landed, so the form stays"
+    );
+    assert_eq!(editor.active_pane_buffer_id(), form);
+    assert!(
+        editor.buffers.document_dirty(form),
+        "its text is unsubmitted"
+    );
+    assert!(!quits(&out), "and the quit of `:wq` does not run");
+}

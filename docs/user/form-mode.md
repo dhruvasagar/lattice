@@ -39,8 +39,8 @@ A compose form never closes your window, your tab or the editor: every way out
 of it puts back what was there before.
 
 If a submit is refused — a value customize cannot apply, an oil change it has
-to ask you about — the form stays open with your text, and a `:wq` does not
-quit. Some forms submit in the background; while one is submitting, a second
+to ask you about, a file it could not write to — the form stays open with your
+text, and a `:wq` does not quit. Some forms submit in the background; while one is submitting, a second
 `:w` says `form: already submitting`, and a `:q` waits for it to land.
 
 `:q` on a compose form with text you have not submitted says

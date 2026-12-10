@@ -242,8 +242,8 @@ impl Mode for PluginManagerMode {
     /// activates because this returns `Some`; the handler body for
     /// `action:plugins-refresh` is unchanged. See
     /// `docs/dev/architecture/mode-architecture.md` §5.5.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some("action:plugins-refresh")
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some("action:plugins-refresh".into())
     }
 
     /// The reload / unload / describe / refresh handlers (bodies in

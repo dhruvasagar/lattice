@@ -10,7 +10,8 @@ The major mode of the buffer [`:customize`](help:customize) opens, named
 
 | Key / command | Does |
 |---|---|
-| `:w` | applies the view's values to the options, all or none; nothing reaches an option before it |
+| `:w`, `C-c C-c` | applies the view's values to the options, all or none; nothing reaches an option before it |
+| `C-c C-k` | closes the view, dropping edits `:w` has not applied |
 | `gr` | reads the values again; over edits `:w` has not applied it asks first |
 | `<Tab>` | folds the option under the cursor: its doc, leaving its value |
 | typing a value | completes from the values the option allows (`"` offers them all) |
@@ -19,6 +20,10 @@ The major mode of the buffer [`:customize`](help:customize) opens, named
 
 Opening the same view again reads the values again too, unless it holds
 edits `:w` has not applied.
+
+The view is a form: `:wq` quits only once `:w` applied its edits, and `:q`
+leaves it as it leaves any view. The rules every form shares are under
+[`:help form-mode`](help:form-mode).
 
 How the view is laid out, and what each line means, is under
 [`:help customize`](help:customize).

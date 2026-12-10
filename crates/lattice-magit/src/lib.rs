@@ -3264,12 +3264,11 @@ fn register_action_commands(registry: &mut CommandRegistry) {
     );
     reg("action:magit-cycle-sections", "Cycle section visibility");
 
-    // magit-commit-mode
+    // magit-commit-mode: its form's submit. Discarding needs no action.
     reg(
         "action:magit-commit-confirm",
         "Create the commit with the entered message",
     );
-    reg("action:magit-commit-abort", "Abort the commit");
 
     // magit-log-mode
     reg(
@@ -3500,11 +3499,8 @@ fn register_action_commands(registry: &mut CommandRegistry) {
         "action:magit-cherry-show",
         "Show the commit at cursor in the cherry list",
     );
+    // magit-notes-mode: its form's submit.
     reg("action:magit-note-confirm", "Save this note");
-    reg(
-        "action:magit-note-abort",
-        "Close the note buffer without saving",
-    );
 
     // MG.38 / MG.39 / MG.40.
     for (name, doc) in [
@@ -3671,10 +3667,11 @@ fn register_action_commands(registry: &mut CommandRegistry) {
 
     // magit-rebase-mode
     reg("action:magit-rebase-confirm", "Execute the rebase");
+    // The form's discard cleanup: it asks before aborting a rebase in
+    // progress, and otherwise lets the form close.
     reg("action:magit-rebase-abort", "Abort the rebase");
-    // MG.12: only fired when a rebase is actually in progress — see
-    // `magit_rebase_mode`'s abort handler, which closes the pane
-    // outright when there is nothing to throw away.
+    // Only fired when a rebase is actually in progress — see
+    // `magit_rebase_mode`'s abort handler.
     reg(
         "action:magit-rebase-abort-execute",
         "Execute the rebase abort after confirmation",

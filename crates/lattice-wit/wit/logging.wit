@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.8.0;
+package lattice:plugin-host@0.9.0;
 
 /// Guest→host structured logging (plugin observability Layer 2, design
 /// `docs/dev/architecture/plugin-observability.md` §8). Shaped like

@@ -760,6 +760,22 @@ impl ModeRegistry {
                 }
             }
         }
+        // The same contract for forms: a mode that declares `form()` pulls
+        // in `form-mode`, which owns `C-c C-c` / `C-c C-k`. Folded into the
+        // cascade so a form cannot forget its chords.
+        if entry.form().is_some() {
+            let shared = crate::FormMode::mode_id();
+            if !active.has_minor(shared) && mode != shared {
+                if self.is_registered(shared) {
+                    self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
+                } else {
+                    tracing::debug!(
+                        %mode,
+                        "mode declares form() but form-mode is not registered; `C-c C-c` will not bind"
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1106,8 +1122,8 @@ mod tests {
         fn activation_policy(&self) -> crate::ActivationPolicy {
             self.policy.clone()
         }
-        fn refresh_action(&self) -> Option<&'static str> {
-            self.refresh
+        fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+            self.refresh.map(Into::into)
         }
         fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
             self.activate_calls.fetch_add(1, Ordering::SeqCst);

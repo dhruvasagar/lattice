@@ -117,6 +117,27 @@ GF.3 (language-aware lookup) 📝. Design:
 [`../architecture/goto-file.md`](../architecture/goto-file.md). See
 [`slice-plans/goto-file.md`](slice-plans/goto-file.md).
 
+🚧 **Form buffers (FM series).** One lifecycle for every buffer that is a
+form to submit (commit, note, rebase todo, capture, system prompt,
+customize, oil, issue draft): the mode supplies submit and discard
+bodies; `form-mode` owns `:w`, `:wq`, `:x`, `:q`, `:q!`,
+`C-c C-c`, `C-c C-k`, closing and marking clean. Replaces
+`write_action` and the copied magit / org-capture chords. Plugin API
+0.9.0 (breaking: `form-spec`, `refresh-action` and `fold-toggle-action`
+on `mode-declaration`). FM.1–FM.3 ✅, FM.4 📝.
+Design: [`../architecture/form-mode.md`](../architecture/form-mode.md).
+See [`slice-plans/form-mode.md`](slice-plans/form-mode.md).
+
+✅ **Reporting an issue from the editor (RI series).** `:report-issue`
+opens a draft carrying the `:version` page; `:w` files it through `gh`,
+or through a pre-filled browser page when `gh` is missing or logged
+out. Native `report-issue-mode` beside `version-mode`; no GitHub
+library, no credential held. The draft is a `form-mode` form, so RI
+builds on FM.1. RI.1 ✅ (the draft, filing through the browser), RI.3 ✅
+(`gh`); RI.2 ❌ (absorbed into FM). Design:
+[`../architecture/report-issue.md`](../architecture/report-issue.md). See
+[`slice-plans/archive/report-issue.md`](slice-plans/archive/report-issue.md).
+
 **LLM layer (designed 2026-11-01, ✅ built LL.1–LL.29, shipped in 0.10.0):** direct
 model access from any buffer, native in `lattice-ai`. Design: [`../architecture/llm-layer.md`](../architecture/llm-layer.md).
 See [`slice-plans/llm-layer.md`](slice-plans/llm-layer.md).

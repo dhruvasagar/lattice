@@ -131,7 +131,7 @@ fn the_references_mode_declares_its_refresh() {
         "the cascade can only pull in a registered mode"
     );
     assert_eq!(
-        <LspReferencesMode as Mode>::refresh_action(&LspReferencesMode),
+        <LspReferencesMode as Mode>::refresh_action(&LspReferencesMode).as_deref(),
         Some("action:lsp-references-refresh"),
     );
 }

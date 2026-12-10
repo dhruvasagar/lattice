@@ -97,8 +97,9 @@ can host serious, production-grade functionality.
                          │ consumes
 ┌────────────────────────▼─────────────────────────────────────┐
 │  Layer 2 — lattice-host::vcs subsystem                       │
-│    RepositoryWatcher (tokio fs-watcher on .git/HEAD, index,  │
-│    refs/heads/*). Fires RepositoryEvent on event bus.        │
+│    Watches HEAD, packed-refs and refs/ of each repository    │
+│    with a tracked file open; HEAD moving recomputes those    │
+│    files' gutters. (No RepositoryEvent on the bus yet.)      │
 │    Auto-registers a gutter DiffSession [GitBaseline(HEAD,    │
 │    path), the buffer] on DocumentOpened and computes it at   │
 │    once — gutter signs appear immediately. The buffer gets   │
@@ -117,6 +118,25 @@ can host serious, production-grade functionality.
 │    Zero lattice-* dependencies. Leaf crate.                  │
 └──────────────────────────────────────────────────────────────┘
 ```
+
+**The HEAD diff follows HEAD.** A session recomputes when a buffer it
+watches is edited, and a commit, pull, checkout or reset edits nothing:
+it moves HEAD. So the subsystem watches where HEAD lives (the git
+directory's `HEAD` and `packed-refs`, the common directory's `refs/heads`
+tree, for a linked worktree both, and a reftable repository's table list),
+once per repository with a tracked file open. A change there reads
+HEAD's tree once for that repository, in process and off the runtime, and
+recomputes only the gutters of tracked files whose blob at HEAD changed
+(each file keeps the blob id it last compared with): a commit recomputes
+what it committed, not every file open, so the cost follows the change and
+not the number of open files. The recompute re-reads the file at HEAD. It
+covers commits made anywhere, a terminal or another program as well as
+magit. What cannot move HEAD is not watched: not the index, which the
+gutter does not compare with and `git status` rewrites constantly, and
+not remote branches, tags or the stash, which every fetch rewrites. A
+watcher that lost events (a queue overflow) recomputes every tracked
+file. Where the platform's watcher cannot start, the gutter follows HEAD
+only on the next edit (`lattice-host/src/vcs/head_watch.rs`).
 
 **The HEAD diff yields to an explicit one.** A buffer is in at most one
 diff session, and the HEAD session holds every tracked file from the
@@ -295,8 +315,9 @@ The commit-message editor. Opens from magit-status `c c` or directly via
   same render as the "Staged changes" section in magit-status.
 - **Bottom region** (editable): the commit message — subject line, blank
   separator, body.
-- `C-c C-c` (confirm): calls `Commit::create(repo, message)` → closes buffer →
-  refreshes magit-status. `C-c C-k` (abort): closes buffer without committing.
+- `:w` / `C-c C-c` (the form's submit): calls `Commit::create(repo, message)`,
+  then the form closes once git took it and magit-status refreshes.
+  `C-c C-k` / `:q!` (the form's discard): closes without committing.
 - Amend support: `c a` pre-populates the previous commit message and uses
   `Commit::amend`.
 
@@ -485,14 +506,15 @@ Each is a synthetic Document with its own major mode:
   file-in-buffer-name pattern (`*magit:rebase*` with no arg falls back to
   resolving `@{upstream}`). The todo is real — built from `git log --reverse
   --format="pick %h %s" <upstream>..HEAD`, not a placeholder. Editable
-  pick/reword/squash/fixup/drop list. `C-c C-c` writes the buffer's
+  pick/reword/squash/fixup/drop list. It is a compose form: `:w` /
+  `C-c C-c` (the submit) writes the buffer's
   (possibly user-edited) non-comment lines to a temp file and actually
   STARTS the rebase via `git rebase -i <upstream>` with
   `GIT_SEQUENCE_EDITOR="cp <tempfile>"` and `GIT_EDITOR=true` (accepts a
   `reword` step's original message unchanged — no message-edit UI, a known
-  limitation). `C-c C-k` runs `git rebase --abort` only if
-  `.git/rebase-merge` or `.git/rebase-apply` actually exists, so it can't
-  fail against a rebase that was never started.
+  limitation). `C-c C-k` / `:q!` (the discard) runs `git rebase --abort`
+  only if `.git/rebase-merge` or `.git/rebase-apply` actually exists, and
+  then asks first; otherwise it just closes the todo.
 
 ### 4.6b magit-remote (`*magit:remote*`)
 
@@ -748,9 +770,8 @@ lattice-magit crate
 │       registers its own `MagitStatusFoldSource` (§7.1)
 │
 ├── magit-commit-mode   (MajorMode)
-│   ├── Keymap:  C-c C-c → commit
-│   │            C-c C-k → abort
-│   ├── ActionHandlers: commit, abort
+│   ├── Form:    compose; submit = commit (`:w`, C-c C-c via form-mode)
+│   ├── ActionHandlers: commit
 │   └── Buffer provisioning: ensure *magit:commit*/*magit:amend*, populate
 │       staged diff + (amend) prior message
 │
@@ -796,8 +817,9 @@ lattice-magit crate
 │   └── Buffer provisioning: ensure *magit:branch*, list branches
 │
 └── magit-rebase-mode   (MajorMode)
-    ├── Keymap:  C-c C-c → execute rebase
-    │            C-c C-k → abort rebase (only if a rebase is in progress)
+    ├── Form:    compose; submit = execute rebase, discard = abort
+    │            (asks only if a rebase is in progress)
+    ├── Keymap:  <CR> → show commit
     │            editable buffer (pick/reword/squash/fixup/drop), a REAL
     │            todo from `git log --reverse` against the resolved upstream
     ├── ActionHandlers: execute/abort rebase
@@ -1959,8 +1981,9 @@ marker line splitting it conceptually in two:
 └─────────────────────────────────────────────┘
 ```
 
-`C-c C-c` confirm / `C-c C-k` abort are the only chords — there is no
-`C-c C-d` toggle-diff (it was never implemented).
+The buffer is a compose form: `form-mode` owns `C-c C-c` / `C-c C-k` and
+the `:w` family. There is no `C-c C-d` toggle-diff (it was never
+implemented).
 
 - **Diff region** (top): populated by `git diff --cached`, synchronously
   awaited during `on_activate` before the buffer is shown to the user —
@@ -1971,16 +1994,14 @@ marker line splitting it conceptually in two:
 - **Message region** (below `MESSAGE_MARKER`): plain editable text; the
   confirm handler collects every non-blank line after the marker as the
   message.
-- `C-c C-c`: if the message is empty, fails loud with an
-  `Effect::Echo { level: Error, .. }` instead of silently no-op'ing (a real
-  fix — it used to just do nothing). Otherwise runs `Commit::create`/
-  `Commit::amend` on `spawn_blocking` in a detached background task and
-  closes the buffer OPTIMISTICALLY (`Effect::QuitEditor`) before the git
-  write completes — there is no `RepositoryEvent` to publish (§5.2); a
-  failure surfaces only via `tracing::error!`, not back to the echo area,
-  since there's no synchronous path from a detached task. A known,
-  documented limitation, not a silently swallowed error.
-- `C-c C-k`: close without committing.
+- Submit: if the message is empty, fails loud with an
+  `Effect::Echo { level: Error, .. }` and reports `Kept`. Otherwise runs
+  `Commit::create` / `Commit::amend` as a repository task and reports
+  `Pending`. When git answers, the task reports through `finish_task` (a
+  notification) and settles the form on `FormSettleBus`: `Done` closes the
+  buffer, `Kept` (git failed) leaves the message in place to fix and
+  resubmit.
+- Discard: close without committing.
 
 When git is stopped mid-merge, mid-pick, mid-revert or mid-rebase, the
 same buffer concludes that operation: it seeds from git's own message and
@@ -2204,15 +2225,19 @@ binding," not one action dispatching differently per mode.
 
 ### 12.4 `magit-commit-mode`
 
-The commit buffer is partially editable (the message region). `C-c` chords
-are the emacs/magit convention for commit operations; `C-c` is not a normal-
-mode prefix in vim (it's `C-c` in insert mode for escape-like behavior),
-so there is no clash in the editable commit-message region.
+The commit buffer is partially editable (the message region). It is a
+compose form (`form-mode.md`): the mode declares
+`FormSpec::compose("action:magit-commit-confirm")` and `form-mode` owns
+the rest — `:w` / `C-c C-c` submit, `C-c C-k` / `:q!` discard, and the
+form closes by id once the commit settles. The confirm reports
+`Pending` and the repository task settles it on `FormSettleBus`: `Done`
+when git took the message (a stop included), `Kept` when it failed, so a
+refused commit keeps the message.
 
 | Chord | Action | Command |
 |---|---|---|
-| `C-c C-c` | Commit with message | `magit-commit-confirm` |
-| `C-c C-k` | Abort commit | `magit-commit-abort` |
+| `:w`, `C-c C-c` | Commit with message | `magit-commit-confirm` (via `form-mode`) |
+| `C-c C-k`, `:q!` | Abort commit | `form-mode`'s discard (no cleanup) |
 
 There is no `C-c C-d` toggle-diff-preview chord — never implemented (§9).
 
@@ -2365,8 +2390,8 @@ root dispatch opens this buffer and, like `M`, is a transient key only.
 
 | Chord | Action | Command |
 |---|---|---|
-| `C-c C-c` | Execute rebase | `magit-rebase-confirm` |
-| `C-c C-k` | Abort rebase (only if a rebase is actually in progress — and then it asks first, §12.13) | `magit-rebase-abort` |
+| `:w`, `C-c C-c` | Execute rebase | `magit-rebase-confirm` (the form's submit, settled by the git task) |
+| `C-c C-k`, `:q!` | Close the todo; abort a rebase in progress, asking first (§12.13) | `magit-rebase-abort` (the form's discard cleanup) |
 
 The buffer is a REAL editable todo list (`pick`/`reword`/`squash`/`fixup`/
 `drop`), built from `git log --reverse --format="pick %h %s"
@@ -2581,7 +2606,7 @@ The set (`crates/lattice-magit/src/confirm.rs`,
 | `x` in `C-c f` | `magit-global-file-discard` | `…-execute` | same, on the active buffer's file |
 | `d` in magit-branch | `magit-branch-delete` | `…-execute` | `Branch::delete` is a force delete (`-D`) — drops unmerged commits |
 | `d` in magit-stash | `magit-stash-drop` | `…-execute` | a dropped stash is gone (`apply`/`pop` leave their content visible; only `drop` doesn't) |
-| `C-c C-k` in magit-rebase | `magit-rebase-abort` | `…-execute` | `--abort` discards everything the rebase replayed — but **only asks when a rebase is in progress**; otherwise `C-c C-k` is just closing a todo buffer nobody ran, and closes outright |
+| `C-c C-k` in magit-rebase | `magit-rebase-abort` | `…-execute` | `--abort` discards everything the rebase replayed — but **only asks when a rebase is in progress**; otherwise `C-c C-k` is just closing a todo buffer nobody ran, and closes outright. The ask reports `Kept` so the form stays open; the execute settles it `Done` |
 
 That last gate is the one place the shape is conditional, and it is
 conditional on the same `rebase-merge`/`rebase-apply` check that decides

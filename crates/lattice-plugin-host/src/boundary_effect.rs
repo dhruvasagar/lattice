@@ -23,6 +23,7 @@ use crate::lattice::plugin_host::types::{
     DisplayTarget as WitDisplayTarget, EchoLevel as WitEchoLevel, EchoPayload as WitEchoPayload,
     Edit as WitEdit, EditDelta as WitEditDelta, EditKind as WitEditKind, Effect as WitEffect,
     ExpandSnippetOverPayload as WitExpandSnippetOverPayload, FileAnchor as WitFileAnchor,
+    FormOutcome as WitFormOutcome, FormSettledPayload as WitFormSettledPayload,
     LspRequest as WitLspRequest, ModalState as WitModalState,
     OpenBufferAtColumnPayload as WitOpenBufferAtColumnPayload,
     OpenBufferAtPayload as WitOpenBufferAtPayload, OpenBufferPayload as WitOpenBufferPayload,
@@ -624,6 +625,23 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
         // change and gets its own slice.
         NativeEffect::SaveAllBuffers => {
             return Err("Effect::SaveAllBuffers (`:wa`) has no WIT mirror yet".to_string());
+        }
+        NativeEffect::Form(outcome) => WitEffect::Form(form_outcome_to_wit(*outcome)),
+        NativeEffect::FormSettled { buffer, outcome } => {
+            WitEffect::FormSettled(WitFormSettledPayload {
+                buffer: buffer.0,
+                outcome: form_outcome_to_wit(*outcome),
+            })
+        }
+        // `C-c C-k`'s own effect, produced by `form-mode`'s native action. A
+        // plugin's discard is the cleanup its form declares, which reports
+        // `form(..)` like a submit; it never needs to raise this.
+        NativeEffect::FormDiscard => {
+            return Err(
+                "Effect::FormDiscard is form-mode's own chord effect; a plugin declares a \
+                 discard cleanup on its form-spec instead"
+                    .to_string(),
+            );
         }
         NativeEffect::QuitEditor { force, scope } => WitEffect::QuitEditor(WitQuitPayload {
             force: *force,
@@ -1330,6 +1348,11 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
         },
         WitEffect::BufferDelete(force) => NativeEffect::BufferDelete { force },
         WitEffect::FocusBuffer(id) => NativeEffect::FocusBuffer(id),
+        WitEffect::Form(outcome) => NativeEffect::Form(form_outcome_from_wit(outcome)),
+        WitEffect::FormSettled(p) => NativeEffect::FormSettled {
+            buffer: BufferId(p.buffer),
+            outcome: form_outcome_from_wit(p.outcome),
+        },
         // RF.4d: minted in the UNASSIGNED space here, which no plugin and no
         // native caller uses; the trampoline's `EffectAuthorizer` moves it
         // into the calling plugin's own. So a seam that converted without
@@ -1560,6 +1583,22 @@ fn code_action_kind_from_wit(
     }
 }
 
+fn form_outcome_to_wit(outcome: lattice_grammar::FormOutcome) -> WitFormOutcome {
+    match outcome {
+        lattice_grammar::FormOutcome::Done => WitFormOutcome::Done,
+        lattice_grammar::FormOutcome::Kept => WitFormOutcome::Kept,
+        lattice_grammar::FormOutcome::Pending => WitFormOutcome::Pending,
+    }
+}
+
+fn form_outcome_from_wit(outcome: WitFormOutcome) -> lattice_grammar::FormOutcome {
+    match outcome {
+        WitFormOutcome::Done => lattice_grammar::FormOutcome::Done,
+        WitFormOutcome::Kept => lattice_grammar::FormOutcome::Kept,
+        WitFormOutcome::Pending => lattice_grammar::FormOutcome::Pending,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
@@ -1722,6 +1761,31 @@ mod tests {
         assert!(matches!(wit, WitEffect::FocusBuffer(42)));
         let back = effect_from_wit(wit).unwrap();
         assert!(matches!(back, NativeEffect::FocusBuffer(42)));
+    }
+
+    /// A form's outcome and a settle cross both ways; `C-c C-k`'s own effect
+    /// does not, since a plugin's discard is the cleanup its form declares.
+    #[test]
+    fn form_effects_round_trip_and_form_discard_does_not_cross() {
+        use lattice_grammar::FormOutcome;
+        for outcome in [FormOutcome::Done, FormOutcome::Kept, FormOutcome::Pending] {
+            let wit = effect_to_wit(&NativeEffect::Form(outcome)).unwrap();
+            let back = effect_from_wit(wit).unwrap();
+            assert!(matches!(back, NativeEffect::Form(o) if o == outcome));
+        }
+        let settled = NativeEffect::FormSettled {
+            buffer: BufferId(7),
+            outcome: FormOutcome::Kept,
+        };
+        let back = effect_from_wit(effect_to_wit(&settled).unwrap()).unwrap();
+        assert!(matches!(
+            back,
+            NativeEffect::FormSettled {
+                buffer: BufferId(7),
+                outcome: FormOutcome::Kept
+            }
+        ));
+        assert!(effect_to_wit(&NativeEffect::FormDiscard).is_err());
     }
 
     /// CD.3d: the name and the typed args survive both directions.

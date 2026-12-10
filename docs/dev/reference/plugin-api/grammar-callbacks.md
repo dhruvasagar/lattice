@@ -77,6 +77,29 @@ fn apply_action(
 }
 ```
 
+**Example — A form's submit: read the form's text and report whether it was taken** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let first = doc.line(0).unwrap_or_default();
+let first = first.trim_end();
+if first.is_empty() {
+    return Ok(vec![
+        Effect::Echo(EchoPayload {
+            level: EchoLevel::Warn,
+            text: "multiseam-form: nothing to submit".to_string(),
+        }),
+        Effect::Form(FormOutcome::Kept),
+    ]);
+}
+Ok(vec![
+    Effect::Echo(EchoPayload {
+        level: EchoLevel::Info,
+        text: format!("multiseam-form submitted: {first}"),
+    }),
+    Effect::Form(FormOutcome::Done),
+])
+```
+
 ### `apply-ex-command`
 
 ```wit

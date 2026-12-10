@@ -57,15 +57,7 @@ impl Mode for ClaudeCodeMode {
         ActivationPolicy::Manual
     }
 
-    /// K.2.4 path: the `<C-c>` interrupt chord, contributed by the mode
-    /// itself and picked up by `translate_mode_keymaps` at boot. Resolves
-    /// `"claude-interrupt"` against the `CommandRegistry` (registered under
-    /// that name in `crate::mcp::commands`; it was `ex:claude-interrupt`
-    /// here, which never resolved, so the chord was dropped at boot). K.1.c gates it to `claude-code-mode` buffers, and —
-    /// because it binds in `Normal` binding-mode — it only fires in
-    /// Normal-in-terminal; in Terminal-Insert `<C-c>` still reaches the shell
-    /// as SIGINT. This is the one-key complement to the `:claude-interrupt`
-    /// ex-command once you've dropped into Normal-in-terminal with `<Esc>`.
+    /// The `<C-g>` interrupt; see [`claude_code_keymap_entries`].
     fn keymap(&self) -> Keymap {
         Keymap::from_entries(claude_code_keymap_entries())
     }
@@ -93,22 +85,29 @@ impl Mode for ClaudeCodeMode {
     }
 }
 
-/// The `claude-code-mode` keymap entries. Contributed through
-/// [`ClaudeCodeMode::keymap`] and resolved against the `CommandRegistry` by
-/// the host's K.2.4 translate pass, which pushes them under
-/// `MinorMode(claude-code-mode)`. K.1.c gates the chords to buffers where
-/// `claude-code-mode` is active; the `Normal` binding-mode scopes `<C-c>` to
-/// Normal-in-terminal (in Terminal-Insert `<C-c>` still reaches the shell as
-/// SIGINT). An unregistered `cmd` name is dropped by the translate pass with
-/// a `warn!` — never a boot panic (graceful degradation).
+/// The `claude-code-mode` keymap entries, live only in buffers where the
+/// mode is active.
+///
+/// The interrupt is `<C-g>`, the editor's cancel: it interrupts the agent
+/// and then falls through to the ordinary cancel, so it still stops
+/// whatever else is running. The agent's turn cannot join the
+/// foreground-cancel set instead, because that set is global and a `<C-g>`
+/// in another buffer would interrupt the agent too. Not a bare `<C-c>`: the
+/// keymap resolves a bound chord at once even when longer chords start with
+/// it, so it would hide every global `<C-c>…` chord (magit's `<C-c>g`) in
+/// the `:claude` buffer. It binds in `Normal`, so it fires in
+/// Normal-in-terminal; in Terminal-Insert every key, `<C-c>` included,
+/// reaches the agent's terminal. An unregistered `cmd` name is dropped at
+/// boot with a `warn!`, never a panic.
 fn claude_code_keymap_entries() -> &'static [lattice_mode::KeymapEntry] {
     use std::sync::OnceLock;
     static ENTRIES: OnceLock<Vec<lattice_mode::KeymapEntry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
         vec![lattice_mode::keymap_entry! {
-            mode: Normal, chord: "<C-c>",
-            doc: "Interrupt the running Claude agent (sends <Esc> to the terminal)",
-            cmd: "claude-interrupt"
+            mode: Normal, chord: "<C-g>",
+            doc: "Interrupt the running Claude agent (sends <Esc> to the terminal), then cancel",
+            cmd: Some("claude-interrupt"),
+            fall_through: true
         }]
     })
 }
@@ -124,17 +123,15 @@ pub fn register_claude_code_modes(registry: &mut ModeRegistry) {
 mod keymap_tests {
     use super::claude_code_keymap_entries;
 
-    /// The mode binds exactly `<C-c>` (Normal) → the `claude-interrupt`
-    /// ex-command. Catches a chord swap, a name drift, or an extra/dropped
-    /// binding. The end-to-end resolution on the `MinorMode(claude-code-mode)`
-    /// layer is the host's K.2.4 translate pass (shared with tutor / diff);
-    /// this pins the mode's contribution.
+    /// The mode binds exactly `<C-g>` (Normal) → the `claude-interrupt`
+    /// ex-command, falling through to the ordinary cancel. Catches a chord
+    /// swap, a name drift, a lost fall-through, or an extra/dropped binding.
     #[test]
-    fn ctrl_c_binds_to_claude_interrupt_ex_command() {
-        let pairs: Vec<(&str, Option<&str>)> = claude_code_keymap_entries()
+    fn ctrl_g_interrupts_claude_then_cancels() {
+        let rows: Vec<(&str, Option<&str>, bool)> = claude_code_keymap_entries()
             .iter()
-            .map(|e| (e.chord, e.command))
+            .map(|e| (e.chord, e.command, e.fall_through))
             .collect();
-        assert_eq!(pairs, vec![("<C-c>", Some("claude-interrupt"))]);
+        assert_eq!(rows, vec![("<C-g>", Some("claude-interrupt"), true)]);
     }
 }

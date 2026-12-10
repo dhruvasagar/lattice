@@ -123,8 +123,8 @@ pub fn register_compilation_ex_commands(registry: &mut CommandRegistry) {
         },
     );
 
-    // CM.3d (2026-07-22): kill the running compilation via `<C-c>`.
-    // No args; the host arm calls CompilationService::kill().
+    // Kill the running compilation, as `<C-g>` does. No args; the host arm
+    // calls CompilationService::kill().
     registry.register_ex_command(
         "compilation-kill",
         "Kill the running compilation child process.",
@@ -196,7 +196,7 @@ pub fn register_compilation_ex_commands(registry: &mut CommandRegistry) {
         },
     );
 
-    // `<C-c>` in `*shell-command*`.
+    // Stop the running `:!` command, as `<C-g>` does.
     registry.register_ex_command(
         "shell-command-kill",
         "Stop the running `:!` shell command.",

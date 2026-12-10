@@ -153,7 +153,7 @@ your CI does and users get a binary, (b).
 
 | | What it is | Where it lives |
 |---|---|---|
-| **The WIT package version** | The ABI identity. `package lattice:plugin-host@0.8.0` at the top of every editor-written `.wit` file. Component Model bakes it into the interface names your component imports. Its `major.minor` is the **generation**: a component importing `@0.8.0` links in an editor serving `@0.8.3`, never in one serving `@0.9.0`. A patch adds to the API; a minor changes it. | `crates/lattice-wit/wit/*.wit` |
+| **The WIT package version** | The ABI identity. `package lattice:plugin-host@0.9.0` at the top of every editor-written `.wit` file. Component Model bakes it into the interface names your component imports. Its `major.minor` is the **generation**: a component importing `@0.9.0` links in an editor serving `@0.9.3`, never in one serving `@0.10.0`. A patch adds to the API; a minor changes it. | `crates/lattice-wit/wit/*.wit` |
 | **The `lattice-wit` crate version** | The delivery vehicle — the crate that carries those files to you. Versioned independently of the editor, because the ABI does not change every time the editor does. | `crates/lattice-wit/Cargo.toml` |
 | **The editor version** | `lattice --version`. Says nothing directly about the ABI. | `[workspace.package]` |
 
@@ -178,7 +178,7 @@ Rebuilds are cached on a `.build-stamp` recording two things
 
 - `source` — the plugin's source tree, less the API files the editor writes
   into `wit/`;
-- `api` — the plugin API generation (`0.8`) **the running editor serves**.
+- `api` — the plugin API generation (`0.9`) **the running editor serves**.
 
 A stamp matching on *both* short-circuits to a pure load, so a warm boot with
 nothing changed invokes no toolchain — a machine without Rust installed still
@@ -216,7 +216,7 @@ ABI you get, including when the editor has moved on.
 
 ```toml
 [build-dependencies]
-lattice-wit = "0.8"      # this pin IS your ABI generation
+lattice-wit = "0.9"      # this pin IS your ABI generation
 ```
 
 ```rust
@@ -262,7 +262,7 @@ When a release's CHANGELOG has a **Plugin API** entry marked breaking:
 
 1. **Read that entry.** It names what changed (a type, a signature, a new
    seam) and what to pass or rename.
-2. **Bump the pin, if you have one.** Case (b): `lattice-wit = "0.8"`. Update
+2. **Bump the pin, if you have one.** Case (b): `lattice-wit = "0.9"`. Update
    `lattice-plugin-sdk` the same way; the three crates share one version, and
    its `major.minor` is the ABI generation.
 3. **If the editor builds you, there is nothing to do but rebuild**, and that
@@ -298,7 +298,8 @@ An editor runs one plugin API generation, the `major.minor` of its
 | 0.6.0 | 0.10.3 | yes |
 | 0.7.0 | 0.10.4 | yes |
 | 0.7.1 | 0.10.6 | no: same generation as 0.7.0 |
-| 0.8.0 | unreleased | yes |
+| 0.8.0 | 0.10.10 | yes |
+| 0.9.0 | unreleased | yes |
 
 A patch (`0.7.1`) is a packaging or additive change to the crates and is not a
 new generation; plugins built for `0.7` keep loading. `lattice --version` shows
@@ -426,7 +427,7 @@ with a `<same name>.sha256` beside it whose first word is the asset's hex
 SHA-256. The installer:
 
 1. picks the asset whose `api<M>.<m>` is the editor's own plugin API
-   generation — the `major.minor` of `lattice-wit` (0.7 for lattice 0.10.9, 0.8 for the next release);
+   generation — the `major.minor` of `lattice-wit` (0.8 for lattice 0.10.10 and 0.10.11, 0.9 for the next release);
 2. downloads the `.sha256`, then the asset, and refuses a mismatch — or a
    mismatch with the user's own `sha256` pin;
 3. reads the component's embedded `lattice-manifest` section and refuses one
@@ -485,8 +486,8 @@ a lattice checkout, cargo and the `wasm32-wasip2` target:
 
 ```bash
 lattice/scripts/build-plugin.sh path/to/my-plugin dist/
-# dist/my-plugin-0.2.0-api0.8.wasm
-# dist/my-plugin-0.2.0-api0.8.wasm.sha256
+# dist/my-plugin-0.2.0-api0.9.wasm
+# dist/my-plugin-0.2.0-api0.9.wasm.sha256
 ```
 
 It refuses a build that does not carry its manifest, and takes the API

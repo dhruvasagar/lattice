@@ -193,9 +193,9 @@ out this repository:
 
 ```toml
 [build-dependencies]
-lattice-wit = "0.8"          # the API version your plugin is built for
+lattice-wit = "0.9"          # the API version your plugin is built for
 [dependencies]
-lattice-plugin-sdk = "0.8"   # optional: typed config shapes
+lattice-plugin-sdk = "0.9"   # optional: typed config shapes
 ```
 
 You can share a plugin as source, as a prebuilt release, or both. Source is

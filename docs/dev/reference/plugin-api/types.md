@@ -22,7 +22,7 @@ command mirror (§4.1) and cross as a typed error until then.
 
 _(none — a shared type interface)_
 
-## Types (170)
+## Types (172)
 
 ### variant `arg-value`
 
@@ -1537,6 +1537,34 @@ snippet picker's rows carry it) and the text to expand it around.
 - `snippet`: `string`
 - `range`: [`range`](#record-range)
 
+### enum `form-outcome`
+
+```wit
+enum form-outcome {
+    done,
+    kept,
+    pending,
+}
+```
+
+How a form's submit went — mirrors `lattice_grammar::FormOutcome`.
+
+### record `form-settled-payload`
+
+```wit
+record form-settled-payload {
+    buffer: u32,
+    outcome: form-outcome,
+}
+```
+
+`effect::form-settled`'s fields.
+
+**Fields**
+
+- `buffer`: `u32` — The form, as `focus-buffer` names a buffer.
+- `outcome`: [`form-outcome`](#enum-form-outcome) — `done` or `kept`; `pending` is ignored with a warning.
+
 ### variant `viewport-pos`
 
 ```wit
@@ -2164,6 +2192,8 @@ variant effect {
     untrack-range(untrack-range-payload),
     insert-snippet(insert-snippet-payload),
     display-buffer(display-buffer-payload),
+    form(form-outcome),
+    form-settled(form-settled-payload),
 }
 ```
 
@@ -2357,6 +2387,14 @@ Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;
   pane is made at `target`. A posted `file` must be an absolute path
   inside the plugin's `fs` grants, as a posted open must. Appended
   last so existing variant indices do not move.
+- `form`: [`form-outcome`](#enum-form-outcome) — What a form's submit or discard cleanup did, reported among the
+  effects it returns: `done` closes a compose form (or marks a view
+  clean), `kept` leaves it open with its text, `pending` holds it
+  until a `form-settled` for it arrives. Appended last so existing
+  variant indices do not move.
+- `form-settled`: [`form-settled-payload`](#record-form-settled-payload) — A pending submit finished, or a question a body asked was answered
+  and acted on. Names its buffer, because by then the user may be
+  anywhere.
 
 ### variant `arg-kind`
 

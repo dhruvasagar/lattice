@@ -2,9 +2,9 @@
 //! editable buffer.
 //!
 //! `*magit:note:<sha>*`, seeded with `git notes show <sha>` (empty when
-//! there is none). `C-c C-c` writes it, `C-c C-k` closes without
-//! writing — the same pair [`crate::magit_commit_mode`] uses, and for
-//! the same reason: this is a compose buffer, not a view.
+//! there is none). A compose form (`form-mode`), like
+//! [`crate::magit_commit_mode`]: `:w` and `C-c C-c` write the note,
+//! `C-c C-k` and `:q!` close without writing.
 //!
 //! **This buffer exists because `git notes edit` opens `$EDITOR`.**
 //! Inside an editor that means a child waiting on a terminal that is
@@ -17,14 +17,13 @@
 //! its message. Pinned by a test in `lattice-vcs`, because a future
 //! `--no-notes` would silently remove the only place they surface.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use lattice_config;
 use lattice_grammar::{EchoLevel, Effect};
 use lattice_mode::{
-    ActionContext, ActionHandlerContribution, BufferStoreHandle, CapabilitySet, Keymap,
-    KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, OptionOverrideSet,
-    keymap_entry,
+    ActionContext, ActionHandlerContribution, BufferStoreHandle, CapabilitySet, FormSpec,
+    LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, OptionOverrideSet,
 };
 use lattice_vcs::{Note, Repository};
 
@@ -52,17 +51,8 @@ fn sha_from_name(name: &str) -> Option<String> {
     parsed.rest.map(str::to_string)
 }
 
-fn magit_notes_keymap_entries() -> &'static [KeymapEntry] {
-    static ENTRIES: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
-    ENTRIES.get_or_init(|| {
-        vec![
-            keymap_entry! { mode: Insert, chord: "<C-c><C-c>", doc: "Save this note", cmd: "action:magit-note-confirm" },
-            keymap_entry! { mode: Insert, chord: "<C-c><C-k>", doc: "Close without saving", cmd: "action:magit-note-abort" },
-            keymap_entry! { mode: Normal, chord: "<C-c><C-c>", doc: "Save this note", cmd: "action:magit-note-confirm" },
-            keymap_entry! { mode: Normal, chord: "<C-c><C-k>", doc: "Close without saving", cmd: "action:magit-note-abort" },
-        ]
-    })
-}
+/// The form's submit: write the buffer as the commit's note.
+const CONFIRM_ACTION: &str = "action:magit-note-confirm";
 
 pub struct NoteState {
     buffer_id: lattice_core::BufferId,
@@ -105,76 +95,58 @@ impl Mode for MagitNotesMode {
         CapabilitySet::empty()
     }
 
-    fn keymap(&self) -> Keymap {
-        Keymap::from_entries(magit_notes_keymap_entries())
+    /// A compose form with no discard cleanup: closing unwritten is all a
+    /// discard is.
+    fn form(&self) -> Option<FormSpec> {
+        Some(FormSpec::compose(CONFIRM_ACTION))
     }
 
     fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
-        vec![
-            ActionHandlerContribution {
-                action_name: "action:magit-note-confirm",
-                handler: Arc::new(|ctx: &ActionContext<'_>| {
-                    let s = state(ctx)?;
-                    let (text, workdir, sha) = {
-                        let g = s.lock().ok()?;
-                        let handle = g.store.handle_for(g.buffer_id)?;
-                        (
-                            handle.snapshot().buffer.as_string(),
-                            g.workdir.clone(),
-                            g.sha.clone(),
-                        )
-                    };
-                    if sha.is_empty() {
-                        return Some(Effect::Echo {
-                            level: EchoLevel::Error,
-                            text: "magit: this note buffer names no commit".to_string(),
-                        });
-                    }
-                    // An empty buffer is not refused the way an empty
-                    // commit message is: clearing the buffer is how you
-                    // say "remove this note", and `Note::set` translates
-                    // it to exactly that.
-                    //
-                    // Off the actor thread, and the buffer closes
-                    // optimistically — the same shape magit-commit's
-                    // confirm uses, including (CG.7b) its turn with every
-                    // other change to the repository and its report
-                    // through `finish_task`.
-                    let label = format!(
-                        "save the note on {}",
-                        crate::magit_global_mode::short_rev(&sha)
-                    );
-                    let identity = label.clone();
-                    if let Err(refused) = crate::magit_global_mode::spawn_repo_task(
-                        workdir,
-                        &identity,
-                        label,
-                        move |workdir| {
-                            let repo = Repository::discover(workdir)
-                                .map_err(|e| format!("not a git repository: {e}"))?;
-                            Note::set(&repo, &sha, &text)
-                                .map(|()| String::new())
-                                .map_err(|e| e.to_string())
-                        },
-                    ) {
-                        return Some(refused);
-                    }
-                    Some(Effect::KillBuffer)
-                }),
-            },
-            ActionHandlerContribution {
-                action_name: "action:magit-note-abort",
-                handler: Arc::new(|ctx: &ActionContext<'_>| {
-                    let _ = state(ctx)?;
-                    // `force`: the buffer is dirty by construction (it
-                    // was seeded, then typed in), and "close without
-                    // saving" is precisely what the chord promises. A
-                    // dirty-buffer prompt here would ask a question the
-                    // user just answered.
-                    Some(Effect::KillBuffer)
-                }),
-            },
-        ]
+        vec![ActionHandlerContribution {
+            action_name: CONFIRM_ACTION,
+            handler: Arc::new(|ctx: &ActionContext<'_>| {
+                let s = state(ctx)?;
+                let (text, workdir, sha) = {
+                    let g = s.lock().ok()?;
+                    let handle = g.store.handle_for(g.buffer_id)?;
+                    (
+                        handle.snapshot().buffer.as_string(),
+                        g.workdir.clone(),
+                        g.sha.clone(),
+                    )
+                };
+                if sha.is_empty() {
+                    return Some(crate::magit_global_mode::form_kept(Effect::Echo {
+                        level: EchoLevel::Error,
+                        text: "magit: this note buffer names no commit".to_string(),
+                    }));
+                }
+                // An empty buffer is not refused the way an empty
+                // commit message is: clearing the buffer is how you
+                // say "remove this note", and `Note::set` translates
+                // it to exactly that.
+                //
+                // Off the actor thread, in its turn with every other
+                // change to the repository, settled when git answers —
+                // the same shape magit-commit's confirm uses.
+                let label = format!(
+                    "save the note on {}",
+                    crate::magit_global_mode::short_rev(&sha)
+                );
+                Some(crate::magit_global_mode::submit_compose(
+                    ctx,
+                    workdir,
+                    label,
+                    move |workdir| {
+                        let repo = Repository::discover(workdir)
+                            .map_err(|e| format!("not a git repository: {e}"))?;
+                        Note::set(&repo, &sha, &text)
+                            .map(|()| String::new())
+                            .map_err(|e| e.to_string())
+                    },
+                ))
+            }),
+        }]
     }
 
     fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
@@ -236,7 +208,7 @@ impl Mode for MagitNotesMode {
             .await
             .unwrap_or_default();
             headerline::publish(&hl, headerline::note_fields(&meta, !text.trim().is_empty()));
-            crate::buffer_io::replace_buffer_text(&handle, text).await;
+            crate::buffer_io::seed_form_text(&handle, text).await;
 
             Ok(guard)
         })

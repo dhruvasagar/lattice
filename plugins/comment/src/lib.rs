@@ -248,6 +248,9 @@ impl Guest for Component {
             // the operator-pending layer — a plain binding could not
             // give `gc` a motion, and would kill `gcc` besides.
             keymap: Vec::new(),
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
         });
         // @end-example
     }

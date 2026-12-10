@@ -1,7 +1,8 @@
-//! MG.9: magit-rebase major mode.
+//! magit-rebase major mode.
 //!
-//! Editable interactive rebase todo buffer. C-c C-c runs rebase,
-//! C-c C-k aborts.
+//! Editable interactive rebase todo buffer, a compose form (`form-mode`):
+//! `:w` and `C-c C-c` run the rebase, `C-c C-k` and `:q!` drop the todo,
+//! asking first when that means aborting a rebase in progress.
 //!
 //! Fold audit fix: this used to populate the buffer with a
 //! hardcoded fake todo and, on `C-c C-c`, write it straight to
@@ -33,9 +34,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use lattice_protocol::position::Position;
 
 use lattice_config;
-use lattice_grammar::Effect;
+use lattice_grammar::{EchoLevel, Effect, FormOutcome};
 use lattice_mode::{
-    ActionContext, ActionHandlerContribution, BufferStoreHandle, CapabilitySet, Keymap,
+    ActionContext, ActionHandlerContribution, BufferStoreHandle, CapabilitySet, FormSpec, Keymap,
     KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, OptionOverrideSet,
     keymap_entry,
 };
@@ -56,14 +57,16 @@ fn magit_rebase_keymap_entries() -> &'static [KeymapEntry] {
     static ENTRIES: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
         vec![
-            keymap_entry! { mode: Insert, chord: "<C-c><C-c>", doc: "Execute rebase", cmd: "action:magit-rebase-confirm" },
-            keymap_entry! { mode: Insert, chord: "<C-c><C-k>", doc: "Abort rebase", cmd: "action:magit-rebase-abort" },
-            keymap_entry! { mode: Normal, chord: "<C-c><C-c>", doc: "Execute rebase", cmd: "action:magit-rebase-confirm" },
-            keymap_entry! { mode: Normal, chord: "<C-c><C-k>", doc: "Abort rebase", cmd: "action:magit-rebase-abort" },
             keymap_entry! { mode: Normal, chord: "<CR>", doc: "Show commit detail at cursor", cmd: "action:magit-rebase-show-commit" },
         ]
     })
 }
+
+/// The form's submit: start the rebase with the buffer's todo.
+const CONFIRM_ACTION: &str = "action:magit-rebase-confirm";
+
+/// The form's discard cleanup: abort a rebase in progress, after asking.
+const ABORT_ACTION: &str = "action:magit-rebase-abort";
 
 pub struct RebaseState {
     buffer_id: lattice_core::BufferId,
@@ -146,24 +149,31 @@ impl Mode for MagitRebaseMode {
         Keymap::from_entries(magit_rebase_keymap_entries())
     }
 
+    /// A compose form whose discard may have a rebase to abort.
+    fn form(&self) -> Option<FormSpec> {
+        Some(FormSpec::compose(CONFIRM_ACTION).with_discard(ABORT_ACTION))
+    }
+
     /// MG.13: boot-registered — see `buffer_state`'s module docs.
     ///
     /// `upstream` is the field this mode cannot resolve before its
-    /// `.await`. It is published empty, and `confirm` already refuses
-    /// to run against an empty upstream — so a `C-c C-c` in that window
-    /// correctly does nothing rather than rebasing onto an unresolved
-    /// ref.
+    /// `.await`. It is published empty, and the submit refuses to run
+    /// against an empty upstream, so a `:w` in that window keeps the todo
+    /// rather than rebasing onto an unresolved ref.
     fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
         vec![
-            // confirm (C-c C-c)
+            // the form's submit (`:w`, `C-c C-c`)
             ActionHandlerContribution {
-                action_name: "action:magit-rebase-confirm",
+                action_name: CONFIRM_ACTION,
                 handler: Arc::new(|ctx: &ActionContext<'_>| {
                     let s = state(ctx)?;
                     let (todo, workdir, upstream) = {
                         let g = s.lock().ok()?;
                         if g.upstream.is_empty() {
-                            return None;
+                            return Some(crate::magit_global_mode::form_kept(Effect::Echo {
+                                level: EchoLevel::Warn,
+                                text: "magit: the rebase target is still loading".to_string(),
+                            }));
                         }
                         let handle = g.store.handle_for(g.buffer_id)?;
                         let snap = handle.snapshot();
@@ -179,36 +189,35 @@ impl Mode for MagitRebaseMode {
                         (todo, g.workdir.clone(), g.upstream.clone())
                     };
                     if todo.trim().is_empty() {
-                        return None;
+                        return Some(crate::magit_global_mode::form_kept(Effect::Echo {
+                            level: EchoLevel::Warn,
+                            text: "magit: the todo is empty; nothing to rebase".to_string(),
+                        }));
                     }
                     // Bounded, single-shot git invocation, off the actor
-                    // thread — same optimistic-close shape as
-                    // magit-commit's confirm, and (CG.7b) the same turn
-                    // with every other change to the repository. The
-                    // outcome is reported through `finish_task`; it used
-                    // to reach only `tracing::error!`.
+                    // thread in its turn with every other change to the
+                    // repository, and settled when git answers — the
+                    // same shape magit-commit's confirm uses. A rebase
+                    // that stops (`edit`, a conflict) has taken the todo,
+                    // so the buffer closes; a failure keeps it.
                     let label = format!("rebase onto {upstream}");
-                    let identity = label.clone();
-                    if let Err(refused) = crate::magit_global_mode::spawn_repo_task(
+                    Some(crate::magit_global_mode::submit_compose(
+                        ctx,
                         workdir,
-                        &identity,
                         label,
                         move |workdir| {
                             run_rebase(workdir, &upstream, &todo).map(|()| String::new())
                         },
-                    ) {
-                        return Some(refused);
-                    }
-                    Some(Effect::KillBuffer)
+                    ))
                 }),
             },
-            // abort (C-c C-k) — MG.12. No rebase has necessarily
-            // started yet (that only happens on confirm), and the two
-            // cases deserve different answers:
+            // the form's discard cleanup (`C-c C-k`, `:q!`). No rebase
+            // has necessarily started yet (that only happens on submit),
+            // and the two cases deserve different answers:
             //
-            //   nothing in progress → `C-c C-k` just closes a todo
+            //   nothing in progress → the discard just closes a todo
             //     buffer nobody ran. Asking there would be pure noise,
-            //     so it closes the pane outright.
+            //     so it reports done and the form closes.
             //   rebase in progress  → `--abort` throws away everything
             //     the rebase has replayed so far, which is the same
             //     class of act as discard / branch-delete, so it asks.
@@ -219,14 +228,19 @@ impl Mode for MagitRebaseMode {
             // *has* to run here because the confirm is the effect this
             // handler returns.
             ActionHandlerContribution {
-                action_name: "action:magit-rebase-abort",
+                action_name: ABORT_ACTION,
                 handler: Arc::new(|ctx: &ActionContext<'_>| {
                     let s = state(ctx)?;
                     let gitdir = { s.lock().ok()?.gitdir.clone() };
                     if rebase_in_progress(&gitdir) {
-                        Some(abort_rebase_confirm())
+                        // The form stays open until the answer: a `no`
+                        // leaves the todo where it was.
+                        Some(Effect::Many(vec![
+                            abort_rebase_confirm(),
+                            Effect::Form(FormOutcome::Kept),
+                        ]))
                     } else {
-                        Some(Effect::KillBuffer)
+                        Some(Effect::Form(FormOutcome::Done))
                     }
                 }),
             },
@@ -255,7 +269,11 @@ impl Mode for MagitRebaseMode {
                             .map_err(|e| e.to_string());
                         crate::magit_global_mode::finish_task(&workdir, "abort rebase", result);
                     }));
-                    Some(Effect::KillBuffer)
+                    // The discard the question held open goes through.
+                    Some(Effect::FormSettled {
+                        buffer: lattice_core::BufferId(ctx.buffer_id.0 as u32),
+                        outcome: FormOutcome::Done,
+                    })
                 }),
             },
             // <CR> — show commit detail for the todo line at cursor,
@@ -366,7 +384,7 @@ impl Mode for MagitRebaseMode {
                 headerline::rebase_fields(&upstream, commits, rebase_running),
             );
             let spans = crate::highlight::rebase_styled_spans(&initial);
-            crate::buffer_io::replace_buffer_text(&handle, initial).await;
+            crate::buffer_io::seed_form_text(&handle, initial).await;
             if let Some(ph) = ctx.service::<lattice_mode::PendingSyntheticHighlights>() {
                 ph.store_and_wake(buffer_id, spans);
             }

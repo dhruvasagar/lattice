@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.8.0;
+package lattice:plugin-host@0.9.0;
 
 /// Mirrors the `Mode` trait declaration surface + `ModeRegistry` (lattice-mode).
 /// The guest declares a minor mode as DATA (id + kind + activation policy +
@@ -116,6 +116,38 @@ interface modes {
         priority: override-priority,
     }
 
+    /// What a submit does to a form afterwards, and what the quits mean in
+    /// it — mirrors `lattice_mode::FormKind`.
+    enum form-kind {
+        /// Written once, then gone: a capture, a commit message. A submit
+        /// closes it, and so does every quit; it never closes a pane or quits
+        /// the editor. `:q` refuses while it holds text that was typed and not
+        /// submitted.
+        compose,
+        /// A view edited and applied repeatedly. A submit leaves it open and
+        /// clean, and its quits are the ordinary ones.
+        view,
+    }
+
+    /// A mode's declaration that its buffers are forms — mirrors
+    /// `lattice_mode::FormSpec`. `form-mode` then owns every way in and out
+    /// of them: `:w`, `:wq`, `:x`, `:q`, `:q!`, `C-c C-c` and `C-c C-k`.
+    ///
+    /// The names are commands, resolved as a keymap binding's `command` is.
+    /// The submit reports how it went with `effect::form`; one that reports
+    /// nothing counts as `kept` (the form stays open with its text). A submit
+    /// whose work finishes later reports `pending` and posts
+    /// `effect::form-settled` when it does.
+    record form-spec {
+        kind: form-kind,
+        /// The command that submits.
+        submit: string,
+        /// Cleanup to run before a discard closes the form; `none` when
+        /// closing is all a discard takes. A cleanup reporting `kept` (it
+        /// asked a question) leaves the form open.
+        discard: option<string>,
+    }
+
     /// A mode declaration. `id` must carry the conventional `-mode` suffix (the
     /// `ModeRegistry::register` gate, e.g. `git-blame-mode`); a bare or
     /// mis-suffixed id is rejected at registration. `keymap` bindings land at
@@ -158,6 +190,22 @@ interface modes {
         ///
         /// Empty is the normal case and costs nothing.
         options: list<mode-option-override>,
+
+        /// Makes this mode's buffers forms and pulls in `form-mode`. A submit
+        /// or discard naming no registered command drops the form, with a
+        /// warning naming the mode; the mode still registers.
+        form: option<form-spec>,
+
+        /// The command `gr` runs in this mode's buffers, and the declaration
+        /// that pulls in `refreshable-view-mode`, the shared minor owning the
+        /// chord. `none` for a buffer with nothing to refresh.
+        refresh-action: option<string>,
+
+        /// The command `<Tab>` runs in this mode's buffers, and the
+        /// declaration that pulls in `foldable-view-mode`.
+        /// `"action:view-fold-toggle-default"` is the ordinary "cycle the fold at the
+        /// cursor"; `none` keeps `<Tab>` as jump-list-forward.
+        fold-toggle-action: option<string>,
     }
 
     /// Declare a mode. Records the declaration; the host builds a `PluginMode`

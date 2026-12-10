@@ -774,6 +774,10 @@ pub struct Editor {
     /// Deriving the return from the pane trail keeps that property — no
     /// popup path writes or reads it.
     pub in_pane_views: std::collections::HashSet<lattice_core::BufferId>,
+    /// Forms whose submit reported `Pending` and has not settled, keyed by
+    /// buffer. Owned by the form lifecycle (`crate::form`): a second submit
+    /// is refused while one is here, and a `:wq` waits on it.
+    pub pending_forms: std::collections::HashMap<lattice_core::BufferId, crate::form::PendingForm>,
     /// Where the popup overlay sits on screen when one is
     /// open. Lives on the editor (not on the buffer) because
     /// the popup is a generic rectangular surface inside
@@ -2550,7 +2554,7 @@ impl Editor {
     ) -> Option<lattice_protocol::ids::CommandId> {
         let modes = self.active_modes.get(&buffer_id)?;
         let registry = self.mode_registry.load();
-        let mut declared: Option<&'static str> = None;
+        let mut declared: Option<std::borrow::Cow<'static, str>> = None;
         // Walk minors (most-recently-activated first), then the major.
         // The walk does NOT stop at the first hit: continuing costs a
         // handful of `Option` reads over the buffer's active modes and
@@ -2572,27 +2576,28 @@ impl Editor {
             let Some(action) = mode.refresh_action() else {
                 continue;
             };
-            match declared {
-                None => declared = Some(action),
-                Some(winner) => tracing::debug!(
+            if let Some(winner) = &declared {
+                tracing::debug!(
                     %mode_id,
-                    shadowed = action,
-                    winner,
+                    shadowed = %action,
+                    %winner,
                     "several active modes declare a refresh action; the most specific wins"
-                ),
+                );
+            } else {
+                declared = Some(action);
             }
         }
         let action = declared?;
         let cmd_reg = self
             .services
             .get::<lattice_grammar::CommandRegistryHandle>()?;
-        let id = cmd_reg.load().id_by_name(action);
+        let id = cmd_reg.load().id_by_name(&action);
         if id.is_none() {
             // A mode declared an action name the command registry does
             // not know. Loud at debug rather than a silent dead key —
             // this is a wiring bug in the declaring crate.
             tracing::debug!(
-                action,
+                %action,
                 "refresh_action names an unregistered command; `gr` will report nothing to refresh"
             );
         }
@@ -2607,67 +2612,6 @@ impl Editor {
             .get::<lattice_grammar::CommandRegistryHandle>()
             .and_then(|reg| reg.load().id_by_name(lattice_mode::VIEW_FOLD_TOGGLE_ACTION))
             == Some(id)
-    }
-
-    /// Resolve the action a bare `:w` runs in `buffer_id`, by walking the
-    /// active modes (minors most-recently-activated first, then major) for the
-    /// first [`lattice_mode::Mode::write_action`] declared.
-    ///
-    /// The same walk as [`Self::resolve_refresh_action`], and for the same
-    /// reason: `:w` means one verb ("submit this") across every buffer that is a
-    /// form rather than a file, while the body stays each mode's own. `None`
-    /// when no active mode declares one, and `:w` writes the file as always.
-    pub fn resolve_write_action(
-        &self,
-        buffer_id: lattice_core::BufferId,
-    ) -> Option<lattice_protocol::ids::CommandId> {
-        let modes = self.active_modes.get(&buffer_id)?;
-        let registry = self.mode_registry.load();
-        let action = modes
-            .minors()
-            .iter()
-            .rev()
-            .copied()
-            .chain(modes.major())
-            .filter_map(|id| registry.get(id))
-            .find_map(|mode| mode.write_action())?;
-        let cmd_reg = self
-            .services
-            .get::<lattice_grammar::CommandRegistryHandle>()?;
-        let id = cmd_reg.load().id_by_name(action);
-        if id.is_none() {
-            tracing::debug!(
-                action,
-                "write_action names an unregistered command; `:w` will write the file"
-            );
-        }
-        id
-    }
-
-    /// Run the active buffer's write action, if its modes declare one, and
-    /// return the effect it asks for. The outer `None` means no mode claims
-    /// `:w` here, so the caller writes the file; `Some(Effect::None)` means a
-    /// mode claimed it and has nothing further to apply.
-    pub fn run_write_action(&mut self) -> Option<lattice_grammar::Effect> {
-        let buffer_id = self.document_buffer_id;
-        let command = self.resolve_write_action(buffer_id)?;
-        let handler = self
-            .services
-            .get::<lattice_mode::ActionHandlerRegistryHandle>()?
-            .lookup(command)?;
-        let ctx = lattice_mode::ActionContext {
-            buffer_id: lattice_protocol::ids::BufferId::new(buffer_id.0 as u64),
-            cursor: self.cursor,
-            selection: None,
-            services: &self.services,
-            events: &self.event_bus,
-            prompt_value: None,
-            args: lattice_grammar::Args::None,
-            // The form's own state: what the buffer's text is a form over
-            // (oil's directory and the snapshot `:w` diffs against).
-            buffer_locals: self.buffer_locals.get(&buffer_id),
-        };
-        Some(handler(&ctx).unwrap_or(lattice_grammar::Effect::None))
     }
 
     /// OA.4b: resolve the fold-toggle action for `buffer_id` by walking the
@@ -2689,7 +2633,7 @@ impl Editor {
     ) -> Option<lattice_protocol::ids::CommandId> {
         let modes = self.active_modes.get(&buffer_id)?;
         let registry = self.mode_registry.load();
-        let mut declared: Option<&'static str> = None;
+        let mut declared: Option<std::borrow::Cow<'static, str>> = None;
         let candidates = modes
             .minors()
             .iter()
@@ -2701,24 +2645,25 @@ impl Editor {
             let Some(action) = mode.fold_toggle_action() else {
                 continue;
             };
-            match declared {
-                None => declared = Some(action),
-                Some(winner) => tracing::debug!(
+            if let Some(winner) = &declared {
+                tracing::debug!(
                     %mode_id,
-                    shadowed = action,
-                    winner,
+                    shadowed = %action,
+                    %winner,
                     "several active modes declare a fold toggle; the most specific wins"
-                ),
+                );
+            } else {
+                declared = Some(action);
             }
         }
         let action = declared?;
         let cmd_reg = self
             .services
             .get::<lattice_grammar::CommandRegistryHandle>()?;
-        let id = cmd_reg.load().id_by_name(action);
+        let id = cmd_reg.load().id_by_name(&action);
         if id.is_none() {
             tracing::debug!(
-                action,
+                %action,
                 "fold_toggle_action names an unregistered command; `<Tab>` will do nothing"
             );
         }

@@ -4745,24 +4745,20 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         // didSave fan-out host-side and returns no renderer signals; the
         // keystroke `:w` path is unchanged (the peers now no-op SaveBuffer).
         Effect::SaveBuffer { path } => {
-            // A mode that owns `:w` (a form to submit, not a file to keep)
-            // runs its action instead and nothing reaches the disk. Only a
-            // bare `:w` is claimed; `:w <path>` still writes a copy.
-            match path.is_none().then(|| editor.run_write_action()).flatten() {
-                Some(effect) => {
-                    // A claimed write that closes its own buffer ends the
-                    // sequence it was in: a `:wq` / `:x` quit that followed
-                    // would be spent on whichever buffer the close left
-                    // focused, not on the form that was submitted.
-                    let closes = effect_closes_buffer(&effect);
-                    apply_effect_host(editor, effect, out);
-                    if closes {
-                        out.write_failed = true;
-                    }
-                }
-                None => editor.do_write(path),
+            // A bare `:w` in a form (a buffer to submit, not a file to keep)
+            // submits it through `form-mode`'s lifecycle and nothing reaches
+            // the disk; `:w <path>` still writes a copy.
+            if path.is_some() || !crate::form::submit_active_form(editor, out) {
+                editor.do_write(path);
             }
         }
+        // How a form body went: read by `form-mode`'s lifecycle from the
+        // effect tree before it is applied, nothing to do here.
+        Effect::Form(_) => {}
+        Effect::FormSettled { buffer, outcome } => {
+            crate::form::settle_form(editor, buffer, outcome, out);
+        }
+        Effect::FormDiscard => crate::form::discard_active_form(editor, out),
         Effect::SaveAllBuffers => editor.save_all_buffers(),
         Effect::BufferDelete { force } => {
             // 5.5.F.4.4: `:bd[elete]` -- close the active buffer. The
@@ -4975,9 +4971,18 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         // slot swap is reflected by the next render-state publish on the
         // async wake.
         Effect::OpenExternalUri { uri } => {
-            // Optimistic ack already sent by the handler; ignore the spawn
-            // result here (a failure is logged via tracing).
-            let _ = editor.open_external_uri(&uri);
+            // An LSP `showDocument` was acked optimistically before this
+            // runs; whoever asked, a handler that never started is said on
+            // the echo line, since nothing else on screen would show it (a
+            // headless or SSH session has no handler).
+            if !editor.open_external_uri(&uri) {
+                let shown: String = uri.chars().take(60).collect();
+                let more = if shown.len() < uri.len() { "…" } else { "" };
+                editor.set_message(
+                    crate::action::EchoLevel::Warn,
+                    format!("could not open {shown}{more}: no program to open it with"),
+                );
+            }
         }
         Effect::OpenBufferAtColumn {
             path,
@@ -33531,8 +33536,8 @@ impl Editor {
     /// `save_blocking` / `save_as_blocking` against the document actor.
     ///
     /// A buffer whose text is a form over something else (an oil listing
-    /// over its directory) never reaches here for a bare `:w`: its mode's
-    /// `write_action` claims it first (`Editor::run_write_action`).
+    /// over its directory) never reaches here for a bare `:w`: `form-mode`'s
+    /// lifecycle submits it instead (`crate::form`).
     pub fn do_write(&mut self, path: Option<std::path::PathBuf>) {
         // `:w <path>` takes a path the USER typed, so it is resolved the way
         // every other user-typed path is: `~` expands and a relative path
@@ -45932,7 +45937,7 @@ impl Editor {
     /// The teardown half of `:bd`, shared with [`Self::kill_buffer`] so the
     /// two cannot drift: a buffer ended by a mode (`Effect::KillBuffer`) must
     /// leave no more behind than one ended by the user.
-    fn forget_buffer(&mut self, to_remove: BufferId) {
+    pub(crate) fn forget_buffer(&mut self, to_remove: BufferId) {
         // Detach from LSP before dropping the buffer registry
         // entry so the supervisor sees the URI go away while the
         // BufferId is still mapped.
@@ -47416,6 +47421,9 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::SetOption { .. }
         | Effect::SetLocalOption { .. }
@@ -47593,6 +47601,9 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::SetOption { .. }
         | Effect::SetLocalOption { .. }
@@ -48545,16 +48556,11 @@ async fn ask_for_folding_ranges(
 ///
 /// Only a failed *write* stops a batch. A failed `ApplyEdit` does not — those
 /// are independent edits, and XF.0's tests pin that a list keeps going past one.
-/// Does `effect` close the buffer it was run in? Looks through `Many`.
-fn effect_closes_buffer(effect: &lattice_grammar::Effect) -> bool {
-    match effect {
-        lattice_grammar::Effect::BufferDelete { .. } => true,
-        lattice_grammar::Effect::Many(parts) => parts.iter().any(effect_closes_buffer),
-        _ => false,
-    }
-}
-
-fn apply_effect_host(
+///
+/// A quit in a form goes to `form-mode`'s lifecycle first: one it handles
+/// (a compose form closing, an unsubmitted form refusing) never reaches the
+/// peers, which would otherwise close a pane or the editor.
+pub(crate) fn apply_effect_host(
     editor: &mut Editor,
     effect: lattice_grammar::Effect,
     out: &mut DispatchOutcome,
@@ -48569,6 +48575,11 @@ fn apply_effect_host(
             true
         }
         other => {
+            if let lattice_grammar::Effect::QuitEditor { force, scope } = other
+                && crate::form::quit_form(editor, force, scope, out)
+            {
+                return true;
+            }
             handle_effect(editor, other.clone(), out);
             // Effect::None is a no-op — don't push it to out.effects,
             // otherwise the fused-path guard (can_fuse) would always
@@ -49036,63 +49047,7 @@ impl Editor {
         if let Some(spec) = reg.lookup(inv.command)
             && matches!(spec.kind, lattice_grammar::CommandKind::Action)
         {
-            let cancel = lattice_protocol::CancellationToken::never();
-            let pos = self.cursor;
-            // Native `CommandKind::Action` evaluators don't MUTATE the document
-            // (they return `Effect::AppAction(_)` / `ApplyEdit`, applied
-            // separately), but a PLUGIN grammar action may READ it via the AP.0.1
-            // `document` handle (auto-pair's close-skip peeks the char after the
-            // caret). So feed the REAL active buffer, not an empty scratch — else
-            // the read sees an empty document and close-skip always inserts. O(1):
-            // `active_text()` is a wait-free ropey clone, and `execute` only reads
-            // it here (the action's edits target the real buffer via `ApplyEdit`).
-            let mut doc = lattice_core::Document::from_buffer(self.active_text());
-            // OM.6b: and its path, from the SAME buffer the text came from, so
-            // `document.path()` answers in a plugin action. Without this the
-            // throwaway document reports "unsaved buffer" for every file the
-            // user has open, and `<leader>o$` has no `<file>_archive` to name.
-            if let Some(path) = self.active_document_path() {
-                doc.set_path_shared(path);
-            }
-            // TS.1: acquire the active buffer's tree-sitter snapshot AT THE SAME
-            // INSTANT as the buffer above (both from the active pane) so the
-            // plugin's `tree-snapshot` handle and its `document` handle read the
-            // same point-in-time versions (§7). `self.syntax` is the active
-            // pane's `SyntaxHandle`; `snapshot()` is an O(1) `ArcSwap::load_full`
-            // bump (no parse on the dispatch thread — paramount #1). Type-erased
-            // to `Arc<dyn Any>` so `lattice-grammar` stays syntax-free; the
-            // trampoline downcasts it. `None` when the buffer has no parse.
-            //
-            // OT.7: and `None` when the parse is STALE. "Same instant" bounds
-            // the read against a concurrent republish; it does not make an
-            // off-thread reparse finish. After an edit the published snapshot
-            // still describes the previous text, and a grammar action handed
-            // that tree edits at line numbers that have moved. Same
-            // `tree_reflects` gate `dispatch_blocking` and the `=` indent
-            // resolver use, for the same reason.
-            let syntax_any: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> =
-                self.syntax.as_ref().and_then(|h| {
-                    let snapshot = h.snapshot();
-                    let fresh = snapshot.tree_reflects(self.document.text_version());
-                    fresh.then_some(snapshot as std::sync::Arc<dyn std::any::Any + Send + Sync>)
-                });
-            let env = lattice_grammar::GrammarEnv {
-                syntax: syntax_any.as_ref(),
-                // OS.2: the SAME resolver that fills
-                // `lattice_mode::ActionContext::selection` (MG.18e). One answer
-                // to "what is the region", quoted twice, never re-derived.
-                selection: self.active_region(),
-                ..Default::default()
-            };
-            match lattice_grammar::execute_with_env(
-                &reg,
-                &mut doc,
-                self.document_buffer_id,
-                pos,
-                inv,
-                &cancel,
-                env,
-            ) {
+            match self.execute_grammar_action(&reg, inv) {
                 // AP.0.2: a declined action did nothing — flag it so
                 // `dispatch_chord` re-resolves the chord at the next keymap layer
                 // (fall through), rather than applying an effect.
@@ -49109,6 +49064,74 @@ impl Editor {
         // Document path: motions / operators / text-objects on
         // a Document buffer.
         self.run_document_invocation(inv, out);
+    }
+
+    /// Evaluate a `CommandKind::Action` command against the active buffer:
+    /// a native action's evaluator, or a plugin's grammar action. The
+    /// action reads a copy of the active buffer's text and path, its fresh
+    /// syntax tree and the live region; its edits come back as effects.
+    pub(crate) fn execute_grammar_action(
+        &self,
+        reg: &lattice_grammar::CommandRegistry,
+        inv: lattice_grammar::CommandInvocation,
+    ) -> lattice_grammar::GrammarResult<lattice_grammar::Effect> {
+        let cancel = lattice_protocol::CancellationToken::never();
+        let pos = self.cursor;
+        // Native `CommandKind::Action` evaluators don't MUTATE the document
+        // (they return `Effect::AppAction(_)` / `ApplyEdit`, applied
+        // separately), but a PLUGIN grammar action may READ it via the AP.0.1
+        // `document` handle (auto-pair's close-skip peeks the char after the
+        // caret). So feed the REAL active buffer, not an empty scratch — else
+        // the read sees an empty document and close-skip always inserts. O(1):
+        // `active_text()` is a wait-free ropey clone, and `execute` only reads
+        // it here (the action's edits target the real buffer via `ApplyEdit`).
+        let mut doc = lattice_core::Document::from_buffer(self.active_text());
+        // OM.6b: and its path, from the SAME buffer the text came from, so
+        // `document.path()` answers in a plugin action. Without this the
+        // throwaway document reports "unsaved buffer" for every file the
+        // user has open, and `<leader>o$` has no `<file>_archive` to name.
+        if let Some(path) = self.active_document_path() {
+            doc.set_path_shared(path);
+        }
+        // TS.1: acquire the active buffer's tree-sitter snapshot AT THE SAME
+        // INSTANT as the buffer above (both from the active pane) so the
+        // plugin's `tree-snapshot` handle and its `document` handle read the
+        // same point-in-time versions (§7). `self.syntax` is the active
+        // pane's `SyntaxHandle`; `snapshot()` is an O(1) `ArcSwap::load_full`
+        // bump (no parse on the dispatch thread — paramount #1). Type-erased
+        // to `Arc<dyn Any>` so `lattice-grammar` stays syntax-free; the
+        // trampoline downcasts it. `None` when the buffer has no parse.
+        //
+        // OT.7: and `None` when the parse is STALE. "Same instant" bounds
+        // the read against a concurrent republish; it does not make an
+        // off-thread reparse finish. After an edit the published snapshot
+        // still describes the previous text, and a grammar action handed
+        // that tree edits at line numbers that have moved. Same
+        // `tree_reflects` gate `dispatch_blocking` and the `=` indent
+        // resolver use, for the same reason.
+        let syntax_any: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> =
+            self.syntax.as_ref().and_then(|h| {
+                let snapshot = h.snapshot();
+                let fresh = snapshot.tree_reflects(self.document.text_version());
+                fresh.then_some(snapshot as std::sync::Arc<dyn std::any::Any + Send + Sync>)
+            });
+        let env = lattice_grammar::GrammarEnv {
+            syntax: syntax_any.as_ref(),
+            // OS.2: the SAME resolver that fills
+            // `lattice_mode::ActionContext::selection` (MG.18e). One answer
+            // to "what is the region", quoted twice, never re-derived.
+            selection: self.active_region(),
+            ..Default::default()
+        };
+        lattice_grammar::execute_with_env(
+            reg,
+            &mut doc,
+            self.document_buffer_id,
+            pos,
+            inv,
+            &cancel,
+            env,
+        )
     }
 
     /// 5.5.G.23: mainline document-dispatch runner. Reads pending

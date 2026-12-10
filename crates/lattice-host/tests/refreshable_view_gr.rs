@@ -41,8 +41,8 @@ impl Mode for DeclaringMode {
     fn activation_policy(&self) -> ActivationPolicy {
         ActivationPolicy::Manual
     }
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(self.action)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(self.action.into())
     }
     fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
         Box::pin(async { Ok(()) })

@@ -52,8 +52,8 @@ impl Mode for CountingView {
     fn activation_policy(&self) -> ActivationPolicy {
         ActivationPolicy::Manual
     }
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(REFRESH_ACTION)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(REFRESH_ACTION.into())
     }
     fn refresh_on_open(&self) -> bool {
         self.on_open

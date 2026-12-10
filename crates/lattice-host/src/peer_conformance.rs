@@ -52,6 +52,8 @@ mod goto_file;
 pub use goto_file::*;
 mod oil;
 pub use oil::*;
+mod report_issue;
+pub use report_issue::*;
 
 /// A renderer peer, as the scenarios see it.
 ///
@@ -107,6 +109,20 @@ fn boot<P: PeerUnderTest>(text: &str) -> P {
     // Nor may a scenario open anything on it: a link or a file handed to
     // the system's handler is refused unless the scenario records it.
     peer.editor_mut().external_opener = crate::external_opener::ExternalOpener::new(|_| false);
+    // Nor run their `gh`: a `:report-issue` draft written in a scenario
+    // would file a real issue. "Not installed" takes the browser path, which
+    // the line above already refuses.
+    if let Some(filer) = peer
+        .editor()
+        .services
+        .get::<lattice_mode::modes::report_issue::filer::IssueFilerHandle>()
+    {
+        filer.replace(std::sync::Arc::new(
+            |_: &str, _: &lattice_mode::modes::report_issue::draft::Draft| {
+                lattice_mode::modes::report_issue::filer::FileOutcome::NotInstalled
+            },
+        ));
+    }
     // Nor may their language servers. The builtin configs name whatever is
     // on `PATH`, so a scenario opening a `.rs` file started rust-analyzer on
     // a machine that has it: an async completion round the scenario did not
@@ -605,6 +621,20 @@ macro_rules! peer_conformance_tests {
             visual_gf_opens_the_selected_name,
             a_modes_own_gx_wins,
             oil_w_applies_the_listing_and_lists_the_directory_again,
+            report_issue_opens_a_draft_with_the_text_and_the_version_page,
+            gh_filing_closes_the_draft_and_says_the_url_without_a_keypress,
+            a_filing_landing_elsewhere_leaves_the_user_where_they_are,
+            without_gh_w_opens_the_prefilled_page_and_keeps_the_draft,
+            gh_signed_out_opens_the_browser_and_names_gh_auth_login,
+            a_gh_failure_or_timeout_keeps_the_draft_and_opens_nothing,
+            wq_closes_the_draft_only_when_the_filing_succeeds,
+            a_draft_discarded_while_filing_is_not_sent_anywhere,
+            a_report_over_the_budget_goes_on_the_clipboard,
+            a_page_nothing_can_open_is_said_and_the_draft_kept,
+            an_empty_report_is_refused_and_kept,
+            a_second_report_issue_shows_the_open_draft_and_says_so,
+            report_issue_in_browser_outside_the_draft_is_an_error,
+            ctrl_c_ctrl_c_in_a_drafts_table_realigns_it_and_elsewhere_submits,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

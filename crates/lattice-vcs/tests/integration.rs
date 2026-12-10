@@ -1839,3 +1839,40 @@ fn tracks_is_what_the_index_holds() {
         assert_eq!(repo.tracks(Path::new(path)), tracked, "{path}");
     }
 }
+
+/// `head_blobs` names each path's content at HEAD: nothing while HEAD is
+/// unborn or for a path HEAD lacks, the same id while a commit leaves the
+/// path alone, a new one when a commit changes it. One open repository
+/// sees HEAD move.
+#[test]
+fn head_blobs_follow_what_head_holds_for_each_path() {
+    let (dir, repo) = init_temp_repo();
+    let (a, b, absent) = (
+        Path::new("a.txt"),
+        Path::new("sub/b.txt"),
+        Path::new("absent.txt"),
+    );
+
+    write_file(dir.path(), "a.txt", "one\n");
+    write_file(dir.path(), "sub/b.txt", "two\n");
+    assert_eq!(
+        repo.head_blobs(&[a, b]).unwrap(),
+        [None, None],
+        "unborn HEAD holds nothing"
+    );
+
+    git_add(&repo, "a.txt");
+    git_add(&repo, "sub/b.txt");
+    git_commit(&repo, "first");
+    let first = repo.head_blobs(&[a, b, absent]).unwrap();
+    assert!(first[0].is_some() && first[1].is_some());
+    assert_ne!(first[0], first[1], "different content, different ids");
+    assert_eq!(first[2], None, "HEAD does not hold it");
+
+    write_file(dir.path(), "sub/b.txt", "changed\n");
+    git_add(&repo, "sub/b.txt");
+    git_commit(&repo, "second");
+    let second = repo.head_blobs(&[a, b]).unwrap();
+    assert_eq!(second[0], first[0], "the commit left a.txt alone");
+    assert_ne!(second[1], first[1], "the commit changed sub/b.txt");
+}

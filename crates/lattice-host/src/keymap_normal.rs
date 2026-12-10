@@ -1149,13 +1149,12 @@ pub fn register_normal_bindings(
     // land; every CTRL-bearing chord now flows through the
     // registry like every other binding.
     //
-    // CM.3d (2026-07-22): `<C-c>` is deliberately NOT bound at the
-    // Builtin layer — it belongs to modes. Compilation-mode binds
-    // it to `:compilation-kill`; ACP conversation-mode binds it to
-    // interrupt; claude-code-mode binds it for terminal signals.
-    // Users who want `<C-c>` → quit can `:map <C-c> :qa<CR>` or
-    // bind it in their init.rs. The universal quit hatch in
-    // `input::translate` was removed.
+    // `<C-c>` is deliberately NOT bound at the Builtin layer: it is a
+    // prefix (magit's `<C-c>g` / `<C-c>f`, the llm chords), and a bound
+    // `<C-c>` resolves before a second key can follow. For the same
+    // reason no mode binds it bare in Normal; stops are `<C-g>`. Users
+    // who want `<C-c>` → quit can `:map <C-c> :qa<CR>` or bind it in
+    // their init.rs.
 
     // `<C-d>` / `<C-u>` -- half-page scroll. Bake `Count(10)`
     // into the invocation so 8.g.iv's `attach_count` honours it
@@ -2084,11 +2083,16 @@ pub fn lookup_normal(
     active_minor_modes: &[lattice_mode::ModeId],
 ) -> Option<Action> {
     let found = lookup_normal_chord(handle, BindingMode::Normal, &[], *chord, active_minor_modes);
-    let chord = found.resolved;
+    let resolved = found.resolved;
     match found.result {
-        LookupResult::Bound { command, captured } => {
-            Some(action_from_bound_with_capture(&command, &captured))
-        }
+        LookupResult::Bound { command, captured } => Some(bound_or_fall_through(
+            handle,
+            &[],
+            *chord,
+            active_minor_modes,
+            &command,
+            &captured,
+        )),
         LookupResult::Partial => {
             // Slice 8.i.4.a: every `Partial` result absorbs into
             // `App::partial_chord` via `AbsorbPartialChord`. The
@@ -2104,10 +2108,51 @@ pub fn lookup_normal(
             // Parameterised pendings (`AfterOperator(_)`,
             // `AfterTextObject{_}`, `AfterFindChar{_}`) keep their
             // own `SetPending` flow until 8.i.4.b.
-            Some(Action::AbsorbPartialChord(chord))
+            Some(Action::AbsorbPartialChord(resolved))
         }
         LookupResult::Unbound => None,
     }
+}
+
+/// A Normal-mode binding's action, and when it is `fall_through`, the
+/// binding below it after: the same chord re-resolved with the binding's
+/// own minor mode peeled out of the active set, so a mode can add to a
+/// native chord (`claude-code-mode`'s `<C-g>` interrupts the agent, then
+/// cancels as everywhere) instead of replacing it. Bounded: each hop peels
+/// a layer, so it ends at `Builtin`. The same rule as Insert's, in
+/// `keymap_insert`.
+fn bound_or_fall_through(
+    handle: &KeymapHandle,
+    prefix: &[KeyChord],
+    chord: KeyChord,
+    active_minor_modes: &[lattice_mode::ModeId],
+    command: &Arc<BoundCommand>,
+    captured: &[char],
+) -> Action {
+    let action = action_from_bound_with_capture(command, captured);
+    if !command.fall_through {
+        return action;
+    }
+    // Only a minor mode's binding has a layer to peel; anything else
+    // declaring it has nothing below to continue to.
+    let KeymapLayer::MinorMode(own) = command.layer else {
+        return action;
+    };
+    let peeled: Vec<lattice_mode::ModeId> = active_minor_modes
+        .iter()
+        .copied()
+        .filter(|m| *m != own)
+        .collect();
+    let below =
+        match lookup_normal_chord(handle, BindingMode::Normal, prefix, chord, &peeled).result {
+            LookupResult::Bound { command, captured } => {
+                bound_or_fall_through(handle, prefix, chord, &peeled, &command, &captured)
+            }
+            // A prefix below is not continued into: the mode's action ran,
+            // and the next key starts afresh.
+            LookupResult::Partial | LookupResult::Unbound => Action::None,
+        };
+    crate::keymap_insert::chain_actions(action, below)
 }
 
 /// The MODE layer whose binding won for `prefix + chord` under `layers`, or
@@ -2172,11 +2217,16 @@ pub fn lookup_normal_with_prefix(
         *chord,
         active_minor_modes,
     );
-    let chord = found.resolved;
+    let resolved = found.resolved;
     match found.result {
-        LookupResult::Bound { command, captured } => {
-            action_from_bound_with_capture(&command, &captured)
-        }
+        LookupResult::Bound { command, captured } => bound_or_fall_through(
+            handle,
+            prefix,
+            *chord,
+            active_minor_modes,
+            &command,
+            &captured,
+        ),
         LookupResult::Partial => {
             // Slice 8.i.4.c: nested partial chord. Same shape
             // as `lookup_normal`'s `Partial` arm -- absorb the
@@ -2186,7 +2236,7 @@ pub fn lookup_normal_with_prefix(
             // like `di` (d already in partial_chord, `i` is
             // partial because `[d, i, w]` etc. are bound) and
             // `df` (find-char prefix).
-            Action::AbsorbPartialChord(chord)
+            Action::AbsorbPartialChord(resolved)
         }
         LookupResult::Unbound => Action::None,
     }
@@ -3125,5 +3175,120 @@ mod os0c_tests {
             command,
             "the ALT-bearing second chord must resolve under its prefix"
         );
+    }
+}
+
+/// A minor mode's Normal chord declared `fall_through` runs, then the chord
+/// as it resolves without that mode: how `claude-code-mode`'s `<C-g>`
+/// interrupts the agent and still cancels.
+#[cfg(test)]
+mod fall_through_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+    use crate::keymap_registry::PushLayerKind;
+    use crate::keymap_trie::KeymapTrie;
+    use lattice_mode::ModeId;
+
+    const NATIVE: CommandId = CommandId::new(u64::MAX - 21);
+    const MODE: CommandId = CommandId::new(u64::MAX - 22);
+
+    /// A handle with a Builtin `<C-g>`, and `mode` binding it too.
+    fn keymap(mode: ModeId, fall_through: bool) -> KeymapHandle {
+        let h = KeymapHandle::new();
+        let chord = [ChordPattern::Literal(KeyChord::ctrl('g'))];
+        h.bind(
+            KeymapLayer::Builtin,
+            BindingMode::Normal,
+            &chord,
+            CommandInvocation::of(NATIVE),
+            SourceLocation::synthetic("test:builtin"),
+        );
+        let mut trie = KeymapTrie::new();
+        trie.insert(
+            &chord,
+            Arc::new(
+                BoundCommand::from_invocation(
+                    CommandInvocation::of(MODE),
+                    SourceLocation::synthetic("test:mode"),
+                    KeymapLayer::MinorMode(mode),
+                )
+                .with_fall_through(fall_through),
+            ),
+        );
+        h.push_layer(
+            PushLayerKind::MinorMode(mode),
+            "test-mode",
+            HashMap::from([(BindingMode::Normal, trie)]),
+        );
+        h
+    }
+
+    fn invoked(action: &Action) -> Vec<CommandId> {
+        match action {
+            Action::Invoke(inv) => vec![inv.command],
+            Action::Chain(actions) => actions.iter().flat_map(invoked).collect(),
+            other => panic!("expected invocations, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_fall_through_chord_runs_then_the_native_binding_runs() {
+        let mode = ModeId::new("fall-through-test-mode");
+        let h = keymap(mode, true);
+        let action = lookup_normal(&h, &KeyChord::ctrl('g'), &[mode]).unwrap();
+        assert_eq!(invoked(&action), [MODE, NATIVE]);
+    }
+
+    #[test]
+    fn a_chord_without_fall_through_replaces_the_native_binding() {
+        let mode = ModeId::new("replace-test-mode");
+        let h = keymap(mode, false);
+        let action = lookup_normal(&h, &KeyChord::ctrl('g'), &[mode]).unwrap();
+        assert_eq!(invoked(&action), [MODE]);
+    }
+
+    /// What lies below is only the start of a longer chord: the mode's
+    /// action runs alone and the next key starts afresh.
+    #[test]
+    fn a_prefix_below_is_not_continued_into() {
+        let mode = ModeId::new("prefix-below-test-mode");
+        let h = keymap(mode, true);
+        h.bind(
+            KeymapLayer::Builtin,
+            BindingMode::Normal,
+            &[
+                ChordPattern::Literal(KeyChord::ctrl('t')),
+                ChordPattern::Literal(KeyChord::char('x')),
+            ],
+            CommandInvocation::of(NATIVE),
+            SourceLocation::synthetic("test:builtin-prefix"),
+        );
+        let mut trie = KeymapTrie::new();
+        trie.insert(
+            &[ChordPattern::Literal(KeyChord::ctrl('t'))],
+            Arc::new(
+                BoundCommand::from_invocation(
+                    CommandInvocation::of(MODE),
+                    SourceLocation::synthetic("test:mode-prefix"),
+                    KeymapLayer::MinorMode(mode),
+                )
+                .with_fall_through(true),
+            ),
+        );
+        h.push_layer(
+            PushLayerKind::MinorMode(mode),
+            "test-mode-prefix",
+            HashMap::from([(BindingMode::Normal, trie)]),
+        );
+        let action = lookup_normal(&h, &KeyChord::ctrl('t'), &[mode]).unwrap();
+        assert_eq!(invoked(&action), [MODE]);
+    }
+
+    #[test]
+    fn where_the_mode_is_off_only_the_native_binding_runs() {
+        let mode = ModeId::new("inactive-test-mode");
+        let h = keymap(mode, true);
+        let action = lookup_normal(&h, &KeyChord::ctrl('g'), &[]).unwrap();
+        assert_eq!(invoked(&action), [NATIVE]);
     }
 }

@@ -1,5 +1,5 @@
 ---
-summary: ":!cmd and g!{motion} run a one-off shell command and stream its output into *shell-command*; <C-c> stops it, gr or :!! runs it again, q! lists what ran. Separate from :compile — it never touches the build's output, command or error list."
+summary: ":!cmd and g!{motion} run a one-off shell command and stream its output into *shell-command*; <C-g> stops it, gr or :!! runs it again, q! lists what ran. Separate from :compile — it never touches the build's output, command or error list."
 related: [ex-commands, compilation-mode, picker-shell-history, picker-filter-history, ex:shell-command, ex:shell-command-kill, ex:shell-command-rerun]
 ---
 
@@ -27,7 +27,7 @@ responsive while it runs — you can switch away and come back.
 | `:shell-command command` | The same, by name                            |
 | `:!!`                    | Run the last command again                   |
 | `:shell-command-rerun`   | The same, by name                            |
-| `:shell-command-kill`    | Stop the running command (what `<C-c>` runs) |
+| `:shell-command-kill`    | Stop the running command (as `<C-g>` does) |
 | `:history shell`         | List the commands run, to edit and run again |
 
 `:!!` with nothing run yet says `E34: No previous command`. It takes nothing
@@ -37,7 +37,7 @@ Inside the buffer:
 
 | Key     | Does             |
 |---------|------------------|
-| `<C-c>` | Stop the command |
+| `<C-g>` | Stop the command (the editor's cancel, from any buffer) |
 | `gr`    | Run it again     |
 
 The headerline shows the command and how it ended: running, `ok`,

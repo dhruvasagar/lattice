@@ -1,6 +1,6 @@
 ---
-summary: "magit-rebase-mode: the interactive rebase todo — an editable pick list built from real history, C-c C-c to run it, C-c C-k to abort (asks first)."
-related: [magit, magit-rebase, ex:magit-rebase, ex:magit-rebase-continue, ex:magit-rebase-skip, ex:magit-rebase-abort]
+summary: "magit-rebase-mode: the interactive rebase todo — an editable pick list built from real history, :w or C-c C-c to run it, C-c C-k to abort (asks first)."
+related: [magit, magit-rebase, ex:magit-rebase, ex:magit-rebase-continue, ex:magit-rebase-skip, ex:magit-rebase-abort, form-mode]
 ---
 
 # magit-rebase-mode
@@ -17,7 +17,7 @@ running, which is exactly when you need to know before pressing
 anything.
 
 If no upstream can be resolved (none configured, no ref given), the
-buffer explains why instead of showing a list, and `C-c C-c` refuses to
+buffer explains why instead of showing a list, and `:w` refuses to
 run.
 
 ## Amending the commit that wrote a line
@@ -50,12 +50,13 @@ work from anywhere:
 
 | Chord | Action |
 |---|---|
-| `C-c C-c` | Start and run the rebase |
-| `C-c C-k` | Abort the rebase — **asks first**, when one is in progress |
+| `:w`, `C-c C-c` | Start and run the rebase |
+| `C-c C-k`, `:q!` | Close the todo; aborts a rebase in progress, **asking first** |
 | `<CR>` | Show the commit for the todo line at cursor |
 
 `q` and navigation come from
-[`magit-core-mode`](help:magit-core-mode).
+[`magit-core-mode`](help:magit-core-mode). The todo is a form, so `:wq`,
+`:x` and `:q` follow [`:help form-mode`](help:form-mode).
 
 ## Editing the todo
 
@@ -78,9 +79,10 @@ Verbs are coloured, so a todo you've edited reads at a glance.
 - **`reword` does not prompt for a message.** The commit keeps its
   original one. There's no message-editing UI wired up for this yet —
   a real limitation, not a silent failure.
-- **`C-c C-c` closes the buffer as soon as the rebase is kicked off,**
-  not when it finishes. A failure is logged rather than reported back
-  into a buffer that's already gone.
+- **The buffer closes once git has taken the todo,** including when
+  the rebase stops on an `edit` or a conflict. If git refuses it
+  outright, the todo stays open as you left it, and the reason arrives
+  as a notification.
 - **`C-c C-k` is safe to press early.** It only runs
   `git rebase --abort` when a rebase is genuinely in progress (checked
   via `.git/rebase-merge` / `.git/rebase-apply`), so it can't fail

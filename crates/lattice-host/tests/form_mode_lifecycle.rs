@@ -1,0 +1,344 @@
+//! `form-mode`'s lifecycle, driven through real forms on a booted editor:
+//! `llm-system` as the compose form, oil as the view.
+//!
+//! Each test is a row of the lifecycle table in
+//! `docs/dev/architecture/form-mode.md` §4: what `:w`, `:wq`, `:q`, `:q!`,
+//! `:qa`, `C-c C-c` and `C-c C-k` do to a form, and that a compose form's quit
+//! never reaches a peer, which would close the pane or the editor.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use lattice_ai::llm::options::LlmSystem;
+use lattice_core::Document as CoreDocument;
+use lattice_grammar::{Effect, FormOutcome};
+use lattice_host::dispatch::DispatchOutcome;
+use lattice_host::editor::Editor;
+use lattice_protocol::edit::Edit;
+use lattice_protocol::position::{Position, Range};
+
+fn boot() -> Editor {
+    lattice_plugin_loader::disable_autoload();
+    Editor::boot(CoreDocument::from_text("scratch\n"))
+}
+
+fn ex(editor: &mut Editor, line: &str) -> DispatchOutcome {
+    let mut out = DispatchOutcome::default();
+    editor.execute_ex_line(line, &mut out);
+    out
+}
+
+fn keys(editor: &mut Editor, chords: &str) {
+    let mut partial = Vec::new();
+    for chord in lattice_protocol::chord::parse_chord_sequence(chords).unwrap() {
+        let _ = editor.dispatch_chord(chord, &mut partial);
+    }
+}
+
+fn echo(editor: &Editor) -> String {
+    editor
+        .last_message
+        .as_ref()
+        .map(|m| m.text.clone())
+        .unwrap_or_default()
+}
+
+fn quits(out: &DispatchOutcome) -> bool {
+    out.effects
+        .iter()
+        .any(|e| matches!(e, Effect::QuitEditor { .. }))
+}
+
+/// Open `:llm-system` over the scratch buffer; returns (origin, form).
+fn compose_form(editor: &mut Editor) -> (lattice_core::BufferId, lattice_core::BufferId) {
+    let origin = editor.active_pane_buffer_id();
+    let out = ex(editor, "llm-system");
+    for effect in out.effects {
+        if let Effect::OpenSyntheticBuffer {
+            name,
+            mode_id,
+            content,
+            cursor,
+            activate_minor,
+        } = effect
+        {
+            editor.open_synthetic_buffer_seeded(
+                &name,
+                &mode_id,
+                content.as_deref(),
+                cursor,
+                activate_minor.as_deref(),
+            );
+        }
+    }
+    let form = editor.active_pane_buffer_id();
+    assert_ne!(form, origin, "`:llm-system` opened its form");
+    assert!(
+        editor.form_spec(form).is_some(),
+        "llm-system declares a form"
+    );
+    (origin, form)
+}
+
+fn type_into_form(editor: &mut Editor, text: &str) {
+    editor
+        .apply_edit_blocking(Edit::insert(Position::new(0, 0), text))
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn declaring_a_form_activates_form_mode() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    assert!(
+        editor
+            .active_modes
+            .get(&form)
+            .is_some_and(|m| m.has_minor(lattice_mode::FormMode::mode_id())),
+        "the implies cascade pulls form-mode in"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_ctrl_c_submits_like_w_and_closes_a_compose_form() {
+    let mut editor = boot();
+    let (origin, form) = compose_form(&mut editor);
+    type_into_form(&mut editor, "Be brief.");
+
+    keys(&mut editor, "<C-c><C-c>");
+
+    assert_eq!(
+        editor.resolved_option::<LlmSystem>(origin).as_str(),
+        "Be brief."
+    );
+    assert!(
+        !editor.buffers.contains(form),
+        "a submitted compose form closes"
+    );
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_ctrl_k_discards_and_closes_without_submitting() {
+    let mut editor = boot();
+    let (origin, form) = compose_form(&mut editor);
+    type_into_form(&mut editor, "never applied");
+
+    keys(&mut editor, "<C-c><C-k>");
+
+    assert_eq!(editor.resolved_option::<LlmSystem>(origin).as_str(), "");
+    assert!(!editor.buffers.contains(form));
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn q_on_a_modified_form_refuses_and_keeps_the_text() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    type_into_form(&mut editor, "half written");
+
+    let out = ex(&mut editor, "q");
+
+    assert!(!quits(&out), "the refusal never reaches a peer");
+    assert!(editor.buffers.contains(form));
+    assert_eq!(editor.active_pane_buffer_id(), form);
+    assert!(
+        echo(&editor).contains("form has unsubmitted changes"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn q_on_an_untouched_compose_form_closes_it_and_never_the_pane() {
+    let mut editor = boot();
+    let (origin, form) = compose_form(&mut editor);
+
+    let out = ex(&mut editor, "q");
+
+    assert!(!quits(&out), "a compose form's quit closes the form only");
+    assert!(!editor.buffers.contains(form));
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+}
+
+/// A form whose name does not say what it edits has nowhere to apply to, so
+/// its submit reports `Kept`: the text stays and the `:wq` does not quit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_submit_leaves_the_form_open_and_wq_does_not_quit() {
+    let mut editor = boot();
+    editor.open_synthetic_buffer_seeded("*not-a-form*", "llm-system-mode", Some("x"), None, None);
+    let form = editor.active_pane_buffer_id();
+    type_into_form(&mut editor, "typed ");
+
+    let out = ex(&mut editor, "wq");
+
+    assert!(!quits(&out), "a kept form's `:wq` does not quit");
+    assert!(editor.buffers.contains(form));
+    assert_eq!(editor.active_pane_buffer_id(), form);
+    assert!(
+        editor.buffers.document_dirty(form),
+        "the text is still unsubmitted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn qa_refuses_while_a_form_holds_unsubmitted_text() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    type_into_form(&mut editor, "half written");
+
+    let out = ex(&mut editor, "qa");
+    assert!(
+        !quits(&out),
+        "`:qa` treats a modified form as a modified file"
+    );
+    assert!(
+        echo(&editor).contains(&format!("#{}", form.0)),
+        "{}",
+        echo(&editor)
+    );
+
+    let out = ex(&mut editor, "qa!");
+    assert!(quits(&out), "`:qa!` still quits");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pending_submit_refuses_a_second_and_holds_the_quit_until_it_settles() {
+    let mut editor = boot();
+    let (origin, form) = compose_form(&mut editor);
+    editor
+        .pending_forms
+        .insert(form, lattice_host::form::PendingForm::default());
+
+    let _ = ex(&mut editor, "w");
+    assert_eq!(echo(&editor), "form: already submitting");
+
+    let out = ex(&mut editor, "q");
+    assert!(!quits(&out));
+    assert!(editor.pending_forms[&form].quit_after, "the quit waits");
+    assert!(editor.buffers.contains(form));
+
+    let _ = editor.handle_effect(Effect::FormSettled {
+        buffer: form,
+        outcome: FormOutcome::Done,
+    });
+    assert!(!editor.buffers.contains(form), "settling done closes it");
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+    assert!(editor.pending_forms.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settling_kept_leaves_the_form_open_and_submittable() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    editor
+        .pending_forms
+        .insert(form, lattice_host::form::PendingForm::default());
+
+    let _ = editor.handle_effect(Effect::FormSettled {
+        buffer: form,
+        outcome: FormOutcome::Kept,
+    });
+
+    assert!(editor.buffers.contains(form));
+    assert!(editor.pending_forms.is_empty(), "a new submit is allowed");
+}
+
+/// A compose form shown in another pane closes there; the pane the user is
+/// in keeps its buffer and its focus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_form_settled_from_another_pane_closes_there_without_moving_focus() {
+    let mut editor = boot();
+    let (origin, form) = compose_form(&mut editor);
+    editor
+        .pending_forms
+        .insert(form, lattice_host::form::PendingForm::default());
+    // The split and the switch the peers would apply for `:vsplit` / `:b`.
+    editor.do_split_pane(lattice_core::ui::pane::SplitOrientation::Vertical);
+    assert!(editor.activate_document(origin));
+    let here = editor.pane_tree.active_index();
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+    assert!(
+        editor
+            .pane_tree
+            .leaves()
+            .iter()
+            .any(|p| p.buffer_id == form),
+        "the form is still shown in the other pane"
+    );
+
+    let _ = editor.handle_effect(Effect::FormSettled {
+        buffer: form,
+        outcome: FormOutcome::Done,
+    });
+
+    assert!(!editor.buffers.contains(form));
+    assert_eq!(editor.pane_tree.active_index(), here, "focus did not move");
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+}
+
+// --- a view: oil ---------------------------------------------------------
+
+fn oil_with_a_rename(dir: &std::path::Path) -> Editor {
+    std::fs::write(dir.join("a.txt"), "").unwrap();
+    let mut editor = boot();
+    editor.do_open_oil(Some(dir.to_path_buf()));
+    let first = Range::new(Position::new(0, 0), Position::new(0, 5));
+    lattice_runtime::block_on(editor.document.apply_edit(Edit::replace(first, "c.txt"))).unwrap();
+    editor.cursor = Position::new(0, 0);
+    editor
+}
+
+#[test]
+fn q_on_a_view_is_the_ordinary_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = oil_with_a_rename(dir.path());
+
+    let out = ex(&mut editor, "q");
+
+    assert!(
+        quits(&out),
+        "a view's `:q` reaches the peer's quit, which closes the pane or \
+         quits the editor under the ordinary dirty guard"
+    );
+    assert!(
+        !echo(&editor).contains("form has unsubmitted changes"),
+        "{}",
+        echo(&editor)
+    );
+}
+
+#[test]
+fn qa_leaves_a_modified_view_to_the_ordinary_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = oil_with_a_rename(dir.path());
+
+    let out = ex(&mut editor, "qa");
+
+    assert!(quits(&out), "the form check covers compose forms only");
+}
+
+#[test]
+fn ctrl_c_ctrl_c_applies_a_view_and_leaves_it_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = oil_with_a_rename(dir.path());
+    let listing = editor.active_pane_buffer_id();
+
+    keys(&mut editor, "<C-c><C-c>");
+
+    assert!(dir.path().join("c.txt").exists(), "{}", echo(&editor));
+    assert!(editor.buffers.contains(listing), "a view stays open");
+}
+
+#[test]
+fn a_view_q_bang_keeps_its_vim_meaning() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = oil_with_a_rename(dir.path());
+
+    let out = ex(&mut editor, "q!");
+
+    assert!(
+        quits(&out),
+        "a view's `:q!` is the ordinary quit, for the peer"
+    );
+    assert!(dir.path().join("a.txt").exists(), "nothing applied");
+}

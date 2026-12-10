@@ -41,7 +41,7 @@ executes in lattice's address space.
 |---|---|
 | `:claude` | Start the IDE server (if needed) and launch the `claude` CLI in a terminal buffer wired to this editor |
 | `:claude-send` | Send the current file + selection to the attached agent as an `@`-mention (adds it to the agent's context) |
-| `:claude-interrupt` (or `<C-c>` in Normal-in-terminal) | Interrupt the agent mid-turn — forwards `<Esc>` to the running `claude` CLI |
+| `:claude-interrupt` (or `<C-g>` in Normal-in-terminal) | Interrupt the agent mid-turn — forwards `<Esc>` to the running `claude` CLI |
 | `:claude-code-start` | Start the IDE server explicitly (no terminal) |
 | `:claude-code-stop` | Stop the IDE server and disconnect the agent |
 
@@ -172,10 +172,13 @@ persist. The review *is* the save: there's no separate write step.
 To stop the agent mid-turn — it's heading down the wrong path, or
 you've seen enough — you have two ways:
 
-- **`<C-c>` in Normal-in-terminal.** Press `<Esc>` to leave
-  Terminal-Insert (dropping into Normal-in-terminal), then `<C-c>`
-  interrupts the running turn. The binding is contributed by
-  `claude-code-mode`, so it only fires on the `:claude` buffer.
+- **`<C-g>` in Normal-in-terminal.** Press `<Esc>` to leave
+  Terminal-Insert (dropping into Normal-in-terminal), then `<C-g>`, the
+  editor's [cancel](help:cancellation), interrupts the running turn and
+  then cancels anything else you started, as it does everywhere. The
+  interrupt is contributed by `claude-code-mode`, so it only fires on
+  the `:claude` buffer, and `<C-c>` stays free for the global chords
+  (magit's `<C-c>g` and `<C-c>f`) there as anywhere.
 - **`:claude-interrupt`** — the explicit ex-command, usable from
   anywhere.
 
@@ -186,11 +189,11 @@ Why not just press `<Esc>`? The agent runs in a [terminal
 buffer](help:terminal-mode), and there `<Esc>` is **modal** — it leaves
 Terminal-Insert and drops you into Normal-in-terminal (so you can
 scroll the agent's output with vim motions). That first `<Esc>` never
-reaches the agent, so it can't interrupt on its own. `<C-c>` (in
+reaches the agent, so it can't interrupt on its own. `<C-g>` (in
 Normal-in-terminal) and `:claude-interrupt` are the explicit ways to
-forward the signal. Note the scope: `<C-c>` interrupts only in
-Normal-in-terminal — while you're typing in Terminal-Insert, `<C-c>`
-stays the shell's own SIGINT, as in any terminal.
+forward the signal. Note the scope: `<C-g>` interrupts only in
+Normal-in-terminal — while you're typing in Terminal-Insert, every key
+goes to the agent's terminal, `<C-c>` included, as in any terminal.
 
 ---
 

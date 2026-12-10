@@ -57,6 +57,9 @@ pub fn effect_is_host_complete(effect: &Effect) -> bool {
         | Effect::SaveBuffer { .. }
         | Effect::SaveAllBuffers
         | Effect::QuitEditor { .. }
+        | Effect::Form(_)
+        | Effect::FormSettled { .. }
+        | Effect::FormDiscard
         | Effect::OpenBuffer { .. }
         | Effect::OpenBufferAt { .. }
         | Effect::OpenInTarget { .. }

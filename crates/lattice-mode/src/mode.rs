@@ -744,24 +744,26 @@ pub trait Mode: Send + Sync + 'static {
     /// swallowed, so the absence is spoken.
     ///
     /// See `docs/dev/architecture/mode-architecture.md` §5.5.
-    fn refresh_action(&self) -> Option<&'static str> {
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         None
     }
 
-    /// Which of this mode's own actions `:w` runs in place of writing a file,
-    /// or `None` (the default) when `:w` means what it always does.
+    /// Whether this mode's buffers are forms to submit rather than files to
+    /// keep, and how: `None` (the default) for an ordinary buffer.
     ///
-    /// For a buffer whose text is a form to submit, not a file to keep: a
-    /// system prompt being edited, a commit message. `:w` then means "apply
-    /// this", and nothing may touch the disk. Like
-    /// [`refresh_action`](Self::refresh_action) this declares a **target, not a
-    /// body**: the handler stays in [`action_handlers`](Self::action_handlers),
-    /// and the host learns nothing about what any particular buffer submits.
+    /// A commit message, a system prompt, the customize view. Declaring a
+    /// form pulls in [`form-mode`](crate::form_mode::FormMode), which owns
+    /// every way in and out of it — `:w`, `:wq`, `:x`, `:q`, `:q!`,
+    /// `C-c C-c`, `C-c C-k` — and what follows each: closing the form,
+    /// marking it clean, refusing to lose text. Like
+    /// [`refresh_action`](Self::refresh_action) the spec names **targets, not
+    /// bodies**: the submit and discard handlers stay in
+    /// [`action_handlers`](Self::action_handlers), report how they went with
+    /// `Effect::Form`, and never close their own buffer.
     ///
-    /// Only a bare `:w` is claimed. `:w <path>` still writes a copy, as in vim.
-    /// The host resolves it with `Editor::resolve_write_action`, walking active
-    /// modes the way `refresh_action` does.
-    fn write_action(&self) -> Option<&'static str> {
+    /// The host resolves it walking active modes the way `refresh_action`
+    /// does, most specific first. See `docs/dev/architecture/form-mode.md`.
+    fn form(&self) -> Option<crate::form_mode::FormSpec> {
         None
     }
 
@@ -776,7 +778,7 @@ pub trait Mode: Send + Sync + 'static {
     ///
     /// `None` — the default — means this mode's buffers keep `<Tab>` as
     /// jump-list-forward, which is what every ordinary document wants.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         None
     }
 
@@ -957,11 +959,11 @@ pub trait DynMode: Send + Sync + 'static {
     /// Forwards to [`Mode::invocation_runner`].
     fn invocation_runner(&self) -> Option<ModeId>;
     /// Forwards to [`Mode::refresh_action`].
-    fn refresh_action(&self) -> Option<&'static str>;
-    /// Forwards to [`Mode::write_action`].
-    fn write_action(&self) -> Option<&'static str>;
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>>;
+    /// Forwards to [`Mode::form`].
+    fn form(&self) -> Option<crate::form_mode::FormSpec>;
     /// Forwards to [`Mode::fold_toggle_action`].
-    fn fold_toggle_action(&self) -> Option<&'static str>;
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>>;
     /// Forwards to [`Mode::refresh_on_open`].
     fn refresh_on_open(&self) -> bool;
     /// Forwards to [`Mode::activation_policy`].
@@ -1028,13 +1030,13 @@ impl<M: Mode> DynMode for M {
     fn invocation_runner(&self) -> Option<ModeId> {
         <M as Mode>::invocation_runner(self)
     }
-    fn refresh_action(&self) -> Option<&'static str> {
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         <M as Mode>::refresh_action(self)
     }
-    fn write_action(&self) -> Option<&'static str> {
-        <M as Mode>::write_action(self)
+    fn form(&self) -> Option<crate::form_mode::FormSpec> {
+        <M as Mode>::form(self)
     }
-    fn fold_toggle_action(&self) -> Option<&'static str> {
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
         <M as Mode>::fold_toggle_action(self)
     }
     fn refresh_on_open(&self) -> bool {

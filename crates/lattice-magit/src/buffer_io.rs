@@ -29,6 +29,16 @@ pub(crate) async fn replace_buffer_text(handle: &Arc<dyn Document>, text: String
     let _ = replace(handle, text).await;
 }
 
+/// A compose form's opening text: a seed is not a change, so the buffer is
+/// marked clean after it. An untouched commit buffer then closes on `:q`
+/// without a `!`, and one the user typed in refuses to lose that text.
+pub(crate) async fn seed_form_text(handle: &Arc<dyn Document>, text: String) {
+    if replace(handle, text).await.is_some() {
+        // Fails only when the buffer is gone, like the write itself.
+        let _ = handle.mark_clean().await;
+    }
+}
+
 /// [`replace_buffer_text`], then [`Event::DocumentChanged`] on `events`.
 ///
 /// A write through a document handle reaches no subscriber by itself:

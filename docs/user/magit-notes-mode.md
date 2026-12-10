@@ -1,6 +1,6 @@
 ---
-summary: "magit-notes-mode: the note attached to one commit, as an editable buffer. C-c C-c saves, C-c C-k closes without saving; clearing the buffer removes the note."
-related: [magit, magit-revision-mode, ex:magit-note-edit, ex:magit-note-remove, ex:magit-note-merge]
+summary: "magit-notes-mode: the note attached to one commit, as an editable buffer. :w or C-c C-c saves, C-c C-k closes without saving; clearing the buffer removes the note."
+related: [magit, magit-revision-mode, ex:magit-note-edit, ex:magit-note-remove, ex:magit-note-merge, form-mode]
 ---
 
 # magit-notes-mode
@@ -30,11 +30,12 @@ written against the right one.
 
 | Chord | Action |
 |---|---|
-| `C-c C-c` | Save the note |
-| `C-c C-k` | Close without saving |
+| `:w`, `C-c C-c` | Save the note |
+| `C-c C-k`, `:q!` | Close without saving |
 
 Editing is ordinary vim — this is one of the few magit buffers that is
-**not** read-only, because typing in it is the point.
+**not** read-only, because typing in it is the point. The buffer is a
+form, so `:wq`, `:x` and `:q` follow [`:help form-mode`](help:form-mode).
 
 ## Behaviour worth knowing
 
@@ -43,10 +44,10 @@ Editing is ordinary vim — this is one of the few magit buffers that is
   Doing that on a commit that never had a note is not an error either.
 - **Saving overwrites.** The buffer was seeded with the existing note,
   so refusing to replace it would refuse every edit after the first.
-- **The buffer closes as soon as the write is kicked off,** not when it
-  finishes — the same optimistic close
-  [`magit-commit-mode`](help:magit-commit-mode) makes. A failure is
-  logged rather than reported back into a buffer that has gone.
+- **The buffer closes once git has written the note,** as
+  [`magit-commit-mode`](help:magit-commit-mode) does with a commit. If
+  git refuses, it stays open with your text and the reason arrives as a
+  notification.
 - **You never see `$EDITOR`.** `git notes edit` would open one, which
   inside an editor means a child process waiting on a terminal that
   isn't there. This buffer *is* the editor.

@@ -107,10 +107,34 @@ modes::register_mode(&ModeDeclaration {
     // the operator-pending layer — a plain binding could not
     // give `gc` a motion, and would kill `gcc` besides.
     keymap: Vec::new(),
+    form: None,
+    refresh_action: None,
+    fold_toggle_action: None,
 });
 ```
 
-## Types (8)
+**Example — Declare a mode whose buffers are forms, submitted and discarded through the plugin's own actions** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+modes::register_mode(&ModeDeclaration {
+    id: "multiseam-form-mode".to_string(),
+    kind: ModeKind::Minor,
+    activation_policy: ActivationPolicy::Manual,
+    capabilities: ModeCapabilities::empty(),
+    keymap: vec![],
+    target_language: None,
+    options: vec![],
+    form: Some(FormSpec {
+        kind: FormKind::Compose,
+        submit: "multiseam-form-submit".to_string(),
+        discard: Some("multiseam-form-cleanup".to_string()),
+    }),
+    refresh_action: Some("multiseam-read".to_string()),
+    fold_toggle_action: None,
+});
+```
+
+## Types (10)
 
 ### enum `mode-kind`
 
@@ -257,6 +281,55 @@ plugin's options.
 - `value`: `string`
 - `priority`: [`override-priority`](#enum-override-priority)
 
+### enum `form-kind`
+
+```wit
+enum form-kind {
+    compose,
+    view,
+}
+```
+
+What a submit does to a form afterwards, and what the quits mean in
+it — mirrors `lattice_mode::FormKind`.
+
+**Cases**
+
+- `compose` — Written once, then gone: a capture, a commit message. A submit
+  closes it, and so does every quit; it never closes a pane or quits
+  the editor. `:q` refuses while it holds text that was typed and not
+  submitted.
+- `view` — A view edited and applied repeatedly. A submit leaves it open and
+  clean, and its quits are the ordinary ones.
+
+### record `form-spec`
+
+```wit
+record form-spec {
+    kind: form-kind,
+    submit: string,
+    discard: option<string>,
+}
+```
+
+A mode's declaration that its buffers are forms — mirrors
+`lattice_mode::FormSpec`. `form-mode` then owns every way in and out
+of them: `:w`, `:wq`, `:x`, `:q`, `:q!`, `C-c C-c` and `C-c C-k`.
+
+The names are commands, resolved as a keymap binding's `command` is.
+The submit reports how it went with `effect::form`; one that reports
+nothing counts as `kept` (the form stays open with its text). A submit
+whose work finishes later reports `pending` and posts
+`effect::form-settled` when it does.
+
+**Fields**
+
+- `kind`: [`form-kind`](#enum-form-kind)
+- `submit`: `string` — The command that submits.
+- `discard`: `option<string>` — Cleanup to run before a discard closes the form; `none` when
+  closing is all a discard takes. A cleanup reporting `kept` (it
+  asked a question) leaves the form open.
+
 ### record `mode-declaration`
 
 ```wit
@@ -268,6 +341,9 @@ record mode-declaration {
     keymap: list<mode-keymap-binding>,
     target-language: option<string>,
     options: list<mode-option-override>,
+    form: option<form-spec>,
+    refresh-action: option<string>,
+    fold-toggle-action: option<string>,
 }
 ```
 
@@ -312,4 +388,14 @@ a plugin mode can write ONLY its own layer (PH7.11b write-gate).
   machine and wrong everywhere else.
 
   Empty is the normal case and costs nothing.
+- `form`: `option<form-spec>` — Makes this mode's buffers forms and pulls in `form-mode`. A submit
+  or discard naming no registered command drops the form, with a
+  warning naming the mode; the mode still registers.
+- `refresh-action`: `option<string>` — The command `gr` runs in this mode's buffers, and the declaration
+  that pulls in `refreshable-view-mode`, the shared minor owning the
+  chord. `none` for a buffer with nothing to refresh.
+- `fold-toggle-action`: `option<string>` — The command `<Tab>` runs in this mode's buffers, and the
+  declaration that pulls in `foldable-view-mode`.
+  `"action:view-fold-toggle-default"` is the ordinary "cycle the fold at the
+  cursor"; `none` keeps `<Tab>` as jump-list-forward.
 

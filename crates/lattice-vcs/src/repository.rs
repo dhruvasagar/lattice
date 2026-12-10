@@ -38,6 +38,11 @@ use crate::{Result, VcsError};
 /// Requires git ≥ 2.15 (2017).
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 
+/// A blob's id, opaque outside this crate: two are equal exactly when the
+/// content they name is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BlobId(gix::ObjectId);
+
 /// Wraps a [`gix::Repository`], representing an open git repository.
 ///
 /// Created via [`Repository::discover`], which walks up from `path`
@@ -97,6 +102,32 @@ impl Repository {
         };
         let path = crate::blob::tree_path(rel_path);
         index.entry_index_by_path(path.as_str().into()).is_ok()
+    }
+
+    /// The blob each of `paths` (relative to the working tree root) has at
+    /// HEAD, in order: `None` for a path HEAD does not hold, which is every
+    /// path while HEAD is unborn. Reads HEAD's tree once, in process, however
+    /// many paths are asked about. `Err` when HEAD or its tree cannot be
+    /// read.
+    pub fn head_blobs(&self, paths: &[&Path]) -> Result<Vec<Option<BlobId>>> {
+        let missing = |what: String| VcsError::ObjectNotFound(what);
+        let tree = self
+            .inner
+            .head_tree_id_or_empty()
+            .map_err(|e| missing(format!("HEAD: {e}")))?
+            .object()
+            .map_err(|e| missing(format!("HEAD^{{tree}}: {e}")))?
+            .peel_to_tree()
+            .map_err(|e| missing(format!("HEAD^{{tree}}: {e}")))?;
+        paths
+            .iter()
+            .map(|path| {
+                let entry = tree
+                    .lookup_entry_by_path(path)
+                    .map_err(|e| missing(format!("HEAD:{}: {e}", path.display())))?;
+                Ok(entry.map(|e| BlobId(e.object_id())))
+            })
+            .collect()
     }
 
     /// The absolute path of the repository's `.git` directory.

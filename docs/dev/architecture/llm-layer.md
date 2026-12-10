@@ -82,9 +82,10 @@ same layer the dispatcher walks, so it can never list a chord that will not fire
 transient on the bare prefix was weighed and deferred: it needs the prefix node to be both
 bound and a prefix, resolved by a vim-style `timeoutlen`, and an effect that starts an
 operator from a menu row. Both are generic host mechanisms (which-key.md §7 names the
-escalation as its intended follow-up), not llm features. Until then, a buffer that binds the
-prefix's first key by itself (`<C-c>` in `*compilation*`) shadows the llm chords there, by the
-trie's terminal-wins rule.
+escalation as its intended follow-up), not llm features. Until then, a buffer that bound the
+prefix's first key by itself would shadow the llm chords there, by the trie's terminal-wins
+rule; `every_mode_chord_resolves.rs` refuses a mode binding the start of a universal mode's
+chord.
 
 ## 3. The dedicated buffer
 
@@ -770,9 +771,10 @@ a non-mutating operator `.` repeats, its prompt replayed pre-filled), operator b
 a subsystem's check names work it would lose, so a request in flight is never dropped silently),
 a displayed-buffer query (`BufferStore::is_displayed`, LL.14d: the host records which buffers
 the current tab shows on each publish, so a chat answering behind a closed window can say so and
-one in view stays quiet), and `Mode::write_action` (a form buffer such as `:llm-system` is
-submitted, not saved, so a mode must be able to claim a bare `:w` the way it claims `gr`
-through `refresh_action`, rather than the host knowing system prompts).
+one in view stays quiet), and a way for a mode to claim a bare `:w` (a form buffer such as
+`:llm-system` is submitted, not saved). That seam is now `Mode::form` and `form-mode`
+(`form-mode.md`), which owns the whole lifecycle of every form so the host never knows
+system prompts.
 
 ## 11. Open questions
 

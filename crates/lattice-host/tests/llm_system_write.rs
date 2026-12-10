@@ -1,8 +1,8 @@
 //! LL.8: `:llm-system` edits the system prompt in an ordinary buffer. `:w`
 //! applies it to the session the buffer was opened from and writes nothing to
 //! disk; `:q!` discards. Drives a real `Editor::boot`, so the ex-command, the
-//! synthetic-buffer open, the mode's `write_action` and the host's `:w` seam
-//! are all live.
+//! synthetic-buffer open, the mode's `form()` and `form-mode`'s lifecycle are
+//! all live.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
@@ -91,11 +91,23 @@ async fn q_bang_discards() {
     editor
         .apply_edit_blocking(Edit::insert(Position::new(0, 0), "never applied"))
         .unwrap();
-    ex(&mut editor, "q!");
+    let mut out = DispatchOutcome::default();
+    editor.execute_ex_line("q!", &mut out);
     assert_eq!(
         editor.resolved_option::<LlmSystem>(origin).as_str(),
         "",
         "a discarded edit changed nothing"
+    );
+    assert_eq!(
+        editor.active_pane_buffer_id(),
+        origin,
+        "back where it came from"
+    );
+    assert!(
+        !out.effects
+            .iter()
+            .any(|e| matches!(e, lattice_grammar::Effect::QuitEditor { .. })),
+        "a compose form's quit closes the form, never the pane or the editor"
     );
 }
 
@@ -115,9 +127,9 @@ async fn w_with_a_path_still_writes_a_copy_and_does_not_apply() {
     assert!(editor.buffers.contains(system), "a copy is not an apply");
 }
 
-/// `:wq` / `:x` are `Many[SaveBuffer, QuitEditor{Pane}]`. The write action
-/// closes the form, so a quit that followed would be spent on the user's own
-/// buffer. The write ends the sequence: the quit is spent on the form.
+/// `:wq` / `:x` are `Many[SaveBuffer, QuitEditor{Pane}]`. Submitting closes
+/// the form, so a quit that followed would be spent on the user's own buffer.
+/// The submit ends the sequence: the quit is spent on the form.
 async fn write_and_quit_keeps_the_target(line: &str) {
     let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
     let origin = editor.active_pane_buffer_id();

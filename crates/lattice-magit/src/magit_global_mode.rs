@@ -3717,15 +3717,85 @@ pub(crate) fn spawn_repo_task<R>(
 where
     R: Into<TaskResult> + Send + 'static,
 {
+    spawn_repo_task_then(workdir, identity, label, work, |_| {})
+}
+
+/// [`spawn_repo_task`], then `then` with how it ended, after the report.
+/// A compose buffer's confirm settles its form there: the buffer closes
+/// once git took the message, and stays open with it when git refused.
+pub(crate) fn spawn_repo_task_then<R>(
+    workdir: std::path::PathBuf,
+    identity: &str,
+    label: String,
+    work: impl FnOnce(&std::path::Path) -> R + Send + 'static,
+    then: impl FnOnce(&TaskResult) + Send + 'static,
+) -> Result<(), Effect>
+where
+    R: Into<TaskResult> + Send + 'static,
+{
     let mutation = RepoMutation::begin(&workdir, identity, &label)?;
     let scope_dir = workdir.clone();
     tokio::task::spawn(async move {
         let result = tokio::task::spawn_blocking(move || mutation.run(|| work(&workdir).into()))
             .await
             .unwrap_or_else(|e| TaskResult::Failed(e.to_string()));
-        finish_task(&scope_dir, &label, result);
+        finish_task(&scope_dir, &label, result.clone());
+        then(&result);
     });
     Ok(())
+}
+
+/// The form outcome of a compose buffer's git task. A stop (a conflict, a
+/// rebase pausing on `edit`) still consumed the message, so the buffer
+/// closes as it does on success; only a failure keeps it, with the text
+/// the user can fix and submit again.
+pub(crate) fn form_outcome(result: &TaskResult) -> lattice_grammar::FormOutcome {
+    match result {
+        TaskResult::Done(_) | TaskResult::Stopped(_) => lattice_grammar::FormOutcome::Done,
+        TaskResult::Failed(_) => lattice_grammar::FormOutcome::Kept,
+    }
+}
+
+/// `effect`, and the form keeps its text: a compose buffer's confirm that
+/// refused before starting anything.
+pub(crate) fn form_kept(effect: Effect) -> Effect {
+    Effect::Many(vec![
+        effect,
+        Effect::Form(lattice_grammar::FormOutcome::Kept),
+    ])
+}
+
+/// The confirm of a compose buffer: run `work` as a repository task and
+/// report `Pending`, settling the form on `ctx`'s buffer when git answers.
+/// A refused start (the same task still running) keeps the form, and so
+/// does a missing settle bus: a form that could never settle would refuse
+/// every later submit, so nothing starts.
+pub(crate) fn submit_compose<R>(
+    ctx: &lattice_mode::ActionContext<'_>,
+    workdir: std::path::PathBuf,
+    label: String,
+    work: impl FnOnce(&std::path::Path) -> R + Send + 'static,
+) -> Effect
+where
+    R: Into<TaskResult> + Send + 'static,
+{
+    use lattice_grammar::FormOutcome;
+    let buffer = lattice_core::BufferId(ctx.buffer_id.0 as u32);
+    let Some(bus) = ctx.services.get::<lattice_mode::FormSettleBus>() else {
+        tracing::warn!("magit: no form settle bus is installed; nothing was submitted");
+        return form_kept(Effect::Echo {
+            level: lattice_grammar::EchoLevel::Error,
+            text: format!("magit: cannot {label} here (no form settle bus)"),
+        });
+    };
+    let identity = label.clone();
+    let started = spawn_repo_task_then(workdir, &identity, label, work, move |result| {
+        lattice_mode::form_mode::settle(Some(&bus), buffer, form_outcome(result));
+    });
+    match started {
+        Ok(()) => Effect::Form(FormOutcome::Pending),
+        Err(refused) => form_kept(refused),
+    }
 }
 
 /// The bus `finish_task` publishes on, for modes that need to LISTEN

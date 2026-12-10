@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use lattice_core::BufferKind;
 use lattice_core::ui::pane::OpenTarget;
-use lattice_grammar::Effect;
+use lattice_grammar::{Effect, FormOutcome};
 use lattice_mode::{
     ActionContext, ActionHandler, ActionHandlerContribution, BufferLocal, CapabilitySet, Keymap,
     KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind, ModeRegistry, keymap_entry,
@@ -95,10 +95,11 @@ impl Mode for OilMode {
     fn keymap(&self) -> Keymap {
         Keymap::from_entries(oil_mode_keymap_entries())
     }
-    /// `:w` applies the listing's edits to the directory rather than writing
-    /// the listing anywhere: the buffer is a form over the directory.
-    fn write_action(&self) -> Option<&'static str> {
-        Some(OIL_WRITE_ACTION)
+    /// The listing is a form over the directory, and a view: `:w` and
+    /// `C-c C-c` apply its edits and leave it open; `C-c C-k` closes it,
+    /// dropping the edits; `:q` keeps its vim meaning.
+    fn form(&self) -> Option<lattice_mode::FormSpec> {
+        Some(lattice_mode::FormSpec::view(OIL_WRITE_ACTION))
     }
     /// LM.3: the navigation/open chord bodies, mode-owned (they were the
     /// host's `do_oil_follow` / `do_oil_navigate_up` + the `BufferKind::Oil`
@@ -179,7 +180,7 @@ pub(crate) fn oil_parent_directory(ctx: &ActionContext<'_>) -> Option<Effect> {
     })
 }
 
-/// The action `:w` runs in an oil buffer ([`Mode::write_action`]).
+/// The action `:w` runs in an oil buffer (its [`Mode::form`] submit).
 pub(crate) const OIL_WRITE_ACTION: &str = "action:oil-write";
 
 /// The `y` of the question `:w` asks before deleting a directory that still
@@ -200,10 +201,33 @@ pub(crate) const OIL_WRITE_CONFIRMED_ACTION: &str = "action:oil-write-confirmed"
 /// directory still holding something touches nothing and asks instead; its
 /// `y` runs this again without asking. Answering anything else cannot reach
 /// the disk, because the code that deletes is never run.
+///
+/// As the form's submit (`ask` set) it reports its outcome: `Kept` for a
+/// refusal or a question, `Done` once applied. The question's `y` runs
+/// outside the submit, so it settles the form itself when the apply lands.
 fn oil_write(ctx: &ActionContext<'_>, ask: bool) -> Effect {
-    let error = |text: String| Effect::Echo {
-        level: lattice_grammar::EchoLevel::Error,
-        text,
+    let view = lattice_core::BufferId(ctx.buffer_id.0 as u32);
+    let (effect, outcome) = oil_write_body(ctx, ask);
+    let report = if ask {
+        Effect::Form(outcome)
+    } else {
+        Effect::FormSettled {
+            buffer: view,
+            outcome,
+        }
+    };
+    Effect::Many(vec![effect, report])
+}
+
+fn oil_write_body(ctx: &ActionContext<'_>, ask: bool) -> (Effect, FormOutcome) {
+    let error = |text: String| {
+        (
+            Effect::Echo {
+                level: lattice_grammar::EchoLevel::Error,
+                text,
+            },
+            FormOutcome::Kept,
+        )
     };
     let Some(dir) = ctx.buffer_local::<OilDir>().map(|d| d.0.clone()) else {
         return error("oil: this buffer has no directory to apply to".to_string());
@@ -227,12 +251,15 @@ fn oil_write(ctx: &ActionContext<'_>, ask: bool) -> Effect {
     if ask && confirm_delete(ctx) {
         let doomed = snapshot.non_empty_dirs_to_delete(&dir, &text);
         if !doomed.is_empty() {
-            return Effect::Confirm {
-                prompt: delete_prompt(&doomed),
-                yes_action: OIL_WRITE_CONFIRMED_ACTION.to_string(),
-                no_action: None,
-                args: lattice_grammar::Args::None,
-            };
+            return (
+                Effect::Confirm {
+                    prompt: delete_prompt(&doomed),
+                    yes_action: OIL_WRITE_CONFIRMED_ACTION.to_string(),
+                    no_action: None,
+                    args: lattice_grammar::Args::None,
+                },
+                FormOutcome::Kept,
+            );
         }
     }
     if let Err(e) = snapshot.apply(&dir, &text) {
@@ -246,17 +273,20 @@ fn oil_write(ctx: &ActionContext<'_>, ask: bool) -> Effect {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
-    Effect::Many(vec![
-        Effect::OilNavigate {
-            view,
-            dir: dir.clone(),
-            focus,
-        },
-        Effect::Echo {
-            level: lattice_grammar::EchoLevel::Info,
-            text: format!("oil: applied changes in {}", dir.display()),
-        },
-    ])
+    (
+        Effect::Many(vec![
+            Effect::OilNavigate {
+                view,
+                dir: dir.clone(),
+                focus,
+            },
+            Effect::Echo {
+                level: lattice_grammar::EchoLevel::Info,
+                text: format!("oil: applied changes in {}", dir.display()),
+            },
+        ]),
+        FormOutcome::Done,
+    )
 }
 
 /// Whether `:w` asks before deleting a non-empty directory. A missing config

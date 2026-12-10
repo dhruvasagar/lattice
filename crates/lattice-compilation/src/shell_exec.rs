@@ -4,7 +4,7 @@
 //! The text is one script: it goes to the shell whole, newlines included, so
 //! a range of several lines runs as a terminal would run it pasted — one
 //! shell, shared `cd` and variables, heredocs intact. Its output lands in
-//! `*shell-command*`, with `<C-c>` to stop it and `gr` to run it again.
+//! `*shell-command*`, with `<C-g>` to stop it and `gr` to run it again.
 //!
 //! `g!` and not `!`: vim's `!{motion}` is the filter operator, which
 //! replaces lines with a command's output. Running text is a different job,

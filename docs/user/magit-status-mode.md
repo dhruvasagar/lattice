@@ -350,8 +350,8 @@ Hunk navigation only works for files whose diff is currently expanded
 
 Press `cc` to open the [commit buffer](help:magit-commit-mode)
 (`*magit:commit:<repo>*`). The commit buffer shows the staged diff as a read-
-only preview and provides an editable message region. `C-c C-c` creates
-the commit; `C-c C-k` aborts.
+only preview and provides an editable message region. `:w` or `C-c C-c`
+creates the commit; `C-c C-k` aborts.
 
 After committing, the buffer refreshes as part of the commit action —
 the staged section clears and the recent-commits section updates.
@@ -359,7 +359,8 @@ the staged section clears and the recent-commits section updates.
 ### Amend (`ca`)
 
 Press `ca` to amend the previous commit. The commit buffer opens with
-the previous message pre-populated. `C-c C-c` amends; `C-c C-k` aborts.
+the previous message pre-populated. `:w` or `C-c C-c` amends; `C-c C-k`
+aborts.
 
 ---
 

@@ -278,9 +278,10 @@ impl Mode for CustomizeMode {
             .collect()
     }
 
-    /// A bare `:w` applies the text to the options it shows.
-    fn write_action(&self) -> Option<&'static str> {
-        Some(APPLY_ACTION)
+    /// A view: `:w` and `C-c C-c` apply the text to the options it shows and
+    /// leave it open; `C-c C-k` closes it, dropping what was not applied.
+    fn form(&self) -> Option<crate::FormSpec> {
+        Some(crate::FormSpec::view(APPLY_ACTION))
     }
 
     /// The view is text the user types values into, so Insert-mode
@@ -310,13 +311,13 @@ impl Mode for CustomizeMode {
     }
 
     /// `<Tab>` folds the option at the cursor: its doc, leaving its value.
-    fn fold_toggle_action(&self) -> Option<&'static str> {
-        Some(crate::FOLD_TOGGLE_DEFAULT_ACTION)
+    fn fold_toggle_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(crate::FOLD_TOGGLE_DEFAULT_ACTION.into())
     }
 
     /// `gr` reads the values again.
-    fn refresh_action(&self) -> Option<&'static str> {
-        Some(REFRESH_ACTION)
+    fn refresh_action(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(REFRESH_ACTION.into())
     }
 
     /// A view shows what the options hold, so opening it again shows what
@@ -665,7 +666,7 @@ fn report_applied(config: &ConfigRegistry, applied: &[(String, ConfigValue)]) ->
 fn apply(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
     let here = match view_here(ctx)? {
         Ok(here) => here,
-        Err(e) => return Some(error(e)),
+        Err(e) => return Some(kept(error(e))),
     };
     let handle = here.store.handle_for(here.id)?;
     let text = handle.snapshot().buffer.as_string();
@@ -686,7 +687,7 @@ fn apply(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
             first.message
         );
         view_marks.set_failures(report.failures);
-        return Some(error(text));
+        return Some(kept(error(text)));
     }
     view_marks.set_failures(Vec::new());
     if report.changes.is_empty() {
@@ -695,10 +696,10 @@ fn apply(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
             here.id,
             &view::render(&here.view, &here.config),
         );
-        return Some(echo(
-            EchoLevel::Info,
-            "customize: nothing to apply".to_string(),
-        ));
+        return Some(Effect::Many(vec![
+            echo(EchoLevel::Info, "customize: nothing to apply".to_string()),
+            Effect::Form(lattice_grammar::FormOutcome::Done),
+        ]));
     }
     // The text is accepted whole, so it is no longer an unapplied edit; the
     // refresh that follows the `:set`s writes what the options then hold.
@@ -722,7 +723,17 @@ fn apply(ctx: &ActionContext<'_>, marks: &Marks) -> Option<Effect> {
         id: REFRESH_ACTION.to_string(),
         args: Args::String(AFTER_APPLY.to_string()),
     });
+    effects.push(Effect::Form(lattice_grammar::FormOutcome::Done));
     Some(Effect::Many(effects))
+}
+
+/// `effect`, reported to the form lifecycle as applying nothing: the view
+/// stays open with the user's text, and a `:wq` does not quit.
+fn kept(effect: Effect) -> Effect {
+    Effect::Many(vec![
+        effect,
+        Effect::Form(lattice_grammar::FormOutcome::Kept),
+    ])
 }
 
 /// [`SYNC_ACTION`]'s body: the option named in the arguments changed, so

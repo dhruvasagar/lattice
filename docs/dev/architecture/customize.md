@@ -237,25 +237,24 @@ and returns to Normal mode. Both peers already draw that popup in place. A
 centred picker was rejected for opening away from the value, and a dropdown
 widget of its own for being the window peer's alone.
 
-## 6. `:w` belongs to the mode
+## 6. The view is a form
 
-A mode claims a bare `:w` by naming one of its actions:
+The view declares itself a form, of the view kind, submitted by its apply
+action:
 
 ```rust
-trait Mode {
-	/// The action a bare `:w` dispatches in this mode's buffers instead of
-	/// writing a file. `None` (the default): `:w` writes the buffer's file.
-	fn write_action(&self) -> Option<&'static str> { None }
+fn form(&self) -> Option<FormSpec> {
+	Some(FormSpec::view(APPLY_ACTION))
 }
 ```
 
-The same shape as `fold_toggle_action()` and `refresh_action()`: the mode names
-its action, and the host's generic `:w` (`Editor::run_write_action`, walking the
-active modes) dispatches it with the buffer's locals, so the handler can read the
-state its text is a form over. `:w <path>` still writes a copy, as it does from
-any buffer. The seam came with the LLM system-prompt buffer; oil's `:w`, which was
-a `BufferKind::Oil` branch inside the host's file write, moved onto it before
-customize became its third user.
+Everything around the apply is `form-mode`'s, as it is for every form
+(`form-mode.md`): `:w` and `C-c C-c` run it with the buffer's locals, `C-c C-k`
+closes the view, `:q` is the ordinary quit, and a `:wq` quits only once the
+apply reported done. The apply reports how it went: `Done` when the
+values were applied (or there was nothing to apply), `Kept` when a line refused,
+so a refused `:wq` leaves the user's edits on screen. `:w <path>` still writes a
+copy, as it does from any buffer.
 
 ## 7. Ownership
 
@@ -275,10 +274,10 @@ different things. Opening a view again re-renders it through
 read-only gate, marked clean), because a refresh run on open must apply itself.
 
 The mode owns: rendering the view, its keymap and folds (one fold per option),
-`write_action` (`:w`), `:customize-save` and `:customize-reset`, the completion
+the form's apply (`:w`), `:customize-save` and `:customize-reset`, the completion
 source, the live diagnostics, the headerline, and the field source that marks its
 values. The host keeps only generic seams, none of which names customize:
-`:w` dispatching a declared action, `Effect::SetOption`, the cells worker
+`form-mode`'s lifecycle running a declared submit, `Effect::SetOption`, the cells worker
 laying a field's theme element over its bytes, the click that turns a field
 into a text edit, and the window peer's box under each field.
 

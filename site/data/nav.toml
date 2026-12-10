@@ -417,6 +417,7 @@ docs = [
   "plugin-trace-mode",
   "plugin-output-mode",
   "version-mode",
+  "report-issue-mode",
 ]
 
 [[section.group]]
@@ -425,6 +426,7 @@ description = "Modes that exist so several buffer kinds share one implementation
 docs = [
   "refreshable-view-mode",
   "foldable-view-mode",
+  "form-mode",
   "directory-listing-mode",
 ]
 
@@ -449,6 +451,7 @@ docs = [
 "plugin-output-mode"   = "Plugin output buffer"
 "refreshable-view-mode" = "gr — refresh a view"
 "foldable-view-mode"   = "Tab — fold a block"
+"form-mode"            = "Forms — :w, C-c C-c, C-c C-k"
 "directory-listing-mode" = "Listing presentation"
 "getting-started"      = "First steps"
 "tutor-mode"           = "Interactive tutor"

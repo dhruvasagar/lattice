@@ -1161,6 +1161,7 @@ impl App {
             | Effect::Form(_)
             | Effect::FormSettled { .. }
             | Effect::FormDiscard
+            | Effect::FormSubmit
             // D-fix.4: terminal input (`:claude-interrupt`) is host-applied.
             | Effect::TerminalInput(_)
             // CR.0: host's `handle_effect` translates `ApplyEdit` into
@@ -1557,6 +1558,7 @@ fn effect_mutates_or_yanks(effect: &Effect) -> bool {
         | Effect::Form(_)
         | Effect::FormSettled { .. }
         | Effect::FormDiscard
+        | Effect::FormSubmit
         | Effect::OpenBuffer { .. }
         | Effect::OpenBufferAt { .. }
         // LM.0: opens a buffer in a target pane — same class as OpenBufferAt.
@@ -1732,6 +1734,7 @@ fn effect_mutates(effect: &Effect) -> bool {
         | Effect::Form(_)
         | Effect::FormSettled { .. }
         | Effect::FormDiscard
+        | Effect::FormSubmit
         | Effect::OpenBuffer { .. }
         | Effect::OpenBufferAt { .. }
         // LM.0: opens a buffer in a target pane — same class as OpenBufferAt.

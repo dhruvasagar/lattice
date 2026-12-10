@@ -371,12 +371,8 @@ impl lattice_mode::Mode for FilingForm {
     }
 }
 
-/// Register [`FilingForm`], with a submit writing into `target`, and open
-/// a form of it; returns (origin, form).
-fn filing_form(
-    editor: &mut Editor,
-    target: std::path::PathBuf,
-) -> (lattice_core::BufferId, lattice_core::BufferId) {
+/// Register [`FilingForm`], with a submit writing into `target`.
+fn register_filing_form(editor: &mut Editor, target: std::path::PathBuf) {
     let mut modes = (**editor.mode_registry.load()).clone();
     modes.register(FilingForm).unwrap();
     editor.mode_registry.store(std::sync::Arc::new(modes));
@@ -397,7 +393,8 @@ fn filing_form(
                         text: "* Filed\n".to_string(),
                         cut: None,
                         create_parents: false,
-                        save: false,
+                        // As org's capture does: the filed entry is on disk.
+                        save: true,
                     },
                     Effect::Form(FormOutcome::Done),
                 ]))
@@ -406,7 +403,15 @@ fn filing_form(
         },
     );
     handle.store(std::sync::Arc::new(commands));
+}
 
+/// Register [`FilingForm`], with a submit writing into `target`, and open
+/// a form of it with no file of its own; returns (origin, form).
+fn filing_form(
+    editor: &mut Editor,
+    target: std::path::PathBuf,
+) -> (lattice_core::BufferId, lattice_core::BufferId) {
+    register_filing_form(editor, target);
     let origin = editor.active_pane_buffer_id();
     editor.open_synthetic_buffer_seeded(
         "*filing-form*",
@@ -455,4 +460,91 @@ async fn a_submit_whose_write_fails_keeps_the_form_and_its_text() {
         "its text is unsubmitted"
     );
     assert!(!quits(&out), "and the quit of `:wq` does not run");
+}
+
+/// A [`FilingForm`] that is a file of its own, `draft`, filing into
+/// `target`, as an org capture is; returns (origin, form).
+fn draft_form(
+    editor: &mut Editor,
+    draft: &std::path::Path,
+    target: std::path::PathBuf,
+) -> (lattice_core::BufferId, lattice_core::BufferId) {
+    register_filing_form(editor, target);
+    let origin = editor.active_pane_buffer_id();
+    let _ = editor.open_buffer_at(
+        Some(draft.to_path_buf()),
+        lattice_protocol::position::Position::new(0, 0),
+        false,
+        Some("a note\n"),
+        Some("test-filing-form-mode"),
+    );
+    let form = editor.active_pane_buffer_id();
+    assert_ne!(form, origin, "the draft opened");
+    assert!(editor.form_spec(form).is_some(), "the draft is a form");
+    (origin, form)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn w_in_a_form_with_a_file_of_its_own_saves_it_and_submits_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (draft, target) = (dir.path().join("draft.org"), dir.path().join("notes.org"));
+    let mut editor = boot();
+    let (_, form) = draft_form(&mut editor, &draft, target.clone());
+
+    ex(&mut editor, "w");
+
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), "a note\n");
+    assert!(!target.exists(), "`:w` saved the draft and filed nothing");
+    assert!(editor.buffers.contains(form), "a saved draft stays open");
+    assert!(!editor.buffers.document_dirty(form));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_ctrl_c_in_a_form_with_a_file_of_its_own_submits_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (draft, target) = (dir.path().join("draft.org"), dir.path().join("notes.org"));
+    let mut editor = boot();
+    let (origin, form) = draft_form(&mut editor, &draft, target.clone());
+
+    keys(&mut editor, "<C-c><C-c>");
+
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "* Filed\n");
+    assert!(!editor.buffers.contains(form), "filed, so the form closes");
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn q_on_an_unsaved_form_with_a_file_of_its_own_names_both_ways_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (draft, target) = (dir.path().join("draft.org"), dir.path().join("notes.org"));
+    let mut editor = boot();
+    let (_, form) = draft_form(&mut editor, &draft, target);
+
+    let out = ex(&mut editor, "q");
+
+    assert!(editor.buffers.contains(form));
+    assert!(!quits(&out));
+    assert_eq!(
+        echo(&editor),
+        "form has unsaved changes (:w saves, C-c C-c submits, :q! or C-c C-k discards)"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wq_in_a_form_with_a_file_of_its_own_saves_and_closes_without_submitting() {
+    let dir = tempfile::tempdir().unwrap();
+    let (draft, target) = (dir.path().join("draft.org"), dir.path().join("notes.org"));
+    let mut editor = boot();
+    let (origin, form) = draft_form(&mut editor, &draft, target.clone());
+
+    let out = ex(&mut editor, "wq");
+
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), "a note\n");
+    assert!(!target.exists(), "nothing was filed");
+    assert!(!editor.buffers.contains(form), "the saved draft closed");
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+    assert!(
+        !quits(&out),
+        "a compose form's quit never reaches the peers"
+    );
 }

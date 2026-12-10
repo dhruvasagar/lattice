@@ -17,12 +17,14 @@
 //! `:wq`. That is the copied-keymap failure `foldable-view-mode` and
 //! `refreshable-view-mode` closed for their chords, one verb wider.
 //!
-//! ## The chords are `:w` and a discard
+//! ## The chords are a submit and a discard
 //!
-//! `action:form-submit` evaluates to the same effect a bare `:w` does, and
+//! `action:form-submit` evaluates to [`Effect::FormSubmit`] and
 //! `action:form-discard` to [`Effect::FormDiscard`]. So the chords need no
 //! interception of their own: they and the ex-commands meet in one place,
-//! the host's form lifecycle.
+//! the host's form lifecycle. A bare `:w` submits too, except in a compose
+//! form that is a file of its own (an org capture draft): there `:w` writes
+//! the file, as it would anywhere, and only `C-c C-c` submits.
 //!
 //! ## Submits that finish later
 //!
@@ -54,7 +56,7 @@ use crate::{
     keymap_entry,
 };
 
-/// `C-c C-c`: submit the form, exactly as a bare `:w` does.
+/// `C-c C-c`: submit the form.
 pub const FORM_SUBMIT_ACTION: &str = "action:form-submit";
 
 /// `C-c C-k`: discard the form and close it.
@@ -159,7 +161,7 @@ fn form_keymap_entries() -> &'static [KeymapEntry] {
         vec![
             keymap_entry! {
                 mode: Normal, chord: "<C-c><C-c>",
-                doc: "Submit this form (as :w)",
+                doc: "Submit this form",
                 cmd: "action:form-submit"
             },
             keymap_entry! {
@@ -169,7 +171,7 @@ fn form_keymap_entries() -> &'static [KeymapEntry] {
             },
             keymap_entry! {
                 mode: Insert, chord: "<C-c><C-c>",
-                doc: "Submit this form (as :w)",
+                doc: "Submit this form",
                 cmd: "action:form-submit"
             },
             keymap_entry! {
@@ -193,15 +195,15 @@ pub fn register_form_mode(registry: &mut ModeRegistry) {
         .expect("form-mode must register without conflict");
 }
 
-/// Register the two chord actions. Their bodies are the effects `:w` and a
-/// discard produce, so they need no handler and no interception.
+/// Register the two chord actions. Their bodies are the effects the host's
+/// form lifecycle acts on, so they need no handler and no interception.
 pub fn register_form_actions(registry: &mut lattice_grammar::CommandRegistry) {
     use lattice_grammar::registry::ActionSpec;
     registry.register_action(
         FORM_SUBMIT_ACTION,
-        "Submit this form, exactly as a bare :w does.",
+        "Submit this form.",
         ActionSpec {
-            apply: Arc::new(|_| Ok(Effect::SaveBuffer { path: None })),
+            apply: Arc::new(|_| Ok(Effect::FormSubmit)),
             args_schema: vec![],
         },
     );

@@ -60,6 +60,7 @@ pub fn effect_is_host_complete(effect: &Effect) -> bool {
         | Effect::Form(_)
         | Effect::FormSettled { .. }
         | Effect::FormDiscard
+        | Effect::FormSubmit
         | Effect::OpenBuffer { .. }
         | Effect::OpenBufferAt { .. }
         | Effect::OpenInTarget { .. }

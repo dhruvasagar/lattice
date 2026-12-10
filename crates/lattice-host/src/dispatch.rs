@@ -4747,8 +4747,13 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         Effect::SaveBuffer { path } => {
             // A bare `:w` in a form (a buffer to submit, not a file to keep)
             // submits it through `form-mode`'s lifecycle and nothing reaches
-            // the disk; `:w <path>` still writes a copy.
-            if path.is_some() || !crate::form::submit_active_form(editor, out) {
+            // the disk; `:w <path>` still writes a copy. A compose form that
+            // is a file of its own (a capture draft) keeps `:w` for the file,
+            // and `C-c C-c` submits it.
+            if path.is_some()
+                || crate::form::writes_its_own_file(editor)
+                || !crate::form::submit_active_form(editor, out)
+            {
                 editor.do_write(path);
             }
         }
@@ -4758,6 +4763,7 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         Effect::FormSettled { buffer, outcome } => {
             crate::form::settle_form(editor, buffer, outcome, out);
         }
+        Effect::FormSubmit => crate::form::submit_chord(editor, out),
         Effect::FormDiscard => crate::form::discard_active_form(editor, out),
         Effect::SaveAllBuffers => editor.save_all_buffers(),
         Effect::BufferDelete { force } => {
@@ -47424,6 +47430,7 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::Form(_)
         | Effect::FormSettled { .. }
         | Effect::FormDiscard
+        | Effect::FormSubmit
         | Effect::OpenBuffer { .. }
         | Effect::SetOption { .. }
         | Effect::SetLocalOption { .. }
@@ -47604,6 +47611,7 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::Form(_)
         | Effect::FormSettled { .. }
         | Effect::FormDiscard
+        | Effect::FormSubmit
         | Effect::OpenBuffer { .. }
         | Effect::SetOption { .. }
         | Effect::SetLocalOption { .. }

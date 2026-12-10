@@ -56,6 +56,14 @@ opened at startup still quits lattice on `:q`.
 `:w <path>` still writes a copy of the text to a file, as in vim, and submits
 nothing. `:wa` never submits a form.
 
+## A form that is also a file
+
+An org capture is a draft saved as a file. In a form like that, `:w` saves
+the draft, as it would any file, so you can close it and come back to it
+later. `C-c C-c` is what submits it. `:wq` saves and closes without
+submitting, and `:q` with unsaved text says
+`form has unsaved changes (:w saves, C-c C-c submits, :q! or C-c C-k discards)`.
+
 ## Activation
 
 Automatic. A mode whose buffers are forms says so, and this mode comes with it;

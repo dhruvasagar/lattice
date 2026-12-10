@@ -1159,6 +1159,12 @@ pub enum Effect {
         /// [`FormOutcome::Done`] or [`FormOutcome::Kept`].
         outcome: FormOutcome,
     },
+    /// Submit the active form: run its declared submit body and act on the
+    /// outcome it reports. `C-c C-c`'s effect. A bare `:w` reaches the same
+    /// lifecycle, except in a compose form backed by a file of its own,
+    /// where `:w` writes the file and only this submits. **Host-applied.**
+    /// Outside a form it echoes that there is nothing to submit.
+    FormSubmit,
     /// Discard the active form: run its declared discard body, then close
     /// it. `C-c C-k`'s effect; `:q!` in a compose form reaches the same
     /// lifecycle. **Host-applied.** Outside a form it echoes that there is

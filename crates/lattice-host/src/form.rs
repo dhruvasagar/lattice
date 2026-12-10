@@ -24,6 +24,11 @@ use crate::editor::Editor;
 /// What `:q` says on a form holding text that was never submitted.
 const UNSUBMITTED: &str = "form has unsubmitted changes (:w submits, :q! or C-c C-k discards)";
 
+/// What `:q` says on a compose form that is a file of its own, holding
+/// text that was neither saved nor submitted.
+const UNSAVED: &str =
+    "form has unsaved changes (:w saves, C-c C-c submits, :q! or C-c C-k discards)";
+
 /// A form whose submit reported [`FormOutcome::Pending`] and has not settled.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PendingForm {
@@ -64,6 +69,26 @@ fn apply_body(
 }
 
 impl Editor {
+    /// Is `buffer` a compose form that is also a file of its own? Its `:w`,
+    /// `:wq` and `:x` keep their file meanings, and only `C-c C-c` submits.
+    /// An org capture is a draft file: `:w` saves it to come back to, and
+    /// `C-c C-c` files the entry where it belongs. A view is never one: its
+    /// buffer may name a directory, and its `:w` is its apply.
+    fn form_is_its_own_file(&self, buffer: BufferId) -> bool {
+        self.form_spec(buffer)
+            .is_some_and(|spec| spec.kind == FormKind::Compose)
+            && self.buffers.document_path(buffer).is_some()
+    }
+
+    /// What `:q` says when `buffer`, a compose form, refuses to close.
+    fn unsubmitted_message(&self, buffer: BufferId) -> &'static str {
+        if self.form_is_its_own_file(buffer) {
+            UNSAVED
+        } else {
+            UNSUBMITTED
+        }
+    }
+
     /// The form `buffer`'s modes declare, most specific first: minors
     /// most-recently-activated, then the major. `None` for an ordinary
     /// buffer.
@@ -221,6 +246,19 @@ impl Editor {
     }
 }
 
+/// Does a bare `:w` in the active buffer write its file rather than submit
+/// it? Only in a compose form that is a file of its own.
+pub(crate) fn writes_its_own_file(editor: &Editor) -> bool {
+    editor.form_is_its_own_file(editor.document_buffer_id)
+}
+
+/// `C-c C-c` (`Effect::FormSubmit`): submit the active form.
+pub(crate) fn submit_chord(editor: &mut Editor, out: &mut DispatchOutcome) {
+    if !submit_active_form(editor, out) {
+        editor.set_message(EchoLevel::Info, "nothing to submit here");
+    }
+}
+
 /// A bare `:w` in the active buffer, or `C-c C-c`: submit it if it is a
 /// form. `false` when it is not, so the caller writes the file.
 pub(crate) fn submit_active_form(editor: &mut Editor, out: &mut DispatchOutcome) -> bool {
@@ -316,7 +354,7 @@ pub(crate) fn quit_form(
         if !force && let Some(form) = first_modified_form(editor) {
             editor.set_message(
                 EchoLevel::Error,
-                format!("{UNSUBMITTED} in buffer #{}", form.0),
+                format!("{} in buffer #{}", editor.unsubmitted_message(form), form.0),
             );
             return true;
         }
@@ -336,7 +374,8 @@ pub(crate) fn quit_form(
         // out of it returns to where it came from.
         FormKind::Compose => {
             if !force && editor.buffers.document_dirty(buffer) {
-                editor.set_message(EchoLevel::Error, UNSUBMITTED);
+                let message = editor.unsubmitted_message(buffer);
+                editor.set_message(EchoLevel::Error, message);
                 return true;
             }
             if force {

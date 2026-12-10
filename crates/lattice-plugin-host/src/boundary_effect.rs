@@ -633,6 +633,16 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                 outcome: form_outcome_to_wit(*outcome),
             })
         }
+        // `C-c C-c`'s own effect, produced by `form-mode`'s native action. A
+        // plugin's submit is the command its form declares; it never needs to
+        // raise this.
+        NativeEffect::FormSubmit => {
+            return Err(
+                "Effect::FormSubmit is form-mode's own chord effect; a plugin declares its \
+                 submit on its form-spec instead"
+                    .to_string(),
+            );
+        }
         // `C-c C-k`'s own effect, produced by `form-mode`'s native action. A
         // plugin's discard is the cleanup its form declares, which reports
         // `form(..)` like a submit; it never needs to raise this.
@@ -1785,6 +1795,7 @@ mod tests {
                 outcome: FormOutcome::Kept
             }
         ));
+        assert!(effect_to_wit(&NativeEffect::FormSubmit).is_err());
         assert!(effect_to_wit(&NativeEffect::FormDiscard).is_err());
     }
 

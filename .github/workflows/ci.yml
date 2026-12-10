@@ -125,13 +125,17 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - name: Free disk space (Linux)
-        # The runner leaves ~14 GB free and preinstalls SDKs this job never
-        # touches; removing them gives the build ~25 GB more.
+        # The runner leaves ~14 GB free and preinstalls SDKs and docker
+        # images this job never touches. Rust comes from rustup and the
+        # actions run on the runner's own node, so the hosted tool cache
+        # goes whole.
         if: runner.os == 'Linux'
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift \
+            /usr/local/share/boost /usr/local/share/powershell
+          sudo docker image prune --all --force > /dev/null || true
           df -h /
       - uses: actions/checkout@v4
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -165,27 +169,30 @@ jobs:
       - name: Install mold linker (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
-      - name: cargo test --workspace
+      # The tests run in two batches, lattice-host's alone, because cargo
+      # links every test executable of a run before it runs any, and all of
+      # them at once no longer fit on the Linux runner's disk ("No space
+      # left on device" mid-run, failing whichever tests then write).
+      # lattice-host has the most integration tests by far, each a static
+      # executable of the whole host; deleting the first batch's
+      # executables before linking its roughly halves the peak. The two
+      # batches share every compiled library, so nothing builds twice.
+      - name: cargo test --workspace (all but lattice-host)
         # `--no-fail-fast`: without it cargo stops at the first failing
         # test binary, so a failure in an early crate hides every later
         # crate's result and each CI round surfaces only one problem.
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo test --workspace --exclude lattice-host --locked --no-fail-fast
       - name: Delete the linked test binaries (Linux)
-        # Every test target links a static debug executable, and together
-        # they fill the Linux runner's disk before the steps below finish
-        # ("No space left on device"). Clippy and the type check after it
-        # read metadata only, so once the tests have run the executables
-        # are dead weight. A test executable is named `<target>-<16 hex
-        # digit hash>` with no extension, in `deps` or, under cargo's newer
-        # build layout, in `build/<crate>/<hash>/out`; rlibs, rmetas,
-        # proc-macro `.so`s, build scripts and their outputs stay.
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: |
-          df -h /
-          find target/debug -type f -perm -u+x ! -name '*.*' \
-            ! -name 'build_script_*' -regextype posix-extended -regex '.*/[A-Za-z0-9_]+-[0-9a-f]{16}' \
-            -print -delete | wc -l
-          df -h /
+        run: scripts/ci-delete-test-binaries.sh
+      - name: cargo test -p lattice-host
+        # Runs even when the first batch failed, so one round reports both.
+        if: ${{ !cancelled() }}
+        run: cargo test -p lattice-host --locked --no-fail-fast
+      - name: Delete the linked test binaries again (Linux)
+        # Clippy and the type check after it read metadata only.
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: scripts/ci-delete-test-binaries.sh
       - name: cargo clippy --workspace --all-targets
         # `--all-targets` also type-checks every bench, so a refactor that
         # breaks one fails here. Nothing in this workflow links or runs the

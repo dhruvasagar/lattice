@@ -13,7 +13,7 @@
 //! See `docs/dev/architecture/form-mode.md`.
 
 use lattice_core::BufferId;
-use lattice_grammar::{Effect, FormOutcome, QuitScope};
+use lattice_grammar::{Effect, FormOutcome, ModalState, QuitScope};
 
 use crate::action::EchoLevel;
 use lattice_mode::{FormKind, FormSpec};
@@ -69,6 +69,24 @@ fn apply_body(
 }
 
 impl Editor {
+    /// Leave Insert (or Replace) if `buffer` is the one being typed in, as
+    /// it is about to close.
+    ///
+    /// The modal state is the editor's, not the buffer's, so a closed form
+    /// left in Insert would hand the next keystrokes to whatever buffer is
+    /// shown next, as text. This runs while the form is still active, so
+    /// the insert session is torn down against the form's own document. A
+    /// body may move focus before the close (org's capture returns to its
+    /// caller), which is why a submit or discard that will close the form
+    /// leaves Insert before its body runs, not after.
+    fn leave_insert_in(&mut self, buffer: BufferId) {
+        if self.active_pane_buffer_id() == buffer
+            && matches!(self.modal, ModalState::Insert | ModalState::Replace)
+        {
+            self.enter_mode(ModalState::Normal);
+        }
+    }
+
     /// Is `buffer` a compose form that is also a file of its own? Its `:w`,
     /// `:wq` and `:x` keep their file meanings, and only `C-c C-c` submits.
     /// An org capture is a draft file: `:w` saves it to come back to, and
@@ -220,6 +238,7 @@ impl Editor {
 
     fn close_form_buffer(&mut self, buffer: BufferId, out: &mut DispatchOutcome) {
         self.pending_forms.remove(&buffer);
+        self.leave_insert_in(buffer);
         if self.active_pane_buffer_id() == buffer {
             if self.kill_buffer() {
                 out.renderer_signals.extend(self.activate_buffer_state());
@@ -282,11 +301,15 @@ pub(crate) fn submit_active_form(editor: &mut Editor, out: &mut DispatchOutcome)
         out.write_failed = true;
         return true;
     };
-    if reported_outcome(&effect).is_none() {
-        tracing::warn!(
+    match reported_outcome(&effect) {
+        None => tracing::warn!(
             submit = %spec.submit,
             "a form's submit reported no outcome; keeping the form and its text"
-        );
+        ),
+        Some(FormOutcome::Done) if spec.kind == FormKind::Compose => {
+            editor.leave_insert_in(buffer);
+        }
+        Some(_) => {}
     }
     match apply_body(editor, effect, FormOutcome::Kept, out) {
         FormOutcome::Done => match spec.kind {
@@ -322,6 +345,9 @@ pub(crate) fn discard_form(
         && let Some(effect) = editor.run_form_action(buffer, cleanup)
     {
         // Losing the text is what a discard is for, so silence means done.
+        if reported_outcome(&effect).is_none_or(|o| o == FormOutcome::Done) {
+            editor.leave_insert_in(buffer);
+        }
         if apply_body(editor, effect, FormOutcome::Done, out) != FormOutcome::Done {
             return;
         }

@@ -371,8 +371,14 @@ impl lattice_mode::Mode for FilingForm {
     }
 }
 
-/// Register [`FilingForm`], with a submit writing into `target`.
-fn register_filing_form(editor: &mut Editor, target: std::path::PathBuf) {
+/// Register [`FilingForm`], with a submit writing into `target` and then,
+/// with `return_to`, focusing that buffer before the form closes, as org's
+/// capture returns to the buffer it was started from.
+fn register_filing_form(
+    editor: &mut Editor,
+    target: std::path::PathBuf,
+    return_to: Option<lattice_core::BufferId>,
+) {
     let mut modes = (**editor.mode_registry.load()).clone();
     modes.register(FilingForm).unwrap();
     editor.mode_registry.store(std::sync::Arc::new(modes));
@@ -386,6 +392,7 @@ fn register_filing_form(editor: &mut Editor, target: std::path::PathBuf) {
         "file the form's text, then report done",
         lattice_grammar::registry::ActionSpec {
             apply: std::sync::Arc::new(move |_| {
+                let focus = return_to.map(|b| Effect::FocusBuffer(b.0));
                 Ok(Effect::Many(vec![
                     Effect::WriteToFile {
                         path: target.clone(),
@@ -396,6 +403,7 @@ fn register_filing_form(editor: &mut Editor, target: std::path::PathBuf) {
                         // As org's capture does: the filed entry is on disk.
                         save: true,
                     },
+                    focus.unwrap_or(Effect::None),
                     Effect::Form(FormOutcome::Done),
                 ]))
             }),
@@ -411,7 +419,7 @@ fn filing_form(
     editor: &mut Editor,
     target: std::path::PathBuf,
 ) -> (lattice_core::BufferId, lattice_core::BufferId) {
-    register_filing_form(editor, target);
+    register_filing_form(editor, target, None);
     let origin = editor.active_pane_buffer_id();
     editor.open_synthetic_buffer_seeded(
         "*filing-form*",
@@ -469,8 +477,8 @@ fn draft_form(
     draft: &std::path::Path,
     target: std::path::PathBuf,
 ) -> (lattice_core::BufferId, lattice_core::BufferId) {
-    register_filing_form(editor, target);
     let origin = editor.active_pane_buffer_id();
+    register_filing_form(editor, target, Some(origin));
     let _ = editor.open_buffer_at(
         Some(draft.to_path_buf()),
         lattice_protocol::position::Position::new(0, 0),
@@ -547,4 +555,46 @@ async fn wq_in_a_form_with_a_file_of_its_own_saves_and_closes_without_submitting
         !quits(&out),
         "a compose form's quit never reaches the peers"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn submitting_from_insert_leaves_insert_where_the_form_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let (draft, target) = (dir.path().join("draft.org"), dir.path().join("notes.org"));
+    let mut editor = boot();
+    // Mid-line, so a cursor-back-one in the wrong buffer would show.
+    editor.cursor = lattice_protocol::position::Position::new(0, 3);
+    let origin_cursor = editor.cursor;
+    // This form's submit focuses the buffer it was opened from before the
+    // form closes, so leaving Insert afterwards would land there.
+    let (origin, form) = draft_form(&mut editor, &draft, target.clone());
+    editor.enter_mode(lattice_grammar::ModalState::Insert);
+
+    keys(&mut editor, "<C-c><C-c>");
+
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "* Filed\n");
+    assert!(!editor.buffers.contains(form));
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+    assert_eq!(
+        editor.modal,
+        lattice_grammar::ModalState::Normal,
+        "a closed form leaves no Insert behind to type into the next buffer"
+    );
+    assert_eq!(
+        editor.cursor, origin_cursor,
+        "leaving Insert happened in the form, not in the buffer returned to"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discarding_from_insert_leaves_insert() {
+    let mut editor = boot();
+    let (origin, form) = compose_form(&mut editor);
+    editor.enter_mode(lattice_grammar::ModalState::Insert);
+
+    keys(&mut editor, "<C-c><C-k>");
+
+    assert!(!editor.buffers.contains(form));
+    assert_eq!(editor.active_pane_buffer_id(), origin);
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
 }

@@ -36,7 +36,8 @@ it applies your edits and leaves it open.
 | `:q!` | discard, close | discard, the usual `:q!` |
 
 A compose form never closes your window, your tab or the editor: every way out
-of it puts back what was there before.
+of it puts back what was there before. `C-c C-c` and `C-c C-k` work in Insert
+mode too, and a form that closes returns you to Normal mode.
 
 If a submit is refused — a value customize cannot apply, an oil change it has
 to ask you about, a file it could not write to — the form stays open with your

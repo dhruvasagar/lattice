@@ -159,6 +159,13 @@ A body's effects may include one `Effect::Form(FormOutcome)`:
     (`llm-system` focuses the session it applied to) without the close
     landing on the wrong buffer. This replaces `effect_closes_buffer` and
     every hand-written close.
+- **A form that closes leaves no Insert behind.** The modal state is
+  the editor's, not the buffer's, so a form closed from Insert would hand
+  the next keys to the buffer shown next, as text. A submit or discard
+  whose outcome will close the form leaves Insert before its body runs,
+  in the form's own document, because a body may move focus first (a
+  capture returns to its caller). The close itself leaves Insert too, for
+  a settle or a quit.
 - **A compose form never quits a pane, a tab or the editor.** Every way
   out of it returns to where it came from. A commit buffer that replaced
   your only pane cannot quit lattice by `:q` or `:wq`.

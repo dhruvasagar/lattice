@@ -117,16 +117,18 @@ GF.3 (language-aware lookup) 📝. Design:
 [`../architecture/goto-file.md`](../architecture/goto-file.md). See
 [`slice-plans/goto-file.md`](slice-plans/goto-file.md).
 
-🚧 **Form buffers (FM series).** One lifecycle for every buffer that is a
+✅ **Form buffers (FM series).** One lifecycle for every buffer that is a
 form to submit (commit, note, rebase todo, capture, system prompt,
 customize, oil, issue draft): the mode supplies submit and discard
 bodies; `form-mode` owns `:w`, `:wq`, `:x`, `:q`, `:q!`,
 `C-c C-c`, `C-c C-k`, closing and marking clean. Replaces
 `write_action` and the copied magit / org-capture chords. Plugin API
 0.9.0 (breaking: `form-spec`, `refresh-action` and `fold-toggle-action`
-on `mode-declaration`). FM.1–FM.3 ✅, FM.4 📝.
+on `mode-declaration`). FM.1–FM.4c ✅ (FM.4 in the org repo); a
+compose form that is a file of its own (an org capture draft) keeps `:w`
+for the file.
 Design: [`../architecture/form-mode.md`](../architecture/form-mode.md).
-See [`slice-plans/form-mode.md`](slice-plans/form-mode.md).
+See [`slice-plans/archive/form-mode.md`](slice-plans/archive/form-mode.md).
 
 ✅ **Reporting an issue from the editor (RI series).** `:report-issue`
 opens a draft carrying the `:version` page; `:w` files it through `gh`,

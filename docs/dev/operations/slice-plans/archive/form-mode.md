@@ -1,6 +1,6 @@
 # Slice plan: form buffers (FM)
 
-Design: [`docs/dev/architecture/form-mode.md`](../../architecture/form-mode.md).
+Design: [`docs/dev/architecture/form-mode.md`](../../../architecture/form-mode.md).
 
 | Slice | What | Status |
 |---|---|---|
@@ -10,7 +10,7 @@ Design: [`docs/dev/architecture/form-mode.md`](../../architecture/form-mode.md).
 | FM.4a | A submit whose write fails keeps its form (the outcome after a stopped batch never landed) | ✅ |
 | FM.4b | `C-c C-c` gets its own effect, `FormSubmit`; a compose form that is a file of its own keeps `:w`, `:wq` and `:x` for the file | ✅ |
 | FM.4c | A form closed from Insert returns to Normal, even when its body moved focus first | ✅ |
-| FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; org and org-clients re-pin to 0.9.0 | 🚧 |
+| FM.4 | org-capture (org repo) declares its form; its 4 copied bindings and own close go; org and org-clients re-pin to 0.9.0 | ✅ |
 
 FM.1 removes `write_action` outright, so it cannot compile without moving
 that declaration's three users with it. Those migrations are mechanical
@@ -19,7 +19,7 @@ publish for the whole feature, which Dhruva makes. FM.4 waits on that
 publish.
 
 `report-issue` builds on FM.1: its draft declares a `Compose` form (see
-[`report-issue.md`](archive/report-issue.md)).
+[`report-issue.md`](report-issue.md)).
 
 ## FM.1
 

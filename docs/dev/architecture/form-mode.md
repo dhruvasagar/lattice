@@ -1,7 +1,7 @@
 # Form buffers (`form-mode`)
 
 **Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit), FM.3 ✅ (WIT, plugin API 0.9.0); FM.4 📝. Slice plan:
-[`slice-plans/form-mode.md`](../operations/slice-plans/form-mode.md).
+[`slice-plans/archive/form-mode.md`](../operations/slice-plans/archive/form-mode.md).
 User page: `docs/user/form-mode.md` (`:help form-mode`).
 
 Some buffers hold a form to submit rather than a file to keep: a commit

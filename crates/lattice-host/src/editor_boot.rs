@@ -777,8 +777,9 @@ impl Editor {
         // `g;` / `g,`: `change-list-mode` walks the change list each
         // document records.
         lattice_mode::modes::change_list::install(&mut boot);
-        // `<C-o>` / `<C-i>`: the jump list's ring, a service the host's
-        // recording funnel writes to (`Editor::jump_list`).
+        // `<C-o>` / `<C-i>` / `<Tab>`: `jump-list-mode` walks the jump
+        // list's ring, a service the host's recording funnel writes to
+        // (`Editor::jump_list`).
         lattice_mode::modes::jump_list::install(&mut boot);
         let jump_views: lattice_mode::modes::jump_list::JumpViewsHandle = Arc::new(
             crate::popup::HostJumpViews::new(buffers.clone(), popup_back_stack.depth()),

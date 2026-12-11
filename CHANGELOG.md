@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **A mode's `<Tab>` and your own `<C-o>`, `<C-i>` and `<Tab>` now win over the jump list.** The jump list's keys belong to the new `jump-list-mode`, on in every buffer, and rank beneath the buffer's major mode and your `init.rs` bindings: org's heading cycle and a foldable view's toggle keep `<Tab>` in their buffers, and rebinding a key replaces the walk everywhere. `g;` / `g,` rank the same way. A count steps that many positions (`3<C-o>`). See [`jump-list-mode`](help:jump-list-mode).
 - **`g;` and `g,` go back and forth through the places you changed.** Each buffer remembers where it was edited, newest last: `g;` goes to the change before, `g,` to the one after, and a count steps that many (`3g;`). An Insert session, one operator or one command's edit is one change, and a change on the same line as the one before replaces it, so typing along a line is one stop. Undo and redo add none. The positions move with the text as you edit above them, and each buffer keeps its last 100. The keys belong to the new `change-list-mode`, on in every document. See [`change-list-mode`](help:change-list-mode).
 - **`:history edits` lists every change you made to an open file, newest first.** Where `g;` walks one buffer's changes a step at a time, this lists them all, across files, with the line as it reads now; `<CR>` jumps to the one you pick. Buffers with no file, such as `*messages*`, are left out. `:history <Tab>` offers `edits`. See [`edits-history`](help:picker-edits-history).
 

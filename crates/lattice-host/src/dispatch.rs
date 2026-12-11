@@ -2797,8 +2797,6 @@ pub fn action_is_document_mutation(action: &Action) -> bool {
             | Action::SetMark(_)
             | Action::JumpToMarkLine(_)
             | Action::JumpToMarkExact(_)
-            | Action::WalkMarkHistoryBack
-            | Action::WalkMarkHistoryForward
             | Action::GotoNextFold
             | Action::GotoPrevFold
     )
@@ -3360,19 +3358,11 @@ pub(crate) fn handle_action(editor: &mut Editor, action: Action, _out: &mut Disp
             let target = editor.pane_tree.prev_pane();
             editor.activate_pane(target);
         }
-        // 5.5.G.6: pure-editor mark-history arms. Jump-history
-        // (`<C-o>`/`<C-i>`) stays App-side until `pop_popup_back`
-        // migrates.
-        Action::WalkMarkHistoryBack => editor.do_mark_history(-1),
-        Action::WalkMarkHistoryForward => editor.do_mark_history(1),
-        // 5.5.G.7: tag-stack pop, mark jumps, jump-history walk.
         Action::TagStackPop => editor.do_tag_stack_pop(),
         Action::JumpToMarkLine(name) => editor.do_jump_mark(name, false),
         Action::JumpToMarkExact(name) => editor.do_jump_mark(name, true),
-        Action::JumpHistoryBack => editor.do_jump_history(-1),
         Action::PaneHistoryBack => editor.do_pane_history(-1),
         Action::PaneHistoryForward => editor.do_pane_history(1),
-        Action::JumpHistoryForward => editor.do_jump_history(1),
         // SN.2b (2026-06-12): `<Tab>` / `<S-Tab>` placeholder
         // navigation is mode-owned (`active-snippet-mode`'s
         // `ActionHandlerRegistry` closures); the
@@ -12374,6 +12364,7 @@ impl Editor {
     /// `operator_prefix` is already in `lattice-host::keymap_normal`.
     pub fn apply_app_effect(&mut self, app: lattice_grammar::AppEffect, out: &mut DispatchOutcome) {
         use lattice_grammar::AppEffect;
+        use lattice_mode::modes::jump_list;
         match app {
             AppEffect::Quit => out.next_actions.push(Action::Quit),
             AppEffect::Cancel => out.next_actions.push(Action::Cancel),
@@ -12384,13 +12375,21 @@ impl Editor {
             // L7: `AppEffect::LspHoverRequest` removed (mode-owned `K`).
             AppEffect::SearchNext => out.next_actions.push(Action::SearchNext),
             AppEffect::SearchPrevious => out.next_actions.push(Action::SearchPrevious),
-            AppEffect::JumpHistoryBack => out.next_actions.push(Action::JumpHistoryBack),
+            // The jump list's walks belong to `jump-list-mode`; a plugin's
+            // effect runs the mode's action by name.
+            AppEffect::JumpHistoryBack => {
+                out.merge(self.invoke_jump_list_action(jump_list::BACK_ACTION))
+            }
             AppEffect::PaneHistoryBack => out.next_actions.push(Action::PaneHistoryBack),
             AppEffect::PaneHistoryForward => out.next_actions.push(Action::PaneHistoryForward),
-            AppEffect::JumpHistoryForward => out.next_actions.push(Action::JumpHistoryForward),
-            AppEffect::WalkMarkHistoryBack => out.next_actions.push(Action::WalkMarkHistoryBack),
+            AppEffect::JumpHistoryForward => {
+                out.merge(self.invoke_jump_list_action(jump_list::FORWARD_ACTION))
+            }
+            AppEffect::WalkMarkHistoryBack => {
+                out.merge(self.invoke_jump_list_action(jump_list::MARKS_BACK_ACTION))
+            }
             AppEffect::WalkMarkHistoryForward => {
-                out.next_actions.push(Action::WalkMarkHistoryForward)
+                out.merge(self.invoke_jump_list_action(jump_list::MARKS_FORWARD_ACTION))
             }
             AppEffect::TagStackPop => out.next_actions.push(Action::TagStackPop),
             AppEffect::OpenFoldAtCursor => out.next_actions.push(Action::OpenFoldAtCursor),
@@ -18567,8 +18566,7 @@ impl Editor {
         // immediately-following `do_edit(source_path)` lands
         // here and wipes it — `<C-o>` reports "no jumps."
         // Stale entries (entry's `buffer_id` not in the
-        // registry) are skipped by the reachability filter in
-        // [`Editor::do_walk_history`], so leaving the ring
+        // registry) are skipped by `jump-list-mode`'s walk, so leaving the ring
         // populated is safe even when buffers are closed via
         // `:bd`. The jump list's cap bounds growth.
         self.pane_tree.active_mut().buffer = lattice_core::BufferKind::Document;
@@ -32218,10 +32216,7 @@ fn merge_spans(
     }
 }
 
-/// 5.5.G.7: pure-editor tag-stack / mark-jump / popup-back-stack /
-/// jump-history cluster. With `seed_help_metadata_locals` and
-/// `pop_popup_back` migrated, the entire jump-history walk runs
-/// host-side.
+/// The tag stack, mark jumps and the popup's back trail.
 impl Editor {
     /// Seed parsed link / anchor / highlight metadata into the
     /// help buffer's locals. Used by `pop_popup_back` to restore a
@@ -32509,94 +32504,14 @@ impl Editor {
             }
         });
     }
-
-    /// `<C-o>` / `<C-i>` -- walk the jump-history ring filtered
-    /// to jump-class entries. In a help-popup that has its own
-    /// back-stack, the first `<C-o>` pops the popup back-stack
-    /// (popup-internal walk); only after the stack is empty does
-    /// it fall through to the position-history walk.
-    pub fn do_jump_history(&mut self, delta: i32) {
-        if delta < 0
-            && self.popup_focused
-            && !self.popup_back_stack.is_empty()
-            && self.pop_popup_back()
-        {
-            return;
-        }
-        let (at_end, has_jumps, last) = {
-            let list = self.jump_list.lock();
-            (
-                list.cursor() == list.len(),
-                list.entries().iter().any(|e| e.is_jump()),
-                list.entries().last().copied(),
-            )
-        };
-        if delta < 0 && at_end && has_jumps {
-            let cur = self.active_cursor();
-            let here = self.active_buffer_id();
-            let already_there = last.is_some_and(|e| e.position == cur && e.buffer_id == here);
-            if !already_there {
-                self.push_position_history(cur, PositionSource::AutoJump);
-                let mut list = self.jump_list.lock();
-                let newest = list.len().saturating_sub(1);
-                list.set_cursor(newest);
-            }
-        }
-        self.do_walk_history(delta, |e| e.is_jump(), "jumps", "jump list");
-    }
 }
 
-/// The mark-history walk.
+/// Landing a jump.
 impl Editor {
-    /// Step through `NamedMark` entries in the position-history ring
-    /// (`action:walk-mark-history-back` / `-forward`; no key binds
-    /// them, since `g;` / `g,` walk the change list). No "snapshot current pos"
-    /// pre-step: mark navigation is exploratory and shouldn't
-    /// pollute the jump list with `AutoJump` entries.
-    pub fn do_mark_history(&mut self, delta: i32) {
-        self.do_walk_history(delta, |e| e.is_named_mark(), "marks", "mark history");
-    }
-
-    /// Generic walk over the unified position-history ring filtered
-    /// by `pred`. Used by both `do_jump_history` (`<C-o>` /
-    /// `<C-i>` — filters `e.is_jump()`) and `do_mark_history`
-    /// (filters `e.is_named_mark()`).
-    pub fn do_walk_history<F: Fn(&PositionEntry) -> bool>(
-        &mut self,
-        delta: i32,
-        pred: F,
-        empty_label: &str,
-        bound_label: &str,
-    ) {
-        let jump_list = self.jump_list.clone();
-        let mut list = jump_list.lock();
-        if !list.entries().iter().any(&pred) {
-            drop(list);
-            self.set_message(EchoLevel::Error, format!("no {empty_label}"));
-            return;
-        }
-        // Reachable while its buffer is in the registry: help buffers and
-        // the popup are registered too, so no kind needs a case of its own.
-        let combined = |e: &PositionEntry| pred(e) && self.buffers.contains(e.buffer_id);
-        let target_idx = if delta < 0 {
-            list.entries()[..list.cursor()].iter().rposition(&combined)
-        } else {
-            let from = list.cursor().saturating_add(1).min(list.len());
-            list.entries()[from..]
-                .iter()
-                .position(&combined)
-                .map(|i| i + from)
-        };
-        let Some(idx) = target_idx else {
-            drop(list);
-            let bound = if delta < 0 { "start" } else { "end" };
-            self.set_message(EchoLevel::Error, format!("at {bound} of {bound_label}"));
-            return;
-        };
-        list.set_cursor(idx);
-        let entry = list.entries()[idx];
-        drop(list);
-        self.show_jump(entry.buffer_id, entry.position, entry.anchor);
+    /// Run one of `jump-list-mode`'s actions, as a key press would: the
+    /// body of a plugin's jump-list `AppEffect`.
+    fn invoke_jump_list_action(&mut self, name: &str) -> DispatchOutcome {
+        self.invoke_command_named(name, lattice_grammar::Args::None)
     }
 
     /// Show `target` in the active pane at `position`, restoring the view

@@ -36,20 +36,6 @@ impl App {
 }
 
 impl App {
-    // 5.5.G.7: `do_jump_history` migrated to
-    // [`lattice_host::dispatch::Editor::do_jump_history`] (zero
-    // App callers; deleted).
-
-    // 5.5.G.6: body migrated to
-    // [`lattice_host::dispatch::Editor::do_mark_history`]. App
-    // callers (none today; `Action::WalkMark*` arms now route
-    // host-side) eliminated.
-
-    // 5.5.H: `do_walk_history` App-side delegate retired (zero
-    // callers; `pop_popup_back` + `do_jump_history` migrated
-    // host-side in 5.5.G.7, removing the last App caller). Host
-    // copy at [`lattice_host::dispatch::Editor::do_walk_history`].
-
     /// 5.5.D: cursor clamp moved to
     /// [`lattice_host::editor::Editor::clamp_cursor_to_active_buffer`].
     /// Renderer call sites keep the thin wrapper for now; 5.5.G
@@ -339,7 +325,7 @@ mod tests {
     #[test]
     fn jump_history_with_no_jumps_emits_error() {
         let mut a = app_with("hello", 10);
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         let msg = a.editor.last_message.as_ref().unwrap();
         assert_eq!(msg.level, EchoLevel::Error);
     }
@@ -350,7 +336,7 @@ mod tests {
         a.editor.cursor = Position::new(3, 0); // line 3 ('d')
         a.apply(invoke_motion(a.editor.builtins.goto_first_line));
         assert_eq!(a.editor.cursor, Position::ZERO);
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(3, 0));
     }
 
@@ -361,7 +347,7 @@ mod tests {
         a.apply(Action::SearchWordUnderCursor(SearchDirection::Forward));
         // Cursor now on second "foo" at byte 8.
         assert_eq!(a.editor.cursor, Position::new(0, 8));
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(0, 1));
     }
 
@@ -371,7 +357,7 @@ mod tests {
         a.editor.cursor = Position::new(0, 4); // on '('
         a.apply(Action::MatchBracket);
         assert_eq!(a.editor.cursor, Position::new(0, 8)); // ')'
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(0, 4));
     }
 
@@ -383,7 +369,7 @@ mod tests {
         a.editor.cursor = Position::ZERO;
         a.apply(Action::JumpToMarkExact('a'));
         assert_eq!(a.editor.cursor, Position::new(1, 2));
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::ZERO);
     }
 
@@ -409,7 +395,7 @@ mod tests {
         a.editor.cursor = Position::new(3, 0);
         a.apply(invoke_motion(a.editor.builtins.goto_first_line));
         // Now history: [NamedMark('a'), AutoJump (3,0)].
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         // Ctrl-O lands on the AutoJump entry, not the named mark.
         assert_eq!(a.editor.cursor, Position::new(3, 0));
     }
@@ -427,11 +413,11 @@ mod tests {
         // Ctrl-O jumps to AutoJump (3,0). Snapshot of (0,0) pushed.
         // Actually: with snapshot pre-step, ring [a, (3,0), (0,0)],
         // cursor walks from 3 backward to find jump -> index 1 ((3,0)).
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(3, 0));
         // g; from current ring cursor (1) walks back to find NamedMark
         // at index 0.
-        a.apply(Action::WalkMarkHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(1, 0));
     }
 
@@ -822,7 +808,7 @@ mod tests {
 
     #[test]
     fn ctrl_o_from_help_buffer_swaps_pane_back_to_document() {
-        // Regression: do_walk_history's Document arm previously only
+        // Regression: the jump walk's Document landing previously only
         // updated `active_buffer` + `self.editor.cursor` and forgot to update
         // `pane.buffer` / `pane.buffer_id`. The renderer + modeline read
         // pane.buffer_id, so <C-o> from a help-in-pane buffer back to a
@@ -840,7 +826,7 @@ mod tests {
         assert_eq!(active_pane.buffer, BufferKind::Help);
         assert_ne!(active_pane.buffer_id, doc_id);
         // <C-o> walks back to the AutoJump entry pointing at the doc.
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.active_buffer, BufferKind::Document);
         let active_pane = a.editor.pane_tree.active();
         assert_eq!(

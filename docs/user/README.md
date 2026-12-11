@@ -50,6 +50,7 @@ same surface).
 | Search and substitute      | _covered in command-line + ex-commands_  | 🟡      |
 | Ex-commands                | [`ex-commands`](help:ex-commands)        | ✅      |
 | Buffers and panes          | [`buffers`](help:buffers)                | ✅      |
+|   — `<C-o>` / `<C-i>` jumps | [`jump-list-mode`](help:jump-list-mode) | ✅      |
 |   — `g;` / `g,` changes    | [`change-list-mode`](help:change-list-mode) | ✅      |
 | Opening the file under the cursor (`gf`, `gx`) | [`goto-file`](help:goto-file) | ✅      |
 | File tree                  | [`file-tree-mode`](help:file-tree-mode)  | ✅      |

@@ -431,7 +431,7 @@ enum PositionSource {
 }
 ```
 
-**Different keybindings walk different views.** `<C-o>` / `<C-i>` (vim) iterate the jump-list (`AutoJump`) entries; the mark-history actions (`action:walk-mark-history-back` / `-forward`, unbound) walk `NamedMark` entries. `g;` / `g,` are vim's: they walk each document's **change list**, which is not in this ring — edits would truncate the forward jumps and evict them. See [`change-list.md`](change-list.md). All bindings consume the same data structure through filtered iterators -- no duplicate state. The `ExplicitMark` / `PluginPush` sources are reserved slots (the enum and filtered-view machinery exist); the plugin-push typed API arrives with the plugin loader (Phase 8).
+**Different keybindings walk different views.** `<C-o>` / `<C-i>` (vim) iterate the jump-list (`AutoJump`) entries; they, and the ring itself, belong to `jump-list-mode`, a universal minor whose keys rank beneath the major and the user's (see [`jump-list.md`](jump-list.md)). The mark-history actions (`action:walk-mark-history-back` / `-forward`, unbound) walk `NamedMark` entries. `g;` / `g,` are vim's: they walk each document's **change list**, which is not in this ring — edits would truncate the forward jumps and evict them. See [`change-list.md`](change-list.md). All bindings consume the same data structure through filtered iterators -- no duplicate state. The `ExplicitMark` / `PluginPush` sources are reserved slots (the enum and filtered-view machinery exist); the plugin-push typed API arrives with the plugin loader (Phase 8).
 
 ### 5.2 Modal Editing Engine
 

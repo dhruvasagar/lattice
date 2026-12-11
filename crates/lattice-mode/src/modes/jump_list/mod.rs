@@ -1,15 +1,45 @@
-//! The jump list: where the cursor was before each big move, walked with
-//! `<C-o>` / `<C-i>`. Design: `docs/dev/architecture/jump-list.md`.
+//! `jump-list-mode`: where the cursor was before each big move, walked with
+//! `<C-o>` / `<C-i>` (and `<Tab>`, which a terminal cannot tell from
+//! `<C-i>`). Design: `docs/dev/architecture/jump-list.md`.
 //!
 //! One global ring of [`PositionEntry`]s tagged with the [`PositionSource`]
 //! that pushed them (design.md §5.1.1): the jump walk reads the jumps, the
 //! mark walk the named marks. The ring is a service ([`JumpListHandle`]),
-//! registered by [`install`]; the host's recording funnel writes to it.
+//! registered by [`install`]; the host's recording funnel writes to it, and
+//! this mode owns everything that reads it: the keys, their handlers and the
+//! two mark-walk actions.
+//!
+//! The handlers answer with [`Effect::ShowJump`] (land on an entry, in a
+//! buffer of any kind) or [`Effect::ViewBack`] (step a popup's trail of
+//! followed links first), and learn what they cannot read themselves from
+//! the host's [`JumpViews`]. The mode's keys rank beneath the major and the
+//! user's bindings ([`KeymapRank::BelowMajor`]): they are defaults, and org's
+//! `<Tab>` or a user's `<C-o>` win over them.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use lattice_core::BufferId;
+use lattice_grammar::effect::{EchoLevel, Effect};
+use lattice_grammar::registry::{ActionSpec, CommandRegistry};
 use lattice_protocol::position::Position;
+
+use crate::action_handler_registry::{ActionContext, ActionHandlerContribution};
+use crate::buffer_store::BufferStoreHandle;
+use crate::mode::{ActivationPolicy, KeymapRank};
+use crate::{
+    CapabilitySet, Keymap, KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind,
+    keymap_entry,
+};
+
+/// `<C-o>`: back to an older jump. The name plugins reach it by
+/// (`AppEffect::JumpHistoryBack`) too.
+pub const BACK_ACTION: &str = "action:jump-history-back";
+/// `<C-i>` / `<Tab>`: forward to a newer jump.
+pub const FORWARD_ACTION: &str = "action:jump-history-forward";
+/// Back through the named marks, in the order they were set. Unbound.
+pub const MARKS_BACK_ACTION: &str = "action:walk-mark-history-back";
+/// Forward through the named marks. Unbound.
+pub const MARKS_FORWARD_ACTION: &str = "action:walk-mark-history-forward";
 
 /// How many entries the ring keeps; the oldest goes first.
 pub const JUMP_LIST_CAP: usize = 100;
@@ -127,6 +157,52 @@ impl JumpList {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Step `count` entries that satisfy `keep` from the walk position,
+    /// towards older entries (`older`) or newer ones, and return the one
+    /// landed on; the walk position moves to it. A count past the end stops
+    /// at the last entry that qualifies. [`WalkEnd::AtStart`] /
+    /// [`WalkEnd::AtEnd`] when not one step can be taken; the position is
+    /// then left where it was.
+    pub fn walk(
+        &mut self,
+        older: bool,
+        count: u32,
+        keep: impl Fn(&PositionEntry) -> bool,
+    ) -> Result<PositionEntry, WalkEnd> {
+        let mut at = None;
+        let mut from = self.cursor;
+        for _ in 0..count.max(1) {
+            let next = if older {
+                self.entries[..from].iter().rposition(&keep)
+            } else {
+                let start = from.saturating_add(1).min(self.entries.len());
+                self.entries[start..]
+                    .iter()
+                    .position(&keep)
+                    .map(|i| i + start)
+            };
+            let Some(index) = next else { break };
+            at = Some(index);
+            from = index;
+        }
+        let index = at.ok_or(if older {
+            WalkEnd::AtStart
+        } else {
+            WalkEnd::AtEnd
+        })?;
+        self.cursor = index;
+        Ok(self.entries[index])
+    }
+}
+
+/// Why a walk took no step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkEnd {
+    /// Nothing older qualifies.
+    AtStart,
+    /// Nothing newer qualifies.
+    AtEnd,
 }
 
 /// The shared ring, registered as a service by [`install`]. A `Mutex`
@@ -173,9 +249,240 @@ pub trait JumpViews: Send + Sync {
 /// look up this exact type: the service registry keys on it.
 pub type JumpViewsHandle = Arc<dyn JumpViews>;
 
-/// Register the jump list's service.
+/// The minor mode owning `<C-o>`, `<C-i>`, `<Tab>` and the mark walk in
+/// every buffer.
+#[derive(Default)]
+pub struct JumpListMode;
+
+impl JumpListMode {
+    /// The mode's id.
+    pub fn mode_id() -> ModeId {
+        ModeId::new("jump-list-mode")
+    }
+}
+
+fn keymap_entries() -> &'static [KeymapEntry] {
+    static ENTRIES: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        vec![
+            keymap_entry!(
+                mode: Normal,
+                chord: "<C-o>",
+                doc: "Go to [count] older position in the jump list.",
+                cmd: "action:jump-history-back"
+            ),
+            keymap_entry!(
+                mode: Normal,
+                chord: "<C-i>",
+                doc: "Go to [count] newer position in the jump list.",
+                cmd: "action:jump-history-forward"
+            ),
+            keymap_entry!(
+                mode: Normal,
+                chord: "<Tab>",
+                doc: "Go to [count] newer position in the jump list (a terminal sends `<C-i>` as `<Tab>`).",
+                cmd: "action:jump-history-forward"
+            ),
+        ]
+    })
+}
+
+fn echo_error(text: impl Into<String>) -> Option<Effect> {
+    Some(Effect::Echo {
+        level: EchoLevel::Error,
+        text: text.into(),
+    })
+}
+
+/// One `<C-o>` (`older`) or `<C-i>` in the buffer `ctx` describes.
+///
+/// Going back from the end of the list first records where the cursor is,
+/// so `<C-i>` can return to it, as vim does. A popup with a trail of
+/// followed links steps that trail before the list.
+fn walk_jumps(ctx: &ActionContext<'_>, older: bool) -> Option<Effect> {
+    let list = ctx.services.get::<JumpListHandle>()?;
+    let store = ctx.services.get::<BufferStoreHandle>()?;
+    let views = ctx.services.get::<JumpViewsHandle>();
+    let here = BufferId(ctx.buffer_id.0 as u32);
+    if older && views.as_ref().is_some_and(|v| v.back_depth(here) > 0) {
+        return Some(Effect::ViewBack);
+    }
+    // The view is read before the list is locked. The walk does read the
+    // buffer registry under the list's lock (`land`'s reachability check);
+    // that is safe because the host never holds the registry while it takes
+    // the list.
+    let anchor = views.as_ref().map_or(0, |v| v.anchor(here));
+    let mut list = list.lock();
+    if !list.entries().iter().any(PositionEntry::is_jump) {
+        return echo_error("no jumps");
+    }
+    if older && list.cursor() == list.len() {
+        let already_there = list
+            .entries()
+            .last()
+            .is_some_and(|e| e.buffer_id == here && e.position == ctx.cursor);
+        if !already_there {
+            list.push(PositionEntry {
+                buffer_id: here,
+                position: ctx.cursor,
+                source: PositionSource::AutoJump,
+                anchor,
+            });
+            let newest = list.len().saturating_sub(1);
+            list.set_cursor(newest);
+        }
+    }
+    land(
+        &mut list,
+        &store,
+        ctx,
+        older,
+        PositionEntry::is_jump,
+        "jump list",
+    )
+}
+
+/// One step of the mark walk: the named marks, in the order they were set.
+fn walk_marks(ctx: &ActionContext<'_>, older: bool) -> Option<Effect> {
+    let list = ctx.services.get::<JumpListHandle>()?;
+    let store = ctx.services.get::<BufferStoreHandle>()?;
+    let mut list = list.lock();
+    if !list.entries().iter().any(PositionEntry::is_named_mark) {
+        return echo_error("no marks");
+    }
+    land(
+        &mut list,
+        &store,
+        ctx,
+        older,
+        PositionEntry::is_named_mark,
+        "mark history",
+    )
+}
+
+/// Walk to the next entry of the kind `keep` selects whose buffer is still
+/// open, and show it.
+fn land(
+    list: &mut JumpList,
+    store: &BufferStoreHandle,
+    ctx: &ActionContext<'_>,
+    older: bool,
+    keep: fn(&PositionEntry) -> bool,
+    label: &str,
+) -> Option<Effect> {
+    let count = ctx.count.map_or(1, |c| c.get());
+    match list.walk(older, count, |e| {
+        keep(e) && store.contains_buffer(e.buffer_id)
+    }) {
+        Ok(entry) => Some(Effect::ShowJump {
+            target: entry.buffer_id,
+            position: entry.position,
+            anchor: entry.anchor,
+        }),
+        Err(WalkEnd::AtStart) => echo_error(format!("at start of {label}")),
+        Err(WalkEnd::AtEnd) => echo_error(format!("at end of {label}")),
+    }
+}
+
+impl Mode for JumpListMode {
+    type Guard = ();
+
+    fn id(&self) -> ModeId {
+        Self::mode_id()
+    }
+
+    fn kind(&self) -> ModeKind {
+        ModeKind::Minor
+    }
+
+    fn required_capabilities(&self) -> CapabilitySet {
+        CapabilitySet::empty()
+    }
+
+    /// Every buffer, of every kind: a jump can be taken from anywhere.
+    fn activation_policy(&self) -> ActivationPolicy {
+        ActivationPolicy::Universal
+    }
+
+    /// The keys are vim's defaults: org's `<Tab>`, a foldable view's, and a
+    /// user's own rebinding of any of them win.
+    fn keymap_rank(&self) -> KeymapRank {
+        KeymapRank::BelowMajor
+    }
+
+    fn keymap(&self) -> Keymap {
+        Keymap::from_entries(keymap_entries())
+    }
+
+    fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
+        vec![
+            ActionHandlerContribution {
+                action_name: BACK_ACTION,
+                handler: Arc::new(|ctx| walk_jumps(ctx, true)),
+            },
+            ActionHandlerContribution {
+                action_name: FORWARD_ACTION,
+                handler: Arc::new(|ctx| walk_jumps(ctx, false)),
+            },
+            ActionHandlerContribution {
+                action_name: MARKS_BACK_ACTION,
+                handler: Arc::new(|ctx| walk_marks(ctx, true)),
+            },
+            ActionHandlerContribution {
+                action_name: MARKS_FORWARD_ACTION,
+                handler: Arc::new(|ctx| walk_marks(ctx, false)),
+            },
+        ]
+    }
+
+    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Declare the mode's four actions, so its keymap, its handlers and a
+/// plugin's `AppEffect::JumpHistoryBack` (which the host runs by name)
+/// resolve them. Their bodies are the handlers; the spec's own `apply` is
+/// the no-op reached only when the mode is off.
+pub fn register_jump_list_commands(registry: &mut CommandRegistry) {
+    for (name, doc) in [
+        (
+            BACK_ACTION,
+            "Vim's `<C-o>`: go to [count] older position in the jump list.",
+        ),
+        (
+            FORWARD_ACTION,
+            "Vim's `<C-i>` / `<Tab>`: go to [count] newer position in the jump list.",
+        ),
+        (
+            MARKS_BACK_ACTION,
+            "Walk backward through the named marks, in the order they were set. Unbound: \
+             `g;` walks the change list.",
+        ),
+        (
+            MARKS_FORWARD_ACTION,
+            "Walk forward through the named marks, in the order they were set. Unbound: \
+             `g,` walks the change list.",
+        ),
+    ] {
+        registry.register_action(
+            name,
+            doc,
+            ActionSpec {
+                apply: Arc::new(|_| Ok(Effect::None)),
+                args_schema: vec![],
+            },
+        );
+    }
+}
+
+/// Register the jump list's service, `jump-list-mode` and its actions.
 pub fn install(boot: &mut impl crate::subsystem_boot::SubsystemBoot) {
     boot.register_service(JumpListHandle::new());
+    boot.modes_mut()
+        .register(JumpListMode)
+        .expect("jump-list-mode registers without conflict");
+    register_jump_list_commands(boot.commands_mut());
 }
 
 #[cfg(test)]
@@ -222,6 +529,47 @@ mod tests {
         assert_eq!(l.len(), JUMP_LIST_CAP);
         assert_eq!(l.entries()[0].position.line, 1);
         assert_eq!(l.cursor(), JUMP_LIST_CAP);
+    }
+
+    fn lines(l: &JumpList) -> Vec<u32> {
+        l.entries().iter().map(|e| e.position.line).collect()
+    }
+
+    #[test]
+    fn the_walk_steps_over_entries_it_does_not_keep() {
+        let mut l = JumpList::new();
+        for line in [1, 2, 3, 4] {
+            l.push(at(line));
+        }
+        let even = |e: &PositionEntry| e.position.line.is_multiple_of(2);
+        assert_eq!(l.walk(true, 1, even).map(|e| e.position.line), Ok(4));
+        assert_eq!(l.walk(true, 1, even).map(|e| e.position.line), Ok(2));
+        assert_eq!(l.walk(true, 1, even), Err(WalkEnd::AtStart));
+        assert_eq!(l.cursor(), 1, "a failed step leaves the walk where it was");
+        assert_eq!(l.walk(false, 1, even).map(|e| e.position.line), Ok(4));
+        assert_eq!(l.walk(false, 1, even), Err(WalkEnd::AtEnd));
+        assert_eq!(lines(&l), vec![1, 2, 3, 4], "walking never edits the list");
+    }
+
+    #[test]
+    fn a_count_past_the_end_stops_at_the_last_entry() {
+        let mut l = JumpList::new();
+        for line in [1, 2, 3] {
+            l.push(at(line));
+        }
+        assert_eq!(l.walk(true, 2, |_| true).map(|e| e.position.line), Ok(2));
+        assert_eq!(l.walk(true, 9, |_| true).map(|e| e.position.line), Ok(1));
+    }
+
+    #[test]
+    fn jump_list_mode_is_a_universal_minor_below_the_major() {
+        assert_eq!(JumpListMode::mode_id().as_str(), "jump-list-mode");
+        assert_eq!(JumpListMode.kind(), ModeKind::Minor);
+        assert!(matches!(
+            JumpListMode.activation_policy(),
+            ActivationPolicy::Universal
+        ));
+        assert_eq!(JumpListMode.keymap_rank(), KeymapRank::BelowMajor);
     }
 
     #[test]

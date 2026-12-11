@@ -2138,10 +2138,10 @@ mod tests {
         a.apply(Action::SetMark('b'));
         a.editor.cursor = Position::new(4, 0);
         // Back lands on 'b' (most recent named mark).
-        a.apply(Action::WalkMarkHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(3, 0));
         // Back again -> 'a'.
-        a.apply(Action::WalkMarkHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(1, 0));
     }
 
@@ -2153,9 +2153,9 @@ mod tests {
         a.editor.cursor = Position::new(3, 0);
         a.apply(Action::SetMark('b'));
         a.editor.cursor = Position::new(4, 0);
-        a.apply(Action::WalkMarkHistoryBack); // -> 'b'
-        a.apply(Action::WalkMarkHistoryBack); // -> 'a'
-        a.apply(Action::WalkMarkHistoryForward); // -> 'b'
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION); // -> 'b'
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION); // -> 'a'
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_FORWARD_ACTION); // -> 'b'
         assert_eq!(a.editor.cursor, Position::new(3, 0));
     }
 
@@ -2164,7 +2164,7 @@ mod tests {
         let mut a = app_with("a\nb\nc", 10);
         a.editor.cursor = Position::new(2, 0);
         a.apply(invoke_motion(a.editor.builtins.goto_first_line)); // pushes AutoJump
-        a.apply(Action::WalkMarkHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         let msg = a.editor.last_message.as_ref().unwrap();
         assert_eq!(msg.level, EchoLevel::Error);
         assert!(msg.text.contains("no marks"));

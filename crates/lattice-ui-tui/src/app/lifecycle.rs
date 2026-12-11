@@ -3040,7 +3040,7 @@ mod tests {
         assert_eq!(last.position, Position::new(1, 2));
         assert_eq!(last.buffer_id, initial);
         // `<C-o>` walks back to the original buffer.
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.active_pane_buffer_id(), initial);
         assert_eq!(a.editor.cursor, Position::new(1, 2));
     }

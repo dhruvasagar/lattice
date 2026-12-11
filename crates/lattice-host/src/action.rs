@@ -391,10 +391,6 @@ pub enum Action {
     /// `"<reg>` prefix -- stash the named register for the next operator
     /// / paste invocation.
     SelectRegister(Register),
-    /// Vim's `Ctrl-O` -- step backward in the position history.
-    JumpHistoryBack,
-    /// Vim's `Ctrl-I` (Tab) -- step forward.
-    JumpHistoryForward,
     /// PBH.3: `<C-6>` -- step back through the ACTIVE PANE's buffer
     /// trail. Per-pane and buffer-granular, unlike the global,
     /// position-granular `JumpHistoryBack`.
@@ -409,11 +405,6 @@ pub enum Action {
     /// (stale highlights, leftover ANSI escape sequences from a
     /// crashed external program, terminal-resize race).
     RedrawScreen,
-    /// Step backward through `NamedMark` entries in the unified
-    /// position history. No key binds it (`g;` walks the change list).
-    WalkMarkHistoryBack,
-    /// Step forward through `NamedMark` entries.
-    WalkMarkHistoryForward,
     /// Vim's `q<reg>` to start recording into a register; `q` while
     /// recording stops. App handles routing internally.
     StartMacroRecord(char),

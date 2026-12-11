@@ -91,6 +91,7 @@ description = "Buffers and panes, the file views, finding anything with the pick
 title = "Buffers & files"
 docs = [
   "buffers",
+  "jump-list-mode",
   "change-list-mode",
   "goto-file",
   "file-tree-mode",
@@ -454,6 +455,7 @@ docs = [
 "plugin-output-mode"   = "Plugin output buffer"
 "refreshable-view-mode" = "gr — refresh a view"
 "foldable-view-mode"   = "Tab — fold a block"
+"jump-list-mode"       = "<C-o> — back to where you were"
 "change-list-mode"     = "g; — back to your edits"
 "form-mode"            = "Forms — submit and discard"
 "directory-listing-mode" = "Listing presentation"

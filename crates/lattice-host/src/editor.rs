@@ -1624,7 +1624,7 @@ pub struct Editor {
     /// register state stay coherent; this stack records what was
     /// in the buffer before each swap so `<C-o>` from inside the
     /// popup can restore the prior frame without leaving Help.
-    pub popup_back_stack: Vec<crate::popup::PopupSnapshot>,
+    pub popup_back_stack: crate::popup::PopupBackStack,
     /// Active buffer's cursor (DESIGN.md §5.1.1). Updated
     /// in lockstep with the active pane's stash so cross-
     /// pane jumps restore the right position.

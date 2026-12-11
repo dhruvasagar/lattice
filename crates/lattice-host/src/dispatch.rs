@@ -4233,6 +4233,16 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                 editor.set_selections_blocking(SelectionSet::single(sel));
             }
         }
+        // The jump list's landing: show a buffer of any kind at a position,
+        // or step the focused popup's trail of followed links.
+        Effect::ShowJump {
+            target,
+            position,
+            anchor,
+        } => editor.show_jump(target, position, anchor),
+        Effect::ViewBack => {
+            editor.pop_popup_back();
+        }
         // MG.18d: the async peer of `CursorMove`. Applied only while
         // `target` is the focused buffer — an async producer computed
         // this position against a buffer that may no longer be the one
@@ -9501,6 +9511,7 @@ impl Editor {
             && self.help_split_pane == Some(self.pane_tree.active().id)
         {
             self.help_split_pane = None;
+            self.popup_back_stack.clear();
             self.dismiss_stale_popup_registry();
             self.popup_buffer = None;
             self.popup_focused = false;
@@ -32585,7 +32596,20 @@ impl Editor {
         list.set_cursor(idx);
         let entry = list.entries()[idx];
         drop(list);
-        let Some(kind) = self.buffers.kind_of(entry.buffer_id) else {
+        self.show_jump(entry.buffer_id, entry.position, entry.anchor);
+    }
+
+    /// Show `target` in the active pane at `position`, restoring the view
+    /// `anchor` (a terminal's scrollback offset): the landing of a jump,
+    /// and the body of [`Effect::ShowJump`]. Dropped when `target` is no
+    /// longer in the registry.
+    pub fn show_jump(
+        &mut self,
+        target: lattice_core::BufferId,
+        position: lattice_protocol::position::Position,
+        anchor: u32,
+    ) {
+        let Some(kind) = self.buffers.kind_of(target) else {
             return;
         };
         // Walking to a real (non-popup) buffer while a popup is focused
@@ -32605,39 +32629,39 @@ impl Editor {
             | BufferKind::Messages
             | BufferKind::Multibuffer
             | BufferKind::Dashboard => {
-                if self.buffers.contains_document(entry.buffer_id) {
-                    let _ = self.activate_document(entry.buffer_id);
-                    self.cursor = entry.position;
+                if self.buffers.contains_document(target) {
+                    let _ = self.activate_document(target);
+                    self.cursor = position;
                     self.clamp_cursor_to_active_buffer();
                     self.auto_open_folds_at_cursor();
                 }
             }
             BufferKind::Help => {
                 self.active_buffer = BufferKind::Help;
-                let buffer_present = self.buffers.contains_help(entry.buffer_id)
-                    || self.popup_buffer == Some(entry.buffer_id);
+                let buffer_present =
+                    self.buffers.contains_help(target) || self.popup_buffer == Some(target);
                 if buffer_present {
-                    self.cursor = entry.position;
+                    self.cursor = position;
                     self.pane_tree.active_mut().buffer = BufferKind::Help;
-                    self.pane_tree.active_mut().buffer_id = entry.buffer_id;
+                    self.pane_tree.active_mut().buffer_id = target;
                     self.clamp_cursor_to_active_buffer();
                 }
             }
             BufferKind::FileTree => {
-                if self.buffers.contains_file_tree(entry.buffer_id) {
+                if self.buffers.contains_file_tree(target) {
                     self.active_buffer = BufferKind::FileTree;
-                    self.cursor = entry.position;
+                    self.cursor = position;
                     self.pane_tree.active_mut().buffer = BufferKind::FileTree;
-                    self.pane_tree.active_mut().buffer_id = entry.buffer_id;
+                    self.pane_tree.active_mut().buffer_id = target;
                     self.clamp_cursor_to_active_buffer();
                 }
             }
             BufferKind::Oil => {
-                if self.buffers.contains_oil(entry.buffer_id) {
+                if self.buffers.contains_oil(target) {
                     self.active_buffer = BufferKind::Oil;
-                    self.cursor = entry.position;
+                    self.cursor = position;
                     self.pane_tree.active_mut().buffer = BufferKind::Oil;
-                    self.pane_tree.active_mut().buffer_id = entry.buffer_id;
+                    self.pane_tree.active_mut().buffer_id = target;
                     self.clamp_cursor_to_active_buffer();
                 }
             }
@@ -32646,12 +32670,12 @@ impl Editor {
                 // the user was viewing when this entry was pushed
                 // AND restore the doc-space cursor + grid mirror
                 // so the cursor lands where it was.
-                if self.buffers.contains(entry.buffer_id) {
+                if self.buffers.contains(target) {
                     self.active_buffer = BufferKind::Terminal;
                     self.pane_tree.active_mut().buffer = BufferKind::Terminal;
-                    self.pane_tree.active_mut().buffer_id = entry.buffer_id;
-                    let target_line = -(entry.anchor as i32);
-                    let _ = self.buffers.with_terminal(entry.buffer_id, |t| {
+                    self.pane_tree.active_mut().buffer_id = target;
+                    let target_line = -(anchor as i32);
+                    let _ = self.buffers.with_terminal(target, |t| {
                         t.term.scroll_to_line(target_line);
                     });
                     // T-marks-1 (2026-05-28): pre-T-cursor-1 this
@@ -32660,9 +32684,9 @@ impl Editor {
                     // Now self.cursor is the doc-space cursor for
                     // terminal-Normal — restore it from the
                     // entry, then mirror to `nav_cursor`.
-                    self.cursor = entry.position;
+                    self.cursor = position;
                     self.clamp_cursor_to_active_buffer();
-                    self.sync_terminal_nav_cursor_from_doc(entry.buffer_id);
+                    self.sync_terminal_nav_cursor_from_doc(target);
                 }
             }
         }
@@ -35197,8 +35221,8 @@ impl Editor {
         // From within Help: reuse the same popup buffer by
         // swapping content; snapshot prior state for `<C-o>`.
         if self.popup_focused {
-            if let Some(snap) = self.snapshot_current_popup() {
-                self.popup_back_stack.push(snap);
+            if let (Some(snap), Some(owner)) = (self.snapshot_current_popup(), self.popup_buffer) {
+                self.popup_back_stack.push(owner, snap);
             }
             self.swap_popup_content(content, placement);
             return Vec::new();
@@ -45343,13 +45367,7 @@ impl Editor {
         source: PositionSource,
     ) {
         let buffer_id = self.active_buffer_id();
-        let anchor = if matches!(self.active_buffer, BufferKind::Terminal) {
-            self.buffers
-                .with_terminal(buffer_id, |t| t.snapshot.load().scroll_offset)
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let anchor = crate::popup::view_anchor(&self.buffers, buffer_id);
         self.jump_list.lock().push(PositionEntry {
             buffer_id,
             position: pos,
@@ -47394,6 +47412,8 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::None
         | Effect::CursorMove(_)
         | Effect::CursorMoveIn { .. }
+        | Effect::ShowJump { .. }
+        | Effect::ViewBack
         | Effect::SelectionChange(_)
         | Effect::EnterMode(_)
         | Effect::SaveBuffer { .. }
@@ -47570,6 +47590,8 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::None
         | Effect::CursorMove(_)
         | Effect::CursorMoveIn { .. }
+        | Effect::ShowJump { .. }
+        | Effect::ViewBack
         | Effect::SelectionChange(_)
         // Yank is a mutation-free effect for the purpose of dot-repeat.
         | Effect::Yank { .. }

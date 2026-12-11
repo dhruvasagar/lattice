@@ -707,6 +707,33 @@ pub enum Effect {
         /// 0-based `(line, byte)` in `target`.
         position: lattice_protocol::position::Position,
     },
+    /// Show `target` in the active pane at `position`, restoring the view
+    /// `anchor` the jump list recorded with it: the jump list's landing.
+    ///
+    /// The host resolves the buffer's kind itself (activating a document,
+    /// a terminal, a file tree or a help buffer each takes its own steps),
+    /// leaves a focused popup first when `target` is not a help buffer, clamps
+    /// the cursor and opens the folds over it. A terminal scrolls back to
+    /// `anchor` rows above the live edge; every other buffer ignores it.
+    /// A `target` that is no longer in the registry is dropped.
+    ///
+    /// Not a plugin effect: a plugin walks the jump list with
+    /// `AppEffect::JumpHistoryBack` / `Forward`.
+    ShowJump {
+        /// The buffer to show.
+        target: lattice_core::BufferId,
+        /// 0-based `(line, byte)` in `target`.
+        position: lattice_protocol::position::Position,
+        /// The view state to restore beyond the cursor (a terminal's
+        /// scrollback offset); `0` for none.
+        anchor: u32,
+    },
+    /// Step the focused view's own back history one step: today the help
+    /// popup's trail of followed links. Does nothing when the view has
+    /// none (`JumpViews::back_depth` says how many steps there are).
+    ///
+    /// Not a plugin effect, like [`Effect::ShowJump`].
+    ViewBack,
     /// Write text into a register (and the host's yank ring). Every
     /// operator that captures text emits one: yank, delete, change, `x`.
     ///

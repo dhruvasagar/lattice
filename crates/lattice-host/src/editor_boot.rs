@@ -262,6 +262,9 @@ impl Editor {
         // document at the spawn site below (`BufferRegistry` is `Clone` via an
         // inner Arc, so the handle handed to `boot` observes that seeding).
         let buffers = BufferRegistry::new();
+        // The help popup's back trail. Its published depth is read by the
+        // jump list through `JumpViews`, registered below.
+        let popup_back_stack = crate::popup::PopupBackStack::default();
         // BC.3a read-tool handles derived from the Phase-A cells: the generic
         // buffer-store (over `buffers`) + the diagnostics query (over the
         // render-state cell). Registered as services below + handed to the
@@ -777,6 +780,10 @@ impl Editor {
         // `<C-o>` / `<C-i>`: the jump list's ring, a service the host's
         // recording funnel writes to (`Editor::jump_list`).
         lattice_mode::modes::jump_list::install(&mut boot);
+        let jump_views: lattice_mode::modes::jump_list::JumpViewsHandle = Arc::new(
+            crate::popup::HostJumpViews::new(buffers.clone(), popup_back_stack.depth()),
+        );
+        boot.register_service(jump_views);
         // PO.4.1: the plugin boundary-trace views — registers `plugin-trace-mode`
         // (major, read-only) + the `:plugin-trace` ex-command (returns
         // `Effect::OpenSyntheticBuffer`). A pure provider crate: the mode resolves
@@ -2773,7 +2780,7 @@ impl Editor {
             pending_semantic_tokens_refresh_rx: Some(lsp_semantic_tokens_refresh_rx),
             pending_code_lens_refresh_rx: Some(lsp_code_lens_refresh_rx),
             pending_diagnostic_refresh_rx: Some(lsp_diagnostic_refresh_rx),
-            popup_back_stack: Vec::new(),
+            popup_back_stack,
             insert_completion: None,
             snippet_registry: snippet_registry_handle,
             snippet_activation_policy,

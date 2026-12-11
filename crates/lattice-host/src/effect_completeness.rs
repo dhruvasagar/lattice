@@ -118,6 +118,10 @@ pub fn effect_is_host_complete(effect: &Effect) -> bool {
         | Effect::OpenPopup { .. }
         | Effect::OpenHelpTopic { .. }
         | Effect::FollowHelpLink
+        // The jump list's landing activates buffers of any kind, like
+        // `FocusBuffer`.
+        | Effect::ShowJump { .. }
+        | Effect::ViewBack
         | Effect::ListDiagnostics
         | Effect::ListErrors
         | Effect::NextDiagnostic

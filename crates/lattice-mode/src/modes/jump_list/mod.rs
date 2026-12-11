@@ -151,6 +151,28 @@ impl JumpListHandle {
     }
 }
 
+/// What the jump list needs to know about the views it lands in, which only
+/// the host can read. Registered by the host as a [`JumpViewsHandle`].
+///
+/// Both questions are about view state in general, not about a kind of
+/// buffer: any view with scroll state worth restoring, or a back trail of
+/// its own, answers them.
+pub trait JumpViews: Send + Sync {
+    /// The view state a jump to `buffer` must restore beyond the cursor: a
+    /// terminal's scrollback offset (`0` is the live edge); `0` for every
+    /// other buffer.
+    fn anchor(&self, buffer: BufferId) -> u32;
+
+    /// How many steps of its own back history the view showing `buffer`
+    /// has: the help popup's trail of followed links for the popup buffer,
+    /// `0` otherwise. `<C-o>` walks these before the jump list.
+    fn back_depth(&self, buffer: BufferId) -> usize;
+}
+
+/// The service handle the host registers [`JumpViews`] under. Register and
+/// look up this exact type: the service registry keys on it.
+pub type JumpViewsHandle = Arc<dyn JumpViews>;
+
 /// Register the jump list's service.
 pub fn install(boot: &mut impl crate::subsystem_boot::SubsystemBoot) {
     boot.register_service(JumpListHandle::new());

@@ -105,11 +105,6 @@ id has its own page — the same one `<C-h>` opens inside that picker.
 | [`marks`](help:picker-marks) | Vim marks | Jump to the mark (same as `` ` ``) | — |
 | [`registers`](help:picker-registers) | Vim registers (unnamed, numbered, named) | Paste the register at the cursor | — |
 | [`commands`](help:picker-commands) | The ex-command palette | Invoke the command | — |
-| [`history`](help:picker-history) | Command-line history (newest first) | Load it into the `:` line — **does not run it** | — |
-| [`search-history`](help:picker-search-history) | Search-line history (newest first) | Load it into the `/` line — **does not run it** | — |
-| [`shell-history`](help:picker-shell-history) | Shell commands run (`:!`, `g!`), newest first | Load `!<command>` into the `:` line — **does not run it** | — |
-| [`filter-history`](help:picker-filter-history) | Commands lines were filtered through (`:{range}!cmd`), newest first | Load `.!<command>` into the `:` line — **does not run it** | — |
-| [`pane-buffer-history`](help:picker-pane-buffer-history) | This pane's buffer trail | Walk to that entry | — |
 | [`snippets`](help:picker-snippets) | Snippets for the active buffer's language | Expand the snippet at the cursor | — |
 | [`colorscheme`](help:picker-colorscheme) | Registered themes (live preview) | Commit the theme | — (usually reached via bare `:colorscheme`) |
 
@@ -120,7 +115,11 @@ for a persistent, editable multibuffer of *all* matches, use
 
 ### The history sources
 
-Different rings, different questions, all pickers:
+The histories are pickers too, behind a door of their own: they open with
+`:history <kind>` (or their keys), never with `:picker`. `:picker <Tab>` does
+not list them, and `:picker search-history` says to use `:history searches`.
+A picker finds a thing; a history goes back to something you did, newest
+first. Different rings, different questions:
 
 | Source | Reached by | The ring | `<CR>` |
 |---|---|---|---|
@@ -133,7 +132,7 @@ Different rings, different questions, all pickers:
 | `edits-history` | `g;` / `g,` walk one buffer's; `:history edits` lists every file's | Where you **changed** something, newest first | Jumps there |
 
 `:history` takes `commands` (the default), `searches`, `pane-buffers`,
-`shell`, `filter` or `edits` — the same rings under friendlier names, and
+`shell`, `filter`, `edits`, or the kind a plugin's history declares, and
 `:history <Tab>` completes them.
 
 `q:` and `q/` are vim's command-window keys, and they behave the way

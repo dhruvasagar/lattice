@@ -12,7 +12,7 @@ fix it, then `<CR>`.
 Open it with:
 
 - `q:` in Normal mode (vim's command-window key), or
-- `:history` / `:history commands`, or `:picker history`.
+- `:history` / `:history commands`.
 
 **If the `:` line is already open**, the picker starts filtered by what
 you had typed: type `:magit-`, realise you ran the right one yesterday,

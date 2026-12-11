@@ -448,6 +448,14 @@ impl Editor {
         // populates the registry so `:`-line parsing can route to
         // them.
         let _ex_builtins = lattice_grammar::ex_commands::populate(boot.commands_mut());
+        // `:picker` and `:history` read the picker registry when they run, to
+        // keep their two doors apart (a history opens with `:history <kind>`
+        // only). They are registered now, while the command registry is
+        // mutable, against the handle the sources are stored into below.
+        let picker_registry: lattice_picker::PickerRegistryHandle = Arc::new(
+            arc_swap::ArcSwap::from_pointee(lattice_picker::PickerRegistry::new()),
+        );
+        lattice_picker::doors::register(boot.commands_mut(), picker_registry.clone());
 
         // SU.3a: register surround operators in the shared CommandRegistry
         // so the surround-mode keymap can resolve its chain-form bindings.
@@ -1291,8 +1299,7 @@ impl Editor {
         if let Some(history) = boot.service::<lattice_compilation::ShellHistoryHandle>() {
             lattice_compilation::picker::register(&mut pickers, (*history).clone());
         }
-        let picker_registry: lattice_picker::PickerRegistryHandle =
-            Arc::new(arc_swap::ArcSwap::from_pointee(pickers));
+        picker_registry.store(Arc::new(pickers));
         boot.register_service::<lattice_picker::PickerRegistryHandle>(picker_registry.clone());
 
         // PL8.E: the runtime-mutable registry of async gutter-decoration
@@ -1446,11 +1453,11 @@ impl Editor {
             "Export formats accepted by `:export-plugin-api`.",
             crate::host_generators::PluginApiFormatsGenerator,
         );
-        // MB.5: `gen:history-kinds` — valid args for `:history <Tab>`.
+        // `gen:history-kinds` — valid args for `:history <Tab>`.
         completion_registry.register_generator(
             "gen:history-kinds",
-            "Valid history kind arguments (`commands`, `searches`, `pane-buffers`, and every \
-             registered `<kind>-history` picker); used by `:history <Tab>`.",
+            "Valid history kind arguments: the kind every registered history source \
+             declares; used by `:history <Tab>`.",
             crate::host_generators::HistoryKindsGenerator {
                 pickers: picker_registry.clone(),
             },

@@ -494,6 +494,7 @@ impl FilesSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: "files".into(),
                 // PP.2: the list IS the project. `:files` in one checkout and
                 // `:files` in another answer entirely differently, and nothing
@@ -659,6 +660,7 @@ impl FilePickSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: FILE_PICK_SOURCE.into(),
                 // Same walk as `files`, so the same root and the same reason.
                 rooted: true,
@@ -750,6 +752,7 @@ impl DirPickSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: DIR_PICK_SOURCE.into(),
                 // PP.2: NOT rooted, despite being the most path-shaped source
                 // there is. Its query is the directory it is listing, so the
@@ -1849,8 +1852,8 @@ impl PickerSourceGenerator for CommandsSource {
     }
 }
 
-/// `:picker history` — also reached via the `q:` Normal chord and
-/// the `:history` ex-command (MB.3). Walks `ctx.command_history`
+/// `:history commands` — also reached via the `q:` Normal chord and
+/// a bare `:history`. Walks `ctx.command_history`
 /// (the App's command-line history ring, stored oldest-first) and
 /// emits one row per past command, **newest first**. `<CR>` loads
 /// the chosen command into the editable `:` line via
@@ -1873,7 +1876,8 @@ impl CommandHistorySource {
             spec: PickerSourceSpec::no_args(
                 "history",
                 "Command-line history. `<CR>` loads the chosen command into the `:` line (does not execute).",
-            ),
+            )
+            .with_history("commands"),
         }
     }
 }
@@ -1927,7 +1931,7 @@ impl PickerSourceGenerator for CommandHistorySource {
     }
 }
 
-/// PBH.5: `:picker pane-buffer-history` — also reached via
+/// `:history pane-buffers` — also reached via
 /// `:history pane-buffers`. Walks the ACTIVE pane's buffer trail
 /// (`ctx.pane_buffer_history`, oldest-first as stored) and emits one
 /// row per stop, **newest first**, marking the entry the walk cursor
@@ -1952,7 +1956,8 @@ impl PaneBufferHistorySource {
             spec: PickerSourceSpec::no_args(
                 "pane-buffer-history",
                 "This pane's buffer history. `<CR>` walks to the chosen entry (does not record a new visit).",
-            ),
+            )
+            .with_history("pane-buffers"),
         }
     }
 }
@@ -2007,8 +2012,8 @@ impl PickerSourceGenerator for PaneBufferHistorySource {
     }
 }
 
-/// MB.5: `:picker search-history` — also reached via the `q/` / `q?`
-/// Normal chords and `:history search`. Walks `ctx.search_history`
+/// `:history searches` — also reached via the `q/` / `q?`
+/// Normal chords. Walks `ctx.search_history`
 /// (the App's search-line history ring, stored oldest-first) and
 /// emits one row per past search term, **newest first**. `<CR>` loads
 /// the chosen term into the editable `/` line via
@@ -2023,7 +2028,8 @@ impl SearchHistorySource {
             spec: PickerSourceSpec::no_args(
                 "search-history",
                 "Search-line history. `<CR>` loads the chosen term into the `/` search line (does not execute).",
-            ),
+            )
+            .with_history("searches"),
         }
     }
 }
@@ -2110,7 +2116,8 @@ impl FilterHistorySource {
                 "filter-history",
                 "Every command lines were filtered through (`:{range}!cmd`), newest first. \
                  `<CR>` puts `.!cmd` on the `:` line to edit; it does not run it.",
-            ),
+            )
+            .with_history("filter"),
         }
     }
 }
@@ -2367,6 +2374,7 @@ impl GrepSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: "grep".into(),
                 // The search is run WITH the root as its cwd, so the root is
                 // half of what a hit means.

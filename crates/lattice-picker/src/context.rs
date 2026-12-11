@@ -100,7 +100,7 @@ pub struct PickerContext<'a> {
     pub command_history: Vec<String>,
     /// MB.5: the App's search-line history ring (`search_history`),
     /// oldest-first as stored host-side. The `search-history` picker
-    /// source (`q/` / `q?` / `:history search`) walks this reversed
+    /// source (`q/` / `q?` / `:history searches`) walks this reversed
     /// (newest first) and `<CR>` loads the chosen entry into the `/`
     /// search line without executing.
     pub search_history: Vec<String>,

@@ -15,7 +15,7 @@ use lattice_picker::{
 
 use crate::ShellHistoryHandle;
 
-/// The source's id: what `:picker`, `:history shell` and `q!` open.
+/// The source's id: what `:history shell` and `q!` open.
 pub const SHELL_HISTORY_SOURCE: &str = "shell-history";
 
 /// The picker over the shell history.
@@ -32,7 +32,8 @@ impl ShellHistorySource {
                 SHELL_HISTORY_SOURCE,
                 "Every command run through the shell (`:!`, `g!`), newest first. `<CR>` \
                  puts it on the `:` line to edit; it does not run it.",
-            ),
+            )
+            .with_history("shell"),
             history,
         }
     }

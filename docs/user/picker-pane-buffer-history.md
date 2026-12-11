@@ -9,8 +9,7 @@ The trail of buffers the **active pane** has displayed, newest first —
 the list `<C-6>` and `<C-7>` walk one step at a time. `<CR>` walks the
 pane straight to the entry you pick.
 
-Open it with `:history pane-buffers` or
-`:picker pane-buffer-history`. There is no key for the picker itself;
+Open it with `:history pane-buffers`. There is no key for the picker itself;
 `<C-6>` / `<C-7>` walk the trail without it.
 
 ---

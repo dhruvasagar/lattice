@@ -1,6 +1,6 @@
 //! `:history edits`: every file buffer's change list in one picker, newest
-//! first. Registered as `edits-history`, so `:history`'s `<kind>-history`
-//! rule reaches it and `:history <Tab>` offers `edits` with no list kept
+//! first. Registered as `edits-history`, declaring the `edits` kind, so
+//! `:history edits` opens it and `:history <Tab>` offers it with no list kept
 //! anywhere else.
 //!
 //! Buffers with no file are left out: what changes `*messages*` or a
@@ -45,7 +45,8 @@ impl EditsHistorySource {
                 PICKER_SOURCE,
                 "Every change made to an open file, newest first (`g;` / `g,` walk one \
                  buffer's). `<CR>` jumps there.",
-            ),
+            )
+            .with_history("edits"),
             store,
         }
     }

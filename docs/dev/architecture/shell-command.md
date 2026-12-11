@@ -79,11 +79,10 @@ repeated back to back stored once.
   as in vim, and `shell` and `filter` join `searches` and `pane-buffers`.
   No mixed `all` list: each picker's `<CR>` loads into its own line, which
   a mixed list would have to decide per row.
-  `:history` keeps no list of who has a history: `commands`, `searches` and
-  `pane-buffers` name the editor's own, and any other kind opens the picker
-  `<kind>-history`. `:history <Tab>` reads the picker registry for every
-  `-history` source, so a plugin that registers `notes-history` is offered
-  as `notes` with nothing added here.
+  `:history` keeps no list of who has a history: each history source
+  declares its kind on its spec, and `:history <kind>` and `:history <Tab>`
+  read the declarations from the picker registry, so a plugin whose source
+  declares `notes` is offered as `notes` with nothing added here.
 - **Picking loads, never runs**, as `q:` and `q/` do: a shell command is the
   last thing to run on a mis-key. A filter loads as `.!cmd` so that `<CR>`
   as it stands still filters (the cursor line) rather than running the
@@ -166,9 +165,8 @@ lives on a **minor mode on in every buffer**, `shell-exec-mode`
 
 The shell ring is a service registered by the crate (`ShellHistoryHandle`),
 read by its picker source and by `:!!`'s run. `:history shell` and
-`:history filter` reach their sources by name: the `:history` command maps
-a kind to `<kind>-history` for any kind it does not name itself, so it holds
-no list of who has a history.
+`:history filter` reach their sources by the kinds the sources declare, so
+the `:history` command holds no list of who has a history.
 
 The `:` line change is the host's: the command line is host machinery, and
 the rule (submit reads every line; only a command that takes a script

@@ -47,7 +47,7 @@ shows full metadata.
 | `:b N`                                        | Switch to buffer #N                                                                                                                                                                                                                       |
 | `:b PATTERN`                                  | Switch to buffer matching PATTERN                                                                                                                                                                                                         |
 | `:buffers` / `:b`                             | Open the fuzzy buffer switcher (picker)                                                                                                                                                                                                   |
-| `:history [commands\|searches\|pane-buffers\|edits]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). `<CR>` loads into the prompt / walks to the stop; does not run |
+| `:history [kind]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `shell`: shell commands run (`q!`). `filter`: filter commands run (`q|`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). And any kind a plugin's history declares. `:picker` does not open histories. `<CR>` loads into the prompt / walks to the stop; does not run |
 | `:bd` / `:bdelete`                            | Close active buffer                                                                                                                                                                                                                       |
 | `:bd!`                                        | Close even if dirty                                                                                                                                                                                                                       |
 | `:ls`                                         | List every open buffer as static text                                                                                                                                                                                                     |
@@ -280,9 +280,9 @@ replacement for vim's command-line window:
   ([`change-list-mode`](help:change-list-mode)).
 
 All three pickers are trait-driven via `CommandHistorySource` /
-`SearchHistorySource` / `PaneBufferHistorySource` in `lattice-picker`,
-accessible through `:picker history` / `:picker search-history` /
-`:picker pane-buffer-history` as well.
+`SearchHistorySource` / `PaneBufferHistorySource` in `lattice-picker`. Each
+declares its kind, which is what `:history` opens it by; `:picker` does not
+open a history, and names the `:history` kind when asked for one.
 
 ---
 

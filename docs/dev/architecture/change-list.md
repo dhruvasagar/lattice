@@ -95,8 +95,8 @@ The handlers return `Effect::CursorMoveIn`; nothing is added to `Editor`.
 document). It owns:
 
 - the `g;` / `g,` chords and their handlers;
-- the `edits-history` picker, so `:history edits` reaches it through
-  `:history`'s `<kind>-history` rule with no change to `:history`;
+- the `edits-history` picker, declaring the `edits` kind, so `:history edits`
+  reaches it with no change to `:history`;
 - `:help change-list-mode`.
 
 Turning the mode off removes all of it. The record on the document stays:

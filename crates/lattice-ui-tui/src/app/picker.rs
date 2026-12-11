@@ -1153,13 +1153,20 @@ mod tests {
 
         // **The invariant this test exists for**: the generator sees
         // exactly what the App's registry holds, id-sorted so popup
-        // order is stable. That is the `Weak<PickerRegistry>` plumbing
-        // working end-to-end, which is what the doc comment above
-        // promises.
+        // order is stable, less the histories, which `:history` opens.
+        // That is the `Weak<PickerRegistry>` plumbing working end-to-end,
+        // which is what the doc comment above promises.
         let registry = app.editor.picker_registry.load();
-        let mut expected: Vec<String> = registry.ids().map(str::to_string).collect();
+        let mut expected: Vec<String> = registry
+            .iter()
+            .filter(|(_, spec)| spec.history.is_none())
+            .map(|(id, _)| id.to_string())
+            .collect();
         expected.sort();
-        assert_eq!(ids, expected, "generator must mirror the registry exactly");
+        assert_eq!(
+            ids, expected,
+            "generator must mirror the registry's pickers"
+        );
         assert!(
             !ids.is_empty(),
             "an empty registry would satisfy the equality above vacuously"
@@ -1186,21 +1193,22 @@ mod tests {
             "commands",
             "files",
             "grep",
-            "history",
             "jumps",
             "lines",
             "marks",
             "outline",
             "recent",
             "registers",
-            // MB.5: `q/` / `q?` / `:history search`.
-            "search-history",
-            // PBH.5: `:history pane-buffers` — this pane's buffer trail.
-            "pane-buffer-history",
         ] {
             assert!(
                 ids.iter().any(|id| id == built_in),
                 "first-party source `{built_in}` is missing: {ids:?}"
+            );
+        }
+        for history in ["history", "search-history", "pane-buffer-history"] {
+            assert!(
+                !ids.iter().any(|id| id == history),
+                "`:picker <Tab>` offers the history `{history}`: {ids:?}"
             );
         }
     }

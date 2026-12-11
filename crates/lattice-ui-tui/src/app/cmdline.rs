@@ -649,13 +649,19 @@ mod tests {
         assert_eq!(p.source_id.as_deref(), Some("filter-history"));
     }
 
-    /// A kind no picker answers to names the picker it looked for.
+    /// A kind no history declares says so, and points at the completion
+    /// that lists the kinds there are.
     #[test]
-    fn history_of_an_unknown_kind_names_its_picker() {
+    fn history_of_an_unknown_kind_says_so() {
         let mut a = app_with("hello\n", 10);
         submit_ex(&mut a, "history nope");
         let msg = a.editor.last_message.as_ref().expect("an echo");
-        assert!(msg.text.contains("`nope-history`"), "{:?}", msg.text);
+        assert!(
+            msg.text.contains("no history named `nope`"),
+            "{:?}",
+            msg.text
+        );
+        assert!(a.editor.picker.is_none());
     }
 
     /// `q:` (Normal chord) opens the history picker; accepting a row

@@ -154,6 +154,8 @@ whether it is a history, and which:
 - `:picker` neither completes nor opens a history; asked for one, it says
   which `:history` kind to use. A history's own keys (`q:`, `q/`, `<C-6>`
   ...) open it by id as before.
+- Both commands are registered by `lattice-picker`, the crate that owns the
+  registry they read, and read it each time they run.
 
 The field is the one plugin API change in this feature (0.10.0).
 

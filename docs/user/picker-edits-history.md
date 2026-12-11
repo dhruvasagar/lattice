@@ -10,7 +10,7 @@ was in. `g;` / `g,` ([`change-list-mode`](help:change-list-mode)) walk one
 buffer's changes a step at a time; this lists all of them, so you can go
 straight back to the edit you were making in another file.
 
-Open it with `:history edits` or `:picker edits-history`.
+Open it with `:history edits`.
 
 ---
 

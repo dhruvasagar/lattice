@@ -14,7 +14,7 @@ for the selection, `5,20` for those lines.
 Open it with:
 
 - `q|` in Normal mode, or
-- `:history filter`, or `:picker filter-history`.
+- `:history filter`.
 
 A command run with `:!cmd` (no range) or `g!` is not listed here: it shows
 output rather than rewriting lines. Those are in

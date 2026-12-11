@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **`<Esc>` when not typing in a terminal goes to the program.** In a terminal buffer the first `<Esc>` still stops typing, and an `<Esc>` after that is sent to whatever runs there, so `<Esc><Esc>` gives a program the `<Esc>` it needs: it interrupts Claude Code in a `:claude` buffer, which before took `<Esc>` and then `<C-g>`, and it reaches a nested vim or `less` without turning `terminal.esc-exits` off. While text is selected, `<Esc>` ends the selection as before.
+
 ## 0.10.12 — 2026-12-10
 
 ### Added

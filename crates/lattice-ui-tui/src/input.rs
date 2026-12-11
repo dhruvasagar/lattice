@@ -4412,4 +4412,75 @@ mod tests {
             other => panic!("expected TerminalInput([0x1b]), got {other:?}"),
         }
     }
+
+    /// The context of a terminal buffer in Normal, not typing: `<Esc>`'s
+    /// route there depends only on whether a selection is active.
+    fn terminal_normal_ctx<'a>(
+        b: &'a Builtins,
+        visual: bool,
+        kind: BufferKind,
+    ) -> TranslateContext<'a> {
+        TranslateContext {
+            modal: ModalState::Normal,
+            builtins: b,
+            pending_count: 0,
+            op_count: 0,
+            recording_macro: false,
+            active_buffer: kind,
+            completion_open: false,
+            chord_capture: false,
+            picker_open: false,
+            insert_completion_open: false,
+            snippet_active: false,
+            terminal_insert_active: false,
+            terminal_esc_exits: true,
+            terminal_app_cursor_keys: false,
+            terminal_insert_exit_pending: false,
+            terminal_visual_active: visual,
+            keymap: test_keymap(),
+            partial_chord: &[],
+            active_minor_modes: &[],
+        }
+    }
+
+    /// `<Esc>` in Normal-in-terminal goes to the program, so typing
+    /// `<Esc><Esc>` hands it the `<Esc>` the first one kept: Claude Code's
+    /// interrupt, a nested vim's, `less`'s.
+    #[test]
+    fn terminal_normal_esc_goes_to_the_program() {
+        let (_, b) = fixture();
+        match translate(
+            terminal_normal_ctx(&b, false, BufferKind::Terminal),
+            key(KeyCode::Esc),
+        ) {
+            Action::TerminalInput(bytes) => assert_eq!(bytes, vec![0x1b]),
+            other => panic!("expected TerminalInput([0x1b]), got {other:?}"),
+        }
+    }
+
+    /// A selection is Visual, so its `<Esc>` ends it, as anywhere.
+    #[test]
+    fn terminal_visual_esc_ends_the_selection() {
+        let (_, b) = fixture();
+        assert!(matches!(
+            translate(
+                terminal_normal_ctx(&b, true, BufferKind::Terminal),
+                key(KeyCode::Esc)
+            ),
+            Action::ExitVisual
+        ));
+    }
+
+    /// Only a terminal has a program to send `<Esc>` to.
+    #[test]
+    fn normal_esc_in_a_document_sends_nothing() {
+        let (_, b) = fixture();
+        assert!(!matches!(
+            translate(
+                terminal_normal_ctx(&b, false, BufferKind::Document),
+                key(KeyCode::Esc)
+            ),
+            Action::TerminalInput(_)
+        ));
+    }
 }

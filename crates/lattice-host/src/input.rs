@@ -384,6 +384,15 @@ pub fn translate(ctx: TranslateContext<'_>, chord: KeyChord) -> Action {
             KeyKind::Char('i') | KeyKind::Char('a') | KeyKind::Char('I') | KeyKind::Char('A') => {
                 return Action::EnterTerminalInsert;
             }
+            // `<Esc>` in Normal goes to the program. The first `<Esc>` while
+            // typing leaves Terminal-Insert, so a program that needs one
+            // (Claude Code's interrupt, a nested vim, `less`) gets it from
+            // `<Esc><Esc>` without turning `terminal.esc-exits` off. Normal
+            // mode has no `<Esc>` of its own in a terminal, and a selection's
+            // `<Esc>` is taken above.
+            KeyKind::Special(crate::chord::SpecialKey::Esc) => {
+                return Action::TerminalInput(vec![0x1b]);
+            }
             _ => {}
         }
     }

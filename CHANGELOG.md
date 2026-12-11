@@ -5,6 +5,8 @@
 ### Added
 - **`:plugins` shows the version of each plugin.** A VERSION column follows the name. A plugin says its version in its manifest (`version = "0.7.0"`); one that does not shows the tag its release install fetched, a bundled plugin shows lattice's own version, and anything else `—`. The SOURCE column names a release's tag only when the install is pinned to it (`release owner/org@v0.7.0`); an install that follows the newest release reads `release owner/org`. A plugin built with `--scaffold-plugin` gets the key, filled from its `Cargo.toml`. See [`plugins-mode`](help:plugins-mode).
 
+- **Every form names its keys at the top.** A commit message, a note, a rebase todo, an org capture, `:llm-system`, `:report-issue`, `:customize` and an oil listing show a row reading `C-c C-c submit   C-c C-k discard`. A `:customize` view or an oil listing says `C-c C-c apply`, and a form that is also a file, such as an org capture draft, starts with `:w save`, since there `:w` keeps the draft and `C-c C-c` files it. A form a plugin declares gets the row too. `:set noform.show-hints` hides it. See [`form-mode`](help:form-mode).
+
 ### Changed
 - **`:plugins` lists capabilities one to a line.** They were one comma-separated cell at the end of the row, and a plugin with several grants, org among them, ran past the window and wrapped back under the names. Each grant now has a line of its own under the CAPABILITIES heading, followed by any denied ones, marked `(denied)`, and a quarantined plugin's trap. The keys act on the plugin from any line of its row.
 

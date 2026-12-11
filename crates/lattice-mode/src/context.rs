@@ -49,6 +49,7 @@ pub struct ModeContext {
     config: Arc<ConfigRegistry>,
     events: Arc<EventBus>,
     services: Arc<ServiceRegistry>,
+    implied_by: Option<ModeId>,
 }
 
 impl ModeContext {
@@ -69,7 +70,15 @@ impl ModeContext {
             config,
             events,
             services,
+            implied_by: None,
         }
+    }
+
+    /// The same context, recording the mode whose declaration pulled this
+    /// activation in. The registry sets it while it walks a cascade.
+    pub fn with_implied_by(mut self, implied_by: Option<ModeId>) -> Self {
+        self.implied_by = implied_by;
+        self
     }
 
     /// Typed service lookup. Used by modes that need access to
@@ -119,6 +128,15 @@ impl ModeContext {
     /// The mode whose lifecycle hook is currently running.
     pub fn current_mode(&self) -> ModeId {
         self.current_mode
+    }
+
+    /// The mode whose declaration activated this one: its `implies` list,
+    /// or the `refresh_action`, `fold_toggle_action` or `form` that pulls a
+    /// shared minor in. A shared minor reads what it serves from there, as
+    /// `form-mode` reads the form it is for. `None` when the mode was
+    /// activated by name, by policy or by the user.
+    pub fn implied_by(&self) -> Option<ModeId> {
+        self.implied_by
     }
 }
 

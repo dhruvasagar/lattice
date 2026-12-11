@@ -18,6 +18,11 @@ In Normal and Insert:
 - `C-c C-c` — submit the form. Exactly what a bare `:w` does.
 - `C-c C-k` — discard the form and close it.
 
+Every form says so in a row at its top: `C-c C-c submit   C-c C-k discard`.
+In a view it reads `C-c C-c apply`, and in a form that is also a file it
+starts with `:w save`. Once you know the keys, `:set noform.show-hints` (or
+`form.show-hints = false` in `lattice.toml`) takes the row away.
+
 ## Two kinds of form
 
 A **compose** form is written once and then it is gone: the system prompt, a
@@ -73,7 +78,9 @@ it never attaches to an ordinary file.
 
 ## Options
 
-None.
+| Option | Default | Effect |
+|---|---|---|
+| `form.show-hints` | `true` | Show the row naming a form's keys at its top |
 
 ## See also
 

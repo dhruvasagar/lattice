@@ -33,6 +33,15 @@
 //! the [`FormSettleBus`] when the work ends. The bus is an inbound bus, so
 //! the form closes, or stays open with its text, without a keypress.
 //!
+//! ## The hint row
+//!
+//! A form says how to leave it. On activation this mode puts a sticky row at
+//! the top of the buffer naming the keys (`C-c C-c submit  C-c C-k discard`),
+//! worded for the form it serves: a view applies, and a compose form that is
+//! a file of its own saves with `:w`. It reads which form that is from the
+//! mode that pulled it in ([`ModeContext::implied_by`]). The row never
+//! changes as you type; `form.show-hints` turns it off.
+//!
 //! ## Activation
 //!
 //! Automatic: declaring a form pulls this minor in through the implies
@@ -50,11 +59,30 @@ use lattice_grammar::effect::Effect;
 use crate::SubsystemBoot;
 use crate::inbound::InboundBus;
 
-use crate::registry::ModeRegistry;
+use lattice_cells::{AnchorPosition, Cell, ProviderId, VirtualRow, VirtualRowKind};
+use lattice_config::ConfigRegistry;
+use lattice_theme::{ElementName, ThemeRegistryHandle};
+
+use crate::registry::{ModeRegistry, ModeRegistryHandle};
 use crate::{
-    ActivationPolicy, Keymap, KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind,
-    keymap_entry,
+    ActivationPolicy, BufferStoreHandle, Keymap, KeymapEntry, LifecycleFuture, Mode, ModeContext,
+    ModeId, ModeKind, VirtualRowRegistrar, keymap_entry,
 };
+
+lattice_config::groups! {
+    /// Buffers that are forms to submit: a commit message, a capture, a
+    /// `:customize` view, an oil listing.
+    pub Form = "form";
+}
+
+lattice_config::options! {
+    group = Form;
+
+    /// Show the row at the top of every form that names its keys
+    /// (`C-c C-c submit  C-c C-k discard`). Off once you know them.
+    #[name("form.show-hints")]
+    pub FormShowHints: bool = true;
+}
 
 /// `C-c C-c`: submit the form.
 pub const FORM_SUBMIT_ACTION: &str = "action:form-submit";
@@ -127,7 +155,7 @@ impl FormMode {
 }
 
 impl Mode for FormMode {
-    type Guard = ();
+    type Guard = Option<HintRowGuard>;
 
     fn id(&self) -> ModeId {
         Self::mode_id()
@@ -147,9 +175,164 @@ impl Mode for FormMode {
         Keymap::from_entries(form_keymap_entries())
     }
 
-    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    /// Put the hint row on the form. Synchronous, so it is there from the
+    /// form's first frame.
+    fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
+        let row = install_hint_row(&ctx);
+        Box::pin(async move { Ok(row) })
     }
+}
+
+/// The id the hint row registers under, one per buffer.
+pub const HINT_ROW_PROVIDER_ID: ProviderId = 0x666f_726d_5f68_696e; // "form_hin"
+
+/// What the hint row says: the keys and what each does in this form.
+pub fn hint_pairs(kind: FormKind, is_file: bool) -> &'static [(&'static str, &'static str)] {
+    match (kind, is_file) {
+        (FormKind::Compose, false) => &[("C-c C-c", "submit"), ("C-c C-k", "discard")],
+        (FormKind::Compose, true) => &[
+            (":w", "save"),
+            ("C-c C-c", "submit"),
+            ("C-c C-k", "discard"),
+        ],
+        (FormKind::View, _) => &[("C-c C-c", "apply"), ("C-c C-k", "discard")],
+    }
+}
+
+/// The sticky row naming a form's keys. Its words are fixed when the form
+/// opens; what can change is whether it shows (`form.show-hints`) and the
+/// theme's colour for keys, so those two are its version.
+pub struct HintRow {
+    pairs: &'static [(&'static str, &'static str)],
+    config: Arc<ConfigRegistry>,
+    theme: Option<ThemeRegistryHandle>,
+}
+
+impl std::fmt::Debug for HintRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HintRow")
+            .field("pairs", &self.pairs)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Used when the theme gives `help.key` no colour.
+const FALLBACK_KEY_FG: u32 = 0x89b4fa;
+
+impl HintRow {
+    fn shown(&self) -> bool {
+        self.config
+            .get_typed::<FormShowHints>()
+            .is_none_or(|on| *on)
+    }
+
+    fn key_fg(&self) -> u32 {
+        self.theme
+            .as_ref()
+            .and_then(|theme| {
+                let id = theme.id(&ElementName::from_static("help.key"))?;
+                theme.resolved().get(id).fg
+            })
+            .map(|c| c.to_rgb_u32(0))
+            .unwrap_or(FALLBACK_KEY_FG)
+    }
+}
+
+/// The row's cells: each key in the key colour, its word in the row's own.
+pub fn hint_cells(pairs: &[(&str, &str)], key_fg: u32) -> Arc<[Cell]> {
+    let mut cells = Vec::new();
+    let mut push = |text: &str, fg: u32| {
+        cells.extend(text.chars().map(|c| Cell::new(c as u32, fg, 0, 0)));
+    };
+    for (i, (key, what)) in pairs.iter().enumerate() {
+        push(if i == 0 { " " } else { "   " }, 0);
+        push(key, key_fg);
+        push(&format!(" {what}"), 0);
+    }
+    cells.into()
+}
+
+impl lattice_cells::VirtualRowProvider for HintRow {
+    fn id(&self) -> ProviderId {
+        HINT_ROW_PROVIDER_ID
+    }
+
+    fn version(&self) -> u64 {
+        let theme = self
+            .theme
+            .as_ref()
+            .map(|t| t.resolved().version())
+            .unwrap_or(0);
+        (theme << 1) | u64::from(self.shown())
+    }
+
+    fn collect(&self) -> Vec<VirtualRow> {
+        if !self.shown() {
+            return Vec::new();
+        }
+        vec![VirtualRow {
+            media: None,
+            anchor_line: 0,
+            position: AnchorPosition::Above,
+            cells: hint_cells(self.pairs, self.key_fg()),
+            height: 1,
+            kind: VirtualRowKind::Sticky,
+            bg: None,
+            scales: None,
+            gutter_line: None,
+            gutter_fg: None,
+        }]
+    }
+}
+
+/// Keeps the hint row on its form while `form-mode` is active there, and
+/// takes it off when the mode goes.
+pub struct HintRowGuard {
+    registrar: Arc<dyn VirtualRowRegistrar>,
+    buffer: lattice_core::BufferId,
+}
+
+impl std::fmt::Debug for HintRowGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HintRowGuard")
+            .field("buffer", &self.buffer)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for HintRowGuard {
+    fn drop(&mut self) {
+        self.registrar.unregister(self.buffer, HINT_ROW_PROVIDER_ID);
+    }
+}
+
+/// Register the hint row on the form `ctx` activates on. The form's kind
+/// comes from the mode that declared it; a form that is also a file is one
+/// whose buffer has a path. `None` in a harness with no row registrar.
+fn install_hint_row(ctx: &ModeContext) -> Option<HintRowGuard> {
+    let buffer = lattice_core::BufferId(ctx.buffer_id().0 as u32);
+    let registrar: Arc<dyn VirtualRowRegistrar> =
+        Arc::clone(&*ctx.service::<Arc<dyn VirtualRowRegistrar>>()?);
+    let spec = ctx.implied_by().and_then(|by| {
+        let modes = ctx.service::<ModeRegistryHandle>()?;
+        modes.load().get(by)?.form()
+    });
+    let kind = spec.map_or(FormKind::Compose, |spec| spec.kind);
+    let is_file = ctx
+        .service::<BufferStoreHandle>()
+        .and_then(|store| store.path_for(buffer))
+        .is_some();
+    let row = HintRow {
+        pairs: hint_pairs(kind, is_file),
+        config: ctx.config_handle(),
+        theme: ctx
+            .service::<ThemeRegistryHandle>()
+            .map(|theme| Arc::clone(&*theme)),
+    };
+    // `register` keeps a live id, so clear what an earlier activation left.
+    registrar.unregister(buffer, HINT_ROW_PROVIDER_ID);
+    registrar.register(buffer, Arc::new(row));
+    Some(HintRowGuard { registrar, buffer })
 }
 
 /// The chords, in Normal and in Insert. A form is often written in Insert,
@@ -289,6 +472,45 @@ mod tests {
                 "{cmd} is bound in Normal and in Insert"
             );
         }
+    }
+
+    /// The row names what each key does in this kind of form, and `:w`
+    /// only where it differs from `C-c C-c`.
+    #[test]
+    fn the_hint_row_is_worded_for_the_form() {
+        let text = |kind, is_file| {
+            hint_cells(hint_pairs(kind, is_file), 1)
+                .iter()
+                .filter_map(|c| char::from_u32(c.codepoint))
+                .collect::<String>()
+        };
+        assert_eq!(
+            text(FormKind::Compose, false),
+            " C-c C-c submit   C-c C-k discard"
+        );
+        assert_eq!(
+            text(FormKind::Compose, true),
+            " :w save   C-c C-c submit   C-c C-k discard"
+        );
+        assert_eq!(
+            text(FormKind::View, false),
+            " C-c C-c apply   C-c C-k discard"
+        );
+        assert_eq!(
+            text(FormKind::View, true),
+            text(FormKind::View, false),
+            "a view's path is a directory, not a file it saves"
+        );
+    }
+
+    #[test]
+    fn keys_take_the_key_colour_and_words_the_rows() {
+        let cells = hint_cells(&[("C-c C-c", "submit")], 7);
+        let fg: Vec<u32> = cells.iter().map(|c| c.fg).collect();
+        // " " + "C-c C-c" + " submit"
+        assert_eq!(fg[0], 0);
+        assert!(fg[1..8].iter().all(|&f| f == 7));
+        assert!(fg[8..].iter().all(|&f| f == 0));
     }
 
     /// The bodies belong to each form's mode; a handler here would be the

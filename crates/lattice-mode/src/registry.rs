@@ -557,6 +557,7 @@ impl ModeRegistry {
             mode,
             kind: ModeKind::Major,
             epoch: guards.bump_epoch(buffer, mode),
+            implied_by: None,
         }];
         if let Err(e) =
             self.record_implies_cascade(active, &mut plan, entry, mode, caps, buffer, guards)
@@ -675,6 +676,7 @@ impl ModeRegistry {
             mode,
             kind: ModeKind::Minor,
             epoch: guards.bump_epoch(buffer, mode),
+            implied_by: None,
         });
 
         if let Err(e) = self.record_implies_cascade(active, plan, entry, mode, caps, buffer, guards)
@@ -714,7 +716,9 @@ impl ModeRegistry {
             if active.has_minor(dep) {
                 continue;
             }
+            let at = plan.len();
             self.validate_and_record_minor(active, plan, buffer, dep, caps, guards)?;
+            mark_implied(plan, at, dep, mode);
         }
         // RV.1 (2026-08-10): a mode that declares a refresh action pulls
         // in `refreshable-view-mode`, which owns the shared `gr` chord.
@@ -732,7 +736,9 @@ impl ModeRegistry {
             let shared = crate::RefreshableViewMode::mode_id();
             if !active.has_minor(shared) && mode != shared {
                 if self.is_registered(shared) {
+                    let at = plan.len();
                     self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
+                    mark_implied(plan, at, shared, mode);
                 } else {
                     tracing::debug!(
                         %mode,
@@ -751,7 +757,9 @@ impl ModeRegistry {
             let shared = crate::FoldableViewMode::mode_id();
             if !active.has_minor(shared) && mode != shared {
                 if self.is_registered(shared) {
+                    let at = plan.len();
                     self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
+                    mark_implied(plan, at, shared, mode);
                 } else {
                     tracing::debug!(
                         %mode,
@@ -767,7 +775,9 @@ impl ModeRegistry {
             let shared = crate::FormMode::mode_id();
             if !active.has_minor(shared) && mode != shared {
                 if self.is_registered(shared) {
+                    let at = plan.len();
                     self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
+                    mark_implied(plan, at, shared, mode);
                 } else {
                     tracing::debug!(
                         %mode,
@@ -892,7 +902,8 @@ impl ModeRegistry {
                     config.clone(),
                     events_ctx.clone(),
                     services.clone(),
-                );
+                )
+                .with_implied_by(step.implied_by);
                 match step.entry.on_activate_dyn(ctx).await {
                     Ok(guard) => {
                         // try_insert validates that no
@@ -996,6 +1007,21 @@ struct CascadeStep {
     mode: ModeId,
     kind: ModeKind,
     epoch: u64,
+    /// The mode whose declaration pulled this one in (its `implies`, or the
+    /// `refresh_action` / `fold_toggle_action` / `form` it declared), for
+    /// [`ModeContext::implied_by`]. `None` for a mode activated by name.
+    implied_by: Option<ModeId>,
+}
+
+/// Record that the step `validate_and_record_minor` pushed at `at`, for
+/// `mode`, was pulled in by `by`. Nothing was pushed when `mode` was already
+/// active, and then there is nothing to record.
+fn mark_implied(plan: &mut [CascadeStep], at: usize, mode: ModeId, by: ModeId) {
+    if let Some(step) = plan.get_mut(at)
+        && step.mode == mode
+    {
+        step.implied_by = Some(by);
+    }
 }
 
 #[cfg(test)]

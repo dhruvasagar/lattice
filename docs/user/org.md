@@ -68,8 +68,8 @@ uninstall org, and `[org]` has no effect until org is installed. A typo in an
 option is reported in `*messages*` once org has loaded.
 
 **From `init.rs`.** The same install, declared in code. You need lattice
-0.9.11 or later and an `init.rs` (`lattice --scaffold-init` makes one). In
-its `register_plugins`:
+0.10.12 or later, which the current org release needs, and an `init.rs`
+(`lattice --scaffold-init` makes one). In its `register_plugins`:
 
 ```rust
 fn register_plugins() {

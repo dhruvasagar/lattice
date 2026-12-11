@@ -3059,10 +3059,11 @@ variance.
 > *drives*, plus a grammar callback trampoline. `ui.wit` and `command.wit` are
 > empty stubs; `host-services` is minimal. The real shape:
 
-The package is **`lattice:plugin-host@0.2.0`** (14 `wit/` files:
+When Phase 7 shipped, the package was **`lattice:plugin-host@0.2.0`** (it is
+`@0.9.0` today; see [`plugin-host.md`](plugin-host.md)) with 14 `wit/` files:
 `types`, `plugin`, `buffer`, `grammar`, `picker-source`, `completion-source`,
 `decorations`, `events`, `config`, `modes`, `host-services`, plus `ui` /
-`command` stubs and a test fixture).
+`command` stubs and a test fixture.
 
 **The model: guests export worlds the host calls.** A picker/completion/decoration
 plugin *exports* its source world; the host instantiates it and drives it
@@ -3292,7 +3293,7 @@ lattice/
 |   #    `wit/` lives INSIDE lattice-wit (below), not at the workspace root:
 |   #    the crate that publishes the ABI owns the files, so the published
 |   #    tarball contains them and there is exactly one copy.
-|-- crates/lattice-wit/wit/            # canonical WIT interface definitions (package lattice:plugin-host@0.2.0)
+|-- crates/lattice-wit/wit/            # canonical WIT interface definitions (package lattice:plugin-host@0.9.0)
 |   |-- types.wit                      # shared record/variant types
 |   |-- plugin.wit                     # top-level plugin world
 |   |-- buffer.wit                     # read-only `document` resource

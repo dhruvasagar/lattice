@@ -32,7 +32,7 @@ and `:describe-option org.capture-templates` shows what this plugin added.
 
 ## Getting it
 
-It needs lattice 0.10.6 or later and the org plugin. In
+It needs lattice 0.10.12 or later and the org plugin. In
 `~/.config/lattice/lattice.toml`:
 
 ```toml

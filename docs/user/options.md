@@ -91,7 +91,8 @@ value came from.
 ### Groups
 
 Options are organized into **groups** for navigation and
-`:customize`. The built-in groups are:
+`:customize`. `:customize` with no name lists every group with its option
+count; the main built-in ones are:
 
 - **`editor`** — bare-named editor options (`tabstop`, `number`,
   `wrap`, `foldmethod`, ...). Reserved namespace; plugins
@@ -171,7 +172,8 @@ line you deleted goes back to its default, unless you changed it
 with `:set` since; a line that no longer parses keeps the old
 value and says why. `*messages*` lists what went back to its
 default, and names any setting that is read only at startup
-(the GUI window's decorations, the terminal's key reporting),
+(the GUI window's decorations, the terminal's key reporting,
+`ui.keyboard_enhancement`),
 which takes effect the next time lattice starts.
 
 #### Plugin options

@@ -92,7 +92,7 @@ pub fn parse(line: &str, registry: &CommandRegistry) -> Result<CommandInvocation
         return parse_ranged(rest, range, None, registry);
     }
     // `:!cmd` with no range runs the command and shows what it prints, in
-    // `*shell-command*`: a streaming buffer of its own, `<C-c>` to stop it,
+    // `*shell-command*`: a streaming buffer of its own, `<C-g>` to stop it,
     // nothing blocked while it runs. `:shell-command` is the registered
     // command; this is the way vim users spell it.
     if let Some(command) = trimmed.strip_prefix('!') {

@@ -5,8 +5,9 @@ related: [customize-mode, oil-mode, foldable-view-mode, refreshable-view-mode, e
 
 # form-mode
 
-Some buffers are not files. A system prompt (`:llm-system`), the customize
-view and an oil listing are **forms**: their text is something to submit,
+Some buffers are not files. A commit message, a note or a rebase todo in
+magit, a system prompt (`:llm-system`), an issue draft (`:report-issue`), an
+org capture, the customize view and an oil listing are **forms**: their text is something to submit,
 and writing it to disk would mean nothing. This mode gives every form the
 same keys and the same rules, so you learn them once.
 
@@ -19,8 +20,8 @@ In Normal and Insert:
 
 ## Two kinds of form
 
-A **compose** form is written once and then it is gone: the system prompt is
-one. Submitting it closes it and returns you to where you opened it from.
+A **compose** form is written once and then it is gone: the system prompt, a
+commit message and an issue draft are. Submitting it closes it and returns you to where you opened it from.
 
 A **view** is edited and applied again and again: customize and oil. Submitting
 it applies your edits and leaves it open.

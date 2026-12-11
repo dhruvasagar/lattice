@@ -299,7 +299,7 @@ An editor runs one plugin API generation, the `major.minor` of its
 | 0.7.0 | 0.10.4 | yes |
 | 0.7.1 | 0.10.6 | no: same generation as 0.7.0 |
 | 0.8.0 | 0.10.10 | yes |
-| 0.9.0 | unreleased | yes |
+| 0.9.0 | 0.10.12 | yes |
 
 A patch (`0.7.1`) is a packaging or additive change to the crates and is not a
 new generation; plugins built for `0.7` keep loading. `lattice --version` shows
@@ -427,7 +427,7 @@ with a `<same name>.sha256` beside it whose first word is the asset's hex
 SHA-256. The installer:
 
 1. picks the asset whose `api<M>.<m>` is the editor's own plugin API
-   generation — the `major.minor` of `lattice-wit` (0.8 for lattice 0.10.10 and 0.10.11, 0.9 for the next release);
+   generation — the `major.minor` of `lattice-wit` (0.8 for lattice 0.10.10 and 0.10.11, 0.9 for 0.10.12 and later);
 2. downloads the `.sha256`, then the asset, and refuses a mismatch — or a
    mismatch with the user's own `sha256` pin;
 3. reads the component's embedded `lattice-manifest` section and refuses one

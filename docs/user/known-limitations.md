@@ -50,7 +50,8 @@ here.
 
 ## Grammar and commands not yet implemented
 
-- In `:!cmd`: `%` / `#` for file names, `:!!`, and `:r !cmd`.
+- In `:!cmd`: `%` / `#` for file names, `!!` followed by more text (vim
+  appends it to the last command), and `:r !cmd`.
 - A few ex-range forms: `;` between addresses, `\/` / `\?` / `\&`, and `*`.
   Everything else in [ranges](help:ex-commands) works. Range commands
   beyond `:d`, `:y`, `:>`, `:<`, `:s`, `:g` and `:narrow` — `:m`, `:t`,

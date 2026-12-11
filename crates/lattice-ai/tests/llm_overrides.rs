@@ -151,6 +151,7 @@ fn fire(
         services: &services,
         events: &events,
         prompt_value: prompt,
+        count: None,
         args,
         buffer_locals: None,
     })

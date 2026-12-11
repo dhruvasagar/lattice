@@ -10854,6 +10854,7 @@ impl Editor {
             services: &self.services,
             events: &self.event_bus,
             prompt_value: Some(text.as_str()),
+            count: None,
             args: lattice_grammar::Args::None,
             // LM.1: prompt-submit path — the handler acts on the prompt's
             // typed value, not a listing buffer's locals.
@@ -63928,3 +63929,6 @@ mod tests {
         );
     }
 }
+            count: None,
+                        count: None,
+                    count: inv.count,

@@ -2004,6 +2004,7 @@ index 111..222 100644
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -2034,6 +2035,7 @@ index 111..222 100644
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -2065,6 +2067,7 @@ index 111..222 100644
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -2105,6 +2108,7 @@ index 111..222 100644
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -2258,6 +2262,7 @@ index 111..222 100644
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args: lattice_grammar::Args::None,
                 buffer_locals: None,
             };

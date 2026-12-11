@@ -40,6 +40,11 @@ Positions follow the text: add lines above a change and its position moves
 down with it. Each buffer keeps its last 100 changes. Changes made by
 commands and plugins (`:s`, formatting, a rename) count too.
 
+## Every buffer's changes at once
+
+`:history edits` lists the changes of every open file, newest first; see
+[`edits-history`](help:picker-edits-history).
+
 ## Seeing it
 
 `:describe-key g;` describes the binding, and `<C-h> m` lists
@@ -50,3 +55,5 @@ commands and plugins (`:s`, formatting, a rename) count too.
 
 - [`buffers`](help:buffers) — the jump list, `<C-o>` / `<C-i>`.
 - [`jumps`](help:picker-jumps) — the jump list as a picker.
+- [`edits-history`](help:picker-edits-history) — every file's changes as
+  a picker.

@@ -130,10 +130,11 @@ Different rings, different questions, all pickers:
 | `filter-history` | `q\|`, `:history filter` | Every command lines were filtered through — `:{range}!cmd` | Loads `.!<command>` into the `:` line, **unexecuted** |
 | `jumps` | `<C-o>` / `<C-i>` walk it; `:picker jumps` lists it | The position ring — jump list and mark ring unified | Jumps there |
 | `pane-buffer-history` | `<C-6>` / `<C-7>` walk it; `:history pane-buffers` lists it | Which buffers **this pane** has shown | Walks there |
+| `edits-history` | `g;` / `g,` walk one buffer's; `:history edits` lists every file's | Where you **changed** something, newest first | Jumps there |
 
 `:history` takes `commands` (the default), `searches`, `pane-buffers`,
-`shell` or `filter` — the same rings under friendlier names, and `:history <Tab>`
-completes them.
+`shell`, `filter` or `edits` — the same rings under friendlier names, and
+`:history <Tab>` completes them.
 
 `q:` and `q/` are vim's command-window keys, and they behave the way
 vim's window does in the one respect that matters: the chosen entry

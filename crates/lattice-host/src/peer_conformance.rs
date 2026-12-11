@@ -639,6 +639,7 @@ macro_rules! peer_conformance_tests {
             ctrl_c_ctrl_c_in_a_drafts_table_realigns_it_and_elsewhere_submits,
             g_semicolon_walks_the_changes_and_takes_a_count,
             a_change_at_the_end_of_a_line_is_where_the_cursor_rests,
+            history_edits_lists_the_changes_and_enter_jumps,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

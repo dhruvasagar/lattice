@@ -370,6 +370,7 @@ docs = [
   "picker-shell-history",
   "picker-filter-history",
   "picker-pane-buffer-history",
+  "picker-edits-history",
   "picker-snippets",
   "picker-colorscheme",
   "picker-customize",

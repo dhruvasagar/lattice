@@ -2,11 +2,14 @@
 //!
 //! The document records where it was changed
 //! ([`lattice_core::change_list`]); this mode owns everything that reads it:
-//! the two chords, their handlers and the per-buffer walk position. Design:
+//! the two chords, their handlers, the per-buffer walk position, and the
+//! `edits-history` picker ([`picker`]) that `:history edits` opens. Design:
 //! `docs/dev/architecture/change-list.md`.
 //!
 //! The handlers read the buffer's published snapshot and answer with
 //! [`Effect::CursorMoveIn`], so the walk adds nothing to the host.
+
+pub mod picker;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -212,7 +215,8 @@ pub fn register_change_list_commands(registry: &mut CommandRegistry) {
     }
 }
 
-/// Register `change-list-mode` and its actions.
+/// Register `change-list-mode` and its actions. The picker joins the picker
+/// registry separately ([`picker::register`]), once boot builds it.
 pub fn install(boot: &mut impl SubsystemBoot) {
     boot.modes_mut()
         .register(ChangeListMode::default())

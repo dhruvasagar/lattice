@@ -129,3 +129,36 @@ fn an_unchanged_buffer_says_so() {
         echo(&editor)
     );
 }
+
+#[test]
+fn history_edits_lists_the_changes_newest_first() {
+    let (mut editor, _path) = boot();
+    three_changes(&mut editor);
+
+    let mut out = DispatchOutcome::default();
+    editor.execute_ex_line("history edits", &mut out);
+    assert!(
+        out.effects.iter().any(|e| matches!(
+            e,
+            lattice_grammar::Effect::OpenPicker { source, .. } if source == "edits-history"
+        )),
+        "`:history edits` must open `edits-history`: {:?}",
+        out.effects
+    );
+
+    // Opening it is the renderer's half of `OpenPicker`; open it here.
+    let _ = editor.open_picker("edits-history".to_string(), Vec::new());
+    let picker = editor
+        .picker
+        .as_ref()
+        .unwrap_or_else(|| panic!("`edits-history` must open: {:?}", echo(&editor)));
+    let lines: Vec<u32> = picker
+        .candidates
+        .iter()
+        .map(|c| match c.raw.accept_action.as_deref() {
+            Some(lattice_completion::AcceptAction::JumpInBuffer { line, .. }) => *line,
+            other => panic!("a row must jump to its change, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(lines, vec![8, 4, 0]);
+}

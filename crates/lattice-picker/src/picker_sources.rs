@@ -228,9 +228,10 @@ fn location_segments(path: Option<&str>, line: u32, col: Option<u32>) -> Vec<Ann
     out
 }
 
-/// MARG §9: a `location` marginalia cell (`Styled`) wrapping
-/// [`location_segments`]. The shared shape for every coordinate picker.
-fn location_annotation(path: Option<&str>, line: u32, col: Option<u32>) -> Annotation {
+/// A `location` marginalia cell (`Styled`): `path:line:col`, each part in
+/// its own slot so the renderer colours them. The shared shape for every
+/// picker whose rows are places in files, in this crate or a mode's.
+pub fn location_annotation(path: Option<&str>, line: u32, col: Option<u32>) -> Annotation {
     Annotation::Styled {
         category: "location".into(),
         segments: location_segments(path, line, col),

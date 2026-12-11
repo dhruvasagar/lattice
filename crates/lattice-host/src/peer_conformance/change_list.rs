@@ -1,4 +1,4 @@
-//! `g;` / `g,`: the change list, through each peer's
+//! `g;` / `g,` and `:history edits`: the change list, through each peer's
 //! own input loop. The count in `3g;` is carried by the peer's loop, not by
 //! the host, so this is the only place a counted walk can be tested.
 
@@ -82,4 +82,27 @@ pub fn a_change_at_the_end_of_a_line_is_where_the_cursor_rests<P: PeerUnderTest>
         "g, comes back to rest on the line's last character: {:?}",
         echo(&peer)
     );
+}
+
+/// `:history edits` lists the changes newest first, and `<CR>` jumps to the
+/// one picked.
+pub fn history_edits_lists_the_changes_and_enter_jumps<P: PeerUnderTest>() {
+    let (mut peer, path) = three_changes::<P>("cl-picker");
+
+    press(&mut peer, ":history edits<CR>");
+    let picker = peer
+        .editor()
+        .picker
+        .as_ref()
+        .unwrap_or_else(|| panic!("`:history edits` opens a picker: {:?}", echo(&peer)));
+    assert_eq!(picker.candidates.len(), 3, "one row per change");
+
+    // Newest first: the second row is the change on line 4.
+    press(&mut peer, "<C-n><CR>");
+    assert!(
+        peer.editor().picker.is_none(),
+        "accepting closes the picker"
+    );
+    assert_eq!(peer.editor().document.path(), Some(path));
+    assert_eq!(line(&peer), 4);
 }

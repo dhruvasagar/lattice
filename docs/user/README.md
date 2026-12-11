@@ -143,6 +143,7 @@ same surface).
 |   — shell-history          | [`picker-shell-history`](help:picker-shell-history) | ✅      |
 |   — filter-history         | [`picker-filter-history`](help:picker-filter-history) | ✅      |
 |   — pane-buffer-history    | [`picker-pane-buffer-history`](help:picker-pane-buffer-history) | ✅      |
+|   — edits-history          | [`picker-edits-history`](help:picker-edits-history) | ✅      |
 |   — snippets               | [`picker-snippets`](help:picker-snippets) | ✅      |
 |   — colorscheme            | [`picker-colorscheme`](help:picker-colorscheme) | ✅      |
 |   — customize              | [`picker-customize`](help:picker-customize) | ✅      |

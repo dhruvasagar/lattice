@@ -4,6 +4,7 @@
 
 ### Added
 - **`g;` and `g,` go back and forth through the places you changed.** Each buffer remembers where it was edited, newest last: `g;` goes to the change before, `g,` to the one after, and a count steps that many (`3g;`). An Insert session, one operator or one command's edit is one change, and a change on the same line as the one before replaces it, so typing along a line is one stop. Undo and redo add none. The positions move with the text as you edit above them, and each buffer keeps its last 100. The keys belong to the new `change-list-mode`, on in every document. See [`change-list-mode`](help:change-list-mode).
+- **`:history edits` lists every change you made to an open file, newest first.** Where `g;` walks one buffer's changes a step at a time, this lists them all, across files, with the line as it reads now; `<CR>` jumps to the one you pick. Buffers with no file, such as `*messages*`, are left out. `:history <Tab>` offers `edits`. See [`edits-history`](help:picker-edits-history).
 
 ### Changed
 - **`g;` and `g,` no longer walk named marks.** They walked the marks set with `mX`, oldest to newest, which is not what the keys do in vim; they now walk your changes. `'X` and `` `X `` still jump to a mark, and `:marks` lists them.

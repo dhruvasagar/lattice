@@ -1269,6 +1269,12 @@ impl Editor {
             config.clone(),
             mode_registry.clone(),
         );
+        // `:history edits`: `change-list-mode`'s picker over every file
+        // buffer's changes.
+        lattice_mode::modes::change_list::picker::register(
+            &mut pickers,
+            buffer_store_handle.clone(),
+        );
         // The shell history is `lattice-compilation`'s, registered by its
         // install; its picker reads the same handle.
         if let Some(history) = boot.service::<lattice_compilation::ShellHistoryHandle>() {

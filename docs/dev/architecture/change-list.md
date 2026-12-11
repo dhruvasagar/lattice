@@ -1,7 +1,7 @@
 # Change list
 
-**Status:** 🚧 in progress. Slice plan:
-[`slice-plans/change-list.md`](../operations/slice-plans/change-list.md).
+**Status:** ✅ complete. Slice plan:
+[`slice-plans/archive/change-list.md`](../operations/slice-plans/archive/change-list.md).
 
 Vim's change list: where each buffer was edited, walked with `g;` (older)
 and `g,` (newer), and listed across every buffer by `:history edits`.

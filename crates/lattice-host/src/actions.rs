@@ -525,13 +525,13 @@ pub fn populate(registry: &mut CommandRegistry, builtins: &Builtins) -> ActionId
         walk_mark_history_back: register_simple(
             registry,
             "action:walk-mark-history-back",
-            "Vim's `g;`: walk backward through the mark history.",
+            "Walk backward through the named marks, in the order they were set. Unbound: `g;` walks the change list.",
             AppEffect::WalkMarkHistoryBack,
         ),
         walk_mark_history_forward: register_simple(
             registry,
             "action:walk-mark-history-forward",
-            "Vim's `g,`: walk forward through the mark history.",
+            "Walk forward through the named marks, in the order they were set. Unbound: `g,` walks the change list.",
             AppEffect::WalkMarkHistoryForward,
         ),
         tag_stack_pop: register_simple(

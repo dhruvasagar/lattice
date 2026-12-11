@@ -36,6 +36,8 @@ use crate::action::Action;
 use crate::chord::KeyChord;
 use crate::editor::Editor;
 
+mod change_list;
+pub use change_list::*;
 mod completion;
 pub use completion::*;
 mod diff;
@@ -635,6 +637,8 @@ macro_rules! peer_conformance_tests {
             a_second_report_issue_shows_the_open_draft_and_says_so,
             report_issue_in_browser_outside_the_draft_is_an_error,
             ctrl_c_ctrl_c_in_a_drafts_table_realigns_it_and_elsewhere_submits,
+            g_semicolon_walks_the_changes_and_takes_a_count,
+            a_change_at_the_end_of_a_line_is_where_the_cursor_rests,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

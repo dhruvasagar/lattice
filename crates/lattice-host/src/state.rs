@@ -267,7 +267,8 @@ pub enum PositionSource {
     /// Reserved: pushed by plugins (LSP go-to-definition, fuzzy-finder
     /// hop, etc.). Treated like AutoJump for navigation.
     PluginPush,
-    /// `mX` named mark. Walks via `g;` / `g,`.
+    /// `mX` named mark. Walked by `action:walk-mark-history-back` /
+    /// `-forward`, which no key binds.
     NamedMark(char),
 }
 
@@ -281,7 +282,7 @@ impl PositionEntry {
         )
     }
 
-    /// True for entries the `g;` / `g,` mark-history walks consume.
+    /// True for entries the mark-history walks consume.
     pub fn is_named_mark(&self) -> bool {
         matches!(self.source, PositionSource::NamedMark(_))
     }

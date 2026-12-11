@@ -32,6 +32,7 @@
 //! their own `register_<X>_modes` entry point that the App's
 //! boot path calls alongside this one.
 
+pub mod change_list;
 pub mod completion;
 pub mod customize;
 pub mod display;

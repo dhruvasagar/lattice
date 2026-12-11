@@ -1946,31 +1946,25 @@ mod tests {
         }
     }
 
-    // ---- Mark history (g; / g,) ----
+    // ---- Change list (g; / g,) ----
+    // `change-list-mode` owns both chords on its MinorMode layer. The
+    // Builtin layer binds neither, so without the mode they resolve to
+    // nothing (they used to walk the named marks).
 
     #[test]
-    fn g_semicolon_after_g_walks_mark_history_back() {
+    fn g_semicolon_and_g_comma_without_change_list_mode_are_unresolved() {
         let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(
-            ctx_partial(ModalState::Normal, &[crate::chord::KeyChord::char('g')], &b),
-            key(KeyCode::Char(';')),
-        ) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.walk_mark_history_back),
-            other => panic!("expected Invoke(walk_mark_history_back), got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn g_comma_after_g_walks_mark_history_forward() {
-        let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(
-            ctx_partial(ModalState::Normal, &[crate::chord::KeyChord::char('g')], &b),
-            key(KeyCode::Char(',')),
-        ) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.walk_mark_history_forward),
-            other => panic!("expected Invoke(walk_mark_history_forward), got {other:?}"),
+        for c in [';', ','] {
+            assert!(
+                matches!(
+                    translate(
+                        ctx_partial(ModalState::Normal, &[crate::chord::KeyChord::char('g')], &b),
+                        key(KeyCode::Char(c)),
+                    ),
+                    Action::None
+                ),
+                "g{c} must not be bound on the Builtin layer"
+            );
         }
     }
 

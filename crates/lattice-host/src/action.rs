@@ -409,10 +409,10 @@ pub enum Action {
     /// (stale highlights, leftover ANSI escape sequences from a
     /// crashed external program, terminal-resize race).
     RedrawScreen,
-    /// Vim's `g;` -- step backward through `NamedMark` entries in the
-    /// unified position history.
+    /// Step backward through `NamedMark` entries in the unified
+    /// position history. No key binds it (`g;` walks the change list).
     WalkMarkHistoryBack,
-    /// Vim's `g,` -- step forward.
+    /// Step forward through `NamedMark` entries.
     WalkMarkHistoryForward,
     /// Vim's `q<reg>` to start recording into a register; `q` while
     /// recording stops. App handles routing internally.

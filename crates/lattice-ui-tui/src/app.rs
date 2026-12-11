@@ -578,7 +578,7 @@ pub struct App {
     /// of the same data:
     ///
     /// - `Ctrl-O` / `Ctrl-I` (Tab) walk `AutoJump` and `PluginPush`.
-    /// - `g;` / `g,` walk `NamedMark`.
+    /// - the unbound mark-history actions walk `NamedMark`.
     ///
     /// Pushed before "big jumps" (gg, G, search submit, n / N, *, #,
     /// %, mark jumps) with `AutoJump`, plus on every `mX` with
@@ -2143,7 +2143,7 @@ mod tests {
     // ---- §5.1.1 unified position history ----
 
     #[test]
-    fn g_semicolon_walks_named_mark_history_backward() {
+    fn mark_history_back_walks_named_marks_newest_first() {
         let mut a = app_with("a\nb\nc\nd\ne", 10);
         // Set marks at three positions.
         a.editor.cursor = Position::new(1, 0);
@@ -2151,16 +2151,16 @@ mod tests {
         a.editor.cursor = Position::new(3, 0);
         a.apply(Action::SetMark('b'));
         a.editor.cursor = Position::new(4, 0);
-        // g; lands on 'b' (most recent named mark).
+        // Back lands on 'b' (most recent named mark).
         a.apply(Action::WalkMarkHistoryBack);
         assert_eq!(a.editor.cursor, Position::new(3, 0));
-        // g; again -> 'a'.
+        // Back again -> 'a'.
         a.apply(Action::WalkMarkHistoryBack);
         assert_eq!(a.editor.cursor, Position::new(1, 0));
     }
 
     #[test]
-    fn g_comma_walks_named_mark_history_forward() {
+    fn mark_history_forward_walks_named_marks_back_again() {
         let mut a = app_with("a\nb\nc\nd\ne", 10);
         a.editor.cursor = Position::new(1, 0);
         a.apply(Action::SetMark('a'));
@@ -2174,7 +2174,7 @@ mod tests {
     }
 
     #[test]
-    fn g_semicolon_with_no_named_marks_emits_error() {
+    fn mark_history_with_no_named_marks_emits_error() {
         let mut a = app_with("a\nb\nc", 10);
         a.editor.cursor = Position::new(2, 0);
         a.apply(invoke_motion(a.editor.builtins.goto_first_line)); // pushes AutoJump

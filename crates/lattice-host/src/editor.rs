@@ -508,8 +508,8 @@ pub struct Editor {
     /// Unified position-history ring (DESIGN.md §5.1.1).
     /// Every entry is tagged by source so different keybindings
     /// walk filtered views of the same data (`Ctrl-O` / `Ctrl-I`
-    /// walk `AutoJump` + `PluginPush`; `g;` / `g,` walk
-    /// `NamedMark`).
+    /// walk `AutoJump` + `PluginPush`; the unbound mark-history
+    /// actions walk `NamedMark`).
     pub position_history: Vec<PositionEntry>,
     /// Cursor into [`Self::position_history`] -- the next entry
     /// the navigation action would visit.

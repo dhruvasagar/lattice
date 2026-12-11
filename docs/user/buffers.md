@@ -49,7 +49,9 @@ into; you arrange them with vim-style window splits.
 
 `<C-o>` / `<C-i>` walk the unified position-history ring across
 buffer boundaries -- so `<C-o>` from inside a help or tree pane
-returns to the document spot you came from.
+returns to the document spot you came from. To get back to where you
+*changed* something rather than where you looked, `g;` / `g,` walk the
+buffer's change list ([`change-list-mode`](help:change-list-mode)).
 
 ### Zooming a pane
 

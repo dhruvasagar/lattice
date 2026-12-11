@@ -291,14 +291,12 @@ pub enum AppEffect {
     /// PBH.3: `<C-7>`. Walk one step **forward** through the active
     /// pane's buffer trail.
     PaneHistoryForward,
-    /// Vim's `g;`. Walk one step backward through the
-    /// mark history (oldest -> newest cursor positions in this
-    /// buffer). Promoted from `Action::WalkMarkHistoryBack` in
-    /// slice 8.i.1.b.
+    /// Walk one step backward through the named marks, in the
+    /// order they were set. No key binds it: `g;` walks the change
+    /// list (`change-list-mode`).
     WalkMarkHistoryBack,
-    /// Vim's `g,`. Walk one step forward through the mark
-    /// history. Promoted from `Action::WalkMarkHistoryForward` in
-    /// slice 8.i.1.b.
+    /// Walk one step forward through the named marks. No key
+    /// binds it: `g,` walks the change list.
     WalkMarkHistoryForward,
     /// Vim's `<C-t>`. Pop one entry off the tag stack and jump
     /// back to where the previous `gd` / `<C-]>` originated.

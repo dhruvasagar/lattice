@@ -32533,12 +32533,11 @@ impl Editor {
     }
 }
 
-/// 5.5.G.6: pure-editor `g;` / `g,` mark-history walk.
-/// `<C-o>` / `<C-i>` jump-history walk stays App-side until
-/// `pop_popup_back` (App) migrates.
+/// The mark-history walk.
 impl Editor {
-    /// `g;` / `g,` per §5.1.1 -- step through `NamedMark` entries
-    /// in the position-history ring. No "snapshot current pos"
+    /// Step through `NamedMark` entries in the position-history ring
+    /// (`action:walk-mark-history-back` / `-forward`; no key binds
+    /// them, since `g;` / `g,` walk the change list). No "snapshot current pos"
     /// pre-step: mark navigation is exploratory and shouldn't
     /// pollute the jump list with `AutoJump` entries.
     pub fn do_mark_history(&mut self, delta: i32) {
@@ -32546,10 +32545,9 @@ impl Editor {
     }
 
     /// Generic walk over the unified position-history ring filtered
-    /// by `pred`. Used by both `:do_jump_history` (App, via
-    /// `<C-o>` / `<C-i>` — filters `e.is_jump()`) and
-    /// `:do_mark_history` (host, via `g;` / `g,` — filters
-    /// `e.is_named_mark()`).
+    /// by `pred`. Used by both `do_jump_history` (`<C-o>` /
+    /// `<C-i>` — filters `e.is_jump()`) and `do_mark_history`
+    /// (filters `e.is_named_mark()`).
     pub fn do_walk_history<F: Fn(&PositionEntry) -> bool>(
         &mut self,
         delta: i32,
@@ -38565,6 +38563,7 @@ impl Editor {
             services: &self.services,
             events: &self.event_bus,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -39979,6 +39978,7 @@ impl Editor {
                         services: &self.services,
                         events: &self.event_bus,
                         prompt_value: None,
+                        count: None,
                         args,
                         // The buffer the transient was opened over. A
                         // confirm's execute half acts on it, and a listing
@@ -49010,6 +49010,7 @@ impl Editor {
                     services: &self.services,
                     events: &self.event_bus,
                     prompt_value: None,
+                    count: inv.count,
                     // The invocation's own args: `Args::None` for a chord
                     // press, the typed args for `Effect::InvokeCommand`
                     // (CD.3d — `:multibuffer-keep /pat/` hands its pattern
@@ -63929,6 +63930,3 @@ mod tests {
         );
     }
 }
-            count: None,
-                        count: None,
-                    count: inv.count,

@@ -223,7 +223,7 @@ pub enum PositionSource {
     ExplicitMark,
     /// LSP / fuzzy-finder / plugin-pushed jumps.
     PluginPush,
-    /// Named mark (`mX`). Walks via `g;` / `g,`.
+    /// Named mark (`mX`).
     NamedMark(char),
 }
 

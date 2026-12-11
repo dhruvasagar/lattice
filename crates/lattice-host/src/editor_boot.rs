@@ -771,6 +771,9 @@ impl Editor {
         // The picker source itself joins the picker registry below, once the
         // mode registry it lists modes from is frozen.
         lattice_mode::modes::customize::install(&mut boot);
+        // `g;` / `g,`: `change-list-mode` walks the change list each
+        // document records.
+        lattice_mode::modes::change_list::install(&mut boot);
         // PO.4.1: the plugin boundary-trace views — registers `plugin-trace-mode`
         // (major, read-only) + the `:plugin-trace` ex-command (returns
         // `Effect::OpenSyntheticBuffer`). A pure provider crate: the mode resolves

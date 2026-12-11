@@ -610,20 +610,8 @@ pub fn register_normal_bindings(
         CommandInvocation::of(actions.join_lines_bare),
         source(),
     );
-    handle.bind(
-        layer,
-        mode,
-        &[g.clone(), lit_char(';')],
-        CommandInvocation::of(actions.walk_mark_history_back),
-        source(),
-    );
-    handle.bind(
-        layer,
-        mode,
-        &[g.clone(), lit_char(',')],
-        CommandInvocation::of(actions.walk_mark_history_forward),
-        source(),
-    );
+    // `g;` / `g,` are not bound here: they walk the change list, which
+    // `change-list-mode` owns, keys and all.
     // CM.2 / CM.7 (2026-07-22): the error navigation chord set.
     // Builtin grammar (universal navigation over a core substrate, like
     // `<C-o>`/`<C-i>` over the jump ring), NOT a mode keymap. On an empty

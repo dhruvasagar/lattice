@@ -1546,120 +1546,6 @@ impl PickerSourceGenerator for LinesSource {
     }
 }
 
-/// `:picker jumps`. Walks `ctx.position_history` (unified
-/// jump-list + mark-ring per §5.1.1) and emits one row per
-/// entry, newest first. Accept emits `JumpInBuffer` so the
-/// host's apply translator handles "activate buffer +
-/// position cursor" uniformly. MRU is correctly absent for
-/// these rows -- `routing_identity` returns `None` for
-/// `JumpInBuffer` because coordinates drift.
-pub struct JumpsSource {
-    pub spec: PickerSourceSpec,
-}
-
-impl JumpsSource {
-    pub fn new() -> Self {
-        Self {
-            spec: PickerSourceSpec::no_args(
-                "jumps",
-                "Position-history ring (unified jump list + mark ring). Newest first; `<CR>` jumps to that entry.",
-            ),
-        }
-    }
-}
-
-impl Default for JumpsSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl PickerSourceGenerator for JumpsSource {
-    fn spec(&self) -> &PickerSourceSpec {
-        &self.spec
-    }
-
-    fn init(&self, ctx: &PickerContext<'_>, _args: &[String]) -> SourceResult<PickerInitResult> {
-        if ctx.position_history.is_empty() {
-            return Err("jumps: position history is empty".into());
-        }
-        // Walk newest-first. The ring stores oldest-first
-        // (push appends to the end) so reverse iteration is
-        // the user-facing default.
-        let pairs = ctx
-            .position_history
-            .iter()
-            .rev()
-            .map(|entry| {
-                let source_tag = match entry.source {
-                    crate::PositionSource::AutoJump => "auto".to_string(),
-                    crate::PositionSource::ExplicitMark => "mark".to_string(),
-                    crate::PositionSource::PluginPush => "plugin".to_string(),
-                    crate::PositionSource::NamedMark(c) => format!("'{c}"),
-                };
-                // Resolve buffer_id to a display label via the
-                // buffers snapshot; fall back to the raw id when
-                // the buffer is no longer in the registry.
-                let buf_label = ctx
-                    .buffers
-                    .iter()
-                    .find(|b| b.id == entry.buffer_id)
-                    .map(|b| {
-                        b.path
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|| b.title.clone())
-                    })
-                    .unwrap_or_else(|| format!("#{}", entry.buffer_id));
-                // MP.4: buffer label is the matchable `display`; the
-                // provenance tag becomes a `Source` cell and the
-                // coordinates a `location` cell (line:col, no path — the
-                // path/label is already the display).
-                let mut cand = RawCandidate::plain(buf_label, CandidateKind::Plain);
-                cand.annotations = vec![
-                    Annotation::Source(source_tag.into()),
-                    location_annotation(None, entry.line + 1, Some(entry.col + 1)),
-                ];
-                // Slice 7b.4: typed accept payload.
-                cand.accept_action =
-                    Some(Box::new(lattice_completion::AcceptAction::JumpInBuffer {
-                        buffer_id: lattice_core::BufferId(entry.buffer_id),
-                        line: entry.line,
-                        col: entry.col,
-                    }));
-                (
-                    cand,
-                    RoutingPayload::JumpInBuffer {
-                        buffer_id: entry.buffer_id,
-                        line: entry.line,
-                        col: entry.col,
-                    },
-                )
-            })
-            .collect();
-        Ok(PickerInitResult::Inline(pairs))
-    }
-
-    fn accept(
-        &self,
-        _ctx: &PickerContext<'_>,
-        routing: &RoutingPayload,
-    ) -> SourceResult<PickerAcceptOutcome> {
-        match routing {
-            RoutingPayload::JumpInBuffer {
-                buffer_id,
-                line,
-                col,
-            } => Ok(PickerAcceptOutcome::JumpInBuffer {
-                buffer_id: *buffer_id,
-                line: *line,
-                col: *col,
-            }),
-            other => Err(format!("jumps: unexpected routing payload {other:?}")),
-        }
-    }
-}
-
 /// `:picker commands`. Walks the App's `CommandRegistry`
 /// and emits one row per registered ex-command (motions,
 /// operators, etc. are not user-invocable through this
@@ -3043,7 +2929,6 @@ pub fn first_party_generators(
         Arc::new(RecentFilesSource::new()),
         Arc::new(BuffersSource::new()),
         Arc::new(LinesSource::new()),
-        Arc::new(JumpsSource::new()),
         Arc::new(CommandsSource::new(command_registry, keybinding_reverse)),
         Arc::new(CommandHistorySource::new()),
         Arc::new(SearchHistorySource::new()),

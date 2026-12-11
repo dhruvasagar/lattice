@@ -71,6 +71,21 @@ fn picker_refuses_a_history_and_names_its_command() {
 }
 
 #[test]
+fn history_jumps_opens_the_jump_list_and_picker_refuses_it() {
+    let mut editor = boot();
+    assert_eq!(
+        submit(&mut editor, "history jumps").as_deref(),
+        Some("jumps-history")
+    );
+    assert_eq!(submit(&mut editor, "picker jumps-history"), None);
+    assert!(
+        echo(&editor).contains(":history jumps"),
+        "got {:?}",
+        echo(&editor)
+    );
+}
+
+#[test]
 fn picker_still_opens_every_other_source() {
     let mut editor = boot();
     assert_eq!(

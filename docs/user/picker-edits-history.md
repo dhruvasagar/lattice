@@ -1,6 +1,6 @@
 ---
 summary: "picker-edits-history: every change made to an open file, newest first, across buffers; <CR> jumps there."
-related: [change-list-mode, picker-jumps, picker-history]
+related: [change-list-mode, picker-jumps-history, picker-history]
 ---
 
 # The `edits-history` picker
@@ -47,7 +47,7 @@ changes.
 
 - [`change-list-mode`](help:change-list-mode) — `g;` / `g,`, and what
   counts as one change.
-- [`jumps`](help:picker-jumps) — where you *looked*, rather than where you
+- [`jumps-history`](help:picker-jumps-history) — where you *looked*, rather than where you
   changed something.
 - [`picker`](help:picker#the-history-sources) — the history pickers side
   by side.

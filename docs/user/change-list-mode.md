@@ -1,6 +1,6 @@
 ---
 summary: "change-list-mode: g; and g, walk back and forth through the places this buffer was changed, as in vim."
-related: [buffers, jump-list-mode, picker-jumps]
+related: [buffers, jump-list-mode, picker-jumps-history]
 ---
 
 # change-list-mode
@@ -55,6 +55,6 @@ commands and plugins (`:s`, formatting, a rename) count too.
 
 - [`jump-list-mode`](help:jump-list-mode) — the jump list, `<C-o>` /
   `<C-i>`.
-- [`jumps`](help:picker-jumps) — the jump list as a picker.
+- [`jumps-history`](help:picker-jumps-history) — the jump list as a picker.
 - [`edits-history`](help:picker-edits-history) — every file's changes as
   a picker.

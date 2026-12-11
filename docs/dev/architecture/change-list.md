@@ -110,7 +110,7 @@ picker and `'x` already reach every mark. The keys are taken back. The walk
 itself stays as `action:walk-mark-history-back` / `-forward`, bound to
 nothing: its `AppEffect`s are on the plugin API's WIT surface, and removing
 them would break that API for no gain. `mX` still records into the jump
-ring, where the `jumps` picker shows it.
+ring, where the `jumps-history` picker (`:history jumps`) shows it.
 
 ---
 

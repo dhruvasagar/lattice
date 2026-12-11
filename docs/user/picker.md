@@ -101,7 +101,6 @@ id has its own page — the same one `<C-h>` opens inside that picker.
 | [`lines`](help:picker-lines) | Lines of the active buffer | Jump to the line | — |
 | [`outline`](help:picker-outline) | Tree-sitter symbols in the active buffer | Jump to the symbol | — |
 | [`grep`](help:picker-grep) | Live recursive text search (`rg` / `ag` / `grep`) | Jump to the hit | `[pattern]` — seeds the prompt; omit to start empty |
-| [`jumps`](help:picker-jumps) | Position-history ring (jump list + mark ring, newest first) | Jump to the entry | — |
 | [`marks`](help:picker-marks) | Vim marks | Jump to the mark (same as `` ` ``) | — |
 | [`registers`](help:picker-registers) | Vim registers (unnamed, numbered, named) | Paste the register at the cursor | — |
 | [`commands`](help:picker-commands) | The ex-command palette | Invoke the command | — |
@@ -115,7 +114,8 @@ for a persistent, editable multibuffer of *all* matches, use
 
 ### The history sources
 
-The histories are pickers too, behind a door of their own: they open with
+The histories are pickers too, behind a door of their own
+([`history`](help:history) covers them on one page): they open with
 `:history <kind>` (or their keys), never with `:picker`. `:picker <Tab>` does
 not list them, and `:picker search-history` says to use `:history searches`.
 A picker finds a thing; a history goes back to something you did, newest
@@ -127,13 +127,14 @@ first. Different rings, different questions:
 | `search-history` | `q/`, `q?`, `:history searches` | Every `/` pattern you have searched | Loads it into the `/` line, **unexecuted** |
 | `shell-history` | `q!`, `:history shell` | Every command run through the shell — `:!cmd`, `g!` | Loads `!<command>` into the `:` line, **unexecuted** |
 | `filter-history` | `q\|`, `:history filter` | Every command lines were filtered through — `:{range}!cmd` | Loads `.!<command>` into the `:` line, **unexecuted** |
-| `jumps` | `<C-o>` / `<C-i>` walk it; `:picker jumps` lists it | The position ring — jump list and mark ring unified | Jumps there |
+| `jumps-history` | `<C-o>` / `<C-i>` walk it; `:history jumps` lists it | Where you **jumped** from, and the marks you set | Jumps there |
 | `pane-buffer-history` | `<C-6>` / `<C-7>` walk it; `:history pane-buffers` lists it | Which buffers **this pane** has shown | Walks there |
 | `edits-history` | `g;` / `g,` walk one buffer's; `:history edits` lists every file's | Where you **changed** something, newest first | Jumps there |
 
 `:history` takes `commands` (the default), `searches`, `pane-buffers`,
-`shell`, `filter`, `edits`, or the kind a plugin's history declares, and
-`:history <Tab>` completes them.
+`shell`, `filter`, `edits`, `jumps`, or the kind a plugin's history declares,
+and `:history <Tab>` completes them. [`history`](help:history) has every
+kind on one page.
 
 `q:` and `q/` are vim's command-window keys, and they behave the way
 vim's window does in the one respect that matters: the chosen entry
@@ -152,13 +153,13 @@ realise you want something you ran before, press `q:` — the picker
 opens already narrowed to your history entries matching `magit-`.
 From an ordinary buffer, with no line open, the filter starts empty.
 
-`jumps` and `pane-buffer-history` answer questions that sound alike
-and are not. `jumps` is *where the cursor has been*, across buffers,
+`jumps-history` and `pane-buffer-history` answer questions that sound alike
+and are not. `jumps-history` is *where the cursor has been*, across buffers,
 which `<C-o>` / `<C-i>` walk one step at a time. `pane-buffer-history`
 is *what this pane has displayed* — a buffer trail, not a cursor trail,
 so a file you scrolled through appears once rather than at every
 position you stopped at. See [`buffers`](help:buffers) for the pane
-trail and [`modal-editing`](help:modal-editing) for the jump list.
+trail and [`jump-list-mode`](help:jump-list-mode) for the jump list.
 
 ### The magit sources
 
@@ -307,7 +308,7 @@ What each picker surfaces:
 | `files` | path | permissions · size · mtime (eza-style) |
 | `recent` | path | permissions · size · mtime |
 | `grep` | matched line (preview) | `path:line:col` |
-| `jumps` | buffer label | `line:col` · source tag (`auto` / `mark` / `plugin` / `'x`) |
+| `jumps-history` | buffer label | `line:col` · source tag (`auto` / `mark` / `plugin` / `'x`) |
 | `outline` | symbol name | line number |
 | `lines` | line text | line number |
 | `marks` | mark name | `line:col` |

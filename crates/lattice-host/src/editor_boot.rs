@@ -1294,6 +1294,8 @@ impl Editor {
             &mut pickers,
             buffer_store_handle.clone(),
         );
+        // `:history jumps`: `jump-list-mode`'s picker over the jump list.
+        lattice_mode::modes::jump_list::picker::register(&mut pickers);
         // The shell history is `lattice-compilation`'s, registered by its
         // install; its picker reads the same handle.
         if let Some(history) = boot.service::<lattice_compilation::ShellHistoryHandle>() {

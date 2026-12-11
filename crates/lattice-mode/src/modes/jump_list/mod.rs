@@ -16,6 +16,8 @@
 //! user's bindings ([`KeymapRank::BelowMajor`]): they are defaults, and org's
 //! `<Tab>` or a user's `<C-o>` win over them.
 
+pub mod picker;
+
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use lattice_core::BufferId;

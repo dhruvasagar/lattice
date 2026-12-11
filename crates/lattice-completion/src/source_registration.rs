@@ -193,7 +193,7 @@ pub enum AcceptAction {
     JumpToFileLocation { path: PathBuf, line: u32, col: u32 },
 
     /// Jump to `(line, col)` in an already-open buffer.
-    /// First-party: `:picker lines`, `:picker jumps`.
+    /// First-party: `:picker lines`, `:history jumps`.
     JumpInBuffer {
         buffer_id: lattice_core::BufferId,
         line: u32,

@@ -1,7 +1,7 @@
 # Jump list
 
 **Status:** 🚧 in progress. Slice plan:
-[`slice-plans/jump-list.md`](../operations/slice-plans/jump-list.md).
+[`slice-plans/archive/jump-list.md`](../operations/slice-plans/archive/jump-list.md).
 
 Vim's jump list, `<C-o>` back and `<C-i>` / `<Tab>` forward, and the picker
 that lists it, `:history jumps`. Owned by **`jump-list-mode`**, a minor mode

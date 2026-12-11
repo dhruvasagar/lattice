@@ -104,6 +104,7 @@ docs = [
 title = "Finding things"
 docs = [
   "picker",
+  "history",
   "project-search-mode",
   "multibuffer-mode",
 ]
@@ -361,7 +362,7 @@ docs = [
   "picker-grep",
   "picker-lines",
   "picker-outline",
-  "picker-jumps",
+  "picker-jumps-history",
   "picker-marks",
   "picker-registers",
   "picker-yank-ring",

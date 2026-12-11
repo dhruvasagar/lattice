@@ -47,7 +47,7 @@ shows full metadata.
 | `:b N`                                        | Switch to buffer #N                                                                                                                                                                                                                       |
 | `:b PATTERN`                                  | Switch to buffer matching PATTERN                                                                                                                                                                                                         |
 | `:buffers` / `:b`                             | Open the fuzzy buffer switcher (picker)                                                                                                                                                                                                   |
-| `:history [kind]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `shell`: shell commands run (`q!`). `filter`: filter commands run (`q|`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). And any kind a plugin's history declares. `:picker` does not open histories. `<CR>` loads into the prompt / walks to the stop; does not run |
+| `:history [kind]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `shell`: shell commands run (`q!`). `filter`: filter commands run (`q|`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). `jumps`: where you jumped from (`<C-o>` / `<C-i>`). And any kind a plugin's history declares. `:picker` does not open histories. `<CR>` loads into the prompt / walks to the stop; does not run |
 | `:bd` / `:bdelete`                            | Close active buffer                                                                                                                                                                                                                       |
 | `:bd!`                                        | Close even if dirty                                                                                                                                                                                                                       |
 | `:ls`                                         | List every open buffer as static text                                                                                                                                                                                                     |
@@ -167,7 +167,7 @@ See [`lsp`](help:lsp) for the full inventory. Most-used:
 |---------------------|----------------------------------------------------------------------------|
 | `:reg`/`:registers` | List populated registers                                                   |
 | `:marks`            | List set marks                                                             |
-| `:jumps`            | Not a command — the ring is `:picker jumps`, and `<C-o>` / `<C-i>` walk it |
+| `:jumps`            | Not a command — the list is `:history jumps`, and `<C-o>` / `<C-i>` walk it |
 | `:reload-snippets`  | Re-read every snippet file                                                 |
 
 ### Completion

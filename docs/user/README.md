@@ -134,17 +134,10 @@ same surface).
 |   — grep                   | [`picker-grep`](help:picker-grep) | ✅      |
 |   — lines                  | [`picker-lines`](help:picker-lines) | ✅      |
 |   — outline                | [`picker-outline`](help:picker-outline) | ✅      |
-|   — jumps                  | [`picker-jumps`](help:picker-jumps) | ✅      |
 |   — marks                  | [`picker-marks`](help:picker-marks) | ✅      |
 |   — registers              | [`picker-registers`](help:picker-registers) | ✅      |
 |   — yank-ring              | [`picker-yank-ring`](help:picker-yank-ring) | ✅      |
 |   — commands               | [`picker-commands`](help:picker-commands) | ✅      |
-|   — history                | [`picker-history`](help:picker-history) | ✅      |
-|   — search-history         | [`picker-search-history`](help:picker-search-history) | ✅      |
-|   — shell-history          | [`picker-shell-history`](help:picker-shell-history) | ✅      |
-|   — filter-history         | [`picker-filter-history`](help:picker-filter-history) | ✅      |
-|   — pane-buffer-history    | [`picker-pane-buffer-history`](help:picker-pane-buffer-history) | ✅      |
-|   — edits-history          | [`picker-edits-history`](help:picker-edits-history) | ✅      |
 |   — snippets               | [`picker-snippets`](help:picker-snippets) | ✅      |
 |   — colorscheme            | [`picker-colorscheme`](help:picker-colorscheme) | ✅      |
 |   — customize              | [`picker-customize`](help:picker-customize) | ✅      |
@@ -153,6 +146,14 @@ same surface).
 |   — lsp-instances          | [`picker-lsp-instances`](help:picker-lsp-instances) | ✅      |
 |   — lsp-message-request    | [`picker-lsp-message-request`](help:picker-lsp-message-request) | ✅      |
 |   — ai-sessions            | [`picker-ai-sessions`](help:picker-ai-sessions) | ✅      |
+| Histories (`:history`)     | [`history`](help:history)                | ✅      |
+|   — history                | [`picker-history`](help:picker-history) | ✅      |
+|   — search-history         | [`picker-search-history`](help:picker-search-history) | ✅      |
+|   — shell-history          | [`picker-shell-history`](help:picker-shell-history) | ✅      |
+|   — filter-history         | [`picker-filter-history`](help:picker-filter-history) | ✅      |
+|   — jumps-history          | [`picker-jumps-history`](help:picker-jumps-history) | ✅      |
+|   — edits-history          | [`picker-edits-history`](help:picker-edits-history) | ✅      |
+|   — pane-buffer-history    | [`picker-pane-buffer-history`](help:picker-pane-buffer-history) | ✅      |
 | Options and configuration  | [`options`](help:options)                | ✅      |
 | Options as an editable view | [`customize`](help:customize)          | ✅      |
 |   — the view's keys        | [`customize-mode`](help:customize-mode) | ✅      |

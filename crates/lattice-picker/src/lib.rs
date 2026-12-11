@@ -172,7 +172,7 @@ pub enum RoutingPayload {
     /// an already-registered buffer. Captured at picker-open
     /// time so the destination is stable even if the user
     /// arrowed through another picker's hover-preview.
-    /// Emitted by `:picker lines`, `:picker jumps` (for entries
+    /// Emitted by `:picker lines`, `:history jumps` (for entries
     /// pointing at currently-open buffers), and -- once
     /// migrated -- `:picker marks`. MRU returns `None` for this
     /// variant because `(line, col)` drift as the buffer is

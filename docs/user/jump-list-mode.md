@@ -1,6 +1,6 @@
 ---
 summary: "jump-list-mode: <C-o> and <C-i> (or <Tab>) walk back and forth through the places you jumped from, in any buffer, as in vim."
-related: [buffers, change-list-mode, picker-jumps]
+related: [buffers, change-list-mode, picker-jumps-history]
 ---
 
 # jump-list-mode
@@ -57,4 +57,4 @@ them: `action:walk-mark-history-back` and
 - [`buffers`](help:buffers) — moving between buffers and panes.
 - [`change-list-mode`](help:change-list-mode) — `g;` / `g,`, where you
   changed things.
-- [`jumps`](help:picker-jumps) — the jump list as a picker.
+- [`jumps-history`](help:picker-jumps-history) — the jump list as a picker.

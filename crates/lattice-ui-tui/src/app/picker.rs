@@ -1193,7 +1193,6 @@ mod tests {
             "commands",
             "files",
             "grep",
-            "jumps",
             "lines",
             "marks",
             "outline",
@@ -1205,7 +1204,12 @@ mod tests {
                 "first-party source `{built_in}` is missing: {ids:?}"
             );
         }
-        for history in ["history", "search-history", "pane-buffer-history"] {
+        for history in [
+            "history",
+            "search-history",
+            "pane-buffer-history",
+            "jumps-history",
+        ] {
             assert!(
                 !ids.iter().any(|id| id == history),
                 "`:picker <Tab>` offers the history `{history}`: {ids:?}"

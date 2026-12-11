@@ -608,6 +608,40 @@ mod tests {
         assert!(a.editor.macro_recording.is_none());
     }
 
+    /// `:history jumps` opens jump-list-mode's picker, newest jump first;
+    /// with no jumps it says so rather than opening an empty one.
+    #[test]
+    fn history_jumps_opens_the_jump_list_newest_first() {
+        let mut a = app_with("a\nb\nc\nd\n", 10);
+        submit_ex(&mut a, "history jumps");
+        assert!(a.editor.picker.is_none());
+        assert_eq!(
+            a.editor.last_message.as_ref().map(|m| m.text.as_str()),
+            Some("jumps-history: no jumps yet")
+        );
+
+        a.push_position_history(
+            lattice_protocol::position::Position::new(1, 0),
+            crate::app::PositionSource::AutoJump,
+        );
+        a.push_position_history(
+            lattice_protocol::position::Position::new(3, 0),
+            crate::app::PositionSource::AutoJump,
+        );
+        submit_ex(&mut a, "history jumps");
+        let p = a.editor.picker.as_ref().expect("a picker opens");
+        assert_eq!(p.source_id.as_deref(), Some("jumps-history"));
+        let lines: Vec<u32> = p
+            .filtered_routing()
+            .into_iter()
+            .filter_map(|r| match r {
+                lattice_picker::RoutingPayload::JumpInBuffer { line, .. } => Some(*line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, vec![3, 1]);
+    }
+
     /// `:history shell` opens the same picker; with nothing run it says so
     /// rather than opening an empty one.
     #[test]

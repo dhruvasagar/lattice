@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`:plugins` shows the version of each plugin.** A VERSION column follows the name. A plugin says its version in its manifest (`version = "0.7.0"`); one that does not shows the tag its release install fetched, a bundled plugin shows lattice's own version, and anything else `—`. The SOURCE column names a release's tag only when the install is pinned to it (`release owner/org@v0.7.0`); an install that follows the newest release reads `release owner/org`. A plugin built with `--scaffold-plugin` gets the key, filled from its `Cargo.toml`. See [`plugins-mode`](help:plugins-mode).
+
+### Changed
+- **`:plugins` lists capabilities one to a line.** They were one comma-separated cell at the end of the row, and a plugin with several grants, org among them, ran past the window and wrapped back under the names. Each grant now has a line of its own under the CAPABILITIES heading, followed by any denied ones, marked `(denied)`, and a quarantined plugin's trap. The keys act on the plugin from any line of its row.
+
 ## 0.10.12 — 2026-12-10
 
 ### Added

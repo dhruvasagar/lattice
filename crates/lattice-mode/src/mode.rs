@@ -104,14 +104,17 @@ pub enum ActivationPolicy {
     Majors(Vec<ModeId>),
 }
 
-/// Where a minor mode's keymap layer sits relative to the buffer's major.
+/// Where a minor mode's keymap layer sits relative to the buffer's major and
+/// the user's own bindings.
 ///
 /// A minor adds behaviour to whatever major it lands on, so by default its
-/// bindings win over the major's. A minor that contributes *defaults* (keys
-/// any major may want for itself, such as the jump list's `<Tab>`) ranks
-/// below the major instead, so a major that binds the key keeps it while
-/// every other buffer still gets the default. Emacs draws the same line
-/// between `global-map` and minor-mode maps.
+/// bindings win over the major's, and over the always-on layers (the
+/// built-in keymap and the user's global bindings). A minor that contributes
+/// *defaults* (keys any major may want for itself, such as the jump list's
+/// `<Tab>`) ranks below all of them instead: a major that binds the key
+/// keeps it, a user who rebinds it gets their binding, and every other
+/// buffer still gets the default. Emacs draws the same line between
+/// `global-map`, which `global-set-key` replaces, and minor-mode maps.
 ///
 /// Only the keymap order reads this; option resolution keeps the minors in
 /// activation order whatever their rank. Ignored for major modes.
@@ -120,7 +123,8 @@ pub enum KeymapRank {
     /// The layer sits above the major. The default.
     #[default]
     AboveMajor,
-    /// The layer sits below the major, above the always-on layers.
+    /// The layer sits below the major and below the always-on layers
+    /// (the built-in keymap and the user's and buffer's bindings).
     BelowMajor,
 }
 

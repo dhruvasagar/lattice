@@ -640,6 +640,27 @@ fn keymap_handle_lookup_with_three_minors_three_chord(c: &mut Criterion) {
     });
 }
 
+/// Hot path with 3 active minors, one ranked beneath the always-on
+/// layers (a mode contributing default keys, like the jump list), at
+/// 3-chord depth. Measures the partition the rank costs every lookup.
+fn keymap_handle_lookup_with_three_minors_one_beneath(c: &mut Criterion) {
+    let h = populated_handle();
+    let active = push_synthetic_minor_layers(&h, 3);
+    h.rank_beneath_always_on(active[0], true);
+    let path = vec![
+        KeyChord::char('d'),
+        KeyChord::char('i'),
+        KeyChord::char('w'),
+    ];
+    c.bench_function("keymap_handle_lookup_with_three_minors_one_beneath", |b| {
+        b.iter(|| {
+            let r =
+                h.lookup_with_context(BindingMode::Normal, black_box(&path), black_box(&active));
+            black_box(r);
+        });
+    });
+}
+
 /// Hot path with 3 minors registered but `active_modes`
 /// empty. Registered modes that aren't active must cost
 /// nothing, and no `Vec` of layers is built.
@@ -921,6 +942,7 @@ criterion_group!(
     keymap_handle_lookup_with_one_minor,
     keymap_handle_lookup_with_two_minors,
     keymap_handle_lookup_with_three_minors_three_chord,
+    keymap_handle_lookup_with_three_minors_one_beneath,
     keymap_handle_lookup_empty_minors_with_layers_registered,
     dispatch_translate_full_two_chord,
     dispatch_translate_full_operator_motion,

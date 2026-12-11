@@ -280,8 +280,22 @@ struct RegistryLayer {
     modes: HashMap<BindingMode, KeymapTrie>,
 }
 
-/// Per-minor-mode trie sets, keyed by the mode that gates them.
-type GatedModeTries = HashMap<ModeId, Arc<HashMap<BindingMode, KeymapTrie>>>;
+/// One mode's layer as the lookup reads it: its tries, and whether it ranks
+/// beneath the always-on layers ([`KeymapHandle::rank_beneath_always_on`]).
+#[derive(Debug, Clone)]
+struct GatedLayer {
+    tries: Arc<HashMap<BindingMode, KeymapTrie>>,
+    beneath: bool,
+}
+
+/// Per-mode layers, keyed by the mode that gates them, and whether any of
+/// them ranks beneath the always-on layers: when none does, a lookup reads
+/// the layers in one pass.
+#[derive(Debug, Clone, Default)]
+struct GatedModeTries {
+    by_mode: HashMap<ModeId, GatedLayer>,
+    any_beneath: bool,
+}
 
 /// Normal-mode chords per command, with the layer each came from (MARG.2).
 pub type ReverseCache = HashMap<CommandId, Vec<(KeyChord, KeymapLayer)>>;
@@ -300,6 +314,10 @@ struct MergedKeymap {
 struct RegistryInner {
     layers: Vec<RegistryLayer>,
     next_layer_id: u32,
+    /// The modes ranked beneath the always-on layers. Kept here rather than
+    /// on a layer, so a rank set before the mode's layer is pushed (or kept
+    /// across a re-push) still holds.
+    beneath_always_on: std::collections::HashSet<ModeId>,
 }
 
 impl RegistryInner {
@@ -307,6 +325,7 @@ impl RegistryInner {
         Self {
             layers: Vec::new(),
             next_layer_id: 1,
+            beneath_always_on: std::collections::HashSet::new(),
         }
     }
 
@@ -371,13 +390,21 @@ impl RegistryInner {
     /// identifies exactly one registered mode, which has exactly
     /// one kind, so major and minor entries never collide.
     fn build_gated_mode_tries(&self) -> GatedModeTries {
-        let mut out = HashMap::new();
+        let mut out = GatedModeTries::default();
         for layer in &self.layers {
             let mode_id = match layer.layer {
                 KeymapLayer::MajorMode(id) | KeymapLayer::MinorMode(id) => id,
                 _ => continue,
             };
-            out.insert(mode_id, Arc::new(layer.modes.clone()));
+            let beneath = self.beneath_always_on.contains(&mode_id);
+            out.any_beneath |= beneath;
+            out.by_mode.insert(
+                mode_id,
+                GatedLayer {
+                    tries: Arc::new(layer.modes.clone()),
+                    beneath,
+                },
+            );
         }
         out
     }
@@ -476,7 +503,7 @@ impl KeymapRegistry {
             commands: arc_swap::ArcSwapOption::empty(),
             leader: ArcSwap::from_pointee(DEFAULT_LEADER.to_string()),
             merged: Arc::new(ArcSwap::from_pointee(MergedKeymap::default())),
-            gated_mode_tries: Arc::new(ArcSwap::from_pointee(HashMap::new())),
+            gated_mode_tries: Arc::new(ArcSwap::from_pointee(GatedModeTries::default())),
             reverse_cache: Arc::new(ArcSwap::from_pointee(HashMap::new())),
         })
     }
@@ -555,8 +582,8 @@ impl KeymapRegistry {
         // MARG.3 (2026-07-15): preserves bound.layer for mode
         // provenance.
         let gated = self.gated_mode_tries.load();
-        for per_mode in gated.values() {
-            if let Some(trie) = per_mode.get(&BindingMode::Normal) {
+        for per_mode in gated.by_mode.values() {
+            if let Some(trie) = per_mode.tries.get(&BindingMode::Normal) {
                 trie.walk_bindings(|path, bound| {
                     let mut chords: Vec<KeyChord> = Vec::with_capacity(path.len());
                     for seg in path {
@@ -594,7 +621,7 @@ impl Default for KeymapRegistry {
             derived_dirty: std::sync::atomic::AtomicBool::new(false),
             commands: arc_swap::ArcSwapOption::empty(),
             merged: Arc::new(ArcSwap::from_pointee(MergedKeymap::default())),
-            gated_mode_tries: Arc::new(ArcSwap::from_pointee(HashMap::new())),
+            gated_mode_tries: Arc::new(ArcSwap::from_pointee(GatedModeTries::default())),
             reverse_cache: Arc::new(ArcSwap::from_pointee(HashMap::new())),
         }
     }
@@ -988,7 +1015,7 @@ impl KeymapHandle {
     pub fn lookup(&self, mode: BindingMode, chords: &[KeyChord]) -> LookupResult {
         self.registry.ensure_derived_fresh();
         let minors = self.registry.gated_mode_tries.load();
-        let mut sorted: Vec<ModeId> = minors.keys().copied().collect();
+        let mut sorted: Vec<ModeId> = minors.by_mode.keys().copied().collect();
         sorted.sort();
         self.lookup_with_context(mode, chords, &sorted)
     }
@@ -1008,6 +1035,12 @@ impl KeymapHandle {
     /// that mode's layer with the `OwnedLayer { mode_id }` capability, where
     /// same-layer last-write-wins applies. This matches emacs's
     /// minor-mode-precedence-over-global semantics.
+    ///
+    /// The exception is a mode ranked
+    /// [beneath the always-on layers](Self::rank_beneath_always_on): a mode
+    /// contributing default keys (the jump list's `<C-o>` / `<Tab>`), the layer
+    /// emacs calls `global-map`. Its layer is read first, lowest of all, so the
+    /// user's own binding of one of its keys wins.
     ///
     /// The answer is the one a merge of those layers would give, but nothing
     /// is merged here: a merge copies every binding of the built-in keymap,
@@ -1085,15 +1118,55 @@ impl KeymapHandle {
             return query(always_on.as_slice());
         }
         let gated = self.registry.gated_mode_tries.load();
-        let layers: Vec<&KeymapTrie> = always_on
-            .into_iter()
-            .chain(
+        let layer_of = |id: &ModeId, beneath: Option<bool>| {
+            let layer = gated.by_mode.get(id)?;
+            if beneath.is_some_and(|b| b != layer.beneath) {
+                return None;
+            }
+            layer.tries.get(&mode)
+        };
+        let mut layers: Vec<&KeymapTrie> = Vec::with_capacity(1 + active_modes.len());
+        if gated.any_beneath {
+            layers.extend(
                 active_modes
                     .iter()
-                    .filter_map(|id| gated.get(id)?.get(&mode)),
-            )
-            .collect();
+                    .filter_map(|id| layer_of(id, Some(true))),
+            );
+            layers.extend(always_on);
+            layers.extend(
+                active_modes
+                    .iter()
+                    .filter_map(|id| layer_of(id, Some(false))),
+            );
+        } else {
+            layers.extend(always_on);
+            layers.extend(active_modes.iter().filter_map(|id| layer_of(id, None)));
+        }
         query(&layers)
+    }
+
+    /// Rank `mode`'s layer beneath the always-on layers (`beneath`) or above
+    /// them (the default). A mode that contributes default keys ranks
+    /// beneath, so a user binding of the same key replaces it, as a
+    /// `global-set-key` replaces a `global-map` entry in emacs; the active
+    /// modes ranked beneath keep their slice order among themselves. Read on
+    /// every lookup, set once when the mode's keymap is installed.
+    pub fn rank_beneath_always_on(&self, mode: ModeId, beneath: bool) {
+        let mut inner = self.registry.inner.lock().expect("registry mutex");
+        let changed = if beneath {
+            inner.beneath_always_on.insert(mode)
+        } else {
+            inner.beneath_always_on.remove(&mode)
+        };
+        if changed {
+            let gated = inner.build_gated_mode_tries();
+            self.registry.gated_mode_tries.store(Arc::new(gated));
+            // A writer that built its snapshot before this rank was set may
+            // still store it; the next read rebuilds from `inner` regardless.
+            self.registry
+                .derived_dirty
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     /// The immediate continuations of `chords` in the **same layers**
@@ -3601,6 +3674,100 @@ mod tests {
             }
             other => panic!("expected Bound, got {other:?}"),
         }
+    }
+
+    /// A mode ranked beneath the always-on layers contributes defaults: the
+    /// user's own binding of the key wins over it, and so does an ordinary
+    /// mode; with nothing else binding the key, the mode's binding fires.
+    #[test]
+    fn a_mode_ranked_beneath_yields_to_the_user_and_to_other_modes() {
+        let h = KeymapHandle::new();
+        let defaults = ModeId::new("defaults-mode");
+        let major = ModeId::new("some-major");
+        let bind_mode = |cmd: u64, kind: PushLayerKind, layer: KeymapLayer| {
+            let mut bindings = HashMap::new();
+            let mut trie = KeymapTrie::new();
+            for c in ['x', 'y'] {
+                trie.insert(
+                    &[lit(c)],
+                    Arc::new(BoundCommand::from_invocation(
+                        invocation(cmd),
+                        src("test"),
+                        layer,
+                    )),
+                );
+            }
+            bindings.insert(BindingMode::Normal, trie);
+            h.push_layer(kind, "test", bindings);
+        };
+        bind_mode(
+            1,
+            PushLayerKind::MinorMode(defaults),
+            KeymapLayer::MinorMode(defaults),
+        );
+        h.rank_beneath_always_on(defaults, true);
+        h.bind(
+            KeymapLayer::User,
+            BindingMode::Normal,
+            &[lit('x')],
+            invocation(2),
+            src("init.rs"),
+        );
+        let fired = |active: &[ModeId], c: char| match h.lookup_with_context(
+            BindingMode::Normal,
+            &[pressed(c)],
+            active,
+        ) {
+            LookupResult::Bound { command, .. } => command.command.command,
+            other => panic!("expected Bound, got {other:?}"),
+        };
+
+        assert_eq!(
+            fired(&[defaults], 'x'),
+            CommandId::new(2),
+            "the user's binding wins"
+        );
+        assert_eq!(
+            fired(&[defaults], 'y'),
+            CommandId::new(1),
+            "the default fires otherwise"
+        );
+
+        bind_mode(
+            3,
+            PushLayerKind::MajorMode(major),
+            KeymapLayer::MajorMode(major),
+        );
+        assert_eq!(
+            fired(&[defaults, major], 'y'),
+            CommandId::new(3),
+            "a major wins too"
+        );
+
+        h.rank_beneath_always_on(defaults, false);
+        assert_eq!(
+            fired(&[defaults], 'x'),
+            CommandId::new(1),
+            "at the default rank a mode's layer is above the user's"
+        );
+
+        // A rank set before the layer exists holds once it is pushed, and two
+        // modes ranked beneath keep their slice order: the later one wins.
+        let other = ModeId::new("other-defaults-mode");
+        h.rank_beneath_always_on(defaults, true);
+        h.rank_beneath_always_on(other, true);
+        bind_mode(
+            4,
+            PushLayerKind::MinorMode(other),
+            KeymapLayer::MinorMode(other),
+        );
+        assert_eq!(fired(&[defaults, other], 'y'), CommandId::new(4));
+        assert_eq!(fired(&[other, defaults], 'y'), CommandId::new(1));
+        assert_eq!(
+            fired(&[defaults, other], 'x'),
+            CommandId::new(2),
+            "the user still wins"
+        );
     }
 
     // ── VM.4: a motion is live in Visual (and Select) by construction ──────

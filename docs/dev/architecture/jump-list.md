@@ -89,7 +89,7 @@ list with `AppEffect::JumpHistoryBack` / `Forward` (§6), and a plugin cannot
 address a buffer for `ShowJump` without the buffer-handle seam, which
 rejects it exactly as it rejects `CursorMoveIn`.
 
-## 5. The keys rank below the major
+## 5. The keys rank below the major and the user
 
 A minor mode's layer sits above the buffer's major. For most minors that is
 the point (a minor adds behaviour to whatever major it lands on), but the
@@ -97,21 +97,35 @@ jump keys are defaults: org binds `<Tab>` to cycle folds, foldable views and
 magit sections to toggle, and each of those must keep winning. As an
 ordinary minor, `jump-list-mode` would shadow all of them.
 
+A mode layer also sits above the always-on layers, which hold the user's
+own global bindings. While `<C-o>` / `<Tab>` were built-in keys, a user who
+rebound them in `init.rs` won; as an ordinary mode's keys they would lose,
+everywhere, with no way back (the `User` capability cannot write a mode's
+layer).
+
 So a mode declares a **keymap rank**, `Mode::keymap_rank()`:
 `AboveMajor` (the default, unchanged for every existing mode) or
-`BelowMajor`. `ActiveModes::keymap_gated_ids` orders the gated layers as:
-below-major minors, then the major, then the other minors, each group in
-activation order. Option resolution keeps reading `minors()` in activation
-order; only the keymap order changes. This is emacs's split between
-`global-map` (below the major) and minor-mode maps (above it), and every
-future mode that contributes defaults will need it.
+`BelowMajor`. A below-major minor's layer is the lowest of all, beneath the
+always-on layers as well as the major. The lookup reads, lowest first:
+below-major minors, then Builtin / User / Buffer, then the major, then the
+other minors, each mode group in activation order
+(`ActiveModes::keymap_gated_ids` puts the below-major minors first; the
+keymap registry, told the rank when the mode's keymap is installed, lays
+them under the always-on layers). Option resolution keeps reading
+`minors()` in activation order; only the keymap order changes. This is
+emacs's split between `global-map` (below the major, and what
+`global-set-key` replaces) and minor-mode maps (above it), and every future
+mode that contributes defaults will need it. `change-list-mode`'s `g;` /
+`g,` are defaults too and rank the same way.
 
 A declining binding still falls through layer by layer
 (`decline.rs`): table-mode's `<Tab>` outside a table declines past the
-major to `jump-list-mode`, then to Builtin.
+major to the always-on layers and then to `jump-list-mode`.
 
-## 6. The plugin API is unchanged
+## 6. The jump list's plugin surface is unchanged
 
+The move itself changes nothing a plugin sees (the one plugin API change in
+this feature is §7's history declaration).
 `AppEffect::JumpHistoryBack` / `JumpHistoryForward` /
 `WalkMarkHistoryBack` / `WalkMarkHistoryForward` and `Effect::RecordJump`
 are in the WIT `app-effect` and `effect` enums. They stay. The host routes
@@ -119,12 +133,29 @@ each AppEffect to the mode's action of the same meaning, so a plugin that
 asks for "jump back" gets exactly what `<C-o>` does. `PickerContext`'s
 `position-history`, which plugins read, is still filled, from the service.
 
-## 7. `:history jumps`
+## 7. `:history jumps`, and histories apart from pickers
 
-The picker moves into the mode and is renamed `jumps-history`, so
-`:history jumps` opens it through the generic `<kind>` → `<kind>-history`
-rule. `:picker jumps` goes away; pickers have no alias mechanism, and a
-second registration would list the source twice.
+The picker moves into the mode as `jumps-history`, reached with
+`:history jumps`. `:picker jumps` goes away.
+
+A history and a picker share the machinery, but they are different things:
+a picker picks from a set, a history is a sequence the editor recorded,
+listed newest first. So they get different doors. A picker source declares
+whether it is a history, and which:
+
+- **`PickerSourceSpec::history: Option<Cow<'static, str>>`**, mirrored as
+  `picker-source-spec.history: option<string>` in WIT. `Some(kind)` makes
+  the source a history, opened by `:history <kind>`; `None` makes it a
+  picker, opened by `:picker <id>`.
+- `:history` resolves the kind against the declarations and completes from
+  them, so a plugin's history is a `:history` kind by declaring one. The
+  old rule (`<kind>` → the source `<kind>-history`, with a hand-kept table
+  for `commands`, `searches` and `pane-buffers`) goes.
+- `:picker` neither completes nor opens a history; asked for one, it says
+  which `:history` kind to use. A history's own keys (`q:`, `q/`, `<C-6>`
+  ...) open it by id as before.
+
+The field is the one plugin API change in this feature (0.10.0).
 
 ---
 

@@ -20,7 +20,7 @@ use lattice_grammar::registry::{ActionSpec, CommandRegistry};
 
 use crate::action_handler_registry::{ActionContext, ActionHandlerContribution};
 use crate::buffer_store::BufferStoreHandle;
-use crate::mode::ActivationPolicy;
+use crate::mode::{ActivationPolicy, KeymapRank};
 use crate::subsystem_boot::SubsystemBoot;
 use crate::{
     CapabilitySet, Keymap, KeymapEntry, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind,
@@ -166,6 +166,12 @@ impl Mode for ChangeListMode {
         ActivationPolicy::Global
     }
 
+    /// `g;` / `g,` are vim's defaults: a major that binds either keeps it,
+    /// and so does a user who rebinds it.
+    fn keymap_rank(&self) -> KeymapRank {
+        KeymapRank::BelowMajor
+    }
+
     fn keymap(&self) -> Keymap {
         Keymap::from_entries(keymap_entries())
     }
@@ -236,5 +242,9 @@ mod tests {
             ChangeListMode::default().activation_policy(),
             ActivationPolicy::Global
         ));
+        assert_eq!(
+            ChangeListMode::default().keymap_rank(),
+            KeymapRank::BelowMajor
+        );
     }
 }

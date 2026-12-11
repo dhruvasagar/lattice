@@ -62,6 +62,41 @@ fn three_changes(editor: &mut Editor) {
     assert_eq!(line(editor), 0, "sanity: gg");
 }
 
+/// `g;` is a default: the mode ranks its keys beneath the always-on layers,
+/// so a user who binds `g;` in `init.rs` gets their binding (here, `G`'s)
+/// rather than the change-list walk.
+#[test]
+fn a_user_binding_of_g_semicolon_beats_the_mode() {
+    use lattice_keymap::{BindingMode, ChordPattern, KeymapLayer, LookupResult};
+    let (mut editor, _path) = boot();
+    let go_to_end = match editor
+        .keymap
+        .lookup(BindingMode::Normal, &[KeyChord::char('G')])
+    {
+        LookupResult::Bound { command, .. } => command.command.clone(),
+        other => panic!("`G` is a built-in key, got {other:?}"),
+    };
+    editor.keymap.bind(
+        KeymapLayer::User,
+        BindingMode::Normal,
+        &[
+            ChordPattern::Literal(KeyChord::char('g')),
+            ChordPattern::Literal(KeyChord::char(';')),
+        ],
+        go_to_end,
+        lattice_grammar::SourceLocation::synthetic("init.rs"),
+    );
+    three_changes(&mut editor);
+
+    press(&mut editor, "g;");
+
+    assert_eq!(
+        line(&editor),
+        9,
+        "the user's `g;` ran, not the walk to line 8"
+    );
+}
+
 #[test]
 fn g_semicolon_walks_back_and_g_comma_forward() {
     let (mut editor, _path) = boot();

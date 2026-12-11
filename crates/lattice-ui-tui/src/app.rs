@@ -573,22 +573,8 @@ pub struct App {
     // `editor.replace_history`.
     // Phase 5.B.5: `registers` and `pending_register` moved
     // to `editor.registers` / `editor.pending_register`.
-    /// Unified position-history ring (§5.1.1). Every entry is tagged
-    /// by source, so different keybindings can iterate filtered views
-    /// of the same data:
-    ///
-    /// - `Ctrl-O` / `Ctrl-I` (Tab) walk `AutoJump` and `PluginPush`.
-    /// - the unbound mark-history actions walk `NamedMark`.
-    ///
-    /// Pushed before "big jumps" (gg, G, search submit, n / N, *, #,
-    /// %, mark jumps) with `AutoJump`, plus on every `mX` with
-    /// `NamedMark(X)`. The cursor sits at one past the last navigated
-    // Phase 5.B.6: `position_history`,
-    // `position_history_cursor`, `recent_files`, `tag_stack`,
-    // `pending_tag_origin` moved to
-    // `editor.position_history` / `editor.position_history_cursor`
-    // / `editor.recent_files` / `editor.tag_stack` /
-    // `editor.pending_tag_origin`.
+    // The jump list is `editor.jump_list`; `recent_files`, `tag_stack`
+    // and `pending_tag_origin` are on the editor too.
     // Phase 5.B.4: `macros`, `macro_recording`,
     // `last_played_macro` moved to `editor.macros` /
     // `editor.macro_recording` / `editor.last_played_macro`.

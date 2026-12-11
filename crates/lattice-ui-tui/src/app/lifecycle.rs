@@ -814,7 +814,7 @@ mod tests {
         a.editor.cursor = Position::new(2, 1);
         a.apply(invoke_motion(a.editor.builtins.goto_first_line));
         // The goto_first_line motion pushed a jump entry.
-        let history_pre = a.editor.position_history.len();
+        let history_pre = a.editor.jump_list.lock().len();
         assert!(history_pre > 0);
         let cmd = format!("e {}", path.display());
         submit_ex(&mut a, &cmd);
@@ -827,7 +827,7 @@ mod tests {
         // an entry for the cross-buffer hop (dedups against
         // the pre-existing one if identical fields).
         assert!(
-            a.editor.position_history.len() >= history_pre,
+            a.editor.jump_list.lock().len() >= history_pre,
             "position_history must survive fresh-file open (jump list is session-wide)"
         );
         // The other per-document state (cursor) DOES reset —
@@ -2993,7 +2993,14 @@ mod tests {
         a.open_buffer_picker();
         // Position history should already have the origin entry
         // from the picker-open push, before any preview activates.
-        let last = a.editor.position_history.last().expect("origin entry");
+        let last = a
+            .editor
+            .jump_list
+            .lock()
+            .entries()
+            .last()
+            .copied()
+            .expect("origin entry");
         assert_eq!(last.position, Position::new(1, 2));
         assert_eq!(last.buffer_id, origin);
         // Dismiss the picker so we're not stuck on a preview.
@@ -3002,7 +3009,7 @@ mod tests {
         // remains on the same buffer + position (idempotent).
         // The real value is on the accept path -- but the
         // entry must exist for the walker to find it.
-        let history_len_before = a.editor.position_history.len();
+        let history_len_before = a.editor.jump_list.lock().len();
         assert!(history_len_before >= 1);
     }
 
@@ -3022,7 +3029,14 @@ mod tests {
         assert_ne!(initial, lsp_id);
         a.activate_buffer(lsp_id);
         // Position history should contain the pre-jump entry.
-        let last = a.editor.position_history.last().expect("history entry");
+        let last = a
+            .editor
+            .jump_list
+            .lock()
+            .entries()
+            .last()
+            .copied()
+            .expect("history entry");
         assert_eq!(last.position, Position::new(1, 2));
         assert_eq!(last.buffer_id, initial);
         // `<C-o>` walks back to the original buffer.

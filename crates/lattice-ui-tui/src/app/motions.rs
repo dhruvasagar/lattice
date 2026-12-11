@@ -12,9 +12,8 @@
 //! - `scan_forward_for_match` /
 //!   `scan_backward_for_match` (file-private helpers for
 //!   the bracket walk).
-//! - `push_position_history` (the write side of the
-//!   position-history ring; pairs with `do_walk_history`
-//!   here). `POSITION_HISTORY_CAP` lives alongside it.
+//! - `push_position_history` (a delegate to the host's jump-list
+//!   funnel).
 //! - `clamp_cursor_to_buffer` /
 //!   `clamp_cursor_to_active_buffer` /
 //!   `ensure_cursor_visible` -- foundational primitives the
@@ -29,14 +28,6 @@ use lattice_core::Buffer;
 use lattice_protocol::position::Position;
 
 use super::{App, BufferId, BufferKind, PositionSource};
-
-// Cap on entries in the position-history ring. The write side
-// (`push_position_history`) drops the oldest entry when this
-// is exceeded; the walkers (`do_walk_history` etc.) clamp
-// against the live length.
-// 5.5.F.4.2: `POSITION_HISTORY_CAP` relocated to
-// `lattice_host::dispatch::POSITION_HISTORY_CAP` alongside
-// `Editor::push_position_history`. No App-side consumer remains.
 
 impl App {
     // 5.5.G.4: `do_match_bracket` (+ private `scan_forward_for_match`
@@ -402,7 +393,7 @@ mod tests {
         a.editor.cursor = Position::new(1, 2);
         a.apply(Action::SetMark('a'));
         // Last entry is a NamedMark.
-        let last = a.editor.position_history.last().unwrap();
+        let last = a.editor.jump_list.lock().entries().last().copied().unwrap();
         assert_eq!(last.position, Position::new(1, 2));
         assert!(matches!(last.source, PositionSource::NamedMark('a')));
     }
@@ -450,7 +441,7 @@ mod tests {
         a.push_position_history(Position::new(2, 0), PositionSource::AutoJump);
         a.push_position_history(Position::new(2, 0), PositionSource::AutoJump);
         // Pushing the same position-and-source twice in a row -> single entry.
-        assert_eq!(a.editor.position_history.len(), 1);
+        assert_eq!(a.editor.jump_list.lock().len(), 1);
     }
 
     #[test]
@@ -459,7 +450,7 @@ mod tests {
         for i in 0..200 {
             a.push_position_history(Position::new(i % 3, 0), PositionSource::AutoJump);
         }
-        assert!(a.editor.position_history.len() <= 100);
+        assert!(a.editor.jump_list.lock().len() <= 100);
     }
 
     #[test]
@@ -883,7 +874,14 @@ mod tests {
         assert!(a.editor.tag_stack.is_empty());
         // Pop pushes the post-pop cursor onto position history
         // (PluginPush) so a follow-up `<C-i>` returns to (3, 1).
-        let last = a.editor.position_history.last().expect("history entry");
+        let last = a
+            .editor
+            .jump_list
+            .lock()
+            .entries()
+            .last()
+            .copied()
+            .expect("history entry");
         assert!(matches!(last.source, PositionSource::PluginPush));
         assert_eq!(last.position, Position::new(3, 1));
     }

@@ -52,7 +52,7 @@ fn error_next_walks_entries_across_files_and_wraps() {
     assert!(!editor.error_list().is_empty());
     assert_eq!(editor.error_list().index(), 0);
 
-    let history_before = editor.position_history.len();
+    let history_before = editor.jump_list.lock().len();
 
     // Next -> entry 1 (b.txt, line 0).
     editor.do_error_nav(ErrorTarget::Next);
@@ -67,7 +67,7 @@ fn error_next_walks_entries_across_files_and_wraps() {
     );
     assert_eq!(editor.cursor.line, 0);
     assert!(
-        editor.position_history.len() > history_before,
+        editor.jump_list.lock().len() > history_before,
         "each error hop records a position-history push"
     );
 
@@ -179,7 +179,7 @@ fn compile_jump_to_location_moves_cursor_and_syncs_index() {
         ],
     );
     assert_eq!(editor.error_list().index(), 0);
-    let history_before = editor.position_history.len();
+    let history_before = editor.jump_list.lock().len();
 
     let mut out = DispatchOutcome::default();
     editor.apply_app_effect(
@@ -208,7 +208,7 @@ fn compile_jump_to_location_moves_cursor_and_syncs_index() {
         "error list index synced to the entry matching (path, line)"
     );
     assert!(
-        editor.position_history.len() > history_before,
+        editor.jump_list.lock().len() > history_before,
         "the jump records a position-history push"
     );
 }

@@ -76,8 +76,8 @@ use crate::keymap_registry::{KeymapHandle, LayerId};
 use crate::pane::PaneTree;
 use crate::state::{
     CompletionState, LastFind, LastSearch, LastVisual, LivePickerQueryState, MacroRecording,
-    OptionCache, PendingBlockInsert, PendingPickerAccept, PendingPickerInit, PositionEntry,
-    PrevPaneState, ReplaceEntry, SearchLine, SubstitutePreview, TagStackEntry, UnnamedRegister,
+    OptionCache, PendingBlockInsert, PendingPickerAccept, PendingPickerInit, PrevPaneState,
+    ReplaceEntry, SearchLine, SubstitutePreview, TagStackEntry, UnnamedRegister,
 };
 use crate::versioned::Versioned;
 use lattice_core::BufferKind;
@@ -343,7 +343,7 @@ pub struct PendingCodeActionFallback {
 /// - 5.B.5 -- marks + registers (`marks`, `registers`,
 ///   `pending_register`, `unnamed_register`).
 /// - 5.B.6 -- position history + tag stack
-///   (`position_history`, `position_history_cursor`,
+///   (`jump_list`,
 ///   `recent_files`, `tag_stack`, `pending_tag_origin`).
 /// - 5.B.7 -- search state (`search_line`, `last_search`,
 ///   `current_match`, `all_matches`, `substitute_preview`).
@@ -505,19 +505,18 @@ pub struct Editor {
     /// (operators) and `do_paste` (paste). `None` means use
     /// unnamed.
     pub pending_register: Option<Register>,
-    /// Unified position-history ring (DESIGN.md §5.1.1).
-    /// Every entry is tagged by source so different keybindings
-    /// walk filtered views of the same data (`Ctrl-O` / `Ctrl-I`
-    /// walk `AutoJump` + `PluginPush`; the unbound mark-history
-    /// actions walk `NamedMark`).
-    pub position_history: Vec<PositionEntry>,
-    /// Cursor into [`Self::position_history`] -- the next entry
-    /// the navigation action would visit.
-    pub position_history_cursor: usize,
+    /// The jump list (design.md §5.1.1): the ring `jump-list-mode`
+    /// registers as a service, held here so the recording funnel
+    /// ([`Self::push_position_history`]) reaches it on every editor,
+    /// booted or not. Boot seats the registered handle; a default editor
+    /// gets a ring of its own. Entries are tagged by source, so `<C-o>` /
+    /// `<C-i>` walk the jumps and the unbound mark-history actions the
+    /// named marks.
+    pub jump_list: lattice_mode::modes::jump_list::JumpListHandle,
     /// CM.2 (2026-07-22): the error list — a persistent,
     /// cross-file list of navigable locations walked by generic
     /// `:cnext` / `]q` dispatch. Core/host state shaped like
-    /// [`Self::position_history`], NOT owned by any mode:
+    /// the jump list, NOT owned by any mode:
     /// compilation (CM.3), diagnostics, and search are *producers*
     /// that populate it via [`Self::set_error_list`]. See
     /// `docs/dev/architecture/compilation-mode.md` §3.

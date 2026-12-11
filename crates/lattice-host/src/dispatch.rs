@@ -78,10 +78,6 @@ use crate::state::{
     SearchLine, TagStackEntry, UnnamedRegister,
 };
 
-/// 5.5.F.4.2: position-history ring cap, co-located with
-/// [`Editor::push_position_history`].
-pub const POSITION_HISTORY_CAP: usize = 100;
-
 /// Dotted prefixes of the config tables the host hands to their owners whole
 /// instead of walking them as options. Boot and `:reload-config` read with the
 /// same list.
@@ -17320,7 +17316,9 @@ impl Editor {
         // PositionEntry (which carries BufferKind) into the
         // picker's renderer-agnostic view.
         let position_history: Vec<PositionEntry> = self
-            .position_history
+            .jump_list
+            .lock()
+            .entries()
             .iter()
             .map(|e| PositionEntry {
                 buffer_id: e.buffer_id.0,
@@ -18558,10 +18556,10 @@ impl Editor {
         // immediately-following `do_edit(source_path)` lands
         // here and wipes it — `<C-o>` reports "no jumps."
         // Stale entries (entry's `buffer_id` not in the
-        // registry) are skipped by the `reachable()` filter in
+        // registry) are skipped by the reachability filter in
         // [`Editor::do_walk_history`], so leaving the ring
         // populated is safe even when buffers are closed via
-        // `:bd`. POSITION_HISTORY_CAP bounds growth.
+        // `:bd`. The jump list's cap bounds growth.
         self.pane_tree.active_mut().buffer = lattice_core::BufferKind::Document;
         self.pane_tree.active_mut().buffer_id = new_id;
         // The freshly-opened file resolves the session's search pattern
@@ -32514,19 +32512,23 @@ impl Editor {
         {
             return;
         }
-        if delta < 0
-            && self.position_history_cursor == self.position_history.len()
-            && self.position_history.iter().any(|e| e.is_jump())
-        {
+        let (at_end, has_jumps, last) = {
+            let list = self.jump_list.lock();
+            (
+                list.cursor() == list.len(),
+                list.entries().iter().any(|e| e.is_jump()),
+                list.entries().last().copied(),
+            )
+        };
+        if delta < 0 && at_end && has_jumps {
             let cur = self.active_cursor();
-            let already_there = self
-                .position_history
-                .last()
-                .map(|e| e.position == cur && e.buffer == self.active_buffer)
-                .unwrap_or(false);
+            let here = self.active_buffer_id();
+            let already_there = last.is_some_and(|e| e.position == cur && e.buffer_id == here);
             if !already_there {
                 self.push_position_history(cur, PositionSource::AutoJump);
-                self.position_history_cursor = self.position_history.len().saturating_sub(1);
+                let mut list = self.jump_list.lock();
+                let newest = list.len().saturating_sub(1);
+                list.set_cursor(newest);
             }
         }
         self.do_walk_history(delta, |e| e.is_jump(), "jumps", "jump list");
@@ -32555,57 +32557,47 @@ impl Editor {
         empty_label: &str,
         bound_label: &str,
     ) {
-        if !self.position_history.iter().any(&pred) {
+        let jump_list = self.jump_list.clone();
+        let mut list = jump_list.lock();
+        if !list.entries().iter().any(&pred) {
+            drop(list);
             self.set_message(EchoLevel::Error, format!("no {empty_label}"));
             return;
         }
-        let popup_help_id = self.popup_buffer;
-        let reachable = |e: &PositionEntry| -> bool {
-            match e.buffer {
-                BufferKind::Document
-                | BufferKind::FileTree
-                | BufferKind::Oil
-                | BufferKind::Terminal
-                | BufferKind::Messages
-                | BufferKind::Multibuffer
-                | BufferKind::Dashboard => self.buffers.contains(e.buffer_id),
-                BufferKind::Help => {
-                    self.buffers.contains_help(e.buffer_id) || popup_help_id == Some(e.buffer_id)
-                }
-            }
-        };
-        let combined = |e: &PositionEntry| pred(e) && reachable(e);
+        // Reachable while its buffer is in the registry: help buffers and
+        // the popup are registered too, so no kind needs a case of its own.
+        let combined = |e: &PositionEntry| pred(e) && self.buffers.contains(e.buffer_id);
         let target_idx = if delta < 0 {
-            self.position_history[..self.position_history_cursor]
-                .iter()
-                .rposition(&combined)
+            list.entries()[..list.cursor()].iter().rposition(&combined)
         } else {
-            let from = self
-                .position_history_cursor
-                .saturating_add(1)
-                .min(self.position_history.len());
-            self.position_history[from..]
+            let from = list.cursor().saturating_add(1).min(list.len());
+            list.entries()[from..]
                 .iter()
                 .position(&combined)
                 .map(|i| i + from)
         };
         let Some(idx) = target_idx else {
+            drop(list);
             let bound = if delta < 0 { "start" } else { "end" };
             self.set_message(EchoLevel::Error, format!("at {bound} of {bound_label}"));
             return;
         };
-        self.position_history_cursor = idx;
-        let entry = self.position_history[idx];
+        list.set_cursor(idx);
+        let entry = list.entries()[idx];
+        drop(list);
+        let Some(kind) = self.buffers.kind_of(entry.buffer_id) else {
+            return;
+        };
         // Walking to a real (non-popup) buffer while a popup is focused
         // must LEAVE the popup first. Otherwise `popup_focused` stays set
         // and `active_text()` (hence `clamp_cursor_to_active_buffer`) reads
         // the stale popup buffer, clamping the restored cursor against the
         // wrong content — e.g. `<C-o>` back to the doc lands on line 0
         // because it clamped against the one-line help popup.
-        if self.popup_focused && !matches!(entry.buffer, BufferKind::Help) {
+        if self.popup_focused && !matches!(kind, BufferKind::Help) {
             self.dismiss_popup();
         }
-        match entry.buffer {
+        match kind {
             // Messages + Dashboard buffers share the activate_document
             // path (rope-backed); the kind tag is preserved via
             // self.active_buffer set inside activate_buffer.
@@ -32653,14 +32645,12 @@ impl Editor {
                 // T3.b.3 + T-marks-1: restore the scrollback row
                 // the user was viewing when this entry was pushed
                 // AND restore the doc-space cursor + grid mirror
-                // so the cursor lands where it was. Falls back to
-                // the live edge for entries pushed before the
-                // `terminal_scroll_offset` field existed.
+                // so the cursor lands where it was.
                 if self.buffers.contains(entry.buffer_id) {
                     self.active_buffer = BufferKind::Terminal;
                     self.pane_tree.active_mut().buffer = BufferKind::Terminal;
                     self.pane_tree.active_mut().buffer_id = entry.buffer_id;
-                    let target_line = -(entry.terminal_scroll_offset as i32);
+                    let target_line = -(entry.anchor as i32);
                     let _ = self.buffers.with_terminal(entry.buffer_id, |t| {
                         t.term.scroll_to_line(target_line);
                     });
@@ -43411,7 +43401,7 @@ impl Editor {
         lines.push(format!("marks set:      {}", self.marks.len()));
         lines.push(format!(
             "position-history depth: {}",
-            self.position_history.len()
+            self.jump_list.lock().len()
         ));
         lines.push(format!("macros stored:  {}", self.macros.len()));
         lines.push(format!("folds:          {}", self.folds.len()));
@@ -45334,57 +45324,38 @@ impl Editor {
         self.resync_hlsearch_to_active_buffer();
     }
 
-    /// 5.5.F.4.2: push a tagged entry onto the position-history
-    /// ring. If the history cursor is mid-ring (user walking back),
-    /// truncate forward entries before pushing — standard
-    /// "modify-from-middle" semantics. Capped at [`POSITION_HISTORY_CAP`];
-    /// oldest dropped. Adjacent same-position-and-source duplicates
-    /// are coalesced. Relocated from `lattice-ui-tui::app::motions`
-    /// alongside `activate_buffer` (its only renderer-neutral
-    /// caller cluster); other position-history call sites stay on
-    /// App via the delegate until the wider `motions.rs` migration.
+    /// Record the active buffer at `pos` on the jump list, tagged with
+    /// `source`. The ring's own rules apply ([`JumpList::push`]): a repeat
+    /// of the newest entry is dropped, a push mid-walk drops the entries
+    /// after the walk position, the oldest goes past the cap.
+    ///
+    /// The one funnel every jump goes through (buffer switches, jump
+    /// motions, search, `Effect::RecordJump`, picker and help-link jumps),
+    /// so the ring is `jump-list-mode`'s while the places that move the
+    /// cursor stay where they are. A terminal's entry carries its
+    /// scrollback offset as the anchor, so a jump back restores the row
+    /// that was on screen, not the live edge.
+    ///
+    /// [`JumpList::push`]: lattice_mode::modes::jump_list::JumpList::push
     pub fn push_position_history(
         &mut self,
         pos: lattice_protocol::position::Position,
         source: PositionSource,
     ) {
-        let buffer = self.active_buffer;
         let buffer_id = self.active_buffer_id();
-        if let Some(last) = self.position_history.last()
-            && last.position == pos
-            && last.source == source
-            && last.buffer == buffer
-            && last.buffer_id == buffer_id
-        {
-            return;
-        }
-        if self.position_history_cursor < self.position_history.len() {
-            self.position_history.truncate(self.position_history_cursor);
-        }
-        // T3.b.3: capture the terminal scrollback offset on
-        // push so `<C-o>` back to this entry can restore the
-        // viewport row the user was looking at, not the live
-        // edge. Zero for non-terminal buffers (ignored on
-        // restore).
-        let terminal_scroll_offset = if matches!(buffer, BufferKind::Terminal) {
+        let anchor = if matches!(self.active_buffer, BufferKind::Terminal) {
             self.buffers
                 .with_terminal(buffer_id, |t| t.snapshot.load().scroll_offset)
                 .unwrap_or(0)
         } else {
             0
         };
-        self.position_history.push(PositionEntry {
+        self.jump_list.lock().push(PositionEntry {
+            buffer_id,
             position: pos,
             source,
-            buffer,
-            buffer_id,
-            terminal_scroll_offset,
+            anchor,
         });
-        if self.position_history.len() > POSITION_HISTORY_CAP {
-            self.position_history.remove(0);
-            self.position_history_cursor = self.position_history_cursor.saturating_sub(1);
-        }
-        self.position_history_cursor = self.position_history.len();
     }
 
     /// 5.5.F.4.2: switch the active pane to whatever buffer `id`

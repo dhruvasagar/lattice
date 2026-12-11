@@ -605,13 +605,13 @@ mod tests {
             .copied()
             .unwrap();
         app.activate_document(doc_id);
-        let history_before = app.editor.position_history.len();
+        let history_before = app.editor.jump_list.lock().len();
         app.open_buffer_picker();
         app.apply(Action::PickerSelectNext);
         app.apply(Action::PickerSelectNext);
         app.apply(Action::PickerSelectPrev);
         app.apply(Action::PickerDismiss);
-        let history_after = app.editor.position_history.len();
+        let history_after = app.editor.jump_list.lock().len();
         assert_eq!(
             history_before, history_after,
             "preview hovers should leave the jump list alone"

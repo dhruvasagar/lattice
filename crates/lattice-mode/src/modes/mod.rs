@@ -39,6 +39,7 @@ pub mod display;
 pub mod help;
 pub mod hover;
 pub mod image;
+pub mod jump_list;
 pub mod messages;
 pub mod pdf;
 pub mod report_issue;

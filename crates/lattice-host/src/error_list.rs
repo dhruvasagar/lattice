@@ -3,8 +3,8 @@
 //! *generic* host dispatch (`:cnext` / `:cprev` / `:cc` and the
 //! Builtin `]q` / `[q` chords).
 //!
-//! Placement mirrors `position_history` on [`crate::editor::Editor`]:
-//! this is **core/host state**, NOT owned by any mode. By the
+//! This is **core/host state** on [`crate::editor::Editor`], NOT owned by
+//! any mode. By the
 //! substrate-vs-mode-helper rule (uniform-host consumer ⟹ core),
 //! its consumer is generic navigation dispatch, so it lives on the
 //! host like the jump ring. Compilation (CM.3), diagnostics, and

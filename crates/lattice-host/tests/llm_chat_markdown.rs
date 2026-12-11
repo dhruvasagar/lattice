@@ -290,7 +290,7 @@ async fn enter_does_not_follow_a_markdown_link_in_the_transcript() {
     let text = text_of(&editor, id);
     let link = line_of(&text, "[top]");
     let active = editor.active_pane_buffer_id();
-    let jumps = editor.position_history.len();
+    let jumps = editor.jump_list.lock().len();
     editor.modal = lattice_grammar::ModalState::Normal;
     editor.cursor = Position::new(link, 6);
     let mut partial: Vec<KeyChord> = Vec::new();
@@ -303,7 +303,7 @@ async fn enter_does_not_follow_a_markdown_link_in_the_transcript() {
     assert_eq!(text_of(&editor, id), text, "no edit was made");
     assert_eq!(editor.active_pane_buffer_id(), active, "same buffer active");
     assert_eq!(id, active);
-    assert_eq!(editor.position_history.len(), jumps, "no jump was recorded");
+    assert_eq!(editor.jump_list.lock().len(), jumps, "no jump was recorded");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

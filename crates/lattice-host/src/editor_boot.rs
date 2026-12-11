@@ -774,6 +774,9 @@ impl Editor {
         // `g;` / `g,`: `change-list-mode` walks the change list each
         // document records.
         lattice_mode::modes::change_list::install(&mut boot);
+        // `<C-o>` / `<C-i>`: the jump list's ring, a service the host's
+        // recording funnel writes to (`Editor::jump_list`).
+        lattice_mode::modes::jump_list::install(&mut boot);
         // PO.4.1: the plugin boundary-trace views — registers `plugin-trace-mode`
         // (major, read-only) + the `:plugin-trace` ex-command (returns
         // `Effect::OpenSyntheticBuffer`). A pure provider crate: the mode resolves
@@ -2289,6 +2292,10 @@ impl Editor {
         let boot_tick_registrations = boot.into_registrations();
 
         let mut editor = Editor {
+            jump_list: services
+                .get::<lattice_mode::modes::jump_list::JumpListHandle>()
+                .map(|handle| (*handle).clone())
+                .unwrap_or_default(),
             messages: messages_ring.clone(),
             pending_message_event_rx: Some(message_event_rx),
             option_change_rx: Some(option_change_rx),

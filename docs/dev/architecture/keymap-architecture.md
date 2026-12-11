@@ -378,6 +378,24 @@ The branch ordering at the top of `translate` (picker before
 snippet before chord-capture before universal `<C-c>`)
 becomes layer ordering in the stack.
 
+#### Keymap rank
+
+A buffer's gated mode layers are ordered by
+`ActiveModes::keymap_gated_ids`, lowest first: the minors that
+rank **below the major** (`Mode::keymap_rank() ==
+KeymapRank::BelowMajor`), then the major, then every other
+minor, each group in activation order. The always-on layers sit
+under all of them.
+
+Most minors add behaviour to whatever major they land on, so
+they rank above it (the default). A minor that contributes
+*default* keys (the jump list's `<C-o>` / `<C-i>` / `<Tab>`)
+ranks below it, so a major that binds the key for itself (org's
+`<Tab>` fold cycle) keeps it, and every other buffer still gets
+the default. This is emacs's `global-map` / minor-mode-map
+split. Option resolution does not read the rank: it keeps the
+minors in activation order. See [`jump-list.md`](jump-list.md) §5.
+
 ### 5.4 User config (`init.rs`)
 
 The user's compiled-to-WASM `init.rs` calls the same `bind`

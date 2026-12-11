@@ -152,6 +152,7 @@ docs = [
   "architecture/narrow-mode",
   "architecture/goto-file",
   "architecture/change-list",
+  "architecture/jump-list",
 ]
 
 [[section.group]]

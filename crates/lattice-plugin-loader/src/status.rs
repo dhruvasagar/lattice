@@ -140,6 +140,12 @@ pub struct PluginStatus {
     /// user looks for "what is wrong with my plugin" had the verdict and not
     /// the evidence.
     pub build_error: Option<String>,
+    /// The release that is installed, for the view's VERSION column: the
+    /// manifest's `version` when the plugin gives one, else the tag a
+    /// release install fetched, else the editor's own version for a plugin
+    /// that ships with it. `None` when nothing says (a local or git build
+    /// whose manifest names no version).
+    pub version: Option<String>,
 }
 
 /// PM.8a: how current a plugin's built artifact is.

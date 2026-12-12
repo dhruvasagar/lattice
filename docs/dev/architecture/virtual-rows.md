@@ -260,6 +260,19 @@ lines in `CellMatrix`):
 3. All virtual rows with `anchor_line == L && position ==
    Below`, in `rows`-array order.
 
+The `rows` array is each provider's rows concatenated in
+**registration order** (the buffer's
+`VirtualRowProviderRegistry` scope keeps that order, and the
+matrix build sorts stably on `(anchor_line, position)`). So when
+two providers anchor at the same line and position, as two
+headerlines do, the one registered first is drawn on top. Mode
+activation registers the major before its implied minors, which
+puts a view's own status row above the rows its minors add. The
+order is deterministic run to run; a provider that unregisters
+and registers again moves last. The worker's cache fingerprint
+hashes the providers in that order, so a reorder rebuilds the
+matrix.
+
 After the last visible source line, any remaining virtual
 rows are yielded in their sorted order — this covers
 past-EOF anchors (clamped to `source_line_count` by `build`)

@@ -402,6 +402,7 @@ mod tests {
             declared_by: None,
             build: BuildState::NotBuilt,
             build_error: None,
+            version: None,
         };
         let plugins = vec![
             mk("auto-pair", TrustTier::Bundled, PluginHealth::Healthy),

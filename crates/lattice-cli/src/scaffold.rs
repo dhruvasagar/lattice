@@ -261,12 +261,20 @@ const PLUGIN_LIB_RS: &str = r####"//! The `__NAME__` lattice plugin. A grammar a
 // the auto-registered `__NAME__.enabled` option (`:set __NAME__.enabled=false`
 // turns it off). A plugin with more than one on-by-default mode uses
 // `default_modes = [...]` instead — one gate, every mode named. A mode that is
-// neither is registered but never activates.
-const MANIFEST: &[u8] = br#"
+// neither is registered but never activates. `version` is this crate's own,
+// so `:plugins` shows the release you built and Cargo.toml is the one place
+// it changes.
+const MANIFEST: &[u8] = concat!(
+    "version = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"\n",
+    r#"
 id = "__NAME__"
 provides = ["grammar", "modes"]
 default_mode = "__MODE__"
-"#;
+"#
+)
+.as_bytes();
 #[unsafe(link_section = "lattice-manifest")]
 #[used]
 static LATTICE_MANIFEST: [u8; MANIFEST.len()] = *MANIFEST.first_chunk().unwrap();

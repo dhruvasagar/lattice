@@ -35,12 +35,33 @@ when it finishes.
 Counts come from the same snapshot that renders the table, so the header
 cannot disagree with what is underneath it.
 
+## The table
+
+One row per loaded plugin, sorted by name:
+
+| Column | Shows |
+|---|---|
+| NAME | The plugin's id, the name `:help`, `:plugin-unload` and `[plugins.<name>]` use |
+| VERSION | The release installed. The plugin's manifest says it; a plugin whose manifest does not shows the tag its release install fetched, a bundled plugin the editor's own version, anything else `—` |
+| HEALTH | `ok`, or `quarantined` after a crash |
+| TIER | `bundled` or `user-installed`, which decides the capabilities it may have |
+| SOURCE | Where it came from: `bundled`, `local`, `git@abc1234`, `release owner/name` (with `@v0.7.0` when the install is pinned to that release), and the file that declared it, `(init.rs)` or `(lattice.toml)` |
+| BUILD | For a plugin built from source: `cached`, `stale`, `building…` or `build-failed` |
+| CAPABILITIES | What it may do, as a list |
+
+The capabilities are a list, one to a line, each under the column's heading.
+A grant that follows an option shows the path it resolved to and the option
+(`fs:write ~/notes (org.directory)`). One withheld under the plugin's tier
+comes after the grants, marked `(denied)`, and a quarantined plugin's last line
+says where it trapped (`[trap: fuel in on-event]`). Every line of a row is that
+plugin's, so the keys below work on any of them.
+
 ## Colour
 
 The table is coloured by meaning, not by syntax — and only where it earns
 attention. A plugin's name stands out as the thing you scan for.
-`quarantined` and a failed build are highlighted because they are the rows
-you have to act on, and the name of a plugin that **failed to load** is
+`quarantined`, a failed build, a denied capability and a trap are highlighted
+because they are what you may have to act on, and the name of a plugin that **failed to load** is
 shown in the error colour in the section at the bottom — those have no row
 in the table at all, so that line is the only place they appear. `ok` is
 left plain, because a screen of healthy plugins does not need decorating

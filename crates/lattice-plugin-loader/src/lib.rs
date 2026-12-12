@@ -222,6 +222,30 @@ struct LoadedRecord {
     spawn_bound: Vec<lattice_plugin_host::capability::SpawnBoundGrant>,
 }
 
+/// The release a loaded plugin is, as the `:plugins` view shows it.
+///
+/// The manifest's own `version` wins: it is carried inside the artifact, so
+/// it is right for a local build and for a plugin in any language. A
+/// manifest without one falls back to what the install itself knows: the tag
+/// a release install fetched (`v0.7.0` shown as `0.7.0`, so both sources
+/// read alike), or the editor's version for a plugin bundled with it.
+fn installed_version(
+    manifest: &lattice_plugin_host::PluginManifest,
+    source: &crate::source_record::SourceRecord,
+) -> Option<String> {
+    use crate::source_record::SourceRecord;
+    if let Some(version) = &manifest.version {
+        return Some(version.clone());
+    }
+    match source {
+        SourceRecord::Release { version, .. } => {
+            Some(version.strip_prefix('v').unwrap_or(version).to_string())
+        }
+        SourceRecord::Bundled => Some(env!("CARGO_PKG_VERSION").to_string()),
+        _ => None,
+    }
+}
+
 /// PM.8b: what a build for one plugin is doing right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BuildActivity {
@@ -1996,6 +2020,7 @@ impl PluginLoader {
                     Some(BuildActivity::Failed(error)) => Some(error.clone()),
                     _ => None,
                 },
+                version: installed_version(&r.manifest, &r.source),
             })
             .collect();
         // Stable, name-sorted order (not raw load order). The `:plugins` view keys
@@ -6097,6 +6122,64 @@ mod moved_grant_tests {
         assert_eq!(
             moved,
             vec![("org.d".to_string(), Some("/o".to_string()), String::new())]
+        );
+    }
+}
+
+#[cfg(test)]
+mod installed_version_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::installed_version;
+    use crate::source_record::SourceRecord;
+    use lattice_plugin_host::PluginManifest;
+
+    fn manifest(text: &str) -> PluginManifest {
+        PluginManifest::from_toml_str(text).unwrap()
+    }
+
+    fn release(version: &str) -> SourceRecord {
+        SourceRecord::Release {
+            repo: "owner/org".into(),
+            version: version.into(),
+            sha256: None,
+            api: "0.9".into(),
+            latest: true,
+        }
+    }
+
+    /// The artifact's own label beats what the install recorded: a release
+    /// tag can be anything, the manifest is what was built.
+    #[test]
+    fn the_manifest_version_wins() {
+        let m = manifest("id = \"org\"\nversion = \"0.7.0\"\n");
+        assert_eq!(
+            installed_version(&m, &release("v0.6.9")).as_deref(),
+            Some("0.7.0")
+        );
+        assert_eq!(
+            installed_version(&m, &SourceRecord::Unknown).as_deref(),
+            Some("0.7.0")
+        );
+    }
+
+    #[test]
+    fn without_one_a_release_shows_its_tag_and_a_bundled_plugin_the_editors() {
+        let m = manifest("id = \"org\"\n");
+        assert_eq!(
+            installed_version(&m, &release("v0.7.0")).as_deref(),
+            Some("0.7.0")
+        );
+        assert_eq!(
+            installed_version(&m, &release("0.7.0")).as_deref(),
+            Some("0.7.0")
+        );
+        assert_eq!(
+            installed_version(&m, &SourceRecord::Bundled).as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(
+            installed_version(&m, &SourceRecord::Local("/p".into())),
+            None
         );
     }
 }

@@ -82,7 +82,20 @@ impl SourceRecord {
             }
             SourceRecord::Git { rev: None, .. } => "git".to_string(),
             SourceRecord::Prebuilt { .. } => "prebuilt".to_string(),
-            SourceRecord::Release { repo, version, .. } => format!("release {repo}@{version}"),
+            // The installed version has a column of its own; a tag here
+            // says the install is pinned to it, so `:plugin-update` keeps it.
+            SourceRecord::Release {
+                repo,
+                version,
+                latest,
+                ..
+            } => {
+                if *latest {
+                    format!("release {repo}")
+                } else {
+                    format!("release {repo}@{version}")
+                }
+            }
             SourceRecord::Unknown => "—".to_string(),
         }
     }
@@ -260,6 +273,21 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The installed version has its own column, so SOURCE names a tag only
+    /// when the install is pinned to it.
+    #[test]
+    fn a_release_names_its_tag_only_when_pinned() {
+        let release = |latest| SourceRecord::Release {
+            repo: "owner/org".into(),
+            version: "v0.7.0".into(),
+            sha256: None,
+            api: "0.9".into(),
+            latest,
+        };
+        assert_eq!(release(true).label(), "release owner/org");
+        assert_eq!(release(false).label(), "release owner/org@v0.7.0");
+    }
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 

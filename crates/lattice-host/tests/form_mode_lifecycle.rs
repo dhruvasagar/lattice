@@ -598,3 +598,89 @@ async fn discarding_from_insert_leaves_insert() {
     assert_eq!(editor.active_pane_buffer_id(), origin);
     assert_eq!(editor.modal, lattice_grammar::ModalState::Normal);
 }
+
+// --- the hint row ---------------------------------------------------------
+
+/// The text of the form's hint row, or `None` when it shows none.
+fn hint_row(editor: &Editor, form: lattice_core::BufferId) -> Option<String> {
+    let providers = editor.virtual_row_providers.snapshot(form);
+    let row = providers
+        .iter()
+        .find(|p| p.id() == lattice_mode::form_mode::HINT_ROW_PROVIDER_ID)?
+        .collect();
+    let row = row.first()?;
+    assert_eq!(row.kind, lattice_cells::VirtualRowKind::Sticky);
+    Some(
+        row.cells
+            .iter()
+            .filter_map(|c| char::from_u32(c.codepoint))
+            .collect::<String>()
+            .trim()
+            .to_string(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compose_form_names_its_keys_at_the_top() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    assert_eq!(
+        hint_row(&editor, form).as_deref(),
+        Some("C-c C-c submit   C-c C-k discard")
+    );
+}
+
+#[test]
+fn a_view_says_its_submit_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let editor = oil_with_a_rename(dir.path());
+    let view = editor.active_pane_buffer_id();
+    assert_eq!(
+        hint_row(&editor, view).as_deref(),
+        Some("C-c C-c apply   C-c C-k discard")
+    );
+}
+
+/// A form that is a file of its own saves with `:w`, so its row says so:
+/// it is the one form where `:w` and `C-c C-c` part ways.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_form_with_a_file_of_its_own_says_w_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = boot();
+    let (_, form) = draft_form(
+        &mut editor,
+        &dir.path().join("draft.org"),
+        dir.path().join("notes.org"),
+    );
+    assert_eq!(
+        hint_row(&editor, form).as_deref(),
+        Some(":w save   C-c C-c submit   C-c C-k discard")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn form_show_hints_off_hides_the_row_on_open_forms_too() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    assert!(hint_row(&editor, form).is_some());
+
+    ex(&mut editor, "set noform.show-hints");
+
+    assert_eq!(hint_row(&editor, form), None, "{}", echo(&editor));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_row_goes_with_the_form() {
+    let mut editor = boot();
+    let (_, form) = compose_form(&mut editor);
+    keys(&mut editor, "<C-c><C-k>");
+    assert!(!editor.buffers.contains(form), "discarded");
+    assert!(
+        editor
+            .virtual_row_providers
+            .snapshot(form)
+            .iter()
+            .all(|p| p.id() != lattice_mode::form_mode::HINT_ROW_PROVIDER_ID),
+        "no row is left behind on a closed buffer"
+    );
+}

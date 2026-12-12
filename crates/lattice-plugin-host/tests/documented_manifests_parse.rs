@@ -84,6 +84,7 @@ fn every_documented_manifest_parses() {
             "exported_commands",
             "requires",
             "min_lattice",
+            "version",
         ];
         for line in toml.lines() {
             let line = line.trim();

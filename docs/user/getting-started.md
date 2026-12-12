@@ -87,7 +87,8 @@ The picker does much more (grep, open buffers, symbols) — see
 Some buffers are **forms** rather than files: a commit message, a
 `:customize` view, an oil listing, an org capture. You write them and
 then submit them: `C-c C-c` submits, as `:w` does in most of them, and
-`C-c C-k` throws the form away. See [`form-mode`](help:form-mode).
+`C-c C-k` throws the form away. The row at the top of every form says so.
+See [`form-mode`](help:form-mode).
 
 Every open file is a **buffer**. `:ls` lists them, `:bn` / `:bp`
 cycle between them, and `:b <name>` jumps to one by name. Buffers,

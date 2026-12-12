@@ -35,8 +35,8 @@
 //!
 //! ## The hint row
 //!
-//! A form says how to leave it. On activation this mode puts a sticky row at
-//! the top of the buffer naming the keys (`C-c C-c submit  C-c C-k discard`),
+//! A form says how to leave it. On activation this mode puts a headerline on
+//! the buffer naming the keys (`C-c C-c submit  C-c C-k discard`),
 //! worded for the form it serves: a view applies, and a compose form that is
 //! a file of its own saves with `:w`. It reads which form that is from the
 //! mode that pulled it in ([`ModeContext::implied_by`]). The row never
@@ -59,7 +59,7 @@ use lattice_grammar::effect::Effect;
 use crate::SubsystemBoot;
 use crate::inbound::InboundBus;
 
-use lattice_cells::{AnchorPosition, Cell, ProviderId, VirtualRow, VirtualRowKind};
+use lattice_cells::{Cell, Headerline, HeaderlineProvider, HeaderlineRow, ProviderId};
 use lattice_config::ConfigRegistry;
 use lattice_theme::{ElementName, ThemeRegistryHandle};
 
@@ -183,7 +183,7 @@ impl Mode for FormMode {
     }
 }
 
-/// The id the hint row registers under, one per buffer.
+/// The id the hint row's headerline registers under, one per buffer.
 pub const HINT_ROW_PROVIDER_ID: ProviderId = 0x666f_726d_5f68_696e; // "form_hin"
 
 /// What the hint row says: the keys and what each does in this form.
@@ -199,7 +199,7 @@ pub fn hint_pairs(kind: FormKind, is_file: bool) -> &'static [(&'static str, &'s
     }
 }
 
-/// The sticky row naming a form's keys. Its words are fixed when the form
+/// The headerline naming a form's keys. Its words are fixed when the form
 /// opens; what can change is whether it shows (`form.show-hints`) and the
 /// theme's colour for keys, so those two are its version.
 pub struct HintRow {
@@ -252,11 +252,10 @@ pub fn hint_cells(pairs: &[(&str, &str)], key_fg: u32) -> Arc<[Cell]> {
     cells.into()
 }
 
-impl lattice_cells::VirtualRowProvider for HintRow {
-    fn id(&self) -> ProviderId {
-        HINT_ROW_PROVIDER_ID
-    }
-
+/// The form's headerline. Its words are fixed, so it is the "direct impl"
+/// path of `headerline.md` §4: the state it reads (the option, the theme)
+/// already lives elsewhere, and its version is theirs.
+impl Headerline for HintRow {
     fn version(&self) -> u64 {
         let theme = self
             .theme
@@ -266,22 +265,11 @@ impl lattice_cells::VirtualRowProvider for HintRow {
         (theme << 1) | u64::from(self.shown())
     }
 
-    fn collect(&self) -> Vec<VirtualRow> {
-        if !self.shown() {
-            return Vec::new();
-        }
-        vec![VirtualRow {
-            media: None,
-            anchor_line: 0,
-            position: AnchorPosition::Above,
+    fn render(&self) -> Option<HeaderlineRow> {
+        self.shown().then(|| HeaderlineRow {
             cells: hint_cells(self.pairs, self.key_fg()),
-            height: 1,
-            kind: VirtualRowKind::Sticky,
             bg: None,
-            scales: None,
-            gutter_line: None,
-            gutter_fg: None,
-        }]
+        })
     }
 }
 
@@ -331,7 +319,10 @@ fn install_hint_row(ctx: &ModeContext) -> Option<HintRowGuard> {
     };
     // `register` keeps a live id, so clear what an earlier activation left.
     registrar.unregister(buffer, HINT_ROW_PROVIDER_ID);
-    registrar.register(buffer, Arc::new(row));
+    registrar.register(
+        buffer,
+        Arc::new(HeaderlineProvider::new(HINT_ROW_PROVIDER_ID, Arc::new(row))),
+    );
     Some(HintRowGuard { registrar, buffer })
 }
 

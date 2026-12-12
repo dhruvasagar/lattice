@@ -244,13 +244,15 @@ different things (§4.2).
 
 ### 5.1 The hint row
 
-Every form names its keys in a sticky row at the top, as org-capture does in
-Emacs's header line: `C-c C-c submit   C-c C-k discard`. The wording follows
+Every form names its keys in a headerline, as org-capture does in Emacs's
+header line: `C-c C-c submit   C-c C-k discard`. The wording follows
 the form: a view's `C-c C-c` applies, and a compose form that is a file of its
 own leads with `:w save`, the one form where `:w` and `C-c C-c` part ways. A
 plugin's form gets the row from its declaration, like the chords.
 
-`form-mode` registers the row in `on_activate`, so it owns the whole surface;
+`form-mode` registers the row in `on_activate`, through the generic headerline
+(`headerline.md`): `HintRow` implements `Headerline` and a
+`HeaderlineProvider` puts it on the buffer, so it owns the whole surface;
 no form's own mode carries a copy. It learns which form it serves from
 `ModeContext::implied_by`, the mode whose declaration pulled it in, recorded by
 the registry as it walks a cascade (the same walk that pulls the shared minor

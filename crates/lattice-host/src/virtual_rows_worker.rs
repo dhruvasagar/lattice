@@ -90,8 +90,17 @@ use crate::render_state::RenderState;
 /// worker tick. Behind a `std::sync::Mutex`; the hot path
 /// holds the lock only long enough to clone out `Arc`
 /// references.
-/// One buffer's registered providers, keyed by provider id.
-type ProvidersById = HashMap<ProviderId, Arc<dyn VirtualRowProvider>>;
+/// One buffer's registered providers, in registration order.
+///
+/// The order is load-bearing: rows from different providers that
+/// share an anchor line and position stack in snapshot order (the
+/// matrix build sorts stably on `(anchor_line, position)`), so a
+/// hashed map here made two headerlines swap places between runs.
+/// Registration order follows mode activation (major first, then
+/// its implied minors), which puts a view's own status row above
+/// the rows its minors add. A buffer holds a handful of providers,
+/// so the linear id lookup costs nothing.
+type ProvidersById = Vec<(ProviderId, Arc<dyn VirtualRowProvider>)>;
 
 #[derive(Debug, Default)]
 pub struct VirtualRowProviderRegistry {
@@ -115,10 +124,10 @@ impl VirtualRowProviderRegistry {
             .lock()
             .expect("VirtualRowProviderRegistry mutex poisoned");
         let scope = by_buffer.entry(buffer_id).or_default();
-        if scope.contains_key(&id) {
+        if scope.iter().any(|(held, _)| *held == id) {
             return false;
         }
-        scope.insert(id, provider);
+        scope.push((id, provider));
         true
     }
 
@@ -133,7 +142,9 @@ impl VirtualRowProviderRegistry {
         let Some(scope) = by_buffer.get_mut(&buffer_id) else {
             return false;
         };
-        let removed = scope.remove(&id).is_some();
+        let before = scope.len();
+        scope.retain(|(held, _)| *held != id);
+        let removed = scope.len() != before;
         if scope.is_empty() {
             by_buffer.remove(&buffer_id);
         }
@@ -142,14 +153,16 @@ impl VirtualRowProviderRegistry {
 
     /// Snapshot providers registered against `buffer_id`. Returns
     /// fresh `Arc` clones — callers can hold them past a
-    /// concurrent `unregister` (RCU). Order is unspecified.
+    /// concurrent `unregister` (RCU). Providers come back in
+    /// registration order, which is the order their rows stack at
+    /// a shared anchor; re-registering a provider moves it last.
     /// Returns an empty `Vec` if the buffer has no scope.
     pub fn snapshot(&self, buffer_id: BufferId) -> Vec<Arc<dyn VirtualRowProvider>> {
         self.by_buffer
             .lock()
             .expect("VirtualRowProviderRegistry mutex poisoned")
             .get(&buffer_id)
-            .map(|scope| scope.values().cloned().collect())
+            .map(|scope| scope.iter().map(|(_, p)| p.clone()).collect())
             .unwrap_or_default()
     }
 
@@ -246,14 +259,12 @@ impl VirtualRowsWorkerState {
 }
 
 /// Stable hash of the worker's input axes — providers
-/// (each via `id` + `version`) and the document's
-/// `source_line_count`. Order-independent over providers
-/// (sorted before hashing) so the snapshot order doesn't
-/// affect the result.
+/// (each via `id` + `version`), in snapshot order, and the
+/// document's `source_line_count`. The order is hashed because it
+/// is part of the output: it decides how rows sharing an anchor
+/// stack, so a reordered snapshot must rebuild the matrix.
 fn compute_fingerprint(providers: &[Arc<dyn VirtualRowProvider>], source_line_count: u32) -> u64 {
-    let mut pairs: Vec<(ProviderId, u64)> =
-        providers.iter().map(|p| (p.id(), p.version())).collect();
-    pairs.sort_unstable();
+    let pairs: Vec<(ProviderId, u64)> = providers.iter().map(|p| (p.id(), p.version())).collect();
     let mut hasher = DefaultHasher::new();
     pairs.hash(&mut hasher);
     source_line_count.hash(&mut hasher);
@@ -622,6 +633,34 @@ mod tests {
         assert_eq!(reg.len(), 1);
     }
 
+    /// Two headerlines on one buffer anchor at the same line and
+    /// position, so the snapshot order is what stacks them. It must
+    /// be registration order, stable across runs, and a provider
+    /// that re-registers goes last.
+    #[test]
+    fn registry_snapshot_follows_registration_order() {
+        let reg = VirtualRowProviderRegistry::new();
+        let ids = |reg: &VirtualRowProviderRegistry| -> Vec<ProviderId> {
+            reg.snapshot(ACTIVE).iter().map(|p| p.id()).collect()
+        };
+        for id in [30, 10, 20, 40] {
+            reg.register(
+                ACTIVE,
+                Arc::new(MockProvider::new(id, vec![])) as Arc<dyn VirtualRowProvider>,
+            );
+        }
+        assert_eq!(ids(&reg), vec![30, 10, 20, 40]);
+
+        assert!(reg.unregister(ACTIVE, 10));
+        assert_eq!(ids(&reg), vec![30, 20, 40]);
+
+        reg.register(
+            ACTIVE,
+            Arc::new(MockProvider::new(10, vec![])) as Arc<dyn VirtualRowProvider>,
+        );
+        assert_eq!(ids(&reg), vec![30, 20, 40, 10]);
+    }
+
     /// D.4.d.2.1.a: same `ProviderId` in two distinct buffer
     /// scopes coexist — this is what lets baseline + current
     /// panes both run their filler providers without one
@@ -694,12 +733,14 @@ mod tests {
     // ── Fingerprint ───────────────────────────────────────────
 
     #[test]
-    fn fingerprint_independent_of_provider_order() {
+    fn fingerprint_changes_when_provider_order_changes() {
+        // Snapshot order stacks rows at a shared anchor, so the same
+        // providers in a new order are a new matrix, not a cache hit.
         let p1: Arc<dyn VirtualRowProvider> = Arc::new(MockProvider::new(1, vec![]));
         let p2: Arc<dyn VirtualRowProvider> = Arc::new(MockProvider::new(2, vec![]));
         let fp_a = compute_fingerprint(&[p1.clone(), p2.clone()], 10);
         let fp_b = compute_fingerprint(&[p2, p1], 10);
-        assert_eq!(fp_a, fp_b);
+        assert_ne!(fp_a, fp_b);
     }
 
     #[test]

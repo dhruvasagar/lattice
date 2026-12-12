@@ -71,6 +71,7 @@ Only `id` is required.
 | `exported_commands` | commands other plugins may name for the host to run | [`plugin-extension.md`](plugin-extension.md) |
 | `requires` | plugin ids that must load first | [`plugin-extension.md`](plugin-extension.md) §2 |
 | `min_lattice` | the oldest editor that can run the plugin | below |
+| `version` | the plugin's own release, shown in `:plugins` | below |
 
 **A manifest says which editor it needs: `min_lattice`.** Neither embedding
 nor option-bound grants (§2) changes the plugin API — no WIT version moves —
@@ -84,6 +85,19 @@ this is 0.9.9"* — in `:plugins`, instead of failing on the first field it
 does not understand. Absent means "any version that can read the manifest",
 which is every plugin written so far. Both features arrived in 0.9.11, so a plugin
 using either declares at least that.
+
+**A manifest says which release it is: `version`.** `:plugins` shows the
+installed version of every plugin, and only the artifact knows it for
+certain: a release install remembers the tag it fetched, but a local or git
+build has nothing but its source, and that is Cargo's word, not every
+language's. So the manifest carries an optional `version = "0.7.0"`, a
+free-text label (one line, at most 32 characters, refused otherwise) that the
+editor shows and never compares. Without it the view falls back to a release
+install's tag, then to the editor's own version for a bundled plugin, then
+`—`. An editor that predates the key ignores it, as it ignores any key it
+does not know, so it needs no `min_lattice`. A Rust plugin writes it from
+`CARGO_PKG_VERSION` with `concat!`, so the crate version is the one place a
+release changes it.
 
 **Why not a WIT export (`manifest() -> plugin-manifest`).** Calling an export
 needs an instance, and an instance needs its capability grant — which is what

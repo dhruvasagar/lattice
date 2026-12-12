@@ -149,7 +149,7 @@ network. `:reload-config` installs a plugin you have added since.
 - **`init.rs` wins.** When both files declare the same id, the `init.rs`
   declaration is the one installed, whole, and a warning names both files.
   `:plugins` shows which file declared each plugin:
-  `release owner/name@v0.2.0 (lattice.toml)`.
+  `release owner/name (lattice.toml)`.
 - **Not from a project.** A project's `.lattice/config.toml` cannot declare
   plugins: it can arrive in a cloned repository.
 - **`[plugins]`, not `[plugin]`.** `[plugin.org] release = …` is warned about,
@@ -291,8 +291,9 @@ plugins directory, which lattice loads at every start. To remove it, delete
 the call, then `:plugin-unload <name>` and `:plugin-clean!` (`:plugin-clean`
 first lists what it would delete).
 
-`:plugins` shows where each plugin came from: `release owner/name@v0.1.2`,
-`git@abc1234`, `local`.
+`:plugins` shows each plugin's version and where it came from:
+`release owner/name`, with `@v0.1.2` added when the install is pinned to that
+release, `git@abc1234`, `local`.
 
 ### A plugin that needs another
 

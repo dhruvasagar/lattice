@@ -59,6 +59,11 @@ these places, in order, and the first that exists is opened:
 A name that is found nowhere is an error (`gf: can't find file "x"`),
 and nothing opens. Unlike `:e`, `gf` never starts a new file.
 
+When nothing on the machine can open what goes to the system's handler
+(over SSH, or with no `xdg-open`), the echo line says so, as in
+`gx: could not open <name>`. A link, or a language server asking to show a
+page, says `could not open <address>: no program to open it with`.
+
 ## What opens where
 
 | The name is | `gf` |

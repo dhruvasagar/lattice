@@ -1,6 +1,6 @@
 # Form buffers (`form-mode`)
 
-**Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit), FM.3 ✅ (WIT, plugin API 0.9.0); FM.4 📝. Slice plan:
+**Status:** ✅ FM.1 (native contract and lifecycle), FM.2 (magit), FM.3 (WIT, plugin API 0.9.0), FM.4 (org capture, and the host-side fixes it needed). Slice plan:
 [`slice-plans/archive/form-mode.md`](../operations/slice-plans/archive/form-mode.md).
 User page: `docs/user/form-mode.md` (`:help form-mode`).
 
@@ -242,6 +242,25 @@ different things (§4.2).
   again outside `form-mode` (and `table-mode`'s realign), as
   `gr_is_declared_once.rs` does for `gr`.
 
+### 5.1 The hint row
+
+Every form names its keys in a sticky row at the top, as org-capture does in
+Emacs's header line: `C-c C-c submit   C-c C-k discard`. The wording follows
+the form: a view's `C-c C-c` applies, and a compose form that is a file of its
+own leads with `:w save`, the one form where `:w` and `C-c C-c` part ways. A
+plugin's form gets the row from its declaration, like the chords.
+
+`form-mode` registers the row in `on_activate`, so it owns the whole surface;
+no form's own mode carries a copy. It learns which form it serves from
+`ModeContext::implied_by`, the mode whose declaration pulled it in, recorded by
+the registry as it walks a cascade (the same walk that pulls the shared minor
+in), and reads the form's kind from that mode's `form()`. Whether it is a file
+is whether the buffer has a path. The row is fixed once the form opens: its
+version is the theme's plus `form.show-hints`, so it never changes as the user
+types and costs nothing per keystroke. `form.show-hints` (default on) hides it
+on open forms too. A mode's own headerline (magit's commit summary, the
+customize counts) stays its own row, beside this one.
+
 ## 6. What each form declares, and what it deletes
 
 | Mode | Kind | Submit | Discard | Deleted |
@@ -348,6 +367,8 @@ answer with a name it was handed at load.
 - **`:wa`** with a form open submits nothing.
 - **Table realign** inside a markdown form; submit outside the table.
 - **The chord guard** (§5).
+- **The hint row** (§5.1): worded per kind and for a form that is a file;
+  `form.show-hints` off hides it on an open form; it goes with the form.
 - **Plugin fixture guest** declaring a form: every entry point runs its
   bodies; an unknown command name drops the form with a warning.
 

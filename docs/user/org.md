@@ -68,8 +68,8 @@ uninstall org, and `[org]` has no effect until org is installed. A typo in an
 option is reported in `*messages*` once org has loaded.
 
 **From `init.rs`.** The same install, declared in code. You need lattice
-0.9.11 or later and an `init.rs` (`lattice --scaffold-init` makes one). In
-its `register_plugins`:
+0.10.12 or later, which the current org release needs, and an `init.rs`
+(`lattice --scaffold-init` makes one). In its `register_plugins`:
 
 ```rust
 fn register_plugins() {
@@ -85,7 +85,7 @@ fn register_plugins() {
 ```
 
 Then `:reload-config`, and org appears in `:plugins` as
-`release dhruvasagar/lattice-org-plugin@v…`. `:plugin-update org` installs a
+`release dhruvasagar/lattice-org-plugin`, with its version beside its name. `:plugin-update org` installs a
 newer release when there is one; set `version: Some("v0.1.2".to_string())`
 instead to stay on one. A config scaffolded before 0.9.11 needs the
 `plugin-manager` seam added first, and pinning, removing and the messages you

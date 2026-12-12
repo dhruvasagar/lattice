@@ -49,20 +49,25 @@ fn tier_label(tier: TrustTier) -> &'static str {
     }
 }
 
-/// The capability cell: granted capabilities in wire form (`Capability`'s
-/// `Display`), then any denied ones in a trailing `(denied: …)` note. Empty
-/// grant renders as `—` so the column never looks blank-by-accident.
+/// The CAPABILITIES column as a list, one entry per buffer line: granted
+/// capabilities in wire form (`Capability`'s `Display`), then each denied one
+/// marked `(denied)`, then the crash provenance of a quarantined plugin
+/// (`[trap: <kind> in <func>]`). An empty grant renders as `—` so the column
+/// never looks blank by accident.
 ///
-/// PMF.6: a grant that follows an option is shown resolved — the path it gave
+/// A list rather than a comma-joined cell because the joined cell was the one
+/// that wrapped: a plugin with option-bound grants (org asks for several) ran far
+/// past the window, and soft wrap folded it back to column 0, under the NAME
+/// of the row below. One entry per line keeps every line short and each
+/// grant readable on its own, at any window width.
+///
+/// A grant that follows an option is shown resolved — the path it gave
 /// and the option that decides it (`fs:write ~/notes (org.directory)`, or
 /// `(org.directory, default)` while the user has not set it) — because the
 /// `{org.directory|~/org}` template says what the plugin *asked*, not what it
 /// can touch.
-fn caps_cell(
-    granted: &[Capability],
-    denied: &[Capability],
-    option_bound: &[lattice_plugin_host::capability::OptionBoundGrant],
-) -> String {
+fn caps_lines(p: &PluginStatus) -> Vec<(String, Option<lattice_cells::Style>)> {
+    let option_bound = &p.option_bound;
     let show = |c: &Capability| match c {
         Capability::FsReadOption(op) | Capability::FsWriteOption(op) => {
             let kind = if matches!(c, Capability::FsWriteOption(_)) {
@@ -89,26 +94,25 @@ fn caps_cell(
         }
         _ => c.to_string(),
     };
-    let join = |caps: &[Capability]| caps.iter().map(show).collect::<Vec<_>>().join(", ");
-    let mut cell = if granted.is_empty() {
-        "—".to_string()
-    } else {
-        join(granted)
-    };
-    if !denied.is_empty() {
-        cell.push_str(&format!("  (denied: {})", join(denied)));
+    let mut lines: Vec<(String, Option<lattice_cells::Style>)> =
+        p.granted.iter().map(|c| (show(c), None)).collect();
+    if lines.is_empty() {
+        lines.push(("—".to_string(), None));
     }
-    cell
-}
-
-/// The crash-provenance suffix for a quarantined plugin (`[trap: <kind> in
-/// <func>]`), empty for a healthy one — trails the row so a glance down the
-/// HEALTH column still reads cleanly.
-fn crash_suffix(health: &PluginHealth) -> String {
-    match health {
-        PluginHealth::Healthy => String::new(),
-        PluginHealth::Quarantined { func, kind } => format!("  [trap: {kind} in {func}]"),
+    // Withheld under the plugin's tier: worth a second look, not broken.
+    lines.extend(p.denied.iter().map(|c| {
+        (
+            format!("{} (denied)", show(c)),
+            Some(lattice_cells::Style::DiagnosticWarning),
+        )
+    }));
+    if let PluginHealth::Quarantined { func, kind } = &p.health {
+        lines.push((
+            format!("[trap: {kind} in {func}]"),
+            Some(lattice_cells::Style::DiagnosticError),
+        ));
     }
+    lines
 }
 
 /// Render the whole `*plugins*` buffer text from the current status snapshot.
@@ -282,6 +286,12 @@ pub fn render_status_styled(
         .chain(std::iter::once("NAME".len()))
         .max()
         .unwrap_or(4);
+    let version_w = plugins
+        .iter()
+        .map(|p| p.version.as_deref().unwrap_or("—").chars().count())
+        .chain(std::iter::once("VERSION".len()))
+        .max()
+        .unwrap_or(7);
     let health_w = "quarantined".len();
     let tier_w = plugins
         .iter()
@@ -289,9 +299,9 @@ pub fn render_status_styled(
         .chain(std::iter::once("TIER".len()))
         .max()
         .unwrap_or(7);
-    // PM.8a: SOURCE + BUILD. They sit between TIER and CAPABILITIES rather
-    // than at the end because CAPABILITIES is the one variable-length cell
-    // (it trails a `(denied: …)` note), so anything after it would not line
+    // SOURCE + BUILD sit between TIER and CAPABILITIES rather than at the
+    // end because CAPABILITIES is the one variable-length column (a list
+    // that runs onto lines of its own), so anything after it would not line
     // up down the table.
     let source_w = plugins
         .iter()
@@ -306,6 +316,8 @@ pub fn render_status_styled(
     let mut head = String::from("  ");
     let mut head_spans = Vec::new();
     push_cell(&mut head, &mut head_spans, "NAME", name_w, Some(dim));
+    head.push_str("  ");
+    push_cell(&mut head, &mut head_spans, "VERSION", version_w, Some(dim));
     head.push_str("  ");
     push_cell(&mut head, &mut head_spans, "HEALTH", health_w, Some(dim));
     head.push_str("  ");
@@ -332,6 +344,11 @@ pub fn render_status_styled(
             name_w,
             Some(lattice_cells::Style::Type),
         );
+        line.push_str("  ");
+        match p.version.as_deref() {
+            Some(version) => push_cell(&mut line, &mut row_spans, version, version_w, None),
+            None => push_cell(&mut line, &mut row_spans, "—", version_w, Some(dim)),
+        }
         line.push_str("  ");
         push_cell(
             &mut line,
@@ -371,15 +388,27 @@ pub fn render_status_styled(
             }),
         );
         line.push_str("  ");
-        // Capabilities and the crash suffix keep the default foreground: the
-        // cell is variable-length prose, and the crash text is already the
-        // longest thing on the row.
-        line.push_str(&caps_cell(&p.granted, &p.denied, &p.option_bound));
-        line.push_str(&crash_suffix(&p.health));
+        // The capabilities are a list: the first entry ends the row's own
+        // line, and each further one gets a line of its own, indented to the
+        // column. Every one of those lines targets the plugin, so a chord
+        // anywhere in the row acts on it.
+        let caps_column = line.chars().count();
+        let mut caps = caps_lines(p).into_iter();
+        let (first, style) = caps.next().unwrap_or_default();
+        push_cell(&mut line, &mut row_spans, &first, 0, style);
         out.push_str(&line);
         out.push('\n');
         spans.push(row_spans);
         targets.push(Some(p.name.clone()));
+        for (entry, style) in caps {
+            let mut more = " ".repeat(caps_column);
+            let mut more_spans = Vec::new();
+            push_cell(&mut more, &mut more_spans, &entry, 0, style);
+            out.push_str(&more);
+            out.push('\n');
+            spans.push(more_spans);
+            targets.push(Some(p.name.clone()));
+        }
     }
 
     // Both sections build their own spans, index-aligned with their own
@@ -635,6 +664,7 @@ mod tests {
             declared_by: None,
             build: BuildState::NotBuilt,
             build_error: None,
+            version: None,
         }
     }
 
@@ -1254,7 +1284,11 @@ mod tests {
             .expect("git-blame row present");
         assert!(crashed_line.contains("quarantined"));
         assert!(crashed_line.contains("user-installed"));
-        assert!(crashed_line.contains("[trap: fuel in on-event]"));
+        // The trap provenance is the capabilities list's last entry, on a
+        // line of its own under the row.
+        let lines: Vec<&str> = out.lines().collect();
+        let at = lines.iter().position(|l| l.contains("git-blame")).unwrap();
+        assert!(lines[at + 1].trim() == "[trap: fuel in on-event]", "{out}");
     }
 
     #[test]
@@ -1267,12 +1301,88 @@ mod tests {
         s.granted = vec![Capability::NetHttp("crates.io".into())];
         s.denied = vec![Capability::ProcSpawn];
         let out = render_status(&[s]);
-        let row = out.lines().find(|l| l.contains("cap-plugin")).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        let at = lines.iter().position(|l| l.contains("cap-plugin")).unwrap();
         assert!(
-            row.contains("net:http:crates.io"),
-            "granted cap in wire form"
+            lines[at].ends_with("net:http:crates.io"),
+            "granted cap in wire form, ending the row: {out}"
         );
-        assert!(row.contains("(denied: proc:spawn)"), "denied cap noted");
+        assert_eq!(
+            lines[at + 1].trim(),
+            "proc:spawn (denied)",
+            "the denied cap is the next entry: {out}"
+        );
+    }
+
+    /// One capability per line, each under the CAPABILITIES column, so a
+    /// long grant set never runs past the window and wraps under the names.
+    #[test]
+    fn capabilities_are_a_list_in_their_own_column() {
+        let mut s = status("many", TrustTier::UserInstalled, PluginHealth::Healthy);
+        s.granted = vec![
+            Capability::NetHttp("crates.io".into()),
+            Capability::NetHttp("github.com".into()),
+            Capability::ProcSpawn,
+        ];
+        s.denied = vec![Capability::NetHttp("example.com".into())];
+        let r = render_status_styled(
+            &[s, status("next", TrustTier::Bundled, PluginHealth::Healthy)],
+            &[],
+            None,
+        );
+        let lines: Vec<&str> = r.text.lines().collect();
+        let column = lines[2].find("CAPABILITIES").unwrap();
+        let at = lines.iter().position(|l| l.contains("many")).unwrap();
+        // By character: the cells before it hold `—`, three bytes wide.
+        let after = |l: &str| l.chars().skip(column).collect::<String>();
+        let entries: Vec<String> = lines[at..at + 4].iter().map(|l| after(l)).collect();
+        assert_eq!(
+            entries,
+            [
+                "net:http:crates.io",
+                "net:http:github.com",
+                "proc:spawn",
+                "net:http:example.com (denied)"
+            ],
+            "{}",
+            r.text
+        );
+        for line in &lines[at + 1..at + 4] {
+            let before: String = line.chars().take(column).collect();
+            assert!(before.trim().is_empty(), "indented to the column: {line:?}");
+        }
+        assert!(
+            lines[at + 4].contains("next"),
+            "the next plugin's row follows"
+        );
+        // Every line of the row is the plugin's, for the chords.
+        for i in at..at + 4 {
+            assert_eq!(r.target_at(i), Some("many"), "line {i}");
+        }
+        assert_eq!(r.target_at(at + 4), Some("next"));
+        assert_eq!(r.text.lines().count(), r.spans.len());
+    }
+
+    #[test]
+    fn the_version_column_shows_what_is_installed() {
+        let mut org = status("org", TrustTier::UserInstalled, PluginHealth::Healthy);
+        org.version = Some("0.7.0".into());
+        let out = render_status(&[
+            org,
+            status("hand", TrustTier::UserInstalled, PluginHealth::Healthy),
+        ]);
+        let header = out.lines().nth(2).unwrap();
+        let name_at = header.find("NAME").unwrap();
+        let version_at = header.find("VERSION").unwrap();
+        let health_at = header.find("HEALTH").unwrap();
+        assert!(name_at < version_at && version_at < health_at, "{header:?}");
+        let row = |name: &str| out.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert_eq!(row("org").find("0.7.0"), Some(version_at), "{out}");
+        assert_eq!(
+            row("hand").find('—'),
+            Some(version_at),
+            "nothing known is a dash: {out}"
+        );
     }
 
     /// PMF.6: a grant that follows an option shows the path it resolved to and
@@ -1314,7 +1424,7 @@ mod tests {
             },
         ];
         let out = render_status(&[s]);
-        let row = out.lines().find(|l| l.contains("org.directory")).unwrap();
+        let row = out.lines().skip(2).collect::<Vec<_>>().join("\n");
         // `contract_tilde` shows the platform's separator (`~\notes` on
         // Windows), as everywhere else a path is displayed.
         let sep = std::path::MAIN_SEPARATOR;
@@ -1398,5 +1508,10 @@ mod tests {
         let out = render_status(&[status("no-caps", TrustTier::Bundled, PluginHealth::Healthy)]);
         let row = out.lines().find(|l| l.contains("no-caps")).unwrap();
         assert!(row.trim_end().ends_with('—'), "empty caps render as a dash");
+        assert_eq!(
+            out.lines().count(),
+            4,
+            "and take no line of their own: {out}"
+        );
     }
 }

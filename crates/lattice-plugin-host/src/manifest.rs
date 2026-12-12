@@ -599,7 +599,16 @@ pub struct PluginManifest {
     /// `None` — every plugin written before it existed — means any editor that
     /// can read the manifest.
     pub min_lattice: Option<(u64, u64, u64)>,
+    /// The plugin's own release (`version = "0.7.0"`), as its author labels
+    /// it: what `:plugins` shows in its VERSION column. Free text rather
+    /// than `major.minor.patch`, since the editor compares nothing with it;
+    /// it only has to fit on one row. `None` when the manifest gives none.
+    pub version: Option<String>,
 }
+
+/// The longest `version` a manifest may give. A label, not a document: the
+/// `:plugins` table gives it a column.
+pub const MAX_VERSION_LEN: usize = 32;
 
 /// The on-disk manifest shape. Deserialised first, then validated into
 /// [`PluginManifest`] so parse errors carry the offending string.
@@ -633,6 +642,9 @@ struct RawManifest {
     /// PMF.1: the oldest editor version the plugin runs on (`"0.9.10"`).
     #[serde(default)]
     min_lattice: Option<String>,
+    /// The plugin's own release label (`"0.7.0"`).
+    #[serde(default)]
+    version: Option<String>,
     /// D2: the commands other plugins may name.
     #[serde(default)]
     exported_commands: Vec<String>,
@@ -683,6 +695,11 @@ pub enum ManifestError {
     /// PMF.1: `min_lattice` was not a `major.minor.patch` version.
     #[error("`min_lattice` `{0}` is not a version (expected `major.minor.patch`, e.g. `0.9.10`)")]
     MinLattice(String),
+
+    /// `version` was not one short line: it held a control character, or
+    /// ran past [`MAX_VERSION_LEN`] characters.
+    #[error("`version` `{0}` is not a version label (one line, at most {max} characters)", max = MAX_VERSION_LEN)]
+    Version(String),
 
     /// OB.3b: a `mode_gates` entry named a mode the manifest does not enable by
     /// default, or an option that is not the plugin's own. A gate on a mode
@@ -773,6 +790,7 @@ impl PluginManifest {
             exported_commands: Vec::new(),
             requires: Vec::new(),
             min_lattice: None,
+            version: None,
         }
     }
 
@@ -827,6 +845,13 @@ impl PluginManifest {
             Some(v) => {
                 Some(parse_version(v).ok_or_else(|| ManifestError::MinLattice(v.to_string()))?)
             }
+        };
+        let version = match raw.version.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(v) if v.chars().count() > MAX_VERSION_LEN || v.chars().any(char::is_control) => {
+                return Err(ManifestError::Version(v.to_string()));
+            }
+            Some(v) => Some(v.to_string()),
         };
         let default_modes: Vec<String> = raw
             .default_mode
@@ -894,6 +919,7 @@ impl PluginManifest {
         requires.dedup();
         Ok(Self {
             min_lattice,
+            version,
             mode_gates,
             exported_commands,
             requires,
@@ -1217,6 +1243,40 @@ mod tests {
             PluginManifest::from_component_bytes(&module),
             Err(ManifestError::EmptyId)
         ));
+    }
+
+    #[test]
+    fn version_is_the_plugins_own_label() {
+        let m = PluginManifest::from_toml_str("id = \"org\"\nversion = \" 0.7.0 \"\n").unwrap();
+        assert_eq!(
+            m.version.as_deref(),
+            Some("0.7.0"),
+            "trimmed, kept as written"
+        );
+        let none = PluginManifest::from_toml_str("id = \"org\"\n").unwrap();
+        assert_eq!(
+            none.version, None,
+            "a manifest written before the key existed"
+        );
+        let blank = PluginManifest::from_toml_str("id = \"org\"\nversion = \"\"\n").unwrap();
+        assert_eq!(blank.version, None);
+    }
+
+    /// The label is a cell in the `:plugins` table, so one that would break
+    /// the row is refused at load, naming the key.
+    #[test]
+    fn a_version_that_is_not_one_short_line_is_refused() {
+        let long = "9".repeat(MAX_VERSION_LEN + 1);
+        for bad in ["0.7.0\\nrm", long.as_str()] {
+            let text = format!("id = \"org\"\nversion = \"{bad}\"\n");
+            assert!(
+                matches!(
+                    PluginManifest::from_toml_str(&text),
+                    Err(ManifestError::Version(_))
+                ),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

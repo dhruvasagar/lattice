@@ -5,8 +5,9 @@ related: [customize-mode, oil-mode, foldable-view-mode, refreshable-view-mode, e
 
 # form-mode
 
-Some buffers are not files. A system prompt (`:llm-system`), the customize
-view and an oil listing are **forms**: their text is something to submit,
+Some buffers are not files. A commit message, a note or a rebase todo in
+magit, a system prompt (`:llm-system`), an issue draft (`:report-issue`), an
+org capture, the customize view and an oil listing are **forms**: their text is something to submit,
 and writing it to disk would mean nothing. This mode gives every form the
 same keys and the same rules, so you learn them once.
 
@@ -17,10 +18,15 @@ In Normal and Insert:
 - `C-c C-c` — submit the form. Exactly what a bare `:w` does.
 - `C-c C-k` — discard the form and close it.
 
+Every form says so in a row at its top: `C-c C-c submit   C-c C-k discard`.
+In a view it reads `C-c C-c apply`, and in a form that is also a file it
+starts with `:w save`. Once you know the keys, `:set noform.show-hints` (or
+`form.show-hints = false` in `lattice.toml`) takes the row away.
+
 ## Two kinds of form
 
-A **compose** form is written once and then it is gone: the system prompt is
-one. Submitting it closes it and returns you to where you opened it from.
+A **compose** form is written once and then it is gone: the system prompt, a
+commit message and an issue draft are. Submitting it closes it and returns you to where you opened it from.
 
 A **view** is edited and applied again and again: customize and oil. Submitting
 it applies your edits and leaves it open.
@@ -72,7 +78,9 @@ it never attaches to an ordinary file.
 
 ## Options
 
-None.
+| Option | Default | Effect |
+|---|---|---|
+| `form.show-hints` | `true` | Show the row naming a form's keys at its top |
 
 ## See also
 

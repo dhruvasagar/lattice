@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
+use lattice_core::change_list::ChangeList;
 use lattice_core::tracked::TrackedRanges;
 use lattice_core::{Buffer, Document};
 use lattice_protocol::ids::DocumentId;
@@ -71,6 +72,10 @@ pub struct DocumentSnapshot {
     /// the document, so publishing costs an `Arc` bump. Empty for a kind
     /// that tracks none (the multibuffer).
     pub tracked_ranges: Arc<TrackedRanges>,
+    /// Where the document was changed, oldest first
+    /// ([`lattice_core::change_list`]). Shared with the document, so
+    /// publishing costs an `Arc` bump.
+    pub change_list: Arc<ChangeList>,
     /// The edits this commit applied to linked tracked ranges by itself
     /// (`lattice_core::Document::linked_edits` — snippet mirrors), after the
     /// edit its caller asked for. `None` for the usual commit with none, so
@@ -113,6 +118,7 @@ impl DocumentSnapshot {
             dirty: doc.dirty(),
             selections: Arc::new(doc.selections().clone()),
             tracked_ranges: Arc::clone(doc.tracked_ranges()),
+            change_list: Arc::clone(doc.change_list()),
             linked_edits: (!doc.linked_edits().is_empty()).then(|| Arc::from(doc.linked_edits())),
             append_version: doc.append_version(),
             pre_append_version: doc.pre_append_version(),

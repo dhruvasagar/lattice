@@ -13,7 +13,7 @@ then `<CR>`.
 Open it with:
 
 - `q!` in Normal mode, or
-- `:history shell`, or `:picker shell-history`.
+- `:history shell`.
 
 A filter (`:{range}!cmd`) is not listed here: it rewrites lines rather
 than showing output, a different job from running a command. Filters have

@@ -1525,6 +1525,8 @@ impl GpuiApp {
             // move in `handle_effect`; nothing for the renderer to do,
             // parity with `CursorMove` above.
             | Effect::CursorMoveIn { .. }
+            | Effect::ShowJump { .. }
+            | Effect::ViewBack
             | Effect::SelectionChange(_)
             | Effect::EnterMode(_)
             | Effect::Yank { .. }

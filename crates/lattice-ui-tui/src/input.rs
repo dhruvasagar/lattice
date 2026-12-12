@@ -1572,22 +1572,6 @@ mod tests {
         assert_eq!(invocation_command(&action), Some(b.goto_last_line.0));
     }
 
-    #[test]
-    fn help_active_routes_ctrl_o_to_jump_history_back() {
-        // `<C-o>` and `<C-i>` walk the unified position history --
-        // crossing the document <-> help boundary is what
-        // active_buffer routing makes possible.
-        let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(
-            ctx_help_active(ModalState::Normal, &b),
-            ctrl(KeyCode::Char('o')),
-        ) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.jump_history_back),
-            other => panic!("expected Invoke(jump_history_back), got {other:?}"),
-        }
-    }
-
     // ---- Pane navigation (DESIGN.md §5.9, B.1.b) ----
 
     #[test]
@@ -1946,31 +1930,25 @@ mod tests {
         }
     }
 
-    // ---- Mark history (g; / g,) ----
+    // ---- Change list (g; / g,) ----
+    // `change-list-mode` owns both chords on its MinorMode layer. The
+    // Builtin layer binds neither, so without the mode they resolve to
+    // nothing (they used to walk the named marks).
 
     #[test]
-    fn g_semicolon_after_g_walks_mark_history_back() {
+    fn g_semicolon_and_g_comma_without_change_list_mode_are_unresolved() {
         let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(
-            ctx_partial(ModalState::Normal, &[crate::chord::KeyChord::char('g')], &b),
-            key(KeyCode::Char(';')),
-        ) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.walk_mark_history_back),
-            other => panic!("expected Invoke(walk_mark_history_back), got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn g_comma_after_g_walks_mark_history_forward() {
-        let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(
-            ctx_partial(ModalState::Normal, &[crate::chord::KeyChord::char('g')], &b),
-            key(KeyCode::Char(',')),
-        ) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.walk_mark_history_forward),
-            other => panic!("expected Invoke(walk_mark_history_forward), got {other:?}"),
+        for c in [';', ','] {
+            assert!(
+                matches!(
+                    translate(
+                        ctx_partial(ModalState::Normal, &[crate::chord::KeyChord::char('g')], &b),
+                        key(KeyCode::Char(c)),
+                    ),
+                    Action::None
+                ),
+                "g{c} must not be bound on the Builtin layer"
+            );
         }
     }
 
@@ -2444,42 +2422,12 @@ mod tests {
     // ---- Position history ----
 
     #[test]
-    fn ctrl_o_emits_jump_history_back() {
-        let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(ctx(ModalState::Normal, &b), ctrl(KeyCode::Char('o'))) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.jump_history_back),
-            other => panic!("expected Invoke(jump_history_back), got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn ctrl_i_emits_jump_history_forward() {
-        let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(ctx(ModalState::Normal, &b), ctrl(KeyCode::Char('i'))) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.jump_history_forward),
-            other => panic!("expected Invoke(jump_history_forward), got {other:?}"),
-        }
-    }
-
-    #[test]
     fn ctrl_l_emits_redraw_screen() {
         let (_, b) = fixture();
         let a = shared_actions();
         match translate(ctx(ModalState::Normal, &b), ctrl(KeyCode::Char('l'))) {
             Action::Invoke(inv) => assert_eq!(inv.command, a.redraw_screen),
             other => panic!("expected Invoke(redraw_screen), got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn tab_in_normal_emits_jump_history_forward() {
-        let (_, b) = fixture();
-        let a = shared_actions();
-        match translate(ctx(ModalState::Normal, &b), key(KeyCode::Tab)) {
-            Action::Invoke(inv) => assert_eq!(inv.command, a.jump_history_forward),
-            other => panic!("expected Invoke(jump_history_forward), got {other:?}"),
         }
     }
 

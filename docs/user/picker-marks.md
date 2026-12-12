@@ -43,7 +43,7 @@ jump to often rank a little higher next time.
 
 ## See also
 
-- [`jumps`](help:picker-jumps) — every position you jumped from, not
+- [`jumps-history`](help:picker-jumps-history) — every position you jumped from, not
   just the named ones.
 - [`modal-editing`](help:modal-editing) — setting and using marks.
 - [`picker`](help:picker) — keys and options shared by every picker.

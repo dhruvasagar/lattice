@@ -175,8 +175,10 @@ impl CandidateGenerator for PickerSourcesGenerator {
         // RCU-swapped a fresh one in). `PickerRegistry::iter` is id-sorted
         // already; mirror its order so popup ordering stays stable across runs.
         let registry = registry.load();
+        // Histories open with `:history`, so `:picker` does not offer them.
         registry
             .iter()
+            .filter(|(_, spec)| spec.history.is_none())
             .map(|(id, _spec)| RawCandidate {
                 insert_text: None,
                 text: id.to_string(),
@@ -455,33 +457,21 @@ impl CandidateGenerator for PluginsGenerator {
     }
 }
 
-/// `gen:history-kinds` — completion source for `:history <Tab>`: the
-/// editor's own kinds (`commands`, `searches`, `pane-buffers`), then the
-/// kind of every other registered `<kind>-history` picker (`shell`,
-/// `filter`, a plugin's), read from the live registry when `<Tab>` is
-/// pressed, so a history registered later is offered too.
+/// `gen:history-kinds` — completion source for `:history <Tab>`: the kind
+/// every registered history declares (`PickerSourceSpec::history`), sorted,
+/// read from the live registry when `<Tab>` is pressed, so a history a
+/// plugin registers later is offered too.
 pub struct HistoryKindsGenerator {
     pub pickers: lattice_picker::PickerRegistryHandle,
 }
 
 impl CandidateGenerator for HistoryKindsGenerator {
     fn generate(&self, _ctx: &GenerateContext<'_>) -> Vec<RawCandidate> {
-        let mut kinds: Vec<String> = ["commands", "searches", "pane-buffers"]
+        let pickers = self.pickers.load();
+        pickers
+            .history_kinds()
             .into_iter()
             .map(String::from)
-            .collect();
-        let mut others: Vec<String> = self
-            .pickers
-            .load()
-            .ids()
-            .filter(|id| *id != "search-history" && *id != "pane-buffer-history")
-            .filter_map(|id| id.strip_suffix("-history"))
-            .map(String::from)
-            .collect();
-        others.sort();
-        kinds.extend(others);
-        kinds
-            .into_iter()
             .map(|s| RawCandidate {
                 insert_text: None,
                 text: s.clone(),
@@ -539,14 +529,18 @@ mod tests {
         assert_eq!(names, sorted, "candidates must be sorted");
     }
 
-    /// `:history <Tab>` offers the editor's own kinds, then the kind of every
-    /// other `<kind>-history` picker, and nothing else in the registry.
+    /// `:history <Tab>` offers the kind each registered history declares,
+    /// sorted, and nothing else in the registry.
     #[test]
     fn history_kinds_follow_the_registered_history_pickers() {
         let mut pickers = lattice_picker::PickerRegistry::new();
         lattice_compilation::picker::register(&mut pickers, Arc::default());
         pickers.register_generator(Arc::new(
             lattice_picker::picker_sources::FilterHistorySource::new(),
+        ));
+        pickers.register(lattice_picker::PickerSourceSpec::no_args(
+            "notes-history",
+            "Named like a history, declares none.",
         ));
         let handle: lattice_picker::PickerRegistryHandle =
             Arc::new(arc_swap::ArcSwap::from_pointee(pickers));
@@ -563,7 +557,8 @@ mod tests {
         let kinds: Vec<String> = g.generate(&ctx).into_iter().map(|c| c.text).collect();
         assert_eq!(
             kinds,
-            vec!["commands", "searches", "pane-buffers", "filter", "shell"]
+            vec!["filter", "shell"],
+            "a source named `-history` that declares no kind is not one"
         );
     }
 

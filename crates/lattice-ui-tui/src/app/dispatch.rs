@@ -190,6 +190,20 @@ impl App {
         self.apply(action)
     }
 
+    /// Run the action registered as `name`, as its key would.
+    #[cfg(test)]
+    pub(crate) fn invoke_named(&mut self, name: &str) -> bool {
+        let id = self
+            .editor
+            .services
+            .get::<lattice_grammar::CommandRegistryHandle>()
+            .expect("the command registry is a service")
+            .load()
+            .id_by_name(name)
+            .expect("the action is registered");
+        self.apply(Action::Invoke(lattice_grammar::CommandInvocation::of(id)))
+    }
+
     /// Returns `true` when the resolved binding was a grammar action that
     /// **declined** (`Effect::Declined`) — it did nothing, and the chord
     /// should be re-resolved at the next keymap layer (AP.0.2 fall-through).
@@ -497,15 +511,10 @@ impl App {
             | Action::PickerAcceptInSplit
             | Action::PickerAcceptInVSplit
             | Action::PickerAcceptInTab
-            // 5.5.G.6: pure-editor mark-history arms migrated.
-            | Action::WalkMarkHistoryBack
-            | Action::WalkMarkHistoryForward
-            // 5.5.G.7: tag-stack / mark-jump / jump-history arms.
+            // 5.5.G.7: tag-stack / mark-jump arms.
             | Action::TagStackPop
             | Action::JumpToMarkLine(_)
             | Action::JumpToMarkExact(_)
-            | Action::JumpHistoryBack
-            | Action::JumpHistoryForward
             // PBH.3: the per-pane buffer trail (`<C-6>` / `<C-7>`).
             // Pure-editor like its position-ring siblings above.
             | Action::PaneHistoryBack
@@ -1084,6 +1093,8 @@ impl App {
             // MG.18d: host-applied (and dropped when its target is not
             // the focused buffer); peer no-ops it like `CursorMove`.
             | Effect::CursorMoveIn { .. }
+            | Effect::ShowJump { .. }
+            | Effect::ViewBack
             | Effect::SelectionChange(_)
             | Effect::EnterMode(_)
             | Effect::SetOption { .. }
@@ -1550,6 +1561,8 @@ fn effect_mutates_or_yanks(effect: &Effect) -> bool {
         | Effect::None
         | Effect::CursorMove(_)
         | Effect::CursorMoveIn { .. }
+        | Effect::ShowJump { .. }
+        | Effect::ViewBack
         | Effect::SelectionChange(_)
         | Effect::EnterMode(_)
         | Effect::SaveBuffer { .. }
@@ -1725,6 +1738,8 @@ fn effect_mutates(effect: &Effect) -> bool {
         | Effect::None
         | Effect::CursorMove(_)
         | Effect::CursorMoveIn { .. }
+        | Effect::ShowJump { .. }
+        | Effect::ViewBack
         | Effect::SelectionChange(_)
         | Effect::Yank { .. }
         | Effect::EnterMode(_)
@@ -2605,9 +2620,9 @@ mod tests {
         a.editor.cursor = Position::new(2, 0);
         a.apply(invoke_motion(a.editor.builtins.goto_first_line));
         // Now at line 0; jump list has [(2,0)] cursor at end.
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(2, 0));
-        a.apply(Action::JumpHistoryForward);
+        a.invoke_named(lattice_mode::modes::jump_list::FORWARD_ACTION);
         assert_eq!(a.editor.cursor, Position::ZERO);
     }
 
@@ -3230,7 +3245,7 @@ mod tests {
             crate::popup::PopupPlacement::Centered,
         );
         assert_eq!(a.editor.active_buffer, BufferKind::Help);
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.active_buffer, BufferKind::Document);
         assert_eq!(a.editor.cursor.line, 2);
     }

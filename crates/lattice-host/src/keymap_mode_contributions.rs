@@ -155,6 +155,14 @@ fn push_mode_keymap(
     };
 
     handle.push_layer(push_layer, format!("{mode_id}"), bindings_by_mode);
+    // A minor that contributes default keys sits beneath the always-on layers
+    // as well as beneath the major, so the user's own binding of one of them
+    // wins.
+    handle.rank_beneath_always_on(
+        mode_id,
+        mode.kind() == lattice_mode::ModeKind::Minor
+            && mode.keymap_rank() == lattice_mode::KeymapRank::BelowMajor,
+    );
 }
 
 /// Group a slice of bindings into one [`KeymapTrie`] per

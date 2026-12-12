@@ -16,7 +16,7 @@
 
 use smallvec::SmallVec;
 
-use crate::mode::ModeId;
+use crate::mode::{KeymapRank, ModeId};
 
 /// The set of modes active on a buffer. Exactly one major (or
 /// none, prior to first major activation), plus any number of
@@ -36,6 +36,10 @@ use crate::mode::ModeId;
 pub struct ActiveModes {
     major: Option<ModeId>,
     minors: SmallVec<[ModeId; 4]>,
+    /// The active minors whose keymap ranks below the major
+    /// ([`KeymapRank::BelowMajor`]). A subset of `minors`; only
+    /// [`Self::keymap_gated_ids`] reads it.
+    below_major: SmallVec<[ModeId; 2]>,
 }
 
 impl ActiveModes {
@@ -56,9 +60,10 @@ impl ActiveModes {
         &self.minors
     }
 
-    /// The mode ids the keymap lookup must gate on, in priority
-    /// order: the active major first (lowest of the gated layers),
-    /// then the minors in activation order (each overlaying the
+    /// The mode ids the keymap lookup must gate on, lowest priority
+    /// first: the minors that rank below the major
+    /// ([`KeymapRank::BelowMajor`]), then the active major, then the
+    /// other minors, each group in activation order (each overlaying the
     /// previous). Pass this to
     /// `KeymapHandle::lookup_with_context` so a `MajorMode` layer
     /// fires only in buffers where that major is active — a bare
@@ -66,8 +71,10 @@ impl ActiveModes {
     /// (they'd fire everywhere).
     pub fn keymap_gated_ids(&self) -> Vec<ModeId> {
         let mut ids = Vec::with_capacity(self.minors.len() + 1);
+        let below = |m: &&ModeId| self.below_major.contains(m);
+        ids.extend(self.minors.iter().filter(below).copied());
         ids.extend(self.major);
-        ids.extend(self.minors.iter().copied());
+        ids.extend(self.minors.iter().filter(|m| !below(m)).copied());
         ids
     }
 
@@ -100,8 +107,9 @@ impl ActiveModes {
         self.major = mode;
     }
 
-    /// Append a minor in activation order. Registry calls this
-    /// AFTER the minor's `on_activate` ran successfully.
+    /// Append a minor in activation order, at the default keymap rank.
+    /// The registry calls [`Self::push_minor_ranked`] instead, AFTER the
+    /// minor's `on_activate` ran successfully; this form is the tests'.
     ///
     /// **Move-to-end on re-activation** (K.1.a, 2026-05-30):
     /// if the minor was already active, it's moved to the end
@@ -111,17 +119,30 @@ impl ActiveModes {
     /// tie-breaking (per `mode-architecture.md` §6.2) and the
     /// per-buffer keymap layer ordering (K.1.c). Matches
     /// emacs's `minor-mode-map-alist` re-promotion semantics.
+    #[cfg(test)]
     pub(crate) fn push_minor(&mut self, mode: ModeId) {
+        self.push_minor_ranked(mode, KeymapRank::AboveMajor);
+    }
+
+    /// [`Self::push_minor`] for a minor whose keymap ranks `rank`
+    /// against the major. The registry calls this with the mode's own
+    /// [`Mode::keymap_rank`](crate::Mode::keymap_rank).
+    pub(crate) fn push_minor_ranked(&mut self, mode: ModeId, rank: KeymapRank) {
         if let Some(idx) = self.minors.iter().position(|&m| m == mode) {
             self.minors.remove(idx);
         }
         self.minors.push(mode);
+        self.below_major.retain(|m| *m != mode);
+        if rank == KeymapRank::BelowMajor {
+            self.below_major.push(mode);
+        }
     }
 
     /// Remove a minor by id. Registry calls this AFTER the
     /// minor's `on_deactivate` ran. Returns true iff the minor
     /// was actually active (no-op if not).
     pub(crate) fn remove_minor(&mut self, mode: ModeId) -> bool {
+        self.below_major.retain(|m| *m != mode);
         if let Some(idx) = self.minors.iter().position(|&m| m == mode) {
             self.minors.remove(idx);
             true
@@ -187,6 +208,29 @@ mod tests {
         a.push_minor(two);
         a.push_minor(three);
         assert_eq!(a.minors(), &[one, two, three]);
+    }
+
+    /// A below-major minor's layer sits under the major's in the keymap
+    /// order, so a major that binds the same key wins; the other minors
+    /// stay above the major. Option resolution's order (`minors()`) is
+    /// untouched.
+    #[test]
+    fn a_below_major_minor_is_gated_under_the_major() {
+        let mut a = ActiveModes::new();
+        let major = ModeId::new("org-mode");
+        let defaults = ModeId::new("jump-list-mode");
+        let adds = ModeId::new("snippet-mode");
+        a.set_major(Some(major));
+        a.push_minor(adds);
+        a.push_minor_ranked(defaults, KeymapRank::BelowMajor);
+        assert_eq!(a.keymap_gated_ids(), vec![defaults, major, adds]);
+        assert_eq!(a.minors(), &[adds, defaults]);
+
+        assert!(a.remove_minor(defaults));
+        assert_eq!(a.keymap_gated_ids(), vec![major, adds]);
+        // Re-activated at the default rank, it is an ordinary minor again.
+        a.push_minor(defaults);
+        assert_eq!(a.keymap_gated_ids(), vec![major, adds, defaults]);
     }
 
     #[test]

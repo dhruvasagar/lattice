@@ -146,10 +146,10 @@ The history model is two independent rings, one per prompt kind:
 - **`command_history`** — every `:` submit pushes here (oldest-first,
   dedup on consecutive identical, cap 100). Walked by `<C-p>`/`<C-n>` /
   `<Up>`/`<Down>` in the `:` line; browsed via `q:` / `:history` /
-  `:history commands` / `:picker history`.
+  `:history commands`.
 - **`search_history`** — every `/` / `?` submit pushes here (same dedup
   and cap). Walked by the same chords in the search line; browsed via
-  `q/` / `q?` / `:history searches` / `:picker search-history`.
+  `q/` / `q?` / `:history searches`.
 
 Two surfaces per ring:
 

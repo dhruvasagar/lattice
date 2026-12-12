@@ -193,16 +193,6 @@ mod tests {
     }
 
     #[test]
-    fn tab_jumps_history_forward() {
-        let (h, _, a) = populated_handle();
-        let r = lookup_normal(&h, &ev(KeyCode::Tab, KeyModifiers::NONE));
-        match r {
-            Some(Action::Invoke(inv)) => assert_eq!(inv.command, a.jump_history_forward),
-            other => panic!("expected Invoke(jump_history_forward), got {other:?}"),
-        }
-    }
-
-    #[test]
     fn page_down_invokes_line_down_with_count_ten() {
         let (h, b, _) = populated_handle();
         let r = lookup_normal(&h, &ev(KeyCode::PageDown, KeyModifiers::NONE));
@@ -1136,16 +1126,6 @@ mod tests {
                 assert_eq!(inv.count, None);
             }
             other => panic!("expected Invoke(half_page_down), got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn ctrl_o_resolves_to_jump_history_back() {
-        let (h, _, a) = populated_handle();
-        let r = lookup_normal(&h, &ev(KeyCode::Char('o'), KeyModifiers::CONTROL));
-        match r {
-            Some(Action::Invoke(inv)) => assert_eq!(inv.command, a.jump_history_back),
-            other => panic!("expected Invoke(jump_history_back), got {other:?}"),
         }
     }
 

@@ -116,7 +116,7 @@ pub mod highlights;
 pub mod overlay_worker;
 pub mod pane_group;
 // CM.2 (2026-07-22): the error list — core/host navigation
-// substrate shaped like `position_history`. See
+// substrate. See
 // `docs/dev/architecture/compilation-mode.md` §3.
 pub mod error_list;
 // S2.2 (2026-05-26): cell-grid renderer's cell-builder worker.

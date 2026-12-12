@@ -332,15 +332,12 @@ fn build_default_keymap() -> Vec<KeymapEntry> {
         keymap_entry! { mode: Normal, chord: "<C-y>", doc: "Scroll viewport up one line" },
         keymap_entry! { mode: Normal, chord: "<PageDown>", doc: "Page down (10 lines)", cmd: "motion:line-down" },
         keymap_entry! { mode: Normal, chord: "<PageUp>", doc: "Page up (10 lines)", cmd: "motion:line-up" },
-        // ---- Normal: undo/redo, dot, jump-list ----
+        // ---- Normal: undo/redo, dot, pane history ----
         keymap_entry! { mode: Normal, chord: "u", doc: "Undo last change" },
         keymap_entry! { mode: Normal, chord: "<C-r>", doc: "Redo (reverse undo)" },
         keymap_entry! { mode: Normal, chord: ".", doc: "Repeat last change (dot-repeat)" },
-        keymap_entry! { mode: Normal, chord: "<C-o>", doc: "Jump-list back (previous AutoJump position)" },
-        keymap_entry! { mode: Normal, chord: "<C-i>", doc: "Jump-list forward" },
         keymap_entry! { mode: Normal, chord: "<C-6>", doc: "Back through this pane's buffer history (restores the cursor you left)", cmd: "action:pane-history-back" },
         keymap_entry! { mode: Normal, chord: "<C-7>", doc: "Forward through this pane's buffer history", cmd: "action:pane-history-forward" },
-        keymap_entry! { mode: Normal, chord: "<Tab>", doc: "Jump-list forward (terminal alias for Ctrl-I)" },
         keymap_entry! { mode: Normal, chord: "<C-l>", doc: "Force redraw (clear terminal, reparse syntax, reset highlight cache)" },
         // ---- Normal: pending-key prefixes ----
         keymap_entry! { mode: Normal, chord: "g", doc: "Pending: second key resolves to gg/gU/gu/g~/gv/gJ/g;/g," },
@@ -432,8 +429,6 @@ fn build_default_keymap() -> Vec<KeymapEntry> {
         keymap_entry! { mode: Normal, chord: "<C-PageDown>", doc: "Switch to the next tab (alias of gt)" },
         keymap_entry! { mode: Normal, chord: "<C-PageUp>", doc: "Switch to the previous tab (alias of gT)" },
         keymap_entry! { mode: AfterG, chord: "gJ", doc: "Join lines without inserting a space" },
-        keymap_entry! { mode: AfterG, chord: "g;", doc: "Walk named-mark history backward" },
-        keymap_entry! { mode: AfterG, chord: "g,", doc: "Walk named-mark history forward" },
         // `gx` here is the generic one; in an LSP buffer `LspMode::keymap()`
         // binds it to the document link under the cursor, as it does `gd` /
         // `gD` / `gy` / `gI` / `gr` / `K`, and that layer wins.
@@ -560,7 +555,7 @@ fn build_default_keymap() -> Vec<KeymapEntry> {
         // Help is a regular buffer routed through Normal-mode chord
         // grammar. Only these buffer-local bindings differ -- they
         // appear here. Motions, page motions, viewport jumps, marks,
-        // `<C-o>` / `<C-i>`, etc. all inherit from the Normal-mode
+        // etc. all inherit from the Normal-mode
         // entries above; describe-key in Help mode reports them
         // through the `Normal` rows.
         //

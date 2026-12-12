@@ -166,6 +166,7 @@ impl Editor {
             services: &self.services,
             events: &self.event_bus,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             // The form's own state: what its text is a form over (oil's
             // directory and the snapshot a submit diffs against).

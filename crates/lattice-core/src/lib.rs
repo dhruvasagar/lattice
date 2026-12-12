@@ -95,6 +95,7 @@ pub mod labeled_enum;
 
 pub mod buffer;
 pub mod buffers;
+pub mod change_list;
 pub mod clipboard;
 pub mod document;
 pub mod error;

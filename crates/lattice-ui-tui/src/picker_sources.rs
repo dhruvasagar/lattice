@@ -635,11 +635,10 @@ mod tests {
                 "recent",
                 "buffers",
                 "lines",
-                "jumps",
                 "commands",
                 "history",
                 // MB.5: `search-history` (`q/` / `q?` / `:history
-                // search`) joined `first_party_generators` alongside
+                // searches`) joined `first_party_generators` alongside
                 // the command-history source; this expectation listed
                 // only the latter and went stale when it landed.
                 "search-history",
@@ -657,17 +656,17 @@ mod tests {
         );
     }
 
-    /// P.6: jumps source returns `Err` when the position
-    /// history is empty -- a fresh App has nothing to walk
-    /// yet so the picker stays closed with a clean echo.
+    /// `jumps-history` returns `Err` when the jump list is empty: a
+    /// fresh App has nothing to walk yet, so the picker stays closed
+    /// with a clean echo.
     #[test]
-    fn jumps_source_empty_history_errors() {
+    fn jumps_history_with_no_jumps_errors() {
         let app = app_with("hi\n", 5);
         let snap = app.ad().snapshot.clone();
         let ctx = app.build_picker_context(&snap);
-        let source = JumpsSource::new();
+        let source = lattice_mode::modes::jump_list::picker::JumpsHistorySource::new();
         let err = source.init(&ctx, &[]).unwrap_err();
-        assert!(err.contains("position history is empty"), "got {err}");
+        assert!(err.contains("no jumps yet"), "got {err}");
     }
 
     /// P.7: commands source emits one row per registered
@@ -1470,7 +1469,7 @@ mod tests {
     /// with the appropriate source tags + `JumpInBuffer`
     /// routing.
     #[test]
-    fn jumps_source_emits_newest_first_with_source_tags() {
+    fn jumps_history_emits_newest_first_with_source_tags() {
         use lattice_picker::{PositionEntry, PositionSource};
 
         let app = app_with("hi\n", 5);
@@ -1496,7 +1495,7 @@ mod tests {
                 source: PositionSource::PluginPush,
             },
         ];
-        let source = JumpsSource::new();
+        let source = lattice_mode::modes::jump_list::picker::JumpsHistorySource::new();
         let result = source.init(&ctx, &[]).expect("inline");
         let PickerInitResult::Inline(pairs) = result else {
             panic!("expected Inline");

@@ -4563,7 +4563,9 @@ mod tests {
         // Pre-jump position pushed onto history as PluginPush.
         let pushed = a
             .editor
-            .position_history
+            .jump_list
+            .lock()
+            .entries()
             .iter()
             .any(|e| e.source == PositionSource::PluginPush && e.position == Position::ZERO);
         assert!(pushed, "expected PluginPush entry for pre-jump cursor");

@@ -293,7 +293,7 @@ These are **substrate helpers, not Document trait methods** — they are consume
 | `BuffersSource` | `#id path [+] kind (current)` | `display`=path; `Styled{buffer-id}`, `Styled{status}` (dirty/active), `Kind`(existing slot) |
 | `RecentFilesSource` | path only | `display`=path; reuse §8 `metadata_annotations` (perm/size/mtime) verbatim — free |
 | `GrepSource` | `path:line:col  preview` | `display`=preview (matchable); `Styled{location}` via `location_segments` |
-| `JumpsSource` | `[tag] buf:line:col` | `display`=buf label; `Styled{location}`; source-tag → categorical slot |
+| `JumpsHistorySource` (jump-list-mode) | `[tag] buf:line:col` | `display`=buf label; `Styled{location}`; source-tag → categorical slot |
 | `OutlineSource` | `lineno: name` | `display`=name; `Styled{location}` (line only) |
 | `LinesSource` | `lineno: text` | `display`=text; `Styled{location}` (line only) |
 | `MarksSource` | `'name line:col` | `display`=name; `Styled{location}` |

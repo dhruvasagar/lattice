@@ -72,18 +72,26 @@ fn an_anchor_link_jumps_to_its_heading_and_records_the_jump() {
         "# Doc\n\nSee [the setup](#setup-steps).\n\ntext\n\n## Setup Steps\n\nbody\n",
     );
     editor.cursor = Position::new(2, 6); // inside `[the setup]`
-    let before = editor.position_history.len();
+    let before = editor.jump_list.lock().len();
 
     press_enter(&mut editor);
 
     assert_eq!(editor.cursor, Position::new(6, 0), "lands on the heading");
     assert_eq!(
-        editor.position_history.len(),
+        editor.jump_list.lock().len(),
         before + 1,
         "the follow records a jump so <C-o> can return"
     );
     assert_eq!(
-        editor.position_history.last().unwrap().position.line,
+        editor
+            .jump_list
+            .lock()
+            .entries()
+            .last()
+            .copied()
+            .unwrap()
+            .position
+            .line,
         2,
         "the recorded entry is the link, not the heading"
     );

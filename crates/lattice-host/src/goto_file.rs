@@ -402,7 +402,7 @@ impl Editor {
             return Vec::new();
         };
 
-        let history = (self.position_history.clone(), self.position_history_cursor);
+        let history = self.jump_list.lock().clone();
         self.push_position_history(self.cursor, PositionSource::AutoJump);
         let mut signals = Vec::new();
         if matches!(how, GotoFile::InSplit) {
@@ -563,11 +563,11 @@ impl Editor {
 
     /// Put back what a `gf` that opened nothing changed: the split it made
     /// and the jump it recorded.
-    fn undo_goto(&mut self, how: GotoFile, history: (Vec<crate::state::PositionEntry>, usize)) {
+    fn undo_goto(&mut self, how: GotoFile, history: lattice_mode::modes::jump_list::JumpList) {
         if matches!(how, GotoFile::InSplit) {
             self.do_close_pane();
         }
-        (self.position_history, self.position_history_cursor) = history;
+        *self.jump_list.lock() = history;
     }
 
     /// The cursor on `line` (from 1), at `column` (from 1, in characters)

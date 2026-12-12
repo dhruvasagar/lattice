@@ -1,5 +1,5 @@
 {
-  "package": "lattice:plugin-host@0.9.0",
+  "package": "lattice:plugin-host@0.10.0",
   "interfaces": [
     {
       "name": "buffer",
@@ -4033,7 +4033,7 @@
               "caption": "Register two picker sources from one component, each with a full spec",
               "source": "crates/lattice-plugin-host/tests/fixtures/picker-guest/src/lib.rs",
               "language": "rust",
-              "code": "fn register_picker_sources() {\n    register_picker_source(&PickerSourceSpec {\n        id: FIXTURE.to_string(),\n        doc: \"A fixture picker source\".to_string(),\n        args_schema: Vec::new(),\n        args_hint: \"[fail]\".to_string(),\n        live: false,\n        // The source declares that it can create what the query\n        // names. `%s` is replaced by the query when the row renders.\n        create_label: Some(\"Create fixture: %s\".to_string()),\n        // `true` on purpose. The field's failure mode is a boundary\n        // arm that writes the default, which a fixture declaring `false`\n        // cannot tell apart from one that carries the value.\n        rooted: true,\n        // Same reasoning as `rooted` above: a boundary arm writing `None`\n        // is indistinguishable from one that carried a `None`, so this\n        // source names a command and its sibling names none.\n        delete_command: Some(\"fixture-forget\".to_string()),\n    });\n    register_picker_source(&PickerSourceSpec {\n        id: SECOND.to_string(),\n        doc: \"A second source from the same component\".to_string(),\n        args_schema: Vec::new(),\n        args_hint: String::new(),\n        live: false,\n        create_label: None,\n        // …and `false` here, so the pair proves the value TRAVELS rather\n        // than that the host defaults everything to the same answer.\n        rooted: false,\n        delete_command: None,\n    });\n}"
+              "code": "fn register_picker_sources() {\n    register_picker_source(&PickerSourceSpec {\n        id: FIXTURE.to_string(),\n        doc: \"A fixture picker source\".to_string(),\n        args_schema: Vec::new(),\n        args_hint: \"[fail]\".to_string(),\n        live: false,\n        // The source declares that it can create what the query\n        // names. `%s` is replaced by the query when the row renders.\n        create_label: Some(\"Create fixture: %s\".to_string()),\n        // `true` on purpose. The field's failure mode is a boundary\n        // arm that writes the default, which a fixture declaring `false`\n        // cannot tell apart from one that carries the value.\n        rooted: true,\n        // Same reasoning as `rooted` above: a boundary arm writing `None`\n        // is indistinguishable from one that carried a `None`, so this\n        // source names a command and its sibling names none.\n        delete_command: Some(\"fixture-forget\".to_string()),\n        // A picker, not a history: `:picker fixture` opens it.\n        history: None,\n    });\n    register_picker_source(&PickerSourceSpec {\n        id: SECOND.to_string(),\n        doc: \"A second source from the same component\".to_string(),\n        args_schema: Vec::new(),\n        args_hint: String::new(),\n        live: false,\n        create_label: None,\n        // …and `false` here, so the pair proves the value TRAVELS rather\n        // than that the host defaults everything to the same answer.\n        rooted: false,\n        delete_command: None,\n        // A history: `:history fixture` opens it, and `:picker` does not.\n        // The pair proves the declaration travels, as with `rooted`.\n        history: Some(\"fixture\".to_string()),\n    });\n}"
             }
           ]
         }
@@ -9629,7 +9629,7 @@
           "name": "picker-source-spec",
           "kind": "record",
           "doc": null,
-          "definition": "record picker-source-spec {\n    id: string,\n    doc: string,\n    args-schema: list<arg-spec>,\n    args-hint: string,\n    live: bool,\n    create-label: option<string>,\n    rooted: bool,\n    delete-command: option<string>,\n}",
+          "definition": "record picker-source-spec {\n    id: string,\n    doc: string,\n    args-schema: list<arg-spec>,\n    args-hint: string,\n    live: bool,\n    create-label: option<string>,\n    rooted: bool,\n    delete-command: option<string>,\n    history: option<string>,\n}",
           "members": [
             {
               "name": "id",
@@ -9670,6 +9670,11 @@
               "name": "delete-command",
               "type": "option<string>",
               "doc": "PD.1: `<C-d>` — the ex-command that REMOVES the selected row from\nwhatever backs this list, invoked with that row's routing argument.\n`none` leaves `<C-d>` doing nothing.\n\nThe SOURCE owns the verb and the host owns only the key. `<C-s>` /\n`<C-v>` / `<C-t>` are host concerns — it knows how to open a thing\nin a split without asking. Deletion is not: only the source knows\nthat removing a row from a project list means forgetting a root.\nNaming a command is how a source says so, and it is the same\nrouting its rows already take, so declaring this needs no new seam\nand no new capability.\n\n**Not destructive to the filesystem, and must not be.** A project\nlist forgets a path; deleting a directory is oil's job and the file\ntree's. A source whose delete verb touched disk would make `<C-d>`\nmean two very different things depending on which picker had focus."
+            },
+            {
+              "name": "history",
+              "type": "option<string>",
+              "doc": "The kind this source is the history of (`commands`, `shell`, a\nplugin's own `captures`), or `none` for every other picker.\n\nA history opens with `:history <kind>`, newest first, and NOT with\n`:picker`, which neither lists nor opens one: the two doors share\nthe picker machinery and answer different questions (\"find a\nthing\" against \"go back to something I did\"). Declaring the kind\nis the whole of taking the second door. One word, lower case, and\nnot a kind another source already declares."
             }
           ],
           "examples": []

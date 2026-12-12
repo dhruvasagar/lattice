@@ -1244,6 +1244,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };

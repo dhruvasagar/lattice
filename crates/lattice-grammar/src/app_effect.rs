@@ -272,13 +272,12 @@ pub enum AppEffect {
     /// direction. Promoted from `Action::SearchPrevious` in
     /// slice 8.i.1.b.
     SearchPrevious,
-    /// Vim's `<C-o>`. Walk one step backward through the position
-    /// history (DESIGN.md §5.1.1). Promoted from
-    /// `Action::JumpHistoryBack` in slice 8.i.1.b.
+    /// Vim's `<C-o>`. Walk one step backward through the jump list
+    /// (`docs/dev/architecture/jump-list.md`); the host runs
+    /// `jump-list-mode`'s `action:jump-history-back`.
     JumpHistoryBack,
     /// Vim's `<C-i>` / `<Tab>`. Walk one step forward through the
-    /// position history. Promoted from `Action::JumpHistoryForward`
-    /// in slice 8.i.1.b.
+    /// jump list; the host runs `action:jump-history-forward`.
     JumpHistoryForward,
     /// PBH.3: `<C-6>`. Walk one step **back** through the *active
     /// pane's* buffer trail — the buffers this pane has shown.
@@ -291,14 +290,12 @@ pub enum AppEffect {
     /// PBH.3: `<C-7>`. Walk one step **forward** through the active
     /// pane's buffer trail.
     PaneHistoryForward,
-    /// Vim's `g;`. Walk one step backward through the
-    /// mark history (oldest -> newest cursor positions in this
-    /// buffer). Promoted from `Action::WalkMarkHistoryBack` in
-    /// slice 8.i.1.b.
+    /// Walk one step backward through the named marks, in the
+    /// order they were set. No key binds it: `g;` walks the change
+    /// list (`change-list-mode`).
     WalkMarkHistoryBack,
-    /// Vim's `g,`. Walk one step forward through the mark
-    /// history. Promoted from `Action::WalkMarkHistoryForward` in
-    /// slice 8.i.1.b.
+    /// Walk one step forward through the named marks. No key
+    /// binds it: `g,` walks the change list.
     WalkMarkHistoryForward,
     /// Vim's `<C-t>`. Pop one entry off the tag stack and jump
     /// back to where the previous `gd` / `<C-]>` originated.

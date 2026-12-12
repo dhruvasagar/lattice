@@ -195,6 +195,42 @@ fn insert_with_tracked_ranges(c: &mut Criterion) {
     g.finish();
 }
 
+/// A keystroke insert in a 1k-line document whose change list holds `n`
+/// entries (vim's change list, `lattice_core::change_list`). The document
+/// moves each entry across the edit and records the keystroke's own; the
+/// actor's last-published snapshot shares the list, so the edit also copies
+/// it, and the bench holds a clone to price that copy in. `n = 100` is the
+/// cap, the most a document ever carries. `n = 0` is a document's first
+/// edit and must sit within noise of `insert_at_middle/1000`.
+fn insert_with_change_list(c: &mut Criterion) {
+    let mut g = c.benchmark_group("document_edit_p99_us::insert_with_change_list");
+    for n in [0usize, 100] {
+        g.throughput(Throughput::Elements(1));
+        g.bench_with_input(BenchmarkId::from_parameter(n), &n, |bencher, &n| {
+            bencher.iter_with_setup(
+                || {
+                    let mut d = build_doc(1_000);
+                    // One change every ten lines, so half sit below the
+                    // keystroke and shift.
+                    for i in 0..n {
+                        let line = (i * 10) as u32 % 1_000;
+                        d.apply_edit(Edit::insert(Position::new(line, 0), "c"))
+                            .unwrap();
+                    }
+                    let held = std::sync::Arc::clone(d.change_list());
+                    (d, held)
+                },
+                |(mut d, held)| {
+                    d.apply_edit(Edit::insert(black_box(Position::new(505, 0)), "x"))
+                        .unwrap();
+                    black_box(held);
+                },
+            );
+        });
+    }
+    g.finish();
+}
+
 /// A keystroke typed into a linked range (snippet-integrity SI.7: a
 /// placeholder with mirrors) in a 1k-line document: the document applies the
 /// edit and then copies the range's text into each of `copies` siblings.
@@ -358,6 +394,7 @@ criterion_group!(
     delete_at_middle,
     set_selections_motion,
     insert_with_tracked_ranges,
+    insert_with_change_list,
     insert_into_linked_range
 );
 criterion_main!(benches);

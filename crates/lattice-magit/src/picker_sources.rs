@@ -656,6 +656,7 @@ fn takes_ex_command(id: &'static str, doc: &'static str, noun: &'static str) -> 
         // `branch -D`.
         delete_command: None,
         help_topic: Some(std::borrow::Cow::Borrowed(MAGIT_PICKER_HELP)),
+        history: None,
         // PP.2: every magit source lists one REPOSITORY's refs, and the whole
         // reason `RepoLens` exists is that which repository is a live question
         // — `magit-repo-scoping.md` §2 resolves it from the buffer, precisely

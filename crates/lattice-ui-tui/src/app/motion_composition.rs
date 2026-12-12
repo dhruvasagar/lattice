@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn an_operator_targeting_a_jump_motion_records_no_jump() {
         let mut a = app_with("alpha\nbeta\n\ngamma\ndelta\n", 10);
-        let before = a.editor.position_history.len();
+        let before = a.editor.jump_list.lock().len();
         press_chars(&mut a, "d}");
         assert_ne!(
             body(&a),
@@ -142,7 +142,7 @@ mod tests {
             "test premise: `d}}` must have edited"
         );
         assert_eq!(
-            a.editor.position_history.len(),
+            a.editor.jump_list.lock().len(),
             before,
             "`d}}` is an edit, not a jump"
         );
@@ -152,9 +152,9 @@ mod tests {
     #[test]
     fn a_bare_jump_motion_still_records() {
         let mut a = app_with("alpha\nbeta\n\ngamma\ndelta\n", 10);
-        let before = a.editor.position_history.len();
+        let before = a.editor.jump_list.lock().len();
         press_chars(&mut a, "}");
-        assert_eq!(a.editor.position_history.len(), before + 1);
+        assert_eq!(a.editor.jump_list.lock().len(), before + 1);
     }
 
     // ── VM.3L: linewise operator targets (vim 9.2, `vimcheck_linewise*.vim`) ──
@@ -469,15 +469,15 @@ mod tests {
     #[test]
     fn only_a_successful_n_records_a_jump() {
         let mut a = searching("foo", 0, 0);
-        let before = a.editor.position_history.len();
+        let before = a.editor.jump_list.lock().len();
         press_chars(&mut a, "n");
-        assert_eq!(a.editor.position_history.len(), before + 1);
+        assert_eq!(a.editor.jump_list.lock().len(), before + 1);
 
         let mut b = searching("zzz", 0, 0);
-        let before = b.editor.position_history.len();
+        let before = b.editor.jump_list.lock().len();
         press_chars(&mut b, "n");
         assert_eq!(
-            b.editor.position_history.len(),
+            b.editor.jump_list.lock().len(),
             before,
             "E486 is not a jump"
         );
@@ -786,22 +786,22 @@ mod tests {
         );
 
         let mut b = app_with(MARKED, 20);
-        let before = b.editor.position_history.len();
+        let before = b.editor.jump_list.lock().len();
         press_chars(&mut b, "'a");
-        assert_eq!(b.editor.position_history.len(), before, "E20 is not a jump");
+        assert_eq!(b.editor.jump_list.lock().len(), before, "E20 is not a jump");
     }
 
     /// vim: `3'a` ignores the count; a successful jump records one entry.
     #[test]
     fn a_count_before_a_mark_is_ignored_and_the_jump_is_recorded() {
         let mut a = marked((4, 2), (0, 4));
-        let before = a.editor.position_history.len();
+        let before = a.editor.jump_list.lock().len();
         press_chars(&mut a, "3'a");
         assert_eq!(
             a.editor.cursor,
             lattice_protocol::position::Position::new(4, 2)
         );
-        assert_eq!(a.editor.position_history.len(), before + 1);
+        assert_eq!(a.editor.jump_list.lock().len(), before + 1);
     }
 
     // ── VM.3f: `H` / `M` / `L` are motions (vim 9.2, `vimcheck_hml4.vim`) ──

@@ -240,7 +240,7 @@ impl WitBoundary for NativeAppEffect {
                 return Err(
                     "AppEffect::OpenSearchHistoryPicker is a host-internal search-line-history \
                      affordance (rich-minibuffer MB.5); no plugin (WIT) surface — use the \
-                     `:history search` ex-command"
+                     `:history searches` ex-command"
                         .to_string(),
                 );
             }

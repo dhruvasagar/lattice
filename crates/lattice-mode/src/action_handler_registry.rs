@@ -89,6 +89,12 @@ pub struct ActionContext<'a> {
     /// `None` for every other firing path (chord dispatch, transient
     /// item click, `Effect::Confirm`'s yes-action, ...).
     pub prompt_value: Option<&'a str>,
+    /// The count typed before the chord (`3` in `3g;`), as the invocation
+    /// carried it: `None` when none was typed, so a handler that cares
+    /// can tell `G` from `1G`; most read `count.map_or(1, |c| c.get())`.
+    /// `None` on every firing path that is not a chord press (prompt
+    /// submit, transient item, a `Confirm` yes-action).
+    pub count: Option<lattice_grammar::command::Count>,
     /// Arguments the invocation carried (MG.17a).
     ///
     /// `Args::None` for a bare chord press. A transient item's flags
@@ -480,6 +486,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -508,6 +515,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: Some(&locals),
         };
@@ -527,6 +535,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };

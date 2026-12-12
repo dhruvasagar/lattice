@@ -328,6 +328,7 @@ impl WitBoundary for NativePickerSourceSpec {
             create_label: self.create_label.as_ref().map(|l| l.to_string()),
             rooted: self.rooted,
             delete_command: self.delete_command.as_ref().map(|c| c.to_string()),
+            history: self.history.as_ref().map(|k| k.to_string()),
         })
     }
 
@@ -365,6 +366,10 @@ impl WitBoundary for NativePickerSourceSpec {
             // source's `owner_plugin` — so there is one name (the one
             // `:help` shows) and no declaration to keep in sync with it.
             help_topic: None,
+            // A guest declaring a history that arrived `None` would be a list
+            // `:history` cannot open and `:picker` offers: the field is the
+            // whole feature in this direction.
+            history: wit.history.map(Into::into),
         })
     }
 }
@@ -822,6 +827,9 @@ mod tests {
             delete_command: Some("project-forget".into()),
             // PH.1: host-only — it has no WIT slot, so it cannot round-trip.
             help_topic: None,
+            // Populated, like the fields above: a history that arrived `None`
+            // is a list `:history` cannot open.
+            history: Some("captures".into()),
         };
         let back = NativePickerSourceSpec::from_wit(native.to_wit().unwrap()).unwrap();
         assert_eq!(back.id, "files");
@@ -834,6 +842,7 @@ mod tests {
             "a guest declaring `rooted` must arrive rooted — a picker that \
              silently stops naming its root reads as the feature not existing"
         );
+        assert_eq!(back.history.as_deref(), Some("captures"));
         assert_eq!(
             back.delete_command.as_deref(),
             Some("project-forget"),

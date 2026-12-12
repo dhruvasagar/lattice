@@ -906,7 +906,7 @@ mod tests {
             "describe-mode text-mode",
             "follow-link should have opened describe-mode",
         );
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         let h = a
             .popup_help()
             .expect("popup should still be open after <C-o>");

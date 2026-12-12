@@ -58,6 +58,8 @@ impl Guest for Component {
             // is indistinguishable from one that carried a `None`, so this
             // source names a command and its sibling names none.
             delete_command: Some("fixture-forget".to_string()),
+            // A picker, not a history: `:picker fixture` opens it.
+            history: None,
         });
         register_picker_source(&PickerSourceSpec {
             id: SECOND.to_string(),
@@ -70,6 +72,9 @@ impl Guest for Component {
             // than that the host defaults everything to the same answer.
             rooted: false,
             delete_command: None,
+            // A history: `:history fixture` opens it, and `:picker` does not.
+            // The pair proves the declaration travels, as with `rooted`.
+            history: Some("fixture".to_string()),
         });
     }
     // @end-example

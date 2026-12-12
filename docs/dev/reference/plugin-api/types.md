@@ -2607,6 +2607,7 @@ record picker-source-spec {
     create-label: option<string>,
     rooted: bool,
     delete-command: option<string>,
+    history: option<string>,
 }
 ```
 
@@ -2666,6 +2667,15 @@ record picker-source-spec {
   list forgets a path; deleting a directory is oil's job and the file
   tree's. A source whose delete verb touched disk would make `<C-d>`
   mean two very different things depending on which picker had focus.
+- `history`: `option<string>` — The kind this source is the history of (`commands`, `shell`, a
+  plugin's own `captures`), or `none` for every other picker.
+
+  A history opens with `:history <kind>`, newest first, and NOT with
+  `:picker`, which neither lists nor opens one: the two doors share
+  the picker machinery and answer different questions ("find a
+  thing" against "go back to something I did"). Declaring the kind
+  is the whole of taking the second door. One word, lower case, and
+  not a kind another source already declares.
 
 ### record `generate-context`
 

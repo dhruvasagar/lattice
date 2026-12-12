@@ -195,7 +195,7 @@ pub enum PickerAcceptOutcome {
     /// executing it. Host routes through `Editor::open_search_line`
     /// (Forward direction) + `set_search_line_text` — the user tweaks
     /// and `<CR>` to execute. Emitted by the `search-history` picker
-    /// source (`q/` / `q?` / `:history search`).
+    /// source (`q/` / `q?` / `:history searches`).
     LoadSearchLine { text: String },
     /// PBH.5: walk the active pane's buffer trail to `index` — a MOVE of
     /// the walk position, not a new visit, so the forward tail stays

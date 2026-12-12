@@ -241,51 +241,10 @@ pub struct TagStackEntry {
     pub label: String,
 }
 
-/// One entry in the unified position history (DESIGN.md §5.1.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PositionEntry {
-    pub position: Position,
-    pub source: PositionSource,
-    pub buffer: BufferKind,
-    pub buffer_id: BufferId,
-    /// T3.b.3 (2026-05-25): scrollback row the user was viewing
-    /// when the entry was pushed. Only meaningful for
-    /// `BufferKind::Terminal` entries — Document jumps ignore
-    /// it. `0` = live edge. Restored by `<C-o>` / `<C-i>` when
-    /// landing back on a Terminal so the user returns to the
-    /// row they were studying.
-    pub terminal_scroll_offset: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PositionSource {
-    /// Pushed by "big motions" -- gg, G, search, *, #, %, mark jump.
-    AutoJump,
-    /// Reserved: `g<C-o>` style "I explicitly want to remember here"
-    /// pushes (emacs `set-mark`). Not yet wired to a key.
-    ExplicitMark,
-    /// Reserved: pushed by plugins (LSP go-to-definition, fuzzy-finder
-    /// hop, etc.). Treated like AutoJump for navigation.
-    PluginPush,
-    /// `mX` named mark. Walks via `g;` / `g,`.
-    NamedMark(char),
-}
-
-impl PositionEntry {
-    /// True for entries that the standard Ctrl-O / Ctrl-I jump-list
-    /// walks consume.
-    pub fn is_jump(&self) -> bool {
-        matches!(
-            self.source,
-            PositionSource::AutoJump | PositionSource::PluginPush
-        )
-    }
-
-    /// True for entries the `g;` / `g,` mark-history walks consume.
-    pub fn is_named_mark(&self) -> bool {
-        matches!(self.source, PositionSource::NamedMark(_))
-    }
-}
+/// The jump list's entry and source tag. The ring is `jump-list-mode`'s
+/// (`lattice_mode::modes::jump_list`); the host records into it through
+/// `Editor::push_position_history`.
+pub use lattice_mode::modes::jump_list::{PositionEntry, PositionSource};
 
 /// One replace-mode entry -- the byte that was at `at` before the
 /// overwrite, so `<BS>` can restore it. `original = None` means

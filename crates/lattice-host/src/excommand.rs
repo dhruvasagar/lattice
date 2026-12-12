@@ -1391,6 +1391,13 @@ mod tests {
         // install path at boot, not by the grammar populate. Mirror that
         // here so `aliases_table_is_self_consistent` sees their targets.
         lattice_multibuffer::providers::problems::register_problems_ex_commands(&mut registry);
+        // `:picker` / `:history` belong to the picker crate, which registers
+        // them at boot against the live source registry; an empty one is
+        // enough for the alias table and the parser.
+        let pickers: lattice_picker::PickerRegistryHandle = std::sync::Arc::new(
+            arc_swap::ArcSwap::from_pointee(lattice_picker::PickerRegistry::new()),
+        );
+        lattice_picker::doors::register(&mut registry, pickers);
         registry
     }
 

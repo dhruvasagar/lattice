@@ -109,7 +109,7 @@ Prefix motions and operators with a number: `3j` (down 3), `d5w` (delete 5 words
 
 | Command | Opens |
 |---|---|
-| `:picker {source}` | A named source (`files`, `recent`, `buffers`, `lines`, `outline`, `grep`, `jumps`, `marks`, `registers`, `commands`, `colorscheme`, ...); `<Tab>` after `:picker ` lists them |
+| `:picker {source}` | A named source (`files`, `recent`, `buffers`, `lines`, `outline`, `grep`, `marks`, `registers`, `commands`, `colorscheme`, ...); `<Tab>` after `:picker ` lists them |
 | `:files [root]` | File picker |
 | `:recent` | Recently-edited files |
 | `:buffers` `:b` | Buffer switcher |

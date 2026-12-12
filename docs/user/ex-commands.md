@@ -47,7 +47,7 @@ shows full metadata.
 | `:b N`                                        | Switch to buffer #N                                                                                                                                                                                                                       |
 | `:b PATTERN`                                  | Switch to buffer matching PATTERN                                                                                                                                                                                                         |
 | `:buffers` / `:b`                             | Open the fuzzy buffer switcher (picker)                                                                                                                                                                                                   |
-| `:history [commands\|searches\|pane-buffers]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `<CR>` loads into the prompt / walks to the stop; does not run |
+| `:history [kind]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `shell`: shell commands run (`q!`). `filter`: filter commands run (`q|`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). `jumps`: where you jumped from (`<C-o>` / `<C-i>`). And any kind a plugin's history declares. `:picker` does not open histories. `<CR>` loads into the prompt / walks to the stop; does not run |
 | `:bd` / `:bdelete`                            | Close active buffer                                                                                                                                                                                                                       |
 | `:bd!`                                        | Close even if dirty                                                                                                                                                                                                                       |
 | `:ls`                                         | List every open buffer as static text                                                                                                                                                                                                     |
@@ -167,7 +167,7 @@ See [`lsp`](help:lsp) for the full inventory. Most-used:
 |---------------------|----------------------------------------------------------------------------|
 | `:reg`/`:registers` | List populated registers                                                   |
 | `:marks`            | List set marks                                                             |
-| `:jumps`            | Not a command — the ring is `:picker jumps`, and `<C-o>` / `<C-i>` walk it |
+| `:jumps`            | Not a command — the list is `:history jumps`, and `<C-o>` / `<C-i>` walk it |
 | `:reload-snippets`  | Re-read every snippet file                                                 |
 
 ### Completion
@@ -272,10 +272,17 @@ replacement for vim's command-line window:
 - The same trail is stepped one at a time with `<C-6>` (back) and
   `<C-7>` (forward). See [buffers](help:buffers).
 
+**Edit history** (every file buffer):
+
+- **`:history edits`** opens the [`edits-history`](help:picker-edits-history)
+  picker: every change made to an open file, newest first. Accept jumps
+  there. `g;` / `g,` walk one buffer's changes a step at a time
+  ([`change-list-mode`](help:change-list-mode)).
+
 All three pickers are trait-driven via `CommandHistorySource` /
-`SearchHistorySource` / `PaneBufferHistorySource` in `lattice-picker`,
-accessible through `:picker history` / `:picker search-history` /
-`:picker pane-buffer-history` as well.
+`SearchHistorySource` / `PaneBufferHistorySource` in `lattice-picker`. Each
+declares its kind, which is what `:history` opens it by; `:picker` does not
+open a history, and names the `:history` kind when asked for one.
 
 ---
 

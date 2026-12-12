@@ -91,6 +91,8 @@ description = "Buffers and panes, the file views, finding anything with the pick
 title = "Buffers & files"
 docs = [
   "buffers",
+  "jump-list-mode",
+  "change-list-mode",
   "goto-file",
   "file-tree-mode",
   "oil-mode",
@@ -102,6 +104,7 @@ docs = [
 title = "Finding things"
 docs = [
   "picker",
+  "history",
   "project-search-mode",
   "multibuffer-mode",
 ]
@@ -359,7 +362,7 @@ docs = [
   "picker-grep",
   "picker-lines",
   "picker-outline",
-  "picker-jumps",
+  "picker-jumps-history",
   "picker-marks",
   "picker-registers",
   "picker-yank-ring",
@@ -369,6 +372,7 @@ docs = [
   "picker-shell-history",
   "picker-filter-history",
   "picker-pane-buffer-history",
+  "picker-edits-history",
   "picker-snippets",
   "picker-colorscheme",
   "picker-customize",
@@ -452,6 +456,8 @@ docs = [
 "plugin-output-mode"   = "Plugin output buffer"
 "refreshable-view-mode" = "gr — refresh a view"
 "foldable-view-mode"   = "Tab — fold a block"
+"jump-list-mode"       = "<C-o> — back to where you were"
+"change-list-mode"     = "g; — back to your edits"
 "form-mode"            = "Forms — submit and discard"
 "directory-listing-mode" = "Listing presentation"
 "getting-started"      = "First steps"

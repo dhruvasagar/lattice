@@ -59,7 +59,7 @@ fn ch(c: char) -> KeyChord {
 
 /// `}` declares `jump: true`, so it records where the user was.
 ///
-/// The assertion is on `position_history` rather than on a round-trip through
+/// The assertion is on the jump list rather than on a round-trip through
 /// `<C-o>`, because the ring is what the old hardcoded pair wrote to and the
 /// ring is where the gap was.
 #[test]
@@ -68,7 +68,7 @@ fn a_paragraph_motion_records_its_jump() {
         "alpha\nbeta\n\ngamma\ndelta\n\nepsilon\n",
     ));
     editor.cursor.line = 0;
-    let before = editor.position_history.len();
+    let before = editor.jump_list.lock().len();
 
     press(&mut editor, &[ch('}')]);
 
@@ -77,14 +77,43 @@ fn a_paragraph_motion_records_its_jump() {
         "test premise: `}}` must have moved the cursor"
     );
     assert_eq!(
-        editor.position_history.len(),
+        editor.jump_list.lock().len(),
         before + 1,
         "`}}` declares jump: true and must push a position-history entry"
     );
     assert_eq!(
-        editor.position_history.last().unwrap().position.line,
+        editor
+            .jump_list
+            .lock()
+            .entries()
+            .last()
+            .copied()
+            .unwrap()
+            .position
+            .line,
         0,
         "the entry holds where the user WAS, not where the motion landed"
+    );
+}
+
+/// The ring the editor records into is the one `jump-list-mode` registered
+/// as a service, not a private copy: whatever reads the service (the walk,
+/// the history picker) sees every jump the host records.
+#[test]
+fn the_editor_records_into_the_registered_jump_list() {
+    let mut editor = Editor::boot(CoreDocument::from_text("alpha\nbeta\n\ngamma\ndelta\n"));
+    let service = editor
+        .services
+        .get::<lattice_mode::modes::jump_list::JumpListHandle>()
+        .expect("jump-list-mode registers its ring at boot");
+    let before = service.lock().len();
+
+    press(&mut editor, &[ch('}')]);
+
+    assert_eq!(
+        service.lock().len(),
+        before + 1,
+        "the jump landed in the service's ring"
     );
 }
 
@@ -94,13 +123,13 @@ fn a_paragraph_motion_records_its_jump() {
 #[test]
 fn an_ordinary_motion_records_nothing() {
     let mut editor = Editor::boot(CoreDocument::from_text("alpha beta gamma delta\n"));
-    let before = editor.position_history.len();
+    let before = editor.jump_list.lock().len();
 
     press(&mut editor, &[ch('w'), ch('w')]);
 
     assert!(editor.cursor.byte > 0, "test premise: `w` must have moved");
     assert_eq!(
-        editor.position_history.len(),
+        editor.jump_list.lock().len(),
         before,
         "`w` is not a jump and must not push"
     );

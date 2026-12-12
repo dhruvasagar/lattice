@@ -33,6 +33,7 @@ ignore = { workspace = true }
 # `Arc<ArcSwap<PickerRegistry>>` — wait-free reads, copy-on-write RCU writes for
 # runtime plugin-source registration (the snippet-registry idiom).
 arc-swap = { workspace = true }
+tracing = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 bincode = { version = "2", features = ["serde"] }
 dirs = { workspace = true }

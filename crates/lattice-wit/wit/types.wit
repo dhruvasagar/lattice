@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.9.0;
+package lattice:plugin-host@0.10.0;
 
 /// Shared boundary records/variants — the owned, WIT-serializable mirrors of
 /// the native grammar + picker/completion types (plugin-host.md §4). Every
@@ -1591,6 +1591,16 @@ interface types {
         /// tree's. A source whose delete verb touched disk would make `<C-d>`
         /// mean two very different things depending on which picker had focus.
         delete-command: option<string>,
+        /// The kind this source is the history of (`commands`, `shell`, a
+        /// plugin's own `captures`), or `none` for every other picker.
+        ///
+        /// A history opens with `:history <kind>`, newest first, and NOT with
+        /// `:picker`, which neither lists nor opens one: the two doors share
+        /// the picker machinery and answer different questions ("find a
+        /// thing" against "go back to something I did"). Declaring the kind
+        /// is the whole of taking the second door. One word, lower case, and
+        /// not a kind another source already declares.
+        history: option<string>,
     }
 
     /// Mirrors the crossable core of `lattice_completion::traits::GenerateContext`

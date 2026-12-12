@@ -19,6 +19,7 @@ use lattice_protocol::position::{Position, Range};
 use lattice_protocol::selection::{Selection, SelectionSet};
 
 use crate::buffer::{AppliedEdit, Buffer, transform_position};
+use crate::change_list::ChangeList;
 use crate::error::{CoreError, CoreResult};
 use crate::tracked::{AppendOutcome, TrackedRangeId, TrackedRanges};
 use crate::undo::{UndoEntry, UndoStack};
@@ -106,6 +107,10 @@ pub struct Document {
     /// `Arc` so a published snapshot shares them for the cost of a bump; an
     /// edit copies only when something is tracked.
     tracked: Arc<TrackedRanges>,
+    /// Where the document was changed ([`crate::change_list`]): one entry
+    /// per undo unit, moved across every edit like the selections. Behind an
+    /// `Arc` so a published snapshot shares it for the cost of a bump.
+    changes: Arc<ChangeList>,
     /// The edits the last commit applied to linked tracked ranges on its
     /// own — snippet mirrors copying what was typed into one of them. The
     /// caller's edit is what `apply_edit` returns; these follow it, so the
@@ -247,6 +252,7 @@ impl DocumentBuilder {
             text_version: 0,
             selections: SelectionSet::default(),
             tracked: Arc::default(),
+            changes: Arc::default(),
             linked_edits: Vec::new(),
             undo: UndoStack::new(),
             // A freshly built document is "clean" at undo depth 0 -- the
@@ -429,6 +435,11 @@ impl Document {
         &self.tracked
     }
 
+    /// Where this document was changed, oldest first: vim's change list.
+    pub fn change_list(&self) -> &Arc<ChangeList> {
+        &self.changes
+    }
+
     /// Change the tracked ranges: start or stop tracking, or change a
     /// range's stickiness. Bumps [`Self::version`] (a published snapshot
     /// must show the change) but not [`Self::text_version`].
@@ -478,6 +489,7 @@ impl Document {
         self.mirror_linked(&applied, &mut inverses)?;
         // Inverses replay in reverse order during undo.
         inverses.reverse();
+        self.record_change(applied.inserted_range.start);
         self.record_inverses(inverses);
         self.version += 1;
         self.text_version += 1;
@@ -533,6 +545,14 @@ impl Document {
         }
         // Inverses replay in reverse order during undo.
         inverses.reverse();
+        // The batch is one change, starting where its first edit did; the
+        // edits after it may have moved that point.
+        if let Some((first, rest)) = applied_set.split_first() {
+            let start = rest.iter().fold(first.inserted_range.start, |pos, a| {
+                transform_position(pos, a)
+            });
+            self.record_change(start);
+        }
         self.record_inverses(inverses);
         self.version += 1;
         self.text_version += 1;
@@ -877,6 +897,17 @@ impl Document {
         if !self.tracked.is_empty() {
             Arc::make_mut(&mut self.tracked).transform(&applied.delta);
         }
+        if !self.changes.is_empty() {
+            Arc::make_mut(&mut self.changes).transform(applied);
+        }
+    }
+
+    /// Add a change at `position` to the change list. Called before
+    /// [`Self::record_inverses`], which is what opens an undo group's entry:
+    /// a group that already has one is the same change continuing.
+    fn record_change(&mut self, position: Position) {
+        let continues = self.coalescing && self.group_has_entry;
+        Arc::make_mut(&mut self.changes).record(position, continues);
     }
 
     /// The edits the last commit applied to linked ranges by itself — see
@@ -1849,5 +1880,75 @@ mod tests {
 
     fn cleanup(dir: &std::path::Path) {
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn changes(doc: &Document) -> Vec<Position> {
+        doc.change_list().iter().map(|c| c.position).collect()
+    }
+
+    #[test]
+    fn an_insert_session_is_one_change_where_typing_stopped() {
+        let mut doc = Document::from_text("one\ntwo\nthree\n");
+        doc.begin_undo_group();
+        doc.apply_edit(Edit::insert(Position::new(0, 3), "x"))
+            .unwrap();
+        doc.apply_edit(Edit::insert(Position::new(0, 4), "\n"))
+            .unwrap();
+        doc.apply_edit(Edit::insert(Position::new(1, 0), "y"))
+            .unwrap();
+        doc.end_undo_group();
+        assert_eq!(changes(&doc), vec![Position::new(1, 0)]);
+    }
+
+    #[test]
+    fn separate_operators_on_separate_lines_are_separate_changes() {
+        let mut doc = Document::from_text("one\ntwo\nthree\n");
+        doc.apply_edit(Edit::insert(Position::new(0, 0), "a"))
+            .unwrap();
+        doc.apply_edit(Edit::insert(Position::new(2, 1), "b"))
+            .unwrap();
+        assert_eq!(
+            changes(&doc),
+            vec![Position::new(0, 0), Position::new(2, 1)]
+        );
+    }
+
+    #[test]
+    fn changes_move_with_lines_added_above_them() {
+        let mut doc = Document::from_text("one\ntwo\nthree\n");
+        doc.apply_edit(Edit::insert(Position::new(2, 1), "b"))
+            .unwrap();
+        doc.apply_edit(Edit::insert(Position::new(0, 0), "new\n"))
+            .unwrap();
+        assert_eq!(
+            changes(&doc),
+            vec![Position::new(3, 1), Position::new(0, 0)]
+        );
+    }
+
+    #[test]
+    fn undo_moves_changes_but_adds_none() {
+        let mut doc = Document::from_text("one\ntwo\nthree\n");
+        doc.apply_edit(Edit::insert(Position::new(2, 0), "z"))
+            .unwrap();
+        doc.apply_edit(Edit::insert(Position::new(0, 0), "new\n"))
+            .unwrap();
+        doc.undo().unwrap();
+        assert_eq!(
+            changes(&doc),
+            vec![Position::new(2, 0), Position::new(0, 0)],
+            "the line-3 change moves back up; undo records nothing of its own"
+        );
+    }
+
+    #[test]
+    fn a_batch_is_one_change_at_its_first_edit() {
+        let mut doc = Document::from_text("aaa\nbbb\nccc\n");
+        doc.apply_edit_batch(vec![
+            Edit::insert(Position::new(1, 0), "x"),
+            Edit::insert(Position::new(0, 0), "top\n"),
+        ])
+        .unwrap();
+        assert_eq!(changes(&doc), vec![Position::new(2, 0)]);
     }
 }

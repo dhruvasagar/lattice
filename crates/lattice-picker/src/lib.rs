@@ -46,6 +46,7 @@
 //! pipeline will land on top of this data model.
 
 pub mod context;
+pub mod doors;
 pub mod events;
 pub mod mru;
 pub mod outcome;
@@ -171,7 +172,7 @@ pub enum RoutingPayload {
     /// an already-registered buffer. Captured at picker-open
     /// time so the destination is stable even if the user
     /// arrowed through another picker's hover-preview.
-    /// Emitted by `:picker lines`, `:picker jumps` (for entries
+    /// Emitted by `:picker lines`, `:history jumps` (for entries
     /// pointing at currently-open buffers), and -- once
     /// migrated -- `:picker marks`. MRU returns `None` for this
     /// variant because `(line, col)` drift as the buffer is
@@ -250,7 +251,7 @@ pub enum RoutingPayload {
     LoadCommandLine { text: String },
     /// MB.5: load `text` into the editable `/` search line. Emitted
     /// by the `search-history` picker source (`q/` / `q?` /
-    /// `:history search`). The host opens the `*search-line*` buffer
+    /// `:history searches`). The host opens the `*search-line*` buffer
     /// with Forward direction and seeds the pattern; the user tweaks
     /// it, then `<CR>` to execute. Ephemeral — no MRU recency.
     LoadSearchLine { text: String },

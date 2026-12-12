@@ -161,14 +161,14 @@ pub fn ctrl_w_f_opens_the_file_in_a_split<P: PeerUnderTest>() {
 /// split, no jump to come back from.
 pub fn gf_on_a_missing_name_opens_nothing<P: PeerUnderTest>() {
     let (mut peer, root, opened_externally) = project::<P>("gf-missing", "nowhere.rs\n", &[]);
-    let jumps = peer.editor().position_history.len();
+    let jumps = peer.editor().jump_list.lock().len();
 
     for keys in ["gf", "gF", "<C-w>f"] {
         press(&mut peer, keys);
         assert_eq!(path_of(&peer), Some(root.join("src/main.rs")), "{keys}");
         assert_eq!(panes(&peer), 1, "{keys} leaves no split");
         assert_eq!(
-            peer.editor().position_history.len(),
+            peer.editor().jump_list.lock().len(),
             jumps,
             "{keys} records no jump"
         );

@@ -1,15 +1,17 @@
 ---
-summary: "picker-jumps: the position history — jump list and mark ring in one — newest first; <CR> jumps back to any point."
-related: [jumps]
+summary: "picker-jumps-history: the jump list — where you jumped from, and the marks you set — newest first; <CR> jumps back to any point."
+related: [history, jump-list-mode, ex:history]
 ---
 
-# The `jumps` picker
+# The `jumps-history` picker
 
 Everywhere the cursor has jumped from, newest first — the ring
 `<C-o>` and `<C-i>` walk one step at a time, laid out so you can go
-straight to any entry.
+straight to any entry. It belongs to
+[`jump-list-mode`](help:jump-list-mode).
 
-Open it with `:picker jumps`. It takes no arguments.
+Open it with `:history jumps`. There is no key for the picker itself;
+`<C-o>` / `<C-i>` walk the list without it.
 
 ---
 
@@ -40,6 +42,7 @@ there** and `line:col`:
 | Source column | Recorded by |
 |---|---|
 | `auto` | a big motion — `gg`, `G`, a search, `*`, `#`, `%`, a mark jump |
+| `mark` | an explicit "remember here" push |
 | `plugin` | a plugin, or a jump made from this picker |
 | `'a` … | setting a named mark with `m` |
 
@@ -57,7 +60,8 @@ centred on the line, without switching to it.
 
 ## See also
 
-- [`modal-editing`](help:modal-editing) — the jump list and `<C-o>` /
-  `<C-i>`.
+- [`jump-list-mode`](help:jump-list-mode) — `<C-o>` / `<C-i>`, and what
+  counts as a jump.
+- [`history`](help:history) — every history, and `:history`.
 - [`marks`](help:picker-marks) — just the named marks.
 - [`picker`](help:picker) — keys and options shared by every picker.

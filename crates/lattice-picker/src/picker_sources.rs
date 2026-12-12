@@ -228,9 +228,10 @@ fn location_segments(path: Option<&str>, line: u32, col: Option<u32>) -> Vec<Ann
     out
 }
 
-/// MARG §9: a `location` marginalia cell (`Styled`) wrapping
-/// [`location_segments`]. The shared shape for every coordinate picker.
-fn location_annotation(path: Option<&str>, line: u32, col: Option<u32>) -> Annotation {
+/// A `location` marginalia cell (`Styled`): `path:line:col`, each part in
+/// its own slot so the renderer colours them. The shared shape for every
+/// picker whose rows are places in files, in this crate or a mode's.
+pub fn location_annotation(path: Option<&str>, line: u32, col: Option<u32>) -> Annotation {
     Annotation::Styled {
         category: "location".into(),
         segments: location_segments(path, line, col),
@@ -493,6 +494,7 @@ impl FilesSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: "files".into(),
                 // PP.2: the list IS the project. `:files` in one checkout and
                 // `:files` in another answer entirely differently, and nothing
@@ -658,6 +660,7 @@ impl FilePickSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: FILE_PICK_SOURCE.into(),
                 // Same walk as `files`, so the same root and the same reason.
                 rooted: true,
@@ -749,6 +752,7 @@ impl DirPickSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: DIR_PICK_SOURCE.into(),
                 // PP.2: NOT rooted, despite being the most path-shaped source
                 // there is. Its query is the directory it is listing, so the
@@ -1542,120 +1546,6 @@ impl PickerSourceGenerator for LinesSource {
     }
 }
 
-/// `:picker jumps`. Walks `ctx.position_history` (unified
-/// jump-list + mark-ring per §5.1.1) and emits one row per
-/// entry, newest first. Accept emits `JumpInBuffer` so the
-/// host's apply translator handles "activate buffer +
-/// position cursor" uniformly. MRU is correctly absent for
-/// these rows -- `routing_identity` returns `None` for
-/// `JumpInBuffer` because coordinates drift.
-pub struct JumpsSource {
-    pub spec: PickerSourceSpec,
-}
-
-impl JumpsSource {
-    pub fn new() -> Self {
-        Self {
-            spec: PickerSourceSpec::no_args(
-                "jumps",
-                "Position-history ring (unified jump list + mark ring). Newest first; `<CR>` jumps to that entry.",
-            ),
-        }
-    }
-}
-
-impl Default for JumpsSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl PickerSourceGenerator for JumpsSource {
-    fn spec(&self) -> &PickerSourceSpec {
-        &self.spec
-    }
-
-    fn init(&self, ctx: &PickerContext<'_>, _args: &[String]) -> SourceResult<PickerInitResult> {
-        if ctx.position_history.is_empty() {
-            return Err("jumps: position history is empty".into());
-        }
-        // Walk newest-first. The ring stores oldest-first
-        // (push appends to the end) so reverse iteration is
-        // the user-facing default.
-        let pairs = ctx
-            .position_history
-            .iter()
-            .rev()
-            .map(|entry| {
-                let source_tag = match entry.source {
-                    crate::PositionSource::AutoJump => "auto".to_string(),
-                    crate::PositionSource::ExplicitMark => "mark".to_string(),
-                    crate::PositionSource::PluginPush => "plugin".to_string(),
-                    crate::PositionSource::NamedMark(c) => format!("'{c}"),
-                };
-                // Resolve buffer_id to a display label via the
-                // buffers snapshot; fall back to the raw id when
-                // the buffer is no longer in the registry.
-                let buf_label = ctx
-                    .buffers
-                    .iter()
-                    .find(|b| b.id == entry.buffer_id)
-                    .map(|b| {
-                        b.path
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|| b.title.clone())
-                    })
-                    .unwrap_or_else(|| format!("#{}", entry.buffer_id));
-                // MP.4: buffer label is the matchable `display`; the
-                // provenance tag becomes a `Source` cell and the
-                // coordinates a `location` cell (line:col, no path — the
-                // path/label is already the display).
-                let mut cand = RawCandidate::plain(buf_label, CandidateKind::Plain);
-                cand.annotations = vec![
-                    Annotation::Source(source_tag.into()),
-                    location_annotation(None, entry.line + 1, Some(entry.col + 1)),
-                ];
-                // Slice 7b.4: typed accept payload.
-                cand.accept_action =
-                    Some(Box::new(lattice_completion::AcceptAction::JumpInBuffer {
-                        buffer_id: lattice_core::BufferId(entry.buffer_id),
-                        line: entry.line,
-                        col: entry.col,
-                    }));
-                (
-                    cand,
-                    RoutingPayload::JumpInBuffer {
-                        buffer_id: entry.buffer_id,
-                        line: entry.line,
-                        col: entry.col,
-                    },
-                )
-            })
-            .collect();
-        Ok(PickerInitResult::Inline(pairs))
-    }
-
-    fn accept(
-        &self,
-        _ctx: &PickerContext<'_>,
-        routing: &RoutingPayload,
-    ) -> SourceResult<PickerAcceptOutcome> {
-        match routing {
-            RoutingPayload::JumpInBuffer {
-                buffer_id,
-                line,
-                col,
-            } => Ok(PickerAcceptOutcome::JumpInBuffer {
-                buffer_id: *buffer_id,
-                line: *line,
-                col: *col,
-            }),
-            other => Err(format!("jumps: unexpected routing payload {other:?}")),
-        }
-    }
-}
-
 /// `:picker commands`. Walks the App's `CommandRegistry`
 /// and emits one row per registered ex-command (motions,
 /// operators, etc. are not user-invocable through this
@@ -1848,8 +1738,8 @@ impl PickerSourceGenerator for CommandsSource {
     }
 }
 
-/// `:picker history` — also reached via the `q:` Normal chord and
-/// the `:history` ex-command (MB.3). Walks `ctx.command_history`
+/// `:history commands` — also reached via the `q:` Normal chord and
+/// a bare `:history`. Walks `ctx.command_history`
 /// (the App's command-line history ring, stored oldest-first) and
 /// emits one row per past command, **newest first**. `<CR>` loads
 /// the chosen command into the editable `:` line via
@@ -1872,7 +1762,8 @@ impl CommandHistorySource {
             spec: PickerSourceSpec::no_args(
                 "history",
                 "Command-line history. `<CR>` loads the chosen command into the `:` line (does not execute).",
-            ),
+            )
+            .with_history("commands"),
         }
     }
 }
@@ -1926,7 +1817,7 @@ impl PickerSourceGenerator for CommandHistorySource {
     }
 }
 
-/// PBH.5: `:picker pane-buffer-history` — also reached via
+/// `:history pane-buffers` — also reached via
 /// `:history pane-buffers`. Walks the ACTIVE pane's buffer trail
 /// (`ctx.pane_buffer_history`, oldest-first as stored) and emits one
 /// row per stop, **newest first**, marking the entry the walk cursor
@@ -1951,7 +1842,8 @@ impl PaneBufferHistorySource {
             spec: PickerSourceSpec::no_args(
                 "pane-buffer-history",
                 "This pane's buffer history. `<CR>` walks to the chosen entry (does not record a new visit).",
-            ),
+            )
+            .with_history("pane-buffers"),
         }
     }
 }
@@ -2006,8 +1898,8 @@ impl PickerSourceGenerator for PaneBufferHistorySource {
     }
 }
 
-/// MB.5: `:picker search-history` — also reached via the `q/` / `q?`
-/// Normal chords and `:history search`. Walks `ctx.search_history`
+/// `:history searches` — also reached via the `q/` / `q?`
+/// Normal chords. Walks `ctx.search_history`
 /// (the App's search-line history ring, stored oldest-first) and
 /// emits one row per past search term, **newest first**. `<CR>` loads
 /// the chosen term into the editable `/` line via
@@ -2022,7 +1914,8 @@ impl SearchHistorySource {
             spec: PickerSourceSpec::no_args(
                 "search-history",
                 "Search-line history. `<CR>` loads the chosen term into the `/` search line (does not execute).",
-            ),
+            )
+            .with_history("searches"),
         }
     }
 }
@@ -2109,7 +2002,8 @@ impl FilterHistorySource {
                 "filter-history",
                 "Every command lines were filtered through (`:{range}!cmd`), newest first. \
                  `<CR>` puts `.!cmd` on the `:` line to edit; it does not run it.",
-            ),
+            )
+            .with_history("filter"),
         }
     }
 }
@@ -2366,6 +2260,7 @@ impl GrepSource {
                 create_label: None,
                 delete_command: None,
                 help_topic: None,
+                history: None,
                 id: "grep".into(),
                 // The search is run WITH the root as its cwd, so the root is
                 // half of what a hit means.
@@ -3034,7 +2929,6 @@ pub fn first_party_generators(
         Arc::new(RecentFilesSource::new()),
         Arc::new(BuffersSource::new()),
         Arc::new(LinesSource::new()),
-        Arc::new(JumpsSource::new()),
         Arc::new(CommandsSource::new(command_registry, keybinding_reverse)),
         Arc::new(CommandHistorySource::new()),
         Arc::new(SearchHistorySource::new()),

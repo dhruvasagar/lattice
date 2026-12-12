@@ -6082,6 +6082,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         };
@@ -6193,6 +6194,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             // What `:magit-other-file-dispatch`'s `=f` row supplies.
             args: lattice_grammar::Args::List(vec![lattice_grammar::ArgValue::String(
                 "Cargo.toml".to_string(),
@@ -6279,6 +6281,7 @@ mod tests {
             services: &services,
             events: &events,
             prompt_value: None,
+            count: None,
             args: lattice_grammar::Args::None,
             buffer_locals: None,
         })

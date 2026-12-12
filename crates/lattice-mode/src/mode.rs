@@ -104,6 +104,30 @@ pub enum ActivationPolicy {
     Majors(Vec<ModeId>),
 }
 
+/// Where a minor mode's keymap layer sits relative to the buffer's major and
+/// the user's own bindings.
+///
+/// A minor adds behaviour to whatever major it lands on, so by default its
+/// bindings win over the major's, and over the always-on layers (the
+/// built-in keymap and the user's global bindings). A minor that contributes
+/// *defaults* (keys any major may want for itself, such as the jump list's
+/// `<Tab>`) ranks below all of them instead: a major that binds the key
+/// keeps it, a user who rebinds it gets their binding, and every other
+/// buffer still gets the default. Emacs draws the same line between
+/// `global-map`, which `global-set-key` replaces, and minor-mode maps.
+///
+/// Only the keymap order reads this; option resolution keeps the minors in
+/// activation order whatever their rank. Ignored for major modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeymapRank {
+    /// The layer sits above the major. The default.
+    #[default]
+    AboveMajor,
+    /// The layer sits below the major and below the always-on layers
+    /// (the built-in keymap and the user's and buffer's bindings).
+    BelowMajor,
+}
+
 impl ActivationPolicy {
     /// Does this policy auto-activate when a buffer of kind
     /// `buffer_kind` enters the major mode named `major`?
@@ -833,6 +857,14 @@ pub trait Mode: Send + Sync + 'static {
         ActivationPolicy::Manual
     }
 
+    /// Where this minor's keymap layer ranks against the buffer's major;
+    /// see [`KeymapRank`]. The default, [`KeymapRank::AboveMajor`], is
+    /// right for a minor that adds behaviour; a minor contributing default
+    /// keys a major may claim returns [`KeymapRank::BelowMajor`].
+    fn keymap_rank(&self) -> KeymapRank {
+        KeymapRank::AboveMajor
+    }
+
     /// The mode's editable tail on an otherwise read-only buffer, or
     /// `None` (the default) for a fully read-only / fully writable buffer
     /// (AU‑3).
@@ -968,6 +1000,8 @@ pub trait DynMode: Send + Sync + 'static {
     fn refresh_on_open(&self) -> bool;
     /// Forwards to [`Mode::activation_policy`].
     fn activation_policy(&self) -> ActivationPolicy;
+    /// Forwards to [`Mode::keymap_rank`].
+    fn keymap_rank(&self) -> KeymapRank;
     /// Forwards to [`Mode::editable_tail`].
     fn editable_tail(&self, buffer: lattice_core::BufferId) -> Option<EditableTail>;
 
@@ -1044,6 +1078,9 @@ impl<M: Mode> DynMode for M {
     }
     fn activation_policy(&self) -> ActivationPolicy {
         <M as Mode>::activation_policy(self)
+    }
+    fn keymap_rank(&self) -> KeymapRank {
+        <M as Mode>::keymap_rank(self)
     }
     fn editable_tail(&self, buffer: lattice_core::BufferId) -> Option<EditableTail> {
         <M as Mode>::editable_tail(self, buffer)

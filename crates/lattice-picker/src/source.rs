@@ -146,6 +146,17 @@ pub struct PickerSourceSpec {
     /// `<plugin>.picker-<id>` — and it is found through
     /// [`PickerSourceGenerator::owner_plugin`].
     pub help_topic: Option<Cow<'static, str>>,
+    /// The kind this source lists the history of, when it is a history:
+    /// `commands`, `searches`, `shell`, `edits`. A history is opened with
+    /// `:history <kind>` and not with `:picker`, which neither lists nor
+    /// opens one; `None` is every other picker.
+    ///
+    /// The two doors share the picker machinery but answer different
+    /// questions. `:picker` is "find a thing" (a file, a buffer, a symbol);
+    /// `:history` is "go back to something I did", newest first. Declaring
+    /// the kind is how a source, native or a plugin's, takes the second door.
+    /// Kinds are one word, lower case, unique across sources.
+    pub history: Option<Cow<'static, str>>,
 }
 
 impl PickerSourceSpec {
@@ -162,7 +173,15 @@ impl PickerSourceSpec {
             rooted: false,
             delete_command: None,
             help_topic: None,
+            history: None,
         }
+    }
+
+    /// Builder-style: declare this source the history of `kind`, opened
+    /// with `:history <kind>` ([`history`](Self::history)).
+    pub fn with_history(mut self, kind: impl Into<Cow<'static, str>>) -> Self {
+        self.history = Some(kind.into());
+        self
     }
 
     /// Builder-style: PH.1's [`help_topic`](Self::help_topic) — the page
@@ -273,7 +292,8 @@ impl PickerRegistry {
     /// dispatch (slice 12 path). Migrates to
     /// [`Self::register_generator`] when the source's
     /// `PickerSourceGenerator` impl lands.
-    pub fn register(&mut self, spec: PickerSourceSpec) {
+    pub fn register(&mut self, mut spec: PickerSourceSpec) {
+        self.settle_history(&mut spec);
         let id = spec.id.clone();
         self.sources.insert(
             id,
@@ -289,7 +309,8 @@ impl PickerRegistry {
     /// so callers don't repeat themselves. Canonical path for
     /// fully trait-driven sources.
     pub fn register_generator(&mut self, generator: std::sync::Arc<dyn PickerSourceGenerator>) {
-        let spec = generator.spec().clone();
+        let mut spec = generator.spec().clone();
+        self.settle_history(&mut spec);
         let id = spec.id.clone();
         self.sources.insert(
             id,
@@ -298,6 +319,38 @@ impl PickerRegistry {
                 generator: Some(generator),
             },
         );
+    }
+
+    /// Hold a declared history kind to what `:history` can open: one word,
+    /// lower case (the typed kind is lowercased too), and not a kind another
+    /// source already declares, which would make one of the two unreachable
+    /// or let a plugin shadow a native history. A declaration that fails is
+    /// dropped with a warning and the source registers as a plain picker.
+    fn settle_history(&self, spec: &mut PickerSourceSpec) {
+        let Some(declared) = spec.history.take() else {
+            return;
+        };
+        let kind = declared.trim().to_lowercase();
+        if kind.is_empty() || kind.contains(char::is_whitespace) {
+            tracing::warn!(
+                source = %spec.id,
+                "a history kind is one word; `{declared}` is not, so this source is not a history"
+            );
+            return;
+        }
+        if let Some(owner) = self
+            .sources
+            .values()
+            .find(|e| e.spec.id != spec.id && e.spec.history.as_deref() == Some(kind.as_str()))
+        {
+            tracing::warn!(
+                source = %spec.id,
+                "`{}` is already the `{kind}` history, so this source is not one",
+                owner.spec.id
+            );
+            return;
+        }
+        spec.history = Some(kind.into());
     }
 
     /// Remove a registered source by its id, the teardown seam for a plugin
@@ -343,6 +396,24 @@ impl PickerRegistry {
         let mut ids: Vec<&str> = self.sources.keys().map(|k| k.as_ref()).collect();
         ids.sort_unstable();
         ids.into_iter().map(move |id| (id, &self.sources[id].spec))
+    }
+
+    /// The id of the source that is the history of `kind`, if one is
+    /// registered.
+    pub fn history_source(&self, kind: &str) -> Option<&str> {
+        self.iter()
+            .find(|(_, spec)| spec.history.as_deref() == Some(kind))
+            .map(|(id, _)| id)
+    }
+
+    /// Every history kind a registered source declares, sorted.
+    pub fn history_kinds(&self) -> Vec<&str> {
+        let mut kinds: Vec<&str> = self
+            .iter()
+            .filter_map(|(_, spec)| spec.history.as_deref())
+            .collect();
+        kinds.sort_unstable();
+        kinds
     }
 
     pub fn ids(&self) -> impl Iterator<Item = &str> + '_ {

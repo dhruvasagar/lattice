@@ -46,9 +46,12 @@ Oil is a real buffer. Edit it as text:
 |---------------|------------------------|
 | Add a new line `foo.rs` | Create empty file `foo.rs` |
 | Add a new line `subdir/` | Create empty directory `subdir/` |
-| Delete a line | Remove the corresponding file or directory (recursive for dirs) |
+| Delete a line | Remove the file or directory. A directory that still holds something is named in a question first: `y` deletes it and everything in it, `n`, `q` or `<Esc>` leave the disk and your edits alone (`oil.confirm-delete`) |
 | Rename a line (`old.rs` → `new.rs`) | Rename `old.rs` to `new.rs` on disk |
 | Reorder lines | No-op — order isn't persisted |
+
+`cc` on a row clears it and leaves you typing the new name. `dd` yanks the
+row as it does anywhere, so `p` puts it back.
 
 `:w` runs the diff against the snapshot taken at open-time. Conflicts
 (target file already exists, permission denied, etc.) surface as
@@ -79,10 +82,9 @@ The `oil.X` option group:
 
 | Option | Default | Effect |
 |--------|---------|--------|
-| `oil.show-hidden` | `false` | Show dotfiles + hidden entries |
 | `oil.confirm-delete` | `true` | Prompt before `:w` deletes a non-empty directory |
 
-Icons and the `ui.nerd-fonts` toggle are shared with
+Icons and the `ui.nerd_fonts` toggle are shared with
 [file-tree-mode](help:file-tree-mode).
 
 ## Common workflows

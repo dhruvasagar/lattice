@@ -573,22 +573,8 @@ pub struct App {
     // `editor.replace_history`.
     // Phase 5.B.5: `registers` and `pending_register` moved
     // to `editor.registers` / `editor.pending_register`.
-    /// Unified position-history ring (§5.1.1). Every entry is tagged
-    /// by source, so different keybindings can iterate filtered views
-    /// of the same data:
-    ///
-    /// - `Ctrl-O` / `Ctrl-I` (Tab) walk `AutoJump` and `PluginPush`.
-    /// - `g;` / `g,` walk `NamedMark`.
-    ///
-    /// Pushed before "big jumps" (gg, G, search submit, n / N, *, #,
-    /// %, mark jumps) with `AutoJump`, plus on every `mX` with
-    /// `NamedMark(X)`. The cursor sits at one past the last navigated
-    // Phase 5.B.6: `position_history`,
-    // `position_history_cursor`, `recent_files`, `tag_stack`,
-    // `pending_tag_origin` moved to
-    // `editor.position_history` / `editor.position_history_cursor`
-    // / `editor.recent_files` / `editor.tag_stack` /
-    // `editor.pending_tag_origin`.
+    // The jump list is `editor.jump_list`; `recent_files`, `tag_stack`
+    // and `pending_tag_origin` are on the editor too.
     // Phase 5.B.4: `macros`, `macro_recording`,
     // `last_played_macro` moved to `editor.macros` /
     // `editor.macro_recording` / `editor.last_played_macro`.
@@ -2143,7 +2129,7 @@ mod tests {
     // ---- §5.1.1 unified position history ----
 
     #[test]
-    fn g_semicolon_walks_named_mark_history_backward() {
+    fn mark_history_back_walks_named_marks_newest_first() {
         let mut a = app_with("a\nb\nc\nd\ne", 10);
         // Set marks at three positions.
         a.editor.cursor = Position::new(1, 0);
@@ -2151,34 +2137,34 @@ mod tests {
         a.editor.cursor = Position::new(3, 0);
         a.apply(Action::SetMark('b'));
         a.editor.cursor = Position::new(4, 0);
-        // g; lands on 'b' (most recent named mark).
-        a.apply(Action::WalkMarkHistoryBack);
+        // Back lands on 'b' (most recent named mark).
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(3, 0));
-        // g; again -> 'a'.
-        a.apply(Action::WalkMarkHistoryBack);
+        // Back again -> 'a'.
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(1, 0));
     }
 
     #[test]
-    fn g_comma_walks_named_mark_history_forward() {
+    fn mark_history_forward_walks_named_marks_back_again() {
         let mut a = app_with("a\nb\nc\nd\ne", 10);
         a.editor.cursor = Position::new(1, 0);
         a.apply(Action::SetMark('a'));
         a.editor.cursor = Position::new(3, 0);
         a.apply(Action::SetMark('b'));
         a.editor.cursor = Position::new(4, 0);
-        a.apply(Action::WalkMarkHistoryBack); // -> 'b'
-        a.apply(Action::WalkMarkHistoryBack); // -> 'a'
-        a.apply(Action::WalkMarkHistoryForward); // -> 'b'
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION); // -> 'b'
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION); // -> 'a'
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_FORWARD_ACTION); // -> 'b'
         assert_eq!(a.editor.cursor, Position::new(3, 0));
     }
 
     #[test]
-    fn g_semicolon_with_no_named_marks_emits_error() {
+    fn mark_history_with_no_named_marks_emits_error() {
         let mut a = app_with("a\nb\nc", 10);
         a.editor.cursor = Position::new(2, 0);
         a.apply(invoke_motion(a.editor.builtins.goto_first_line)); // pushes AutoJump
-        a.apply(Action::WalkMarkHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::MARKS_BACK_ACTION);
         let msg = a.editor.last_message.as_ref().unwrap();
         assert_eq!(msg.level, EchoLevel::Error);
         assert!(msg.text.contains("no marks"));

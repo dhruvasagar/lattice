@@ -34,11 +34,11 @@ shows full metadata.
 
 | Command                                       | Action                                                                                                                                                                                                                                    |
 |-----------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `:w` / `:write`                               | Write buffer to its current path                                                                                                                                                                                                          |
+| `:w` / `:write`                               | Write buffer to its current path. In a form (a commit message, `:customize`, oil, `:llm-system`) it submits instead; see [`form-mode`](help:form-mode) |
 | `:w PATH`                                     | Write to `PATH`                                                                                                                                                                                                                           |
 | `:wq` / `:x`                                  | Write + quit                                                                                                                                                                                                                              |
 | `:wa` / `:wall`                              | Write every modified file buffer, including ones no window shows (a rename with `lsp.save-workspace-edits` off leaves them that way). Read-only and file-less buffers are skipped. |
-| `:q` / `:quit`                                | Quit if buffer is clean                                                                                                                                                                                                                   |
+| `:q` / `:quit`                                | Quit if buffer is clean. A form you write once refuses while it holds text you have not submitted ([`form-mode`](help:form-mode)) |
 | `:q!`                                         | Quit unconditionally                                                                                                                                                                                                                      |
 | `:e PATH` / `:edit`                           | Open `PATH` in active pane; a path with no file yet opens an empty `[New]` buffer that `:w` creates                                                                                                                                       |
 | `:e!`                                         | Reload current file from disk                                                                                                                                                                                                             |
@@ -47,7 +47,7 @@ shows full metadata.
 | `:b N`                                        | Switch to buffer #N                                                                                                                                                                                                                       |
 | `:b PATTERN`                                  | Switch to buffer matching PATTERN                                                                                                                                                                                                         |
 | `:buffers` / `:b`                             | Open the fuzzy buffer switcher (picker)                                                                                                                                                                                                   |
-| `:history [commands\|searches\|pane-buffers]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `<CR>` loads into the prompt / walks to the stop; does not run |
+| `:history [kind]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `shell`: shell commands run (`q!`). `filter`: filter commands run (`q|`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). `jumps`: where you jumped from (`<C-o>` / `<C-i>`). And any kind a plugin's history declares. `:picker` does not open histories. `<CR>` loads into the prompt / walks to the stop; does not run |
 | `:bd` / `:bdelete`                            | Close active buffer                                                                                                                                                                                                                       |
 | `:bd!`                                        | Close even if dirty                                                                                                                                                                                                                       |
 | `:ls`                                         | List every open buffer as static text                                                                                                                                                                                                     |
@@ -167,7 +167,7 @@ See [`lsp`](help:lsp) for the full inventory. Most-used:
 |---------------------|----------------------------------------------------------------------------|
 | `:reg`/`:registers` | List populated registers                                                   |
 | `:marks`            | List set marks                                                             |
-| `:jumps`            | Not a command — the ring is `:picker jumps`, and `<C-o>` / `<C-i>` walk it |
+| `:jumps`            | Not a command — the list is `:history jumps`, and `<C-o>` / `<C-i>` walk it |
 | `:reload-snippets`  | Re-read every snippet file                                                 |
 
 ### Completion
@@ -272,10 +272,17 @@ replacement for vim's command-line window:
 - The same trail is stepped one at a time with `<C-6>` (back) and
   `<C-7>` (forward). See [buffers](help:buffers).
 
+**Edit history** (every file buffer):
+
+- **`:history edits`** opens the [`edits-history`](help:picker-edits-history)
+  picker: every change made to an open file, newest first. Accept jumps
+  there. `g;` / `g,` walk one buffer's changes a step at a time
+  ([`change-list-mode`](help:change-list-mode)).
+
 All three pickers are trait-driven via `CommandHistorySource` /
-`SearchHistorySource` / `PaneBufferHistorySource` in `lattice-picker`,
-accessible through `:picker history` / `:picker search-history` /
-`:picker pane-buffer-history` as well.
+`SearchHistorySource` / `PaneBufferHistorySource` in `lattice-picker`. Each
+declares its kind, which is what `:history` opens it by; `:picker` does not
+open a history, and names the `:history` kind when asked for one.
 
 ---
 

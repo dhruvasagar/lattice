@@ -584,6 +584,16 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                     .to_string(),
             );
         }
+        // The jump list's own landing, not plugin vocabulary: a plugin walks
+        // the jump list with `AppEffect::JumpHistoryBack` / `Forward`, and
+        // `ShowJump` addresses a BufferId the boundary has no handle for.
+        NativeEffect::ShowJump { .. } | NativeEffect::ViewBack => {
+            return Err(
+                "Effect::ShowJump / ViewBack are the jump list's landing; a plugin walks the \
+                 jump list with AppEffect::JumpHistoryBack / JumpHistoryForward"
+                    .to_string(),
+            );
+        }
         NativeEffect::WriteToFile {
             path,
             anchor,
@@ -1797,6 +1807,20 @@ mod tests {
         ));
         assert!(effect_to_wit(&NativeEffect::FormSubmit).is_err());
         assert!(effect_to_wit(&NativeEffect::FormDiscard).is_err());
+    }
+
+    /// The jump list's landing is not plugin vocabulary: a plugin walks the
+    /// list with `AppEffect::JumpHistoryBack` / `Forward`, so neither effect
+    /// crosses.
+    #[test]
+    fn the_jump_landing_effects_do_not_cross() {
+        let show = NativeEffect::ShowJump {
+            target: BufferId(3),
+            position: NativePosition::new(1, 0),
+            anchor: 0,
+        };
+        assert!(effect_to_wit(&show).is_err());
+        assert!(effect_to_wit(&NativeEffect::ViewBack).is_err());
     }
 
     /// CD.3d: the name and the typed args survive both directions.

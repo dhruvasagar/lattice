@@ -37,17 +37,22 @@ The architecture commitments this implies:
 
 Keymap resolution walks layers in priority order:
 
-| Priority | Layer                       | Source                                                                                               |
-|----------|-----------------------------|------------------------------------------------------------------------------------------------------|
-| 1        | Built-in vim default keymap | host registers at startup; lives in code as `keymap_entry!` macros                                   |
-| 2        | Major-mode keymap           | host registers when a major mode activates (rust, markdown, ...)                                     |
-| 3        | Active minor-mode keymaps   | pushed/popped as minor modes activate (active-snippet, completion-popup, picker, chord-capture, ...) |
-| 4        | User config overrides       | `init.rs` calls `keymap.bind(...)` at boot                                                           |
-| 5        | Per-buffer ad-hoc bindings  | `:nmap <buffer>` or plugin per-buffer override                                                       |
+| Priority | Layer                         | Source                                                                                               |
+|----------|-------------------------------|------------------------------------------------------------------------------------------------------|
+| 0        | Default-key minor modes       | minors ranked `BelowMajor` (the jump list, the change list): defaults the layers above replace (§5.3) |
+| 1        | Built-in vim default keymap   | host registers at startup; lives in code as `keymap_entry!` macros                                   |
+| 2        | User config overrides         | `init.rs` calls `keymap.bind(...)` at boot                                                           |
+| 3        | Per-buffer ad-hoc bindings    | `:nmap <buffer>` or plugin per-buffer override                                                       |
+| 4        | Major-mode keymap             | host registers when a major mode activates (rust, markdown, ...)                                     |
+| 5        | Active minor-mode keymaps     | pushed/popped as minor modes activate (active-snippet, completion-popup, picker, chord-capture, ...) |
 
 Higher priority **overrides**, not shadows: a user-config
 binding for `dd` replaces the built-in `dd`; if the user later
-unbinds it, the built-in resurfaces.
+unbinds it, the built-in resurfaces. Layers 1–3 are always on;
+4 and 5 fire only in buffers where their mode is active, and
+win there over the user's global bindings, as emacs minor-mode
+maps win over `global-set-key`. To override one mode's key,
+bind inside that mode's layer (`OwnedLayer { mode_id }`).
 
 Within a layer, last-bind-wins. Both bindings retain `source`
 provenance so `:describe-key dd` can show "dd → delete-line
@@ -377,6 +382,29 @@ registry.pop_layer(layer_id);
 The branch ordering at the top of `translate` (picker before
 snippet before chord-capture before universal `<C-c>`)
 becomes layer ordering in the stack.
+
+#### Keymap rank
+
+A buffer's layers are read lowest first: the minors that rank
+**below the major** (`Mode::keymap_rank() ==
+KeymapRank::BelowMajor`), then the always-on layers (Builtin,
+User, Buffer), then the major, then every other minor, each
+mode group in activation order.
+`ActiveModes::keymap_gated_ids` puts the below-major minors
+first; the mode's keymap install tells the registry its rank
+(`KeymapHandle::rank_beneath_always_on`), and the lookup lays
+those layers beneath the always-on ones.
+
+Most minors add behaviour to whatever major they land on, so
+they rank above it (the default). A minor that contributes
+*default* keys (the jump list's `<C-o>` / `<C-i>` / `<Tab>`,
+the change list's `g;` / `g,`) ranks below it, and below the
+user: a major that binds the key for itself (org's `<Tab>` fold
+cycle) keeps it, a user who rebinds it in `init.rs` gets their
+binding, and every other buffer still gets the default. This is
+emacs's `global-map` / minor-mode-map split. Option resolution
+does not read the rank: it keeps the minors in activation order.
+See [`jump-list.md`](jump-list.md) §5.
 
 ### 5.4 User config (`init.rs`)
 

@@ -337,6 +337,20 @@ every source but `projects` today — leaves `<C-d>` silent, the same silence
 `<C-l>` keeps in a picker with no depth, and for the same reason: there is no
 wiring bug to report and a message on every stray press would be noise.
 
+**A history is a picker with its own door.** `PickerSourceSpec.history` names
+the kind a source is the history of (`commands`, `shell`, `edits`, a plugin's
+own); WIT carries it as `picker-source-spec.history`. `:history <kind>` opens
+the source declaring that kind and `:picker` refuses one, naming the
+`:history` command instead, so the two commands never overlap: one finds a
+thing, the other goes back to something the user did, newest first. Both are
+registered by `lattice-picker` (`doors.rs`), the crate that owns the registry
+they read, and both read it when they run, so a plugin's history is reached
+the moment it registers. Keying on a declaration rather than a naming
+convention on the id is what lets a plugin take the door without its id
+having to follow a pattern the host infers. The registry holds a kind to one
+word, lower case, and one source: a second claim to a kind is dropped with a
+warning, so a plugin cannot shadow a native history.
+
 **The routing carries the identity, not the candidate.** A row's `text` is the
 matched text (`"lattice /src/lattice"`), built for the fuzzy matcher and not
 for a command line; its `display` is a basename. The routing is where a row's

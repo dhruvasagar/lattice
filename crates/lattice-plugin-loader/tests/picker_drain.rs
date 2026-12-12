@@ -115,6 +115,10 @@ async fn discovered_picker_plugin_registers_its_source_and_provenance() {
         reg.get("fixture").is_some(),
         "the plugin's picker source is registered (reachable by :picker fixture)"
     );
+    // Its second source declared itself a history, and the declaration
+    // crossed the boundary: `:history fixture` opens it.
+    assert_eq!(reg.history_source("fixture"), Some("fixture-second"));
+    assert_eq!(reg.get("fixture").and_then(|s| s.history.as_deref()), None);
 
     // Provenance was recorded — `:list-plugins` would show it.
     let recorded = sink.registered.lock().unwrap();

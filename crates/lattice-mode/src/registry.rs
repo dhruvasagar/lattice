@@ -669,7 +669,7 @@ impl ModeRegistry {
             }
         }
 
-        active.push_minor(mode);
+        active.push_minor_ranked(mode, entry.keymap_rank());
         plan.push(CascadeStep {
             entry: entry.clone(),
             mode,

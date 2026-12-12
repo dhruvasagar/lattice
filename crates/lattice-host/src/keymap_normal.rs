@@ -436,14 +436,8 @@ pub fn register_normal_bindings(
     // `-` is NOT bound here. It opens the oil directory view, which is a
     // feature of lattice-listing, so `oil-global-mode` binds it on its own
     // `MinorMode` layer. Builtin is universal vim grammar.
-    // Specials.
-    handle.bind(
-        layer,
-        mode,
-        &[lit_special(SpecialKey::Tab)],
-        CommandInvocation::of(actions.jump_history_forward),
-        source(),
-    );
+    // `<Tab>`, `<C-o>` and `<C-i>` walk the jump list, which
+    // `jump-list-mode` owns, keys and all.
     // PageDown / PageUp -- count-10 line-down / line-up. These
     // bake the count into the invocation directly (no
     // pending-count interaction); legacy parity preserved.
@@ -610,23 +604,11 @@ pub fn register_normal_bindings(
         CommandInvocation::of(actions.join_lines_bare),
         source(),
     );
-    handle.bind(
-        layer,
-        mode,
-        &[g.clone(), lit_char(';')],
-        CommandInvocation::of(actions.walk_mark_history_back),
-        source(),
-    );
-    handle.bind(
-        layer,
-        mode,
-        &[g.clone(), lit_char(',')],
-        CommandInvocation::of(actions.walk_mark_history_forward),
-        source(),
-    );
+    // `g;` / `g,` are not bound here: they walk the change list, which
+    // `change-list-mode` owns, keys and all.
     // CM.2 / CM.7 (2026-07-22): the error navigation chord set.
-    // Builtin grammar (universal navigation over a core substrate, like
-    // `<C-o>`/`<C-i>` over the jump ring), NOT a mode keymap. On an empty
+    // Builtin grammar (universal navigation over a core substrate), NOT a
+    // mode keymap. On an empty
     // list they echo `no error list` (no diagnostic fallback —
     // diagnostics are owned by `]d`/`[d`). `]q` / `[q` are PREFIXES here (`]qq`/`]qf`,
     // `[qq`/`[qf`), so neither is bound directly; the capital `]Q`/`[Q`
@@ -1225,20 +1207,6 @@ pub fn register_normal_bindings(
         mode,
         &[lit(KeyChord::ctrl('r'))],
         CommandInvocation::of(actions.redo),
-        source(),
-    );
-    handle.bind(
-        layer,
-        mode,
-        &[lit(KeyChord::ctrl('o'))],
-        CommandInvocation::of(actions.jump_history_back),
-        source(),
-    );
-    handle.bind(
-        layer,
-        mode,
-        &[lit(KeyChord::ctrl('i'))],
-        CommandInvocation::of(actions.jump_history_forward),
         source(),
     );
     // PBH.3: the per-pane buffer trail, beside the global position ring

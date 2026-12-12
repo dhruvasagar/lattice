@@ -55,7 +55,7 @@ with `.`) render dim by default.
 If your terminal isn't running a nerd-font patched font, set:
 
 ```
-:set ui.nerd-fonts false
+:set ui.nerd_fonts false
 ```
 
 This drops the glyph column entirely and keeps only the per-type

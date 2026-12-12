@@ -34,11 +34,14 @@ use lattice_mode::FoldableViewMode;
 /// listed here to keep the guard honest rather than weakened.
 const ALLOWED: &[&str] = &[
     "crates/lattice-mode/src/foldable_view_mode.rs",
-    // The BUILTIN layer, where `<Tab>` is the terminal alias for `<C-i>`:
+    // `jump-list-mode`, where `<Tab>` is the terminal alias for `<C-i>`:
     // jump-list forward, in every ordinary document. That binding is what
     // `foldable-view-mode` deliberately shadows in the views that opt in, and
     // it is why the shared minor is `ActivationPolicy::Manual` — the two must
     // coexist, not compete.
+    "crates/lattice-mode/src/modes/jump_list/mod.rs",
+    // The key-descriptor catalog: its `<Tab>` rows are the Insert, completion,
+    // snippet and command-line ones below, none of them Normal-mode.
     "crates/lattice-keymap/src/keymap_entry.rs",
     // Insert-mode surfaces: completion / snippet / command-line `<Tab>`.
     "crates/lattice-snippet/src/modes.rs",

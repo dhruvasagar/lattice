@@ -1,6 +1,6 @@
 # Form buffers (`form-mode`)
 
-**Status:** 🚧 FM.1 ✅ (native contract and lifecycle), FM.2 ✅ (magit), FM.3 ✅ (WIT, plugin API 0.9.0); FM.4 📝. Slice plan:
+**Status:** ✅ FM.1 (native contract and lifecycle), FM.2 (magit), FM.3 (WIT, plugin API 0.9.0), FM.4 (org capture, and the host-side fixes it needed). Slice plan:
 [`slice-plans/archive/form-mode.md`](../operations/slice-plans/archive/form-mode.md).
 User page: `docs/user/form-mode.md` (`:help form-mode`).
 

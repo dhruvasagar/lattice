@@ -69,13 +69,9 @@ pub struct ActionIds {
     pub goto_file_in_split: CommandId,
     /// `gx` -- hand the URL or file under the cursor to the system.
     pub open_externally: CommandId,
-    pub jump_history_back: CommandId,
     /// PBH.3: `<C-6>` / `<C-7>` -- walk the active pane's buffer trail.
     pub pane_history_back: CommandId,
     pub pane_history_forward: CommandId,
-    pub jump_history_forward: CommandId,
-    pub walk_mark_history_back: CommandId,
-    pub walk_mark_history_forward: CommandId,
     pub tag_stack_pop: CommandId,
     pub open_fold_at_cursor: CommandId,
     pub close_fold_at_cursor: CommandId,
@@ -509,30 +505,6 @@ pub fn populate(registry: &mut CommandRegistry, builtins: &Builtins) -> ActionId
             "action:pane-history-forward",
             "`<C-7>`: step forward through the active pane's buffer history.",
             AppEffect::PaneHistoryForward,
-        ),
-        jump_history_back: register_simple(
-            registry,
-            "action:jump-history-back",
-            "Vim's `<C-o>`: step backward through the position history.",
-            AppEffect::JumpHistoryBack,
-        ),
-        jump_history_forward: register_simple(
-            registry,
-            "action:jump-history-forward",
-            "Vim's `<C-i>`: step forward through the position history.",
-            AppEffect::JumpHistoryForward,
-        ),
-        walk_mark_history_back: register_simple(
-            registry,
-            "action:walk-mark-history-back",
-            "Vim's `g;`: walk backward through the mark history.",
-            AppEffect::WalkMarkHistoryBack,
-        ),
-        walk_mark_history_forward: register_simple(
-            registry,
-            "action:walk-mark-history-forward",
-            "Vim's `g,`: walk forward through the mark history.",
-            AppEffect::WalkMarkHistoryForward,
         ),
         tag_stack_pop: register_simple(
             registry,
@@ -1970,13 +1942,6 @@ mod tests {
             (ids.error_last, "action:error-last"),
             (ids.error_next_file, "action:error-next-file"),
             (ids.error_prev_file, "action:error-prev-file"),
-            (ids.jump_history_back, "action:jump-history-back"),
-            (ids.jump_history_forward, "action:jump-history-forward"),
-            (ids.walk_mark_history_back, "action:walk-mark-history-back"),
-            (
-                ids.walk_mark_history_forward,
-                "action:walk-mark-history-forward",
-            ),
             (ids.tag_stack_pop, "action:tag-stack-pop"),
             (ids.open_fold_at_cursor, "action:open-fold-at-cursor"),
             (ids.close_fold_at_cursor, "action:close-fold-at-cursor"),

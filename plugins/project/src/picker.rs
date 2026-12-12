@@ -78,6 +78,7 @@ pub fn spec() -> PickerSourceSpec {
         // reversible — open a file in the project again and `document-opened`
         // remembers it — which is why there is no confirmation prompt.
         delete_command: Some("project-forget".to_string()),
+        history: None,
         // PP.2: NOT rooted, and this is the source where that reads backwards
         // at first glance. The list is *of* project roots — but it is the list
         // of ALL of them, and it is the same list whichever project you happen
@@ -213,6 +214,7 @@ pub fn buffers_spec() -> PickerSourceSpec {
         // key that in the picker next door merely forgets a path. `:bd` is
         // where closing a buffer lives.
         delete_command: None,
+        history: None,
         // PP.2: rooted, and this is the source that asked for the mechanism.
         // The whole point of the list is that it is ONE project's, so a prompt
         // that did not say which project would leave the user reading a

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`:history jumps` lists the jump list; `:picker jumps` is gone.** The picker belongs to `jump-list-mode` now and is named `jumps-history`, like every other history. `:help history` is a new page listing every kind, its keys, what it records and what `<CR>` does; every history lists newest first. See [`history`](help:history).
+- **Histories open with `:history`, everything else with `:picker`.** The two no longer overlap: `:picker <Tab>` lists no histories, and `:picker search-history` says to use `:history searches`. `:history <Tab>` lists every history, a plugin's included. See [`picker`](help:picker).
+- **Plugin API 0.10.0: a picker source declares the history it lists.** `picker-source-spec` gains `history: option<string>`, the kind `:history <kind>` opens it by; `none` is every other picker. A kind is one word, lowercased, and belongs to the first source that declares it: a second claim is dropped with a warning. This is a new generation: every plugin is rebuilt against 0.10, and one that registers picker sources adds `history: None` to each spec.
+- **A mode's `<Tab>` and your own `<C-o>`, `<C-i>` and `<Tab>` now win over the jump list.** The jump list's keys belong to the new `jump-list-mode`, on in every buffer, and rank beneath the buffer's major mode and your `init.rs` bindings: org's heading cycle and a foldable view's toggle keep `<Tab>` in their buffers, and rebinding a key replaces the walk everywhere. `g;` / `g,` rank the same way. A count steps that many positions (`3<C-o>`). See [`jump-list-mode`](help:jump-list-mode).
+- **`g;` and `g,` go back and forth through the places you changed.** Each buffer remembers where it was edited, newest last: `g;` goes to the change before, `g,` to the one after, and a count steps that many (`3g;`). An Insert session, one operator or one command's edit is one change, and a change on the same line as the one before replaces it, so typing along a line is one stop. Undo and redo add none. The positions move with the text as you edit above them, and each buffer keeps its last 100. The keys belong to the new `change-list-mode`, on in every document. See [`change-list-mode`](help:change-list-mode).
+- **`:history edits` lists every change you made to an open file, newest first.** Where `g;` walks one buffer's changes a step at a time, this lists them all, across files, with the line as it reads now; `<CR>` jumps to the one you pick. Buffers with no file, such as `*messages*`, are left out. `:history <Tab>` offers `edits`. See [`edits-history`](help:picker-edits-history).
+
+### Changed
+- **`g;` and `g,` no longer walk named marks.** They walked the marks set with `mX`, oldest to newest, which is not what the keys do in vim; they now walk your changes. `'X` and `` `X `` still jump to a mark, and `:marks` lists them.
+
 ## 0.10.12 — 2026-12-10
 
 ### Added

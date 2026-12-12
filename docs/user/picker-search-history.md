@@ -12,7 +12,7 @@ one you pick into the `/` line **without searching** — adjust it, then
 Open it with:
 
 - `q/` or `q?` in Normal mode, or
-- `:history searches`, or `:picker search-history`.
+- `:history searches`.
 
 **If the search line is already open**, the picker starts filtered by
 the pattern you had typed.

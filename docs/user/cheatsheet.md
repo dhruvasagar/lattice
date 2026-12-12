@@ -92,6 +92,7 @@ Prefix motions and operators with a number: `3j` (down 3), `d5w` (delete 5 words
 | `:wq` | Write and quit |
 | `:wa` | Write every modified buffer |
 | `:q!` | Force quit (discard changes) |
+| `C-c C-c` / `C-c C-k` | In a form (commit message, `:customize`, oil, a capture): submit / discard |
 | `:e {file}` | Open file |
 | `:bn` `:bp` | Next / previous buffer |
 | `:ls` | List buffers |
@@ -108,7 +109,7 @@ Prefix motions and operators with a number: `3j` (down 3), `d5w` (delete 5 words
 
 | Command | Opens |
 |---|---|
-| `:picker {source}` | A named source (`files`, `recent`, `buffers`, `lines`, `outline`, `grep`, `jumps`, `marks`, `registers`, `commands`, `colorscheme`, ...); `<Tab>` after `:picker ` lists them |
+| `:picker {source}` | A named source (`files`, `recent`, `buffers`, `lines`, `outline`, `grep`, `marks`, `registers`, `commands`, `colorscheme`, ...); `<Tab>` after `:picker ` lists them |
 | `:files [root]` | File picker |
 | `:recent` | Recently-edited files |
 | `:buffers` `:b` | Buffer switcher |

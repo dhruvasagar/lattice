@@ -1241,115 +1241,8 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             surface_form: SurfaceForm::Keyword,
         },
     );
-    // `:history <kind>` opens a history picker. `commands` (the default),
-    // `searches` and `pane-buffers` name the editor's own; any other kind
-    // opens the picker `<kind>-history`, so a feature that keeps a history
-    // (`shell`, `filter`) is reached by registering that picker, and this
-    // command holds no list of who has one.
-    let _history_picker = registry.register_ex_command(
-        "ex:history",
-        "Open a history picker (`:history [kind]`). \
-         `commands`: command-line history picker (default, also `q:`). \
-         `searches`: search-line history picker (`q/` / `q?`). \
-         `pane-buffers`: this pane's buffer history (`<C-6>` / `<C-7>`). \
-         `shell`: shell commands run (`q!`). `filter`: filters run (`q|`). \
-         `<CR>` loads the chosen entry into its line (does not execute).",
-        ExCommandSpec {
-            latency_class: LatencyClass::Display,
-            accepts_bang: false,
-            accepts_range: false,
-            parse_args: Arc::new(parse_history_args),
-            apply: Arc::new(|ctx| {
-                let source = if let Args::List(ref values) = ctx.args
-                    && !values.is_empty()
-                {
-                    match values[0].as_str() {
-                        Some("commands") | None => "history".to_string(),
-                        Some("searches") => "search-history".to_string(),
-                        // PBH.5: this pane's buffer trail.
-                        Some("pane-buffers") => "pane-buffer-history".to_string(),
-                        Some(kind) => format!("{kind}-history"),
-                    }
-                } else {
-                    "history".to_string()
-                };
-                Ok(Effect::OpenPicker {
-                    source,
-                    args: Vec::new(),
-                    root: None,
-                    fill_action: None,
-                    query: None,
-                })
-            }),
-            args_schema: vec![ArgSpec {
-                name: "kind".into(),
-                kind: ArgKind::String,
-                prompt: "history kind (`commands`, `searches`, `pane-buffers`, ...)".into(),
-                default: ArgDefault::None,
-                doc: "`commands` (default), `searches`, `pane-buffers`, or the kind of any \
-                      other history picker (`shell`, `filter`)."
-                    .into(),
-                completion: Some("gen:history-kinds".into()),
-                picker: None,
-            }],
-            surface_form: SurfaceForm::Keyword,
-        },
-    );
-    let _picker = registry.register_ex_command(
-        "ex:picker",
-        "Open a picker over the named source (`:picker <source> [args...]`). \
-         Source ids come from the host's `PickerRegistry` -- type `<Tab>` after \
-         `:picker ` to list them. Short aliases like `:files`, `:recent`, `:b` \
-         dispatch through the same machinery.",
-        ExCommandSpec {
-            latency_class: LatencyClass::Display,
-            accepts_bang: false,
-            accepts_range: false,
-            parse_args: Arc::new(parse_picker_args),
-            apply: Arc::new(|ctx| {
-                // `parse_picker_args` always produces an `Args::List`
-                // with `source` at index 0 + raw arg tokens after.
-                let list = ctx
-                    .args
-                    .as_list()
-                    .ok_or_else(|| CommandError::BadArgs("picker: expected list args".into()))?;
-                let source = list
-                    .first()
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| CommandError::BadArgs("picker: source missing".into()))?
-                    .to_string();
-                let args: Vec<String> = list[1..]
-                    .iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect();
-                // `:picker <source> [args]` names no root: it is the user
-                // asking for a picker where they are. A source that wants a
-                // root from an argument (`files`) still reads one.
-                Ok(Effect::OpenPicker {
-                    source,
-                    args,
-                    root: None,
-                    fill_action: None,
-                    query: None,
-                })
-            }),
-            args_schema: vec![ArgSpec {
-                name: "source".into(),
-                kind: ArgKind::String,
-                doc: "Picker source id (`files`, `recent`, `buffers`, ...).".into(),
-                prompt: "source:".into(),
-                default: ArgDefault::Required,
-                // `gen:picker-sources` walks the App's
-                // `picker_registry` (Arc-shared, captured Weakly
-                // by the generator) and emits one candidate per
-                // registered source id. Adding a new picker source
-                // surfaces in `:picker <Tab>` automatically.
-                completion: Some("gen:picker-sources".into()),
-                picker: None,
-            }],
-            surface_form: SurfaceForm::Keyword,
-        },
-    );
+    // `:picker` and `:history` read the picker registry, so `lattice-picker`
+    // registers them (`lattice_picker::doors`).
     let file_tree = registry.register_ex_command(
         "ex:filetree",
         "Open a file-tree buffer (`:Filetree [path]`). Absent = current dir.",
@@ -2831,25 +2724,6 @@ fn parse_no_args(rest: &str, _bang: bool) -> GrammarResult<Args> {
     }
 }
 
-/// MB.5: parse `:history [commands|search]`. When no arg is given,
-/// defaults to `commands` (command-line history). `search` opens the
-/// search-line history picker (`q/` / `q?`).
-fn parse_history_args(rest: &str, _bang: bool) -> GrammarResult<Args> {
-    let trimmed = rest.trim();
-    if trimmed.is_empty() {
-        return Ok(Args::None);
-    }
-    // One word. Whether a picker answers to it is the picker registry's to
-    // say when it opens, so a kind is not checked against a list here.
-    let lower = trimmed.to_lowercase();
-    if lower.contains(char::is_whitespace) {
-        return Err(CommandError::BadArgs(format!(
-            "`:history` takes one kind, not `{trimmed}`"
-        )));
-    }
-    Ok(Args::List(vec![ArgValue::String(lower)]))
-}
-
 fn parse_optional_path(rest: &str, _bang: bool) -> GrammarResult<Args> {
     let trimmed = rest.trim();
     if trimmed.is_empty() {
@@ -2941,31 +2815,6 @@ fn parse_required_string(rest: &str, _bang: bool) -> GrammarResult<Args> {
     } else {
         Ok(Args::String(trimmed.to_string()))
     }
-}
-
-/// `:picker <source> [args...]` parser. First whitespace-delimited
-/// token is the source id; the rest pass through as `Raw` values
-/// the App's source-specific handler re-interprets against the
-/// resolved [`PickerSourceSpec::args_schema`]. The grammar stays
-/// agnostic of which sources exist and what args they take --
-/// validation happens host-side against the registry.
-fn parse_picker_args(rest: &str, _bang: bool) -> GrammarResult<Args> {
-    let trimmed = rest.trim();
-    if trimmed.is_empty() {
-        return Err(CommandError::BadArgs(
-            "picker source required (e.g. `:picker files`)".into(),
-        ));
-    }
-    let mut tokens = trimmed.split_whitespace();
-    let source = tokens
-        .next()
-        .expect("non-empty after trim guarantees at least one token");
-    let mut values: Vec<ArgValue> = Vec::with_capacity(1);
-    values.push(ArgValue::String(source.to_string()));
-    for tok in tokens {
-        values.push(ArgValue::Raw(tok.to_string()));
-    }
-    Ok(Args::List(values))
 }
 
 /// `:substitute` and `:global` enter through the `:`-line parser's
@@ -3959,68 +3808,6 @@ mod tests {
         match parse_optional_path("foo.rs", false).unwrap() {
             Args::String(s) => assert_eq!(s, "foo.rs"),
             other => panic!("unexpected args: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_picker_args_splits_source_then_raw_tokens() {
-        // Empty input rejects -- source is required.
-        assert!(matches!(
-            parse_picker_args("", false),
-            Err(CommandError::BadArgs(_))
-        ));
-        assert!(matches!(
-            parse_picker_args("   ", false),
-            Err(CommandError::BadArgs(_))
-        ));
-        // Just a source id -> single-element list with String source.
-        match parse_picker_args("files", false).unwrap() {
-            Args::List(v) => {
-                assert_eq!(v.len(), 1);
-                assert_eq!(v[0].as_str(), Some("files"));
-                assert!(matches!(v[0], ArgValue::String(_)));
-            }
-            other => panic!("unexpected args: {other:?}"),
-        }
-        // Source + rest -> first is String source, rest are Raw tokens
-        // the App handler will re-interpret per source-specific shape.
-        match parse_picker_args("files  /tmp/a  /tmp/b", false).unwrap() {
-            Args::List(v) => {
-                assert_eq!(v.len(), 3);
-                assert_eq!(v[0].as_str(), Some("files"));
-                assert!(matches!(v[0], ArgValue::String(_)));
-                assert_eq!(v[1].as_str(), Some("/tmp/a"));
-                assert!(matches!(v[1], ArgValue::Raw(_)));
-                assert_eq!(v[2].as_str(), Some("/tmp/b"));
-                assert!(matches!(v[2], ArgValue::Raw(_)));
-            }
-            other => panic!("unexpected args: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn picker_command_applies_into_open_picker_effect() {
-        let (registry, _ex, mut doc) = fixture();
-        let picker_id = registry
-            .id_by_name("ex:picker")
-            .expect("ex:picker must be registered");
-        let args = parse_picker_args("files /tmp/a", false).unwrap();
-        let inv = CommandInvocation::of(picker_id).with_args(args);
-        let eff = execute(
-            &registry,
-            &mut doc,
-            lattice_core::BufferId(0),
-            Position::ZERO,
-            inv,
-            &CancellationToken::never(),
-        )
-        .unwrap();
-        match eff {
-            Effect::OpenPicker { source, args, .. } => {
-                assert_eq!(source, "files");
-                assert_eq!(args, vec!["/tmp/a".to_string()]);
-            }
-            other => panic!("expected Effect::OpenPicker, got {other:?}"),
         }
     }
 

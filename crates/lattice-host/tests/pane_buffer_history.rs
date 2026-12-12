@@ -586,7 +586,10 @@ fn a_cross_buffer_position_jump_is_recorded() {
     let before_len = active_trail(&mut e).len();
 
     // Walk the position ring back into the origin buffer.
-    e.do_jump_history(-1);
+    e.invoke_command_named(
+        lattice_mode::modes::jump_list::BACK_ACTION,
+        lattice_grammar::Args::None,
+    );
 
     let trail = active_trail(&mut e);
     assert!(

@@ -684,7 +684,7 @@ file at the line where the reference exists."
 **Current state (pre-7d):** preview is buffer-switcher-only.
 `Editor::preview_picker_selection` (dispatch.rs) hardcodes a
 `PickerAction::SwitchToBuffer` guard and bails for every other
-shape. Preview for `:picker lines`, `:picker jumps`, `:picker
+shape. Preview for `:picker lines`, `:history jumps`, `:picker
 outline`, LSP references — all silently absent. Not a
 regression; missing functionality since the picker landed.
 

@@ -3825,6 +3825,9 @@ fn snapshot_from_composed_doc(
         append_version: 0,
         pre_append_version: 0,
         linked_edits: None,
+        // A composed view is edited through its sources; `g;` walks the
+        // change list of the source buffer, not of the composition.
+        change_list: Default::default(),
     }
 }
 
@@ -3872,6 +3875,9 @@ fn compose_snapshot(
         append_version: 0,
         pre_append_version: 0,
         linked_edits: None,
+        // A composed view is edited through its sources; `g;` walks the
+        // change list of the source buffer, not of the composition.
+        change_list: Default::default(),
     }
 }
 

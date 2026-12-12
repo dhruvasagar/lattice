@@ -189,7 +189,9 @@ Via `<C-h>`: `<C-h> c` prompts for a command name with completion.
 
 Shows the option's type, current value, default, resolver chain
 (which layer set it: TOML / `:set` / mode override / built-in
-default), and a human-readable description.
+default), and a human-readable description. An option read only at startup
+says `read once, at startup: a change applies after a restart`, and while a
+change is waiting for that restart, `in effect: <value>, until a restart`.
 
 Via `<C-h>`: `<C-h> o`.
 

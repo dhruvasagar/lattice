@@ -9,8 +9,7 @@ The trail of buffers the **active pane** has displayed, newest first —
 the list `<C-6>` and `<C-7>` walk one step at a time. `<CR>` walks the
 pane straight to the entry you pick.
 
-Open it with `:history pane-buffers` or
-`:picker pane-buffer-history`. There is no key for the picker itself;
+Open it with `:history pane-buffers`. There is no key for the picker itself;
 `<C-6>` / `<C-7>` walk the trail without it.
 
 ---
@@ -56,7 +55,7 @@ No preview, and no recency ranking — the trail's order *is* recency.
 ## See also
 
 - [`buffers`](help:buffers) — the pane trail and `<C-6>` / `<C-7>`.
-- [`jumps`](help:picker-jumps) — where the *cursor* has been, across
+- [`jumps-history`](help:picker-jumps-history) — where the *cursor* has been, across
   buffers: a cursor trail, not a buffer trail.
 - [`picker`](help:picker#the-history-sources) — the history
   pickers side by side.

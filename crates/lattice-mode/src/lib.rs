@@ -273,7 +273,7 @@ pub use crate::media_source::{
     MediaSourceRegistryHandle,
 };
 pub use crate::mode::{
-    ActivationPolicy, DynMode, EditableTail, LifecycleFuture, Mode, ModeId, ModeKind,
+    ActivationPolicy, DynMode, EditableTail, KeymapRank, LifecycleFuture, Mode, ModeId, ModeKind,
 };
 pub use crate::modes::{
     ActiveCompletionSources, BufferWordsMode, CompletionMode, CompletionPopupMode, HelpMode,

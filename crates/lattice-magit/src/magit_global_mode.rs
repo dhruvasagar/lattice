@@ -5792,6 +5792,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args,
                 buffer_locals: None,
             };
@@ -6115,6 +6116,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: Some(blank),
+                count: None,
                 args: lattice_grammar::Args::None,
                 buffer_locals: None,
             };
@@ -6151,6 +6153,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args: lattice_grammar::Args::None,
                 buffer_locals: None,
             };
@@ -6210,6 +6213,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args: lattice_grammar::Args::None,
                 buffer_locals: None,
             };
@@ -6280,6 +6284,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args: lattice_grammar::Args::None,
                 buffer_locals: None,
             };
@@ -6341,6 +6346,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args: lattice_grammar::Args::None,
                 buffer_locals: None,
             };
@@ -6404,6 +6410,7 @@ mod tests {
                 services: &services,
                 events: &events,
                 prompt_value: None,
+                count: None,
                 args,
                 buffer_locals: None,
             };

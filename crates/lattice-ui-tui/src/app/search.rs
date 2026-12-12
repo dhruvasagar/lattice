@@ -567,7 +567,7 @@ mod tests {
         a.apply(Action::SearchSubmit);
         // Cursor jumped to second "foo" at byte 12.
         assert_eq!(a.editor.cursor, Position::new(0, 12));
-        a.apply(Action::JumpHistoryBack);
+        a.invoke_named(lattice_mode::modes::jump_list::BACK_ACTION);
         assert_eq!(a.editor.cursor, Position::new(0, 8));
     }
 

@@ -16,6 +16,11 @@ A new terminal starts in
 going to the shell. Press `<Esc>` or `C-\ C-n` to come here, and `i` to
 go back.
 
+`<Esc>` here goes to the program, so `<Esc><Esc>` while typing hands it
+the `<Esc>` the first one kept: it interrupts Claude Code in a `:claude`
+buffer, and leaves a nested vim's Insert mode. While text is selected,
+`<Esc>` ends the selection instead.
+
 ## What it does
 
 It builds a document view over the terminal's scrollback so the

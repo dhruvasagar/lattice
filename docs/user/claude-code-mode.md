@@ -41,7 +41,7 @@ executes in lattice's address space.
 |---|---|
 | `:claude` | Start the IDE server (if needed) and launch the `claude` CLI in a terminal buffer wired to this editor |
 | `:claude-send` | Send the current file + selection to the attached agent as an `@`-mention (adds it to the agent's context) |
-| `:claude-interrupt` (or `<C-g>` in Normal-in-terminal) | Interrupt the agent mid-turn — forwards `<Esc>` to the running `claude` CLI |
+| `:claude-interrupt` (or `<Esc><Esc>` while typing, `<C-g>` in Normal-in-terminal) | Interrupt the agent mid-turn — forwards `<Esc>` to the running `claude` CLI |
 | `:claude-code-start` | Start the IDE server explicitly (no terminal) |
 | `:claude-code-stop` | Stop the IDE server and disconnect the agent |
 
@@ -170,30 +170,27 @@ persist. The review *is* the save: there's no separate write step.
 ## Interrupting the agent
 
 To stop the agent mid-turn — it's heading down the wrong path, or
-you've seen enough — you have two ways:
+you've seen enough:
 
-- **`<C-g>` in Normal-in-terminal.** Press `<Esc>` to leave
-  Terminal-Insert (dropping into Normal-in-terminal), then `<C-g>`, the
-  editor's [cancel](help:cancellation), interrupts the running turn and
-  then cancels anything else you started, as it does everywhere. The
+- **`<Esc><Esc>` while you type.** The first `<Esc>` leaves
+  Terminal-Insert, as in every terminal, and an `<Esc>` in
+  Normal-in-terminal goes to the agent. Once you are in Normal, one
+  `<Esc>` does it. It also backs out of the agent's menus, as `<Esc>`
+  does in Claude Code.
+- **`<C-g>` in Normal-in-terminal**, the editor's
+  [cancel](help:cancellation): it interrupts the running turn and then
+  cancels anything else you started, as it does everywhere. The
   interrupt is contributed by `claude-code-mode`, so it only fires on
   the `:claude` buffer, and `<C-c>` stays free for the global chords
   (magit's `<C-c>g` and `<C-c>f`) there as anywhere.
 - **`:claude-interrupt`** — the explicit ex-command, usable from
   anywhere.
 
-Both forward an interrupt (`<Esc>`, `0x1b`) to the running `claude`
-CLI — the signal Claude Code uses to cancel the current turn.
-
-Why not just press `<Esc>`? The agent runs in a [terminal
-buffer](help:terminal-mode), and there `<Esc>` is **modal** — it leaves
-Terminal-Insert and drops you into Normal-in-terminal (so you can
-scroll the agent's output with vim motions). That first `<Esc>` never
-reaches the agent, so it can't interrupt on its own. `<C-g>` (in
-Normal-in-terminal) and `:claude-interrupt` are the explicit ways to
-forward the signal. Note the scope: `<C-g>` interrupts only in
-Normal-in-terminal — while you're typing in Terminal-Insert, every key
-goes to the agent's terminal, `<C-c>` included, as in any terminal.
+Each sends the running `claude` CLI an `<Esc>` (`0x1b`), the signal
+Claude Code uses to cancel the current turn. A single `<Esc>` while you
+type only leaves Terminal-Insert, and `<C-g>` while you type is not
+lattice's: every key but `<C-\>` goes to the agent's terminal, `<C-g>`
+and `<C-c>` included, as in any terminal.
 
 ---
 

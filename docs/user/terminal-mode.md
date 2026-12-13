@@ -72,9 +72,10 @@ returns to the latest output.
 
 To stop typing:
 
-- **`<Esc>`** works by default. If you run programs that need `<Esc>`
-  themselves, such as vim, turn this off with
-  `:set terminal.esc-exits=false`.
+- **`<Esc>`** works by default. A program that needs `<Esc>` itself gets
+  it from a second `<Esc>`: the first stops typing, and `<Esc>` when not
+  typing goes to the program. If you would rather the first one went
+  there, as in vim, turn this off with `:set terminal.esc-exits=false`.
 - **`<C-\><C-n>`** always works. If you press another key after
   `<C-\>`, the program gets both.
 

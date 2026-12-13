@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.13 — 2026-12-13
 
 ### Added
 - **`:history jumps` lists the jump list; `:picker jumps` is gone.** The picker belongs to `jump-list-mode` now and is named `jumps-history`, like every other history. `:help history` is a new page listing every kind, its keys, what it records and what `<CR>` does; every history lists newest first. See [`history`](help:history).

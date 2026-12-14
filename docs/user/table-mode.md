@@ -14,7 +14,12 @@ A table is a run of lines starting with `|`:
 ```
 
 `table-mode` turns that into something you can edit rather than something you
-have to hand-space. It is on in **markdown and org buffers** and nowhere else.
+have to hand-space. It is on in **markdown and org buffers**, and in the
+`:llm` and `:opencode` chats, which switch it on with themselves. In a chat
+the reply is history: the keys leave a reply's tables alone, and a table
+you type into the prompt edits like any other. On a table row in the prompt,
+`<CR>` goes to the next row, as it does in a table anywhere; on any other
+line it sends.
 
 ---
 

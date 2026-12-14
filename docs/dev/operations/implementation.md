@@ -7664,7 +7664,7 @@ Design: [`../architecture/org-roam.md`](../architecture/org-roam.md) §6.4–6.5
 [`../architecture/org-properties.md`](../architecture/org-properties.md).
 Slice plan: [`slice-plans/org-pkos.md`](slice-plans/org-pkos.md).
 
-## Mode styling, owned implications (MI/TS, 2026-12-14 — 🚧 MI.1 ✅)
+## Mode styling, owned implications (MI/TS, 2026-12-14 — ✅ MI.1–2, TS.1–5)
 
 From reviewing the LLM chat buffer. Its turn labels were plain text and its
 tables, like every markdown table, were unstyled. A mode can now style text it

@@ -135,6 +135,7 @@ impl Mode for LlmChatMode {
             vec![
                 ReplMode::mode_id(),
                 crate::conversation::turns::ConversationTurnsMode::mode_id(),
+                lattice_mode::TableMode::mode_id(),
             ]
         })
     }

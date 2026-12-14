@@ -524,3 +524,82 @@ async fn the_turn_keys_step_between_turn_labels() {
     );
     assert_eq!(editor.cursor.line, you, "a count steps two turns");
 }
+
+/// Apply the edits a command handed the peer, through the body both peers
+/// call, so the host's edit gates see them as they would in a running editor.
+fn apply_peer_edits(editor: &mut Editor, out: &DispatchOutcome) {
+    fn walk(editor: &mut Editor, e: &lattice_grammar::Effect) {
+        match e {
+            lattice_grammar::Effect::ApplyEdit {
+                target,
+                edit,
+                cursor,
+            } => editor.apply_edit_effect_inline(*target, edit.clone(), *cursor),
+            lattice_grammar::Effect::Many(v) => v.iter().for_each(|e| walk(editor, e)),
+            _ => {}
+        }
+    }
+    for e in &out.effects {
+        walk(editor, e);
+    }
+}
+
+/// The chat major brings `table-mode`. Its keys never edit the transcript:
+/// `<Tab>` on a reply's table would realign it, and the reply is history.
+/// A table typed into the prompt is the user's, and aligns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn table_mode_aligns_the_prompt_and_leaves_the_transcript_alone() {
+    let addr = serve(Duration::ZERO);
+    let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
+    chats(&editor).set_config(config_for(addr));
+    let id = open_chat(&mut editor);
+    assert!(settle(&mut editor, |e| text_of(e, id) == "> ").await);
+    let session = chats(&editor).for_buffer(id).unwrap();
+    session.store.mutate(&session.key, |c| {
+        c.push_user_text("q");
+        c.extend_text(Role::Assistant, "| a | bb |\n|-|-|\n| 1 | 2 |");
+    });
+    assert!(settle_woken(&mut editor, |e| text_of(e, id).contains("| 1 | 2 |")).await);
+    assert!(
+        editor
+            .active_modes
+            .get(&id)
+            .is_some_and(|m| m.is_active(lattice_mode::TableMode::mode_id())),
+        "the chat major brings table-mode"
+    );
+
+    let before = text_of(&editor, id);
+    let row = line_of(&before, "| a | bb |");
+    editor.cursor = Position::new(row, 2);
+    editor.modal = lattice_grammar::ModalState::Normal;
+    let mut partial: Vec<KeyChord> = Vec::new();
+    let (_, out) = editor.dispatch_chord_with_outcome(chord("<Tab>"), &mut partial);
+    apply_peer_edits(&mut editor, &out);
+    assert_eq!(
+        text_of(&editor, id),
+        before,
+        "the transcript's table is history"
+    );
+
+    let prompt = before.lines().count() as u32 - 1;
+    let typed = editor.apply_edit_blocking(Edit::insert(
+        Position::new(prompt, 2),
+        "q\n| x | yy |\n|-|-|",
+    ));
+    assert!(typed.is_ok(), "{typed:?}");
+    editor.cursor = Position::new(prompt + 1, 2);
+    let align = editor
+        .registry
+        .load()
+        .id_by_name(lattice_mode::modes::table::mode::ALIGN)
+        .expect("table-mode registers its actions");
+    let mut out = DispatchOutcome::default();
+    editor.dispatch_invocation(lattice_grammar::CommandInvocation::of(align), &mut out);
+    apply_peer_edits(&mut editor, &out);
+    let after = text_of(&editor, id);
+    assert!(
+        after.ends_with("| x | yy |\n|---|----|"),
+        "the prompt's table aligns: {after:?}"
+    );
+    assert!(after.starts_with(&before[..before.len() - 2]), "{after:?}");
+}

@@ -269,6 +269,7 @@ fn ai_conversation_implies() -> &'static [ModeId] {
         vec![
             ReplMode::mode_id(),
             crate::conversation::turns::ConversationTurnsMode::mode_id(),
+            lattice_mode::TableMode::mode_id(),
         ]
     })
 }
@@ -524,15 +525,16 @@ mod tests {
     }
 
     /// The major implies `repl-mode`, which brings the generic insert-entry
-    /// surface onto the conversation buffer, and the turn keys.
+    /// surface onto the conversation buffer, the turn keys, and `table-mode`.
     #[test]
-    fn implies_repl_mode_and_the_turn_keys() {
+    fn implies_repl_mode_the_turn_keys_and_table_mode() {
         let mode = AiConversationMode::new();
         assert_eq!(
             <AiConversationMode as Mode>::implies(&mode),
             &[
                 ReplMode::mode_id(),
                 crate::conversation::turns::ConversationTurnsMode::mode_id(),
+                lattice_mode::TableMode::mode_id(),
             ],
         );
     }

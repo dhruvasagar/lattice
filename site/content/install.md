@@ -3,7 +3,7 @@ title = "Installation"
 description = "Install Lattice from a release archive, the install script, or source"
 +++
 
-Lattice 0.9 is an **alpha**. The editor is usable; the distribution is new.
+Lattice is an **alpha**. The editor is usable; the distribution is new.
 Binaries are unsigned — see [Gatekeeper](#macos-gatekeeper) below if macOS
 refuses to open one.
 
@@ -51,7 +51,7 @@ builds are best-effort and may be absent from a given release.
 Every archive unpacks to a relocatable prefix — put it anywhere:
 
 ```
-lattice-0.9.0-aarch64-macos/
+lattice-<version>-aarch64-macos/
   bin/lattice
   share/lattice/plugins/…   # bundled plugins; keep these beside bin/
 ```
@@ -70,12 +70,12 @@ Archives downloaded in a browser are quarantined, and macOS will refuse to
 run an unsigned binary. Clear the flag:
 
 ```sh
-xattr -dr com.apple.quarantine lattice-0.9.0-aarch64-macos
+xattr -dr com.apple.quarantine lattice-<version>-aarch64-macos
 ```
 
 Downloads made with `curl` — including the install script — are not
 quarantined, so this step only applies to browser downloads. There is no
-signed installer at 0.9; notarisation needs a paid certificate.
+signed installer yet; notarisation needs a paid certificate.
 
 ## From source
 
@@ -126,12 +126,12 @@ lattice --version
 ```
 
 Prints the version. To confirm the bundled plugins were found, open the
-editor and run `:plugins` — `auto-pair`, `treesitter-context`, `project` and `comment`
-should each be listed as `bundled`.
+editor and run `:plugins` — `auto-pair`, `treesitter-context`, `project`,
+`comment`, `lighthouse` and `refactor` should each be listed as `bundled`.
 
 ## Not yet available
 
-Homebrew, `cargo install`, `.dmg` and `.msi` are all post-0.9. See
+Homebrew, `cargo install`, `.dmg` and `.msi` are not available yet. See
 [known limitations](@/docs/start/known-limitations.md).
 
 ## Next steps

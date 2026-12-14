@@ -57,9 +57,31 @@ There is an `emacs-keys-mode` minor mode that provides `C-x` leader-style bindin
 
 Yes, as an out-of-repo WASM plugin — [`dhruvasagar/lattice-org-plugin`](https://github.com/dhruvasagar/lattice-org-plugin), documented at [org-mode](@/docs/config/org.md). It isn't bundled with the editor or the installer: each release is published ready-built, and one `[plugins.org]` table in `lattice.toml` installs it. [org-clients](@/plugins/org-clients.md), which keeps one org file per client, is built on top of it. The everything-is-a-buffer architecture is what makes it possible without any editor-side special-casing.
 
+### Does it have magit?
+
+Yes, built in: a port of the porcelain, not a status panel over `git`. The status buffer, staging by hunk, commit, rebase, blame, stash, log and transient menus, all driven with the vim grammar. `:magit-status` opens it. See [magit](@/docs/git/magit.md).
+
 ### Can I use elisp?
 
 No. Lattice uses WASM Component Model as the single extension substrate — no elisp, no embedded languages.
+
+## AI
+
+### Does Lattice have AI features?
+
+Yes, in two forms. Lattice calls a [language model](@/docs/llm/llm-guide.md) itself: `<leader>aa{motion}` asks about any text, `<leader>ar{motion}` rewrites it and opens the result as a diff to accept or reject, and `:llm` opens a chat in a buffer. Or run a [coding agent](@/docs/llm/coding-agents.md) — opencode, Claude Code or pi — in a buffer beside your code. Either way, an edit is a diff you review before anything is written.
+
+### Which models can I use? Can I run one locally?
+
+Anthropic, Gemini, and any OpenAI-compatible server, which includes local ones such as Ollama: three lines of `lattice.toml` and no key. A `model=` word at the start of one ask switches the model for that ask. See [configuring models](@/docs/llm/llm.md).
+
+### What does it send, and can a model run commands?
+
+Only what you ask about, plus any context you attach. `:llm-inspect` shows a request exactly as it went over the wire, with the key redacted. `.env` files, keys and certificates are never sent, and a project's config can add to that list but never remove from it. A model has no tools until you give it some; then its edits open as diffs and each shell command asks before it runs. See [what a request carries](@/docs/llm/llm-context-mode.md).
+
+### Can I use Claude Code, opencode or another agent?
+
+Yes. `:opencode` opens opencode's conversation in a lattice buffer, `:claude` runs Claude Code attached to this editor as its IDE, and `:pi` runs pi. Each needs its own CLI installed. With `:set llm.serve_tools`, `lattice --mcp` also hands any agent the plugins' tools. See [coding agents](@/docs/llm/coding-agents.md).
 
 ## Technical
 
@@ -103,7 +125,7 @@ See the [contributing guide](https://github.com/dhruvasagar/lattice/blob/main/CO
 
 ### Where do I report bugs?
 
-Open an issue on the [GitHub issue tracker](https://github.com/dhruvasagar/lattice/issues). Include your platform, Lattice version (`lattice --version`), and steps to reproduce.
+`:report-issue` in the editor drafts one with your build and platform already in it, and `:w` files it. Or open an issue on the [GitHub issue tracker](https://github.com/dhruvasagar/lattice/issues) by hand; include your platform, Lattice version (`lattice --version`), and steps to reproduce.
 
 ### Is there a chat or forum?
 

@@ -23,6 +23,46 @@
   </div>
 </section>
 
+{# The differentiators, before anything else: what no other editor ships in
+   this form. Same order as the demo series (docs/media/series/). #}
+<section class="features differentiators">
+  <div class="container">
+    <h2 class="section-title">What makes it different</h2>
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-icon">🤖</div>
+        <h3>AI through the vim grammar</h3>
+        <p><code>&lt;Space&gt;aa</code> asks a <a href="{{ get_url(path='@/docs/llm/llm-guide.md') }}">language model</a> about any motion: a function, a compiler error, a terminal's output. <code>&lt;Space&gt;ar</code> rewrites it, and the rewrite opens as a diff you accept or reject. Anthropic, Gemini or any OpenAI-compatible server, a local one included, and every request is <a href="{{ get_url(path='@/docs/llm/llm-inspect-mode.md') }}">open to inspect</a>.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🧑‍💻</div>
+        <h3>Coding agents, held to review</h3>
+        <p>Run <a href="{{ get_url(path='@/docs/llm/opencode-mode.md') }}">opencode</a>, <a href="{{ get_url(path='@/docs/llm/claude-code-mode.md') }}">Claude Code</a> or <a href="{{ get_url(path='@/docs/llm/pi-mode.md') }}">pi</a> in a buffer beside your code. An agent's edit opens as the same diff review, a command it wants to run asks first, and trust starts off. <a href="{{ get_url(path='@/docs/llm/coding-agents.md') }}">How agents work here →</a></p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🔀</div>
+        <h3>A real magit</h3>
+        <p>The porcelain, not a git wrapper. <a href="{{ get_url(path='@/docs/git/magit.md') }}">Stage by hunk, commit, rebase, blame and stash</a> through transient menus, with the vim grammar you already use. Git conflicts open in a <a href="{{ get_url(path='@/docs/git/diff-conflict-mode.md') }}">three-way diff</a>.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">📦</div>
+        <h3>Edit anything that is text</h3>
+        <p>The file tree, search results, a directory and a terminal are buffers, not panels. Edit <a href="{{ get_url(path='@/docs/navigation/project-search-mode.md') }}">project search results</a> and <code>:w</code> saves every file they came from. Rename files by editing an <a href="{{ get_url(path='@/docs/navigation/oil-mode.md') }}">oil listing</a>.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🦀</div>
+        <h3>Config is a program</h3>
+        <p>No Lua, no vimscript, no elisp. Your <a href="{{ get_url(path='@/docs/config/init.md') }}"><code>init.rs</code></a> is Rust compiled to WebAssembly: new commands, operators and modes, rebuilt and swapped in with <code>:reload-config</code>. Plugins such as <a href="{{ get_url(path='/plugins/org/') }}">org-mode</a> install from two lines of <code>lattice.toml</code>.</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🖥️</div>
+        <h3>One core, two renderers</h3>
+        <p>A GPU window, and a first-class terminal UI with the same modes, commands and plugins for SSH. The UI thread does no I/O, parsing or shaping: a keystroke reaches the screen in about 0.7&nbsp;ms in the terminal UI.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 {# The differentiator gallery. `shots = []` in data/gallery.toml renders
    NOTHING — no heading, no empty grid — so this ships before the captures do
    and lights up when they land. See docs/media/screenshot-ideas.md. #}
@@ -59,6 +99,11 @@
         <p>Operators, motions, text objects, registers, macros and marks, plus <a href="{{ get_url(path='@/docs/editing/surround-mode.md') }}">surround</a>, <a href="{{ get_url(path='@/docs/code/folding.md') }}">folding</a> and a <a href="{{ get_url(path='@/docs/editing/yank-ring.md') }}">yank ring</a>.</p>
       </div>
       <div class="feature-card">
+        <div class="feature-icon">🤖</div>
+        <h3>Models and agents</h3>
+        <p>Ask a hosted or local <a href="{{ get_url(path='@/docs/llm/llm-guide.md') }}">language model</a> about any text with a vim operator, rewrite it, or <a href="{{ get_url(path='@/docs/llm/llm-chat-mode.md') }}">chat</a> in a buffer. Give it <a href="{{ get_url(path='@/docs/llm/llm-tools-mode.md') }}">tools</a> for your project, the web and MCP servers, and review its edits as diffs. Or run a <a href="{{ get_url(path='@/docs/llm/coding-agents.md') }}">coding agent</a>: opencode, Claude Code or pi.</p>
+      </div>
+      <div class="feature-card">
         <div class="feature-icon">💡</div>
         <h3>Code intelligence</h3>
         <p><a href="{{ get_url(path='@/docs/code/lsp.md') }}">LSP</a> completion, diagnostics, rename, references and more. <code>:lsp-install</code> sets up <a href="{{ get_url(path='@/plugins/lighthouse.md') }}">12 common servers</a>. <a href="{{ get_url(path='@/docs/reference/snippet-mode.md') }}">Snippets</a> are built in.</p>
@@ -92,11 +137,6 @@
         <div class="feature-icon">📝</div>
         <h3>Writing</h3>
         <p>Markdown with readable links, and <a href="{{ get_url(path='@/docs/editing/table-mode.md') }}">table editing</a>. Add <a href="{{ get_url(path='@/docs/config/org.md') }}">org-mode</a> as a plugin with two lines of config.</p>
-      </div>
-      <div class="feature-card">
-        <div class="feature-icon">🤖</div>
-        <h3>Models and agents</h3>
-        <p>Ask a hosted or local <a href="{{ get_url(path='@/docs/llm/llm-guide.md') }}">language model</a> about any text with a vim operator, rewrite it, or <a href="{{ get_url(path='@/docs/llm/llm-chat-mode.md') }}">chat</a> in a buffer. Give it <a href="{{ get_url(path='@/docs/llm/llm-tools-mode.md') }}">tools</a> for your project, the web and MCP servers, and review its edits as diffs. Or run <a href="{{ get_url(path='@/docs/llm/claude-code-mode.md') }}">Claude Code</a> or <a href="{{ get_url(path='@/docs/llm/opencode-mode.md') }}">opencode</a>.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">🧭</div>

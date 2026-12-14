@@ -16,6 +16,6 @@ github_repo = "https://github.com/dhruvasagar/lattice"
 # CONTRIBUTING.md, site/content/faq.md and .github/ISSUE_TEMPLATE/config.yml
 # carry the same URL and cannot read this value — change all five together.
 discord_invite = "https://discord.gg/qbTW5gP4mz"
-tagline = "Combines vim's modal editing power with emacs's extensibility model on a non-blocking, multi-threaded core."
+tagline = "Vim's grammar and emacs's extensibility on a core where nothing blocks the UI, with a real magit, language models and coding agents reached through the same grammar, and a config that is a Rust program."
 # GitHub Actions dispatcher for the docs deploy workflow.
 deploy_ref = "https://github.com/dhruvasagar/lattice/actions/workflows/deploy-docs.yml"

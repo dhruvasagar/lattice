@@ -114,6 +114,7 @@ description = "The substrate everything else composes from: modes, keymaps, buff
 title = "Modes & keymaps"
 docs = [
   "architecture/mode-architecture",
+  "architecture/mode-styling",
   "architecture/keymap-architecture",
   "notes/mode-keymap-authoring",
   "architecture/typed-motion-dispatch",

@@ -8,7 +8,7 @@ related: [buffer, tree, split, pane, zoom, ex:e, ex:b, ex:zoom-pane]
 A *buffer* in lattice is anything you can navigate with motions:
 a code file, a help view, a file tree. Documents and trees both
 live in the same registry under one `BufferId` keyspace, so the
-same `:bn` / `:bp` / `:ls` / `:bd` / `:b N` commands work uniformly
+same `:bn` / `:bp` / `:ls` / `:bd` / `:b` commands work uniformly
 across kinds. *Panes* are the visible viewports the buffers render
 into; you arrange them with vim-style window splits.
 
@@ -196,7 +196,7 @@ Every entry in the registry carries a small set of flags:
 | `hidden`   | `false` | Reserved for "keep loaded without a window" (vim's `'hidden'`).  |
 
 Setting `listed = false` (vim's `:setlocal nobuflisted`) makes the
-buffer skip cycling but still reachable by id (`:b N`). v1 doesn't
+buffer skip cycling but still reachable through the `:b` picker. v1 doesn't
 yet expose a per-buffer `:set` interface for these flags --
 they're API knobs for plugins / future config.
 

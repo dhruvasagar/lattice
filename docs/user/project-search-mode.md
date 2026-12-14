@@ -11,11 +11,10 @@ view — one excerpt per match, grouped under each file's header. The
 scan runs off the UI thread, so results appear progressively and the
 editor stays responsive even on a large tree.
 
-> **Status:** `:search <query>` (literal, case-insensitive,
-> `.gitignore`-aware) + `<CR>` jump-to-source + `gr` refresh are
-> shipped. Regex and case-sensitive matching exist in the scan
-> engine but are not yet exposed as a user toggle — see
-> [Not yet configurable](#not-yet-configurable).
+A query is literal, case-insensitive and `.gitignore`-aware. `<CR>` jumps
+to the match's source and `gr` runs the search again. Regex and
+case-sensitive matching are not yet yours to choose; see
+[Not yet configurable](#not-yet-configurable).
 
 ---
 

@@ -103,7 +103,7 @@ newfile.rs<Esc>
 ```
 :Oil
 /old.rs<CR>          # search for the entry
-cw new.rs<Esc>       # change-word in place
+ccnew.rs<Esc>        # clear the row, type the new name
 :w
 ```
 

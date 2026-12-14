@@ -38,15 +38,13 @@ shows full metadata.
 | `:w PATH`                                     | Write to `PATH`                                                                                                                                                                                                                           |
 | `:wq` / `:x`                                  | Write + quit                                                                                                                                                                                                                              |
 | `:wa` / `:wall`                              | Write every modified file buffer, including ones no window shows (a rename with `lsp.save-workspace-edits` off leaves them that way). Read-only and file-less buffers are skipped. |
-| `:q` / `:quit`                                | Quit if buffer is clean. A form you write once refuses while it holds text you have not submitted ([`form-mode`](help:form-mode)) |
+| `:q` / `:quit`                                | Quit if buffer is clean. Quitting the editor also stops the language servers, MCP servers, compile runs and plugin jobs it started. A form you write once refuses while it holds text you have not submitted ([`form-mode`](help:form-mode)) |
 | `:q!`                                         | Quit unconditionally                                                                                                                                                                                                                      |
 | `:e PATH` / `:edit`                           | Open `PATH` in active pane; a path with no file yet opens an empty `[New]` buffer that `:w` creates                                                                                                                                       |
 | `:e!`                                         | Reload current file from disk                                                                                                                                                                                                             |
 | `:bn` / `:bnext`                              | Cycle to next buffer                                                                                                                                                                                                                      |
 | `:bp` / `:bprev`                              | Cycle to previous buffer                                                                                                                                                                                                                  |
-| `:b N`                                        | Switch to buffer #N                                                                                                                                                                                                                       |
-| `:b PATTERN`                                  | Switch to buffer matching PATTERN                                                                                                                                                                                                         |
-| `:buffers` / `:b`                             | Open the fuzzy buffer switcher (picker)                                                                                                                                                                                                   |
+| `:buffers` / `:b`                             | Open the fuzzy buffer switcher (picker). `:b` takes no argument yet: `:b N` and `:b NAME` are refused, so type to filter instead                                                                                                                                                                                                   |
 | `:history [kind]` | Fuzzy picker over history. `commands` (default): command line (`q:`). `searches`: search line (`q/` / `q?`). `pane-buffers`: this pane's buffer trail (`<C-6>` / `<C-7>`). `shell`: shell commands run (`q!`). `filter`: filter commands run (`q|`). `edits`: every change to an open file, newest first (`g;` / `g,` walk one buffer's). `jumps`: where you jumped from (`<C-o>` / `<C-i>`). And any kind a plugin's history declares. `:picker` does not open histories. `<CR>` loads into the prompt / walks to the stop; does not run |
 | `:bd` / `:bdelete`                            | Close active buffer                                                                                                                                                                                                                       |
 | `:bd!`                                        | Close even if dirty                                                                                                                                                                                                                       |
@@ -183,8 +181,11 @@ See [`lsp`](help:lsp) for the full inventory. Most-used:
 | `:hover [TEXT]` | Open a hover popup with `TEXT` (testing path) |
 | `:HoverClose`   | Dismiss active hover popup                    |
 | `:42`           | Jump to line 42                               |
-| `:'a,'b!CMD`    | (Future) Filter range through external `CMD`  |
-| `:!CMD`         | (Future) Run external `CMD`                   |
+| `:'a,'b!CMD`    | Filter the range through `CMD` ([shell commands](help:ex-commands#shell-commands)) |
+| `:!CMD`         | Run `CMD` in your shell; `:!!` runs the last one again |
+| `:version`      | This build's version, renderer, plugin API and paths ([version-mode](help:version-mode)) |
+| `:report-issue [TEXT]` | Draft a bug report with `:version` attached; `:w` files it ([report-issue-mode](help:report-issue-mode)) |
+| `:reload-config` | Re-read `lattice.toml`, its `[plugins]`, and rebuild `init.rs` ([init](help:init)) |
 
 ---
 

@@ -16,7 +16,9 @@ docs/
 ## user/
 
 Hand-written reference for end users. What `:help [topic]` opens
-in-editor — the `<topic>.md` filename is the topic name.
+in-editor — the `<topic>.md` filename is the topic name. The table below
+is a starting sample; [user/README.md](user/README.md) is the full
+catalogue, and `site/data/nav.toml` is the order the website reads it in.
 
 | Topic                      | File                                       |
 |----------------------------|--------------------------------------------|
@@ -25,7 +27,8 @@ in-editor — the `<topic>.md` filename is the topic name.
 | Ex-commands                | [user/ex-commands.md](user/ex-commands.md) |
 | Folding                    | [user/folding.md](user/folding.md)         |
 | Buffers + panes            | [user/buffers.md](user/buffers.md)         |
-| File tree & Oil            | [user/filetree-oil.md](user/oil-mode.md) |
+| File tree                  | [user/file-tree-mode.md](user/file-tree-mode.md) |
+| Oil (editable directories) | [user/oil-mode.md](user/oil-mode.md) |
 | Languages                  | [user/languages.md](user/languages.md)     |
 | Insert completion          | [user/completion.md](user/completion.md)   |
 | Modes (major + minor)      | [user/modes.md](user/modes.md)             |
@@ -33,6 +36,8 @@ in-editor — the `<topic>.md` filename is the topic name.
 | `lsp-mode` umbrella        | [user/lsp-mode.md](user/lsp-mode.md)       |
 | Options / configuration    | [user/options.md](user/options.md)         |
 | Plugins                    | [user/plugins.md](user/plugins.md)         |
+| Language models            | [user/llm-guide.md](user/llm-guide.md)     |
+| Magit                      | [user/magit.md](user/magit.md)             |
 
 The `lattice-help` crate embeds these into the binary at build time
 (`crates/lattice-help/build.rs` auto-discovers every `docs/user/**/*.md`),
@@ -44,11 +49,12 @@ itself. A new topic is just a new `docs/user/<topic>.md`.
 
 The design specs. **Authoritative for "what is lattice supposed to
 be."** Read these to understand a subsystem's invariants before
-changing it.
+changing it. The table names the load-bearing ones; every fragment is
+listed, by area, in the website's dev docs (`site/data/dev-nav.toml`).
 
 | Doc                                                              | What it covers                                                                                  |
 |------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| [design.md](dev/architecture/design.md)                          | The full design spec (v0.4). Three-layer architecture, vim grammar, plugin host, perf budgets. |
+| [design.md](dev/architecture/design.md)                          | The full design spec (v0.6). Three-layer architecture, vim grammar, plugin host, perf budgets. |
 | [mode-architecture.md](dev/architecture/mode-architecture.md)    | Major + minor modes, option resolution layer stack, customize, introspection.                  |
 | [keymap-architecture.md](dev/architecture/keymap-architecture.md)| Layered keymap registry, chord trie, dispatch.                                                  |
 | [lsp-architecture.md](dev/architecture/lsp-architecture.md)      | LSP supervisor / actor / client, attach lifecycle, capability gating.                          |
@@ -106,13 +112,13 @@ Ongoing tracking docs.
 | Doc                                                     | What it covers                                                         |
 |---------------------------------------------------------|------------------------------------------------------------------------|
 | [lsp-features.md](dev/notes/lsp-features.md)            | LSP feature checklist with per-feature status notes.                    |
-| [ui-tui-refactor.md](dev/archive/ui-tui-refactor.md)      | The `lattice-ui-tui` decomposition into per-feature App submodules.     |
 
 ## dev/archive/
 
 Historical planning + audit artefacts for work that has fully
 landed. Each file carries a `> **Status: ✅ Completed.**` banner
-pointing to the closing slice. See
+pointing to the closing slice — the `lattice-ui-tui` decomposition
+([ui-tui-refactor.md](dev/archive/ui-tui-refactor.md)) is one. See
 [`dev/archive/README.md`](dev/archive/README.md) for the index.
 
 ## When to read which

@@ -645,6 +645,7 @@ out of date. What it cannot tell you is which seam a goal needs:
 |---|---|---|
 | add an operator, motion, text object, action or ex-command | `grammar` + `grammar-callbacks` | [operator](plugin-patterns.md#an-operator), [action](plugin-patterns.md#an-action-bound-to-keys), [motion / text object](plugin-patterns.md#a-motion-or-a-text-object), [ex-command](plugin-patterns.md#an-ex-command) |
 | own a mode, its keymap and its options | `modes`, `config`, `keymap` | [mode + options](plugin-patterns.md#a-mode-that-owns-your-surface-and-its-options) |
+| make a mode's buffers forms (`:w` submits, `C-c C-k` discards), or say what `gr` and `<Tab>` run in them | `modes`: the `form`, `refresh-action` and `fold-toggle-action` fields of `mode-declaration` | reference: [`modes`](../reference/plugin-api/modes.md); what a user sees: [forms](../../user/form-mode.md) |
 | contribute a picker | `picker-registry` + `picker-source` | [picker](plugin-patterns.md#a-picker) |
 | react to editor events, timers, file changes | `events`, `host-services` | [events](plugin-patterns.md#reacting-to-events-and-time) |
 | read buffer text or the syntax tree | `buffer`, `tree-sitter` | [buffer + tree](plugin-patterns.md#reading-the-buffer-and-the-syntax-tree) |

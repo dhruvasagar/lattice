@@ -17,8 +17,9 @@ tree-sitter context header.
 :plugins
 ```
 
-`auto-pair`, `treesitter-context`, `project` and `comment` should each be listed with
-SOURCE `bundled`. If the list is empty, the editor found no plugin
+`auto-pair`, `treesitter-context`, `project`, `comment`, `lighthouse` and
+`refactor` should each be listed with SOURCE `bundled`
+([core-plugins](help:core-plugins) says what each one does). If the list is empty, the editor found no plugin
 directory. Lattice looks in this order:
 
 1. `$LATTICE_RUNTIME/plugins`
@@ -135,6 +136,8 @@ the alternate screen.
 
 ## Filing a bug
 
-Include your platform, `lattice --version`, whether `:plugins` shows four
+Include your platform, `lattice --version`, whether `:plugins` shows six
 `bundled` rows, and the relevant `:messages` output.
-[Open an issue](https://github.com/dhruvasagar/lattice/issues).
+`:report-issue` drafts the issue with the build and platform already in it
+([report-issue-mode](help:report-issue-mode)), or
+[open one](https://github.com/dhruvasagar/lattice/issues) by hand.

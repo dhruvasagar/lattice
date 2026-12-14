@@ -51,7 +51,8 @@ here.
 ## Grammar and commands not yet implemented
 
 - In `:!cmd`: `%` / `#` for file names, `!!` followed by more text (vim
-  appends it to the last command), and `:r !cmd`.
+  appends it to the last command), and `:r !cmd`. `:!!` on its own does
+  work: it runs the last shell command again.
 - A few ex-range forms: `;` between addresses, `\/` / `\?` / `\&`, and `*`.
   Everything else in [ranges](help:ex-commands) works. Range commands
   beyond `:d`, `:y`, `:>`, `:<`, `:s`, `:g` and `:narrow` — `:m`, `:t`,
@@ -59,11 +60,8 @@ here.
 - A substitute with a range other than `%` has no live preview.
 - Completion inside `:s/.../.../`.
 - `:autocmd` / `:add-hook`.
-- `:customize` applies a change for the session only; there is no
-  `:customize-save` yet, so copy a line into `lattice.toml` to keep it.
-- `:history-*` (the dashed spelling) does not exist; use `:history
-  [commands|searches|pane-buffers]` instead — it ships today with all three
-  kinds.
+- `:history-*` (the dashed spelling) does not exist; use `:history <kind>`
+  instead. [history](help:history) lists every kind.
 - Terminal buffers: mouse passthrough.
 
 ## Deliberately absent
@@ -83,3 +81,5 @@ here.
 [Open an issue](https://github.com/dhruvasagar/lattice/issues) with your
 platform, `lattice --version`, and whether `:plugins` lists the six bundled
 plugins. If it doesn't, say so — that is its own bug and it hides others.
+`:report-issue` drafts the issue with the build and platform already in it
+([report-issue-mode](help:report-issue-mode)).

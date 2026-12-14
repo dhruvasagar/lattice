@@ -114,6 +114,7 @@ Prefix motions and operators with a number: `3j` (down 3), `d5w` (delete 5 words
 | `:recent` | Recently-edited files |
 | `:buffers` `:b` | Buffer switcher |
 | `:colorscheme` | Theme picker, with live preview |
+| `:history [kind]` | Go back to something you did: `commands` (`q:`), `searches` (`q/`), `shell` (`q!`), `filter`, `edits`, `jumps`, `pane-buffers` |
 
 ## Picker (within picker)
 
@@ -220,6 +221,7 @@ see the [language models guide](help:llm-guide).
 | `` `{a-z} `` | Jump to mark line + column |
 | `'<` / `'>` | Jump to the start / end line of the last Visual selection (`` `< `` / `` `> `` for the column) |
 | `<C-o>` `<C-i>` | Walk the jump list back / forward |
+| `g;` `g,` | Walk this buffer's change list back / forward: the places you edited |
 
 ## Options
 

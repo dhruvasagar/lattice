@@ -9,9 +9,10 @@ The mode where your keystrokes reach the **shell** instead of the
 editor. A new [terminal buffer](help:terminal-mode) starts here. Press
 `<Esc>` or `C-\ C-n` to leave, and `i`, `a`, `I` or `A` to come back.
 
-If a program inside the terminal needs `<Esc>` itself, such as vim, set
-`terminal.esc-exits` to `false`. `<Esc>` then goes to the program, and
-`C-\ C-n` is the way out.
+A program inside the terminal that needs `<Esc>` itself, such as vim, gets
+it from a second `<Esc>`: the first stops typing, and `<Esc>` when not
+typing goes to the program. To send it the first one instead, set
+`terminal.esc-exits` to `false`; `C-\ C-n` is then the way out.
 
 ## Why it's a minor mode and not Insert
 

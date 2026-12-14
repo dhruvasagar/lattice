@@ -3,7 +3,7 @@
 How a mode styles text it does not own the grammar for: the turn labels in a
 chat transcript, the borders and header of a pipe table. Sequencing lives in
 the slice plan,
-[`../operations/slice-plans/mode-styling.md`](../operations/slice-plans/mode-styling.md).
+[`../operations/slice-plans/archive/mode-styling.md`](../operations/slice-plans/archive/mode-styling.md).
 
 ## 1. The problem
 

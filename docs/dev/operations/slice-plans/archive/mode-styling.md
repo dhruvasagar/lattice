@@ -1,8 +1,8 @@
 # Mode styling, owned implications — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-14).** Sequencing companion to the design
-> fragment [`../../architecture/mode-styling.md`](../../architecture/mode-styling.md)
-> and to [`../../architecture/mode-architecture.md`](../../architecture/mode-architecture.md)
+> **Status: ✅ COMPLETE (2026-12-14), archived.** Sequencing companion to the design
+> fragment [`../../../architecture/mode-styling.md`](../../../architecture/mode-styling.md)
+> and to [`../../../architecture/mode-architecture.md`](../../../architecture/mode-architecture.md)
 > §7.2 ("Implied minors are owned").
 
 Came out of reviewing the LLM chat buffer. Its markdown, fenced code and

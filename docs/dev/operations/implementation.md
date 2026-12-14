@@ -7675,7 +7675,7 @@ are fixed: a swapped-away major now takes the minors it switched on, and
 plugin modes can declare `implies` (plugin API 0.11.0).
 Design: [`../architecture/mode-styling.md`](../architecture/mode-styling.md),
 [`../architecture/mode-architecture.md`](../architecture/mode-architecture.md) §7.2.
-Slice plan: [`slice-plans/mode-styling.md`](slice-plans/mode-styling.md).
+Slice plan: [`slice-plans/archive/mode-styling.md`](slice-plans/archive/mode-styling.md).
 
 ---
 

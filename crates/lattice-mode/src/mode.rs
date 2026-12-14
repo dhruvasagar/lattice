@@ -659,8 +659,13 @@ pub trait Mode: Send + Sync + 'static {
     /// Every id must be registered, or activation fails with
     /// [`ModeActivationError::UnregisteredDependency`]. The whole tree is
     /// validated and recorded before any hook runs; hooks then run parent
-    /// first, depth-first. Deactivating a minor cascade-deactivates the
-    /// minors it implied (deactivating a major does not).
+    /// first, depth-first.
+    ///
+    /// The minors this mode switches on are its own: when it goes — a minor
+    /// deactivated, a major swapped for another or deactivated — they go
+    /// too. A minor that was already active, that the user switched on by
+    /// name, or that another active mode (the incoming major included) also
+    /// pulls in, stays. Reloading a major keeps them.
     fn implies(&self) -> &[ModeId] {
         &[]
     }

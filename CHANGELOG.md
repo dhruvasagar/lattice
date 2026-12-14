@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Changing a buffer's major mode switches off the minor modes the old one switched on.** A mode can switch other minor modes on (the magit buffers switch on `magit-core-mode`), and those stayed on after the major was swapped away. Now they go with it, unless you switched one on yourself or the new major uses it too, in which case it keeps running. Switching a minor mode off likewise leaves alone any mode you had switched on before it. See [`modes`](help:modes).
+
 ## 0.10.13 — 2026-12-13
 
 ### Added

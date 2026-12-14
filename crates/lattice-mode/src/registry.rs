@@ -540,6 +540,11 @@ impl ModeRegistry {
             });
             let _ = guards.remove(buffer, prev_id);
             active.set_major(None);
+            // A swap takes the old major's minors with it; a reload keeps
+            // them, since the same major pulls the same minors back in.
+            if prev_id != mode {
+                self.release_implied(active, guards, events, buffer, prev_id, Some(mode));
+            }
         }
 
         // Sync prefix: mutate active_modes BEFORE building the
@@ -595,6 +600,9 @@ impl ModeRegistry {
         mode: ModeId,
         caps: CapabilitySet,
     ) -> Result<(), ModeActivationError> {
+        // Asked for by name: whichever mode pulled it in earlier no longer
+        // owns it, so that mode going away leaves it on.
+        active.claim(mode);
         let mut plan: Vec<CascadeStep> = Vec::new();
         self.validate_and_record_minor(active, &mut plan, buffer, mode, caps, guards)?;
         // `plan` is empty when the minor was already active (no
@@ -718,7 +726,7 @@ impl ModeRegistry {
             }
             let at = plan.len();
             self.validate_and_record_minor(active, plan, buffer, dep, caps, guards)?;
-            mark_implied(plan, at, dep, mode);
+            mark_implied(active, plan, at, dep, mode);
         }
         // RV.1 (2026-08-10): a mode that declares a refresh action pulls
         // in `refreshable-view-mode`, which owns the shared `gr` chord.
@@ -738,7 +746,7 @@ impl ModeRegistry {
                 if self.is_registered(shared) {
                     let at = plan.len();
                     self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
-                    mark_implied(plan, at, shared, mode);
+                    mark_implied(active, plan, at, shared, mode);
                 } else {
                     tracing::debug!(
                         %mode,
@@ -759,7 +767,7 @@ impl ModeRegistry {
                 if self.is_registered(shared) {
                     let at = plan.len();
                     self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
-                    mark_implied(plan, at, shared, mode);
+                    mark_implied(active, plan, at, shared, mode);
                 } else {
                     tracing::debug!(
                         %mode,
@@ -777,7 +785,7 @@ impl ModeRegistry {
                 if self.is_registered(shared) {
                     let at = plan.len();
                     self.validate_and_record_minor(active, plan, buffer, shared, caps, guards)?;
-                    mark_implied(plan, at, shared, mode);
+                    mark_implied(active, plan, at, shared, mode);
                 } else {
                     tracing::debug!(
                         %mode,
@@ -806,11 +814,9 @@ impl ModeRegistry {
         if !active.has_minor(mode) {
             return Ok(());
         }
-        let entry = self
-            .modes
-            .get(&mode)
-            .ok_or(ModeActivationError::NotRegistered(mode))?;
-        let implies: Vec<ModeId> = entry.implies().to_vec();
+        if !self.modes.contains_key(&mode) {
+            return Err(ModeActivationError::NotRegistered(mode));
+        }
         events.publish(Event::MinorDeactivated {
             buffer,
             minor: mode.as_str().to_string(),
@@ -820,15 +826,57 @@ impl ModeRegistry {
         // owns it briefly).
         let _ = guards.remove(buffer, mode);
         active.remove_minor(mode);
-        // Cascade-deactivate every implied minor that's still
-        // active.
-        for &dep in &implies {
-            if !active.has_minor(dep) {
+        // Take down the minors this one switched on, and only those: a
+        // minor the user turned on first, or one another active mode
+        // still pulls in, stays.
+        self.release_implied(active, guards, events, buffer, mode, None);
+        Ok(())
+    }
+
+    /// Whether `by`'s declarations pull `minor` in: its `implies()`, or a
+    /// shared minor one of its declarations implies (the `gr`, `<Tab>` and
+    /// form minors [`Self::record_implies_cascade`] adds).
+    fn pulls_in(&self, by: ModeId, minor: ModeId) -> bool {
+        let Some(entry) = self.modes.get(&by) else {
+            return false;
+        };
+        entry.implies().contains(&minor)
+            || (entry.refresh_action().is_some() && minor == crate::RefreshableViewMode::mode_id())
+            || (entry.fold_toggle_action().is_some() && minor == crate::FoldableViewMode::mode_id())
+            || (entry.form().is_some() && minor == crate::FormMode::mode_id())
+    }
+
+    /// `by` has gone: deactivate the minors it switched on.
+    ///
+    /// A minor that `successor` (the major replacing `by`) or another
+    /// still-active mode also pulls in is handed to that mode instead, so
+    /// it keeps running — its Guard is not dropped and rebuilt — and goes
+    /// when its new owner does. Never fails: a minor that cannot be
+    /// deactivated is logged and left, rather than aborting the swap that
+    /// asked.
+    fn release_implied(
+        &self,
+        active: &mut ActiveModes,
+        guards: &GuardStoreHandle,
+        events: &Arc<lattice_runtime::EventBus>,
+        buffer: BufferId,
+        by: ModeId,
+        successor: Option<ModeId>,
+    ) {
+        for minor in active.implied_minors_of(by) {
+            let heir = successor.filter(|s| self.pulls_in(*s, minor)).or_else(|| {
+                active
+                    .ids()
+                    .find(|&m| m != by && m != minor && self.pulls_in(m, minor))
+            });
+            if let Some(heir) = heir {
+                active.set_implied_by(minor, heir);
                 continue;
             }
-            self.deactivate_minor(active, guards, events, buffer, dep)?;
+            if let Err(e) = self.deactivate_minor(active, guards, events, buffer, minor) {
+                tracing::warn!(%by, %minor, error = %e, "could not deactivate an implied minor");
+            }
         }
-        Ok(())
     }
 
     /// Deactivate the active major mode (if any). Synchronous.
@@ -852,6 +900,7 @@ impl ModeRegistry {
         });
         let _ = guards.remove(buffer, mode);
         active.set_major(None);
+        self.release_implied(active, guards, events, buffer, mode, None);
         Ok(())
     }
 
@@ -1016,11 +1065,20 @@ struct CascadeStep {
 /// Record that the step `validate_and_record_minor` pushed at `at`, for
 /// `mode`, was pulled in by `by`. Nothing was pushed when `mode` was already
 /// active, and then there is nothing to record.
-fn mark_implied(plan: &mut [CascadeStep], at: usize, mode: ModeId, by: ModeId) {
+fn mark_implied(
+    active: &mut ActiveModes,
+    plan: &mut [CascadeStep],
+    at: usize,
+    mode: ModeId,
+    by: ModeId,
+) {
     if let Some(step) = plan.get_mut(at)
         && step.mode == mode
     {
         step.implied_by = Some(by);
+        // Only a minor this cascade switched on is `by`'s: one that was
+        // already active pushed no step, and keeps whoever owned it.
+        active.set_implied_by(mode, by);
     }
 }
 
@@ -1868,6 +1926,196 @@ mod tests {
         );
         assert!(a.has_minor(rlnum));
         assert!(a.has_minor(lnum));
+    }
+
+    // ── Implied minors belong to the mode that pulled them in ─────────
+
+    fn major_on(r: &ModeRegistry, a: &mut ActiveModes, g: &GuardStoreHandle, id: ModeId) {
+        r.activate_major(
+            a,
+            g,
+            &cfg(),
+            &evts(),
+            &svcs(),
+            buf(),
+            id,
+            CapabilitySet::empty(),
+        )
+        .unwrap();
+    }
+
+    fn minor_on(r: &ModeRegistry, a: &mut ActiveModes, g: &GuardStoreHandle, id: ModeId) {
+        r.activate_minor(
+            a,
+            g,
+            &cfg(),
+            &evts(),
+            &svcs(),
+            buf(),
+            id,
+            CapabilitySet::empty(),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_major_swap_deactivates_the_minors_the_old_major_implied() {
+        let table = MockMode::minor("table-mode");
+        let dropped = table.deactivate_calls.clone();
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(table).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let rs = r.register(MockMode::major("rs-mode")).unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        assert!(a.has_minor(tbl));
+        assert_eq!(a.implied_by(tbl), Some(md));
+        major_on(&r, &mut a, &g, rs);
+        assert!(!a.has_minor(tbl), "rs-mode never asked for table-mode");
+        assert!(!g.contains(buf(), tbl));
+        assert_eq!(dropped.load(Ordering::SeqCst), 1, "its Guard dropped");
+    }
+
+    #[tokio::test]
+    async fn deactivating_a_major_deactivates_the_minors_it_implied() {
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(MockMode::minor("table-mode")).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        r.deactivate_major(&mut a, &g, &evts(), buf()).unwrap();
+        assert!(!a.has_minor(tbl));
+    }
+
+    #[tokio::test]
+    async fn a_major_swap_keeps_a_minor_the_user_switched_on_first() {
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(MockMode::minor("table-mode")).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let rs = r.register(MockMode::major("rs-mode")).unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        minor_on(&r, &mut a, &g, tbl);
+        major_on(&r, &mut a, &g, md);
+        assert_eq!(a.implied_by(tbl), None, "already on: not md-mode's");
+        major_on(&r, &mut a, &g, rs);
+        assert!(a.has_minor(tbl));
+    }
+
+    #[tokio::test]
+    async fn a_major_swap_keeps_a_minor_the_user_switched_on_by_name_later() {
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(MockMode::minor("table-mode")).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let rs = r.register(MockMode::major("rs-mode")).unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        minor_on(&r, &mut a, &g, tbl);
+        assert_eq!(a.implied_by(tbl), None, "asked for by name: claimed");
+        major_on(&r, &mut a, &g, rs);
+        assert!(a.has_minor(tbl));
+    }
+
+    #[tokio::test]
+    async fn a_major_swap_hands_a_shared_minor_to_the_incoming_major() {
+        let table = MockMode::minor("table-mode");
+        let (built, dropped) = (table.activate_calls.clone(), table.deactivate_calls.clone());
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(table).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let org = r
+            .register(MockMode::major("org-mode").implying(tbl))
+            .unwrap();
+        let rs = r.register(MockMode::major("rs-mode")).unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        major_on(&r, &mut a, &g, org);
+        assert!(a.has_minor(tbl));
+        assert_eq!(a.implied_by(tbl), Some(org));
+        assert_eq!(built.load(Ordering::SeqCst), 1, "kept running, not rebuilt");
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+        major_on(&r, &mut a, &g, rs);
+        assert!(!a.has_minor(tbl), "and goes with its new owner");
+    }
+
+    #[tokio::test]
+    async fn reloading_a_major_keeps_its_implied_minors_running() {
+        let table = MockMode::minor("table-mode");
+        let (built, dropped) = (table.activate_calls.clone(), table.deactivate_calls.clone());
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(table).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        major_on(&r, &mut a, &g, md);
+        assert!(a.has_minor(tbl));
+        assert_eq!(a.implied_by(tbl), Some(md));
+        assert_eq!(built.load(Ordering::SeqCst), 1);
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_minor_another_active_mode_implies_outlives_the_major_that_pulled_it_in() {
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(MockMode::minor("table-mode")).unwrap();
+        let other = r
+            .register(MockMode::minor("other-mode").implying(tbl))
+            .unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let rs = r.register(MockMode::major("rs-mode")).unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        minor_on(&r, &mut a, &g, other);
+        major_on(&r, &mut a, &g, rs);
+        assert!(a.has_minor(tbl), "other-mode still wants it");
+        assert_eq!(a.implied_by(tbl), Some(other));
+        r.deactivate_minor(&mut a, &g, &evts(), buf(), other)
+            .unwrap();
+        assert!(!a.has_minor(tbl), "and it goes with other-mode");
+    }
+
+    #[tokio::test]
+    async fn deactivating_a_minor_keeps_a_dependency_the_user_switched_on_first() {
+        let mut r = ModeRegistry::new();
+        let lnum = r.register(MockMode::minor("line-numbers-mode")).unwrap();
+        let rlnum = r
+            .register(MockMode::minor("relative-line-numbers-mode").implying(lnum))
+            .unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        minor_on(&r, &mut a, &g, lnum);
+        minor_on(&r, &mut a, &g, rlnum);
+        r.deactivate_minor(&mut a, &g, &evts(), buf(), rlnum)
+            .unwrap();
+        assert!(a.has_minor(lnum), "the user's own line numbers stay");
+    }
+
+    #[tokio::test]
+    async fn deactivating_a_minor_takes_the_shared_minor_its_declaration_pulled_in() {
+        let mut r = ModeRegistry::new();
+        crate::refreshable_view_mode::register_refreshable_view_mode(&mut r);
+        let view = r
+            .register(MockMode::minor("some-view-mode").refreshing("action:some-view-refresh"))
+            .unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        minor_on(&r, &mut a, &g, view);
+        let shared = crate::RefreshableViewMode::mode_id();
+        assert_eq!(a.implied_by(shared), Some(view));
+        r.deactivate_minor(&mut a, &g, &evts(), buf(), view)
+            .unwrap();
+        assert!(!a.has_minor(shared));
     }
 
     // ── RV.1: refresh_action pulls in the shared `gr` minor ──────────

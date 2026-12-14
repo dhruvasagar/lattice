@@ -180,6 +180,14 @@ auto-deactivate the auto-activated minor. The trade-off keeps
 state predictable across edits + swaps; an explicit `:lsp-mode`
 toggle removes it when you actually want it gone.
 
+**A mode can switch other minors on.** A major (or a minor) can
+declare minors it *implies*: the magit buffers switch on
+`magit-core-mode`, and every read-only view `read-only-mode`. Those minors
+belong to the mode that switched them on, so swapping the major
+away (`:rust-mode` in a markdown buffer) switches them off again.
+A minor you turned on yourself stays, and so does one the new
+major also implies.
+
 ### Cascade activation (`lsp-mode`)
 
 The `lsp-mode` umbrella has a special property: activating it

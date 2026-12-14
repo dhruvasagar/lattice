@@ -40,6 +40,14 @@ pub struct ActiveModes {
     /// ([`KeymapRank::BelowMajor`]). A subset of `minors`; only
     /// [`Self::keymap_gated_ids`] reads it.
     below_major: SmallVec<[ModeId; 2]>,
+    /// Who switched each implied minor on: `(minor, by)`, where `by` is
+    /// the mode whose activation pulled `minor` in (its `implies()`, or a
+    /// shared minor its declarations imply). A minor with no entry was
+    /// switched on by name — by the user, a policy, or the host — and is
+    /// nobody's to take down. Only [`ModeRegistry`](crate::ModeRegistry)'s
+    /// deactivation paths read it: a mode going away takes the minors it
+    /// pulled in with it, and leaves the rest alone.
+    implied_by: SmallVec<[(ModeId, ModeId); 4]>,
 }
 
 impl ActiveModes {
@@ -143,12 +151,44 @@ impl ActiveModes {
     /// was actually active (no-op if not).
     pub(crate) fn remove_minor(&mut self, mode: ModeId) -> bool {
         self.below_major.retain(|m| *m != mode);
+        self.claim(mode);
         if let Some(idx) = self.minors.iter().position(|&m| m == mode) {
             self.minors.remove(idx);
             true
         } else {
             false
         }
+    }
+
+    /// The mode that switched `minor` on through its implications, if one
+    /// did. `None` for a minor activated by name, which a mode going away
+    /// leaves active.
+    pub fn implied_by(&self, minor: ModeId) -> Option<ModeId> {
+        self.implied_by
+            .iter()
+            .find(|(m, _)| *m == minor)
+            .map(|(_, by)| *by)
+    }
+
+    /// The active minors `by` switched on, in activation order.
+    pub fn implied_minors_of(&self, by: ModeId) -> Vec<ModeId> {
+        self.minors
+            .iter()
+            .copied()
+            .filter(|m| self.implied_by(*m) == Some(by))
+            .collect()
+    }
+
+    /// Record that `by` switched `minor` on, replacing any earlier record.
+    pub(crate) fn set_implied_by(&mut self, minor: ModeId, by: ModeId) {
+        self.implied_by.retain(|(m, _)| *m != minor);
+        self.implied_by.push((minor, by));
+    }
+
+    /// Forget who switched `minor` on: it was asked for by name, so it
+    /// stays when the mode that pulled it in goes.
+    pub(crate) fn claim(&mut self, minor: ModeId) {
+        self.implied_by.retain(|(m, _)| *m != minor);
     }
 
     /// The major (if any) and every minor, major first.

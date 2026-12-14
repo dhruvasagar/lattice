@@ -7664,6 +7664,19 @@ Design: [`../architecture/org-roam.md`](../architecture/org-roam.md) §6.4–6.5
 [`../architecture/org-properties.md`](../architecture/org-properties.md).
 Slice plan: [`slice-plans/org-pkos.md`](slice-plans/org-pkos.md).
 
+## Mode styling, owned implications (MI/TS, 2026-12-14 — 🚧 MI.1 ✅)
+
+From reviewing the LLM chat buffer. Its turn labels were plain text and its
+tables, like every markdown table, were unstyled. A mode can now style text it
+does not own the grammar for, through a style source the cells worker reads
+with the rows. `table-mode` owns table styling, and other modes switch it on
+through `implies()`. That made two gaps in `implies` load-bearing, and both
+are fixed: a swapped-away major now takes the minors it switched on, and
+plugin modes can declare `implies` (plugin API 0.11.0).
+Design: [`../architecture/mode-styling.md`](../architecture/mode-styling.md),
+[`../architecture/mode-architecture.md`](../architecture/mode-architecture.md) §7.2.
+Slice plan: [`slice-plans/mode-styling.md`](slice-plans/mode-styling.md).
+
 ---
 
 ## Conventions for updating this doc

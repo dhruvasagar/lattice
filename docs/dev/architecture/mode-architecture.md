@@ -1736,8 +1736,36 @@ its Drop call.
 3. `GuardStore::guards.remove((BufferId, ModeId))` — the
    returned `Box<dyn Any>` is dropped, firing the typed
    Guard's `Drop` impl which performs cleanup (sync, brief).
-4. Cascade-deactivate implied modes (each drops its own
-   Guard).
+4. Cascade-deactivate the minors this mode switched on (each
+   drops its own Guard). A major swap or `deactivate_major` does
+   the same for the outgoing major; a major *reload* does not,
+   since the same major pulls the same minors back in.
+
+**Implied minors are owned.** `ActiveModes` records, for each
+minor an `implies` cascade switched on, the mode that pulled it
+in (`ActiveModes::implied_by`). That record is what makes the
+teardown above safe to run:
+
+- A minor that was already active when the cascade reached it
+  pushed no step and is not recorded: the user's (or a
+  policy's) minor stays theirs.
+- `activate_minor` by name *claims* the minor — it clears the
+  record, so a minor the user asked for outlives the mode that
+  first pulled it in.
+- Before a minor is torn down, the incoming major and every
+  other active mode are asked whether they also pull it in
+  (`implies()`, or a shared minor their declarations imply —
+  `refreshable-view-mode`, `foldable-view-mode`, `form-mode`).
+  If one does, the minor is handed to it and keeps running; its
+  Guard is not dropped and rebuilt. `markdown-mode` →
+  `org-mode` keeps `table-mode` alive across the swap.
+
+This is what lets a major switch a minor on without the minor
+keeping a list of majors (`ActivationPolicy::Majors`): the
+major's `implies()` says it wants the minor, and swapping the
+major away takes the minor with it. The policy remains for a
+minor's *defaults*; `implies` is how another mode opts in.
+Policy auto-activation itself stays one-way (§7.4).
 
 **Buffer destruction without explicit deactivate:** the App
 calls `GuardStore::drop_buffer(buffer_id)`, which retains

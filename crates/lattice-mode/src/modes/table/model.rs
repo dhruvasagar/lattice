@@ -84,7 +84,7 @@ pub fn is_table_line(line: &str) -> bool {
 /// Pipes, dashes, colons, plus signs and spaces — nothing else, and at least
 /// one dash. `+` is org's join; `:` are markdown's alignment markers. A row
 /// containing both is nonsense nobody writes, and is read as org's.
-fn separator_join(line: &str) -> Option<char> {
+pub(crate) fn separator_join(line: &str) -> Option<char> {
     let t = line.trim();
     if !t.starts_with('|') || t.len() < 2 || !t.contains('-') {
         return None;

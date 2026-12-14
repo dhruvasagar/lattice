@@ -714,3 +714,113 @@ fn outside_a_table_ctrl_c_ctrl_c_declines_so_the_layer_below_gets_it() {
         "declining is what lets org's `C-c C-c` arms exist at all"
     );
 }
+
+// ── Styling ─────────────────────────────────────────────────────────────
+
+/// Boot, then open `text` as a real `.md` file, so language detection brings
+/// markdown-mode and markdown-mode's policy brings table-mode.
+///
+/// The minor's policy activation lands off the keystroke, so this waits for it
+/// the way the editor actor does: on `async_landed`, then a tick.
+async fn open_md(text: &str) -> (tempfile::TempDir, Editor) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("doc.md");
+    std::fs::write(&path, text).unwrap();
+    let mut editor = Editor::boot(CoreDocument::from_text(""));
+    editor.do_edit(Some(path), false);
+    let id = editor.active_pane_buffer_id();
+    let active = |e: &Editor| {
+        e.active_modes
+            .get(&id)
+            .is_some_and(|m| m.is_active(TableMode::mode_id()))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !active(&editor) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let landed = editor.async_landed.clone();
+        if tokio::time::timeout(left, landed.notified()).await.is_err() {
+            break;
+        }
+        editor.run_tick_pending();
+    }
+    assert!(
+        active(&editor),
+        "test premise: a .md file brings table-mode"
+    );
+    (dir, editor)
+}
+
+/// The rows the active pane shows, rebuilt from a fresh publish.
+fn rows(editor: &mut Editor) -> std::sync::Arc<lattice_host::display_matrix::DisplayMatrix> {
+    editor.publish_render_state();
+    lattice_host::cells_worker::recompute(&editor.render_state);
+    let pane = editor.pane_tree.active().id;
+    editor
+        .render_state
+        .load()
+        .cells
+        .load()
+        .display_matrix_for_pane(pane)
+        .map(|c| c.load_full())
+        .expect("the pane publishes rows")
+}
+
+fn element(editor: &Editor, name: &'static str) -> lattice_theme::ElementId {
+    editor
+        .services
+        .get::<lattice_theme::ThemeRegistryHandle>()
+        .and_then(|t| t.id(&lattice_theme::ElementName::from_static(name)))
+        .unwrap_or_else(|| panic!("{name} is registered"))
+}
+
+/// The text each run of `line` covers, with its style.
+fn runs_of(
+    m: &lattice_host::display_matrix::DisplayMatrix,
+    line: u32,
+    text: &str,
+) -> Vec<(String, lattice_cells::Style)> {
+    let row = m.row_at_source_line(line).expect("the row is built");
+    let mut at = 0usize;
+    row.runs
+        .iter()
+        .map(|r| {
+            let end = at + r.len as usize;
+            let covered = text[at..end].to_string();
+            at = end;
+            (covered, r.style)
+        })
+        .collect()
+}
+
+/// A markdown table's header cells and borders take the `table.*`
+/// elements, from the rows the worker builds, so every pane shows them.
+/// `:set notable.highlight` leaves the table as markdown writes it, with no
+/// edit to rebuild the rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_markdown_table_is_styled_until_table_highlight_is_off() {
+    let (_dir, mut editor) = open_md("| name | kind |\n|---|---|\n| a | b |\n").await;
+    let (header, border) = (
+        element(&editor, "table.header"),
+        element(&editor, "table.border"),
+    );
+    let header_line = "| name | kind |";
+    let got = runs_of(&rows(&mut editor), 0, header_line);
+    assert!(
+        got.contains(&("name".into(), lattice_cells::Style::Element(header))),
+        "{got:?}"
+    );
+    assert!(
+        got.contains(&("|".into(), lattice_cells::Style::Element(border))),
+        "{got:?}"
+    );
+
+    let mut out = lattice_host::dispatch::DispatchOutcome::default();
+    editor.execute_ex_line("set notable.highlight", &mut out);
+    let got = runs_of(&rows(&mut editor), 0, header_line);
+    assert!(
+        got.iter().all(
+            |(_, s)| !matches!(s, lattice_cells::Style::Element(e) if *e == header || *e == border)
+        ),
+        "{got:?}"
+    );
+}

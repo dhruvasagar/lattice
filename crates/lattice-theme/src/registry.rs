@@ -1484,6 +1484,30 @@ pub fn register_builtins(reg: &dyn ThemeRegistry) {
         spec().bg("mantle"),
         "Full-width background of a model label's row.",
     );
+
+    // ---- Pipe tables (table-mode, behind `table.highlight`) ----
+    // The structure recedes and the header stands out: borders and rule
+    // rows are the dim overlay, so a table's text reads before its grid.
+    reg_one(
+        "table.border",
+        spec().fg("overlay"),
+        "A pipe table's `|` cell borders.",
+    );
+    reg_one(
+        "table.rule",
+        spec().fg("overlay"),
+        "A pipe table's rule row (`|---|---|`, org's `|---+---|`).",
+    );
+    reg_one(
+        "table.align",
+        spec().fg("teal"),
+        "The alignment colons in a rule row (`:---`, `---:`).",
+    );
+    reg_one(
+        "table.header",
+        spec().fg("blue").bold(),
+        "The cells of a table's header row, the row above its rule.",
+    );
 }
 
 // ---- builtin element id capture (T.4) ----

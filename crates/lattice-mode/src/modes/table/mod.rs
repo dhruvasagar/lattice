@@ -17,3 +17,4 @@ pub mod edit;
 pub mod layout;
 pub mod mode;
 pub mod model;
+pub mod style;

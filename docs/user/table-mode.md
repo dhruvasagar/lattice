@@ -136,6 +136,24 @@ put it.
 
 ---
 
+## Tables are coloured
+
+Wherever `table-mode` is on, a table's grid recedes and its header stands
+out: the `|` borders and the rule row are dim, a rule row's alignment
+colons are marked, and the header row, the row above the rule, is bold. A
+table with no rule row has no header. A `\|` is text in a cell, not a
+border.
+
+Tables inside a fenced code block are left alone.
+
+| Option | Default | Does |
+|---|---|---|
+| `table.highlight` | `true` | Colour tables. Off, they look as the major writes them; aligning and moving between cells work either way |
+
+`:set notable.highlight` takes effect at once, in every window. A theme
+colours the four parts as `table.border`, `table.rule`, `table.align` and
+`table.header`.
+
 ## Columns line up by what you see
 
 Width is measured in the columns a terminal actually advances, not in

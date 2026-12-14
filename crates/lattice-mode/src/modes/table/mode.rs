@@ -107,7 +107,8 @@ impl TableMode {
 }
 
 impl Mode for TableMode {
-    type Guard = ();
+    /// The buffer's table styles, removed when the mode goes.
+    type Guard = Option<crate::style_source::StyleRegistration>;
 
     fn id(&self) -> ModeId {
         Self::mode_id()
@@ -135,8 +136,22 @@ impl Mode for TableMode {
         Keymap::from_entries(table_keymap_entries())
     }
 
-    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    /// Registers the buffer's table styles. They read `table.highlight` on
+    /// every call, so switching it restyles without a reactivation. With no
+    /// theme registry (a bare test host) the tables are left as the major
+    /// writes them, and editing them works the same.
+    fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
+        let styles = ctx
+            .service::<lattice_theme::ThemeRegistryHandle>()
+            .and_then(|theme| super::style::TableElements::from_registry(theme.as_ref().as_ref()))
+            .and_then(|elements| {
+                let source = std::sync::Arc::new(super::style::TableStyles::new(
+                    elements,
+                    Some(ctx.config_handle()),
+                ));
+                crate::style_source::register_style_source(&ctx, Self::mode_id(), source)
+            });
+        Box::pin(async move { Ok(styles) })
     }
 }
 

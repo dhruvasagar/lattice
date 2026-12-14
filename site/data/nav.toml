@@ -149,7 +149,7 @@ docs = [
 [[section]]
 slug = "llm"
 title = "AI: models & agents"
-description = "Call a language model directly: chat in a buffer, ask about or rewrite any text with a vim operator, review its edits, and see exactly what is sent. Or run a coding agent, such as Claude Code or opencode, inside the editor."
+description = "Call a language model directly: chat in a buffer, ask about or rewrite any text with a vim operator, review its edits, and see exactly what is sent. Or run a coding agent, such as opencode, Claude Code or pi, in a buffer, with its edits reviewed as diffs."
 [[section.group]]
 title = "Language models"
 docs = [
@@ -170,8 +170,10 @@ docs = [
 [[section.group]]
 title = "Coding agents"
 docs = [
-  "claude-code-mode",
+  "coding-agents",
   "opencode-mode",
+  "claude-code-mode",
+  "pi-mode",
 ]
 
 [[section]]
@@ -362,17 +364,10 @@ docs = [
   "picker-grep",
   "picker-lines",
   "picker-outline",
-  "picker-jumps-history",
   "picker-marks",
   "picker-registers",
   "picker-yank-ring",
   "picker-commands",
-  "picker-history",
-  "picker-search-history",
-  "picker-shell-history",
-  "picker-filter-history",
-  "picker-pane-buffer-history",
-  "picker-edits-history",
   "picker-snippets",
   "picker-colorscheme",
   "picker-customize",
@@ -381,6 +376,19 @@ docs = [
   "picker-lsp-instances",
   "picker-lsp-message-request",
   "picker-ai-sessions",
+]
+
+[[section.group]]
+title = "History pickers"
+description = "Each `:history` kind's own page: they go back to something you did, and open only with `:history <kind>` or their keys."
+docs = [
+  "picker-history",
+  "picker-search-history",
+  "picker-shell-history",
+  "picker-filter-history",
+  "picker-pane-buffer-history",
+  "picker-edits-history",
+  "picker-jumps-history",
 ]
 
 [[section.group]]
@@ -407,7 +415,6 @@ docs = [
   "ai-conversation-mode",
   "ai-permission-mode",
   "ai-log-mode",
-  "pi-mode",
 ]
 
 [[section.group]]
@@ -447,8 +454,11 @@ docs = [
 "claude-code-mode" = "terminal"
 "form-mode"        = "reference"
 "opencode-mode"    = "terminal"
+"pi-mode"          = "reference"
 
 [labels]
+"coding-agents"        = "Start here: agents"
+"pi-mode"              = "pi"
 "yank-ring"            = "Yank ring"
 "lsp-references-mode"  = "References view"
 "magit-project-diff-mode" = "Project diff"
@@ -504,7 +514,7 @@ docs = [
 "diff-gutter-mode"     = "The change gutter"
 "diff-highlight-mode"  = "Colours in the text"
 "diff-conflict-mode"   = "Resolving conflicts"
-"llm-guide"            = "Start here"
+"llm-guide"            = "Start here: models"
 "llm"                  = "Configuring models"
 "llm-chat-mode"        = "Chat"
 "llm-mode"             = "Ask about any text"

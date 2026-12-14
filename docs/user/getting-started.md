@@ -185,8 +185,8 @@ edits open as diffs, and commands ask before they run. The
 [language models guide](help:llm-guide) covers the rest, including other
 providers, local models, web search, MCP servers and privacy.
 
-To use a coding agent instead, see [Claude Code](help:claude-code-mode)
-or [opencode](help:opencode-mode).
+To run a coding agent instead, such as opencode, Claude Code or pi, see
+[coding agents](help:coding-agents).
 
 ---
 
@@ -203,5 +203,7 @@ or [opencode](help:opencode-mode).
 - [`options`](help:options) — configuration and the `:set` model.
 - [`llm-guide`](help:llm-guide) — language models: chats, asking,
   rewriting, tools and privacy.
+- [`coding-agents`](help:coding-agents) — opencode, Claude Code and pi,
+  each in a buffer, with their edits reviewed as diffs.
 - [`help`](help:help) — the introspection commands (`:describe-*`,
   `:apropos`, `:keymap`) in depth.

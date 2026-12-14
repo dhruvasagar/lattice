@@ -191,6 +191,7 @@ same surface).
 |   — attached context       | [`llm-context-mode`](help:llm-context-mode) | ✅      |
 |   — what a request sends   | [`llm-inspect-mode`](help:llm-inspect-mode) | ✅      |
 |   — running requests       | [`llm-requests-mode`](help:llm-requests-mode) | ✅      |
+| Coding agents: overview    | [`coding-agents`](help:coding-agents) | ✅      |
 | Claude Code                | [`claude-code-mode`](help:claude-code-mode) | ✅      |
 | opencode                   | [`opencode-mode`](help:opencode-mode)    | ✅      |
 | pi                         | [`pi-mode`](help:pi-mode) | ✅      |

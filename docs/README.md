@@ -37,6 +37,7 @@ catalogue, and `site/data/nav.toml` is the order the website reads it in.
 | Options / configuration    | [user/options.md](user/options.md)         |
 | Plugins                    | [user/plugins.md](user/plugins.md)         |
 | Language models            | [user/llm-guide.md](user/llm-guide.md)     |
+| Coding agents              | [user/coding-agents.md](user/coding-agents.md) |
 | Magit                      | [user/magit.md](user/magit.md)             |
 
 The `lattice-help` crate embeds these into the binary at build time

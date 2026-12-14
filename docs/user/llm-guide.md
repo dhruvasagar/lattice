@@ -928,9 +928,10 @@ that starts `lattice --mcp` (`claude mcp add lattice -- lattice --mcp`) gets org
 notes and changes, and every change one proposes opens a diff here, whichever agent asked.
 See "In other agents" in [`llm-tools-mode`](help:llm-tools-mode).
 
-See [`ai-conversation-mode`](help:ai-conversation-mode),
+[Coding agents](help:coding-agents) covers all three agents and how their
+work is reviewed; [`ai-conversation-mode`](help:ai-conversation-mode),
 [`ai-permission-mode`](help:ai-permission-mode) and
-[`claude-code-mode`](help:claude-code-mode).
+[`claude-code-mode`](help:claude-code-mode) have the detail.
 
 ## Troubleshooting
 
@@ -966,5 +967,5 @@ warnings the layer raised.
 - [`llm-system-mode`](help:llm-system-mode): editing the system prompt.
 - [`llm-context-mode`](help:llm-context-mode), [`llm-inspect-mode`](help:llm-inspect-mode),
   [`llm-requests-mode`](help:llm-requests-mode): the context list, the request view, the request list.
-- [`ai-conversation-mode`](help:ai-conversation-mode), [`ai-permission-mode`](help:ai-permission-mode),
-  [`claude-code-mode`](help:claude-code-mode): the agent integrations.
+- [`coding-agents`](help:coding-agents): the agent integrations, opencode, Claude Code
+  and pi, and how their edits are reviewed.

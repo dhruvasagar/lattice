@@ -7677,6 +7677,16 @@ Design: [`../architecture/mode-styling.md`](../architecture/mode-styling.md),
 [`../architecture/mode-architecture.md`](../architecture/mode-architecture.md) §7.2.
 Slice plan: [`slice-plans/archive/mode-styling.md`](slice-plans/archive/mode-styling.md).
 
+## Tutor that checks and scores (TU, 2026-12-15 — 🚧 TU.0 ✅; TU.1–TU.8 📝)
+
+From a review of `:tutor`. The headerline advanced while the lesson text stayed
+put, 51 of 66 exercises had no check, one could not pass, and the score added up
+wrong. The rework finds exercises by label instead of by line number, and
+checks text, cursor, the commands used, options and panes. A passed exercise
+advances on its own, and the score is vimgolf-style par with stars.
+Design: [`../architecture/tutor-mode.md`](../architecture/tutor-mode.md).
+Slice plan: [`slice-plans/tutor.md`](slice-plans/tutor.md).
+
 ---
 
 ## Conventions for updating this doc

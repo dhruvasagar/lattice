@@ -1,0 +1,95 @@
+# Tutor — slice plan
+
+> **Status: 🚧 in progress (2026-12-15).** Sequencing companion to the design
+> fragment [`../../architecture/tutor-mode.md`](../../architecture/tutor-mode.md).
+> The earlier refactor that moved the engine into `tutor/` is archived at
+> [`archive/tutor-mode-ownership.md`](archive/tutor-mode-ownership.md).
+
+Came out of a review on 2026-12-14. Pressing `<CR>` moved the headerline to the
+next exercise while the cursor and the lesson text stayed put. Scoring did not
+work. Findings:
+
+- 51 of 66 exercises had no check (`manual_advance`), and lessons 4–7 had no
+  checked exercise at all. `<CR>` advanced them and they never scored.
+- Checks read the `--->` line itself, which in lessons 1 and 4–7 is the
+  instruction. Exercise 1.7 could not pass.
+- Exercises were found by line number when the lesson opened, so `dd` or `p`
+  moved every later one onto the wrong line.
+- Points were added on every edit while the condition held. Every intermediate
+  edit counted as a failed attempt, and the speed timer counted reading time.
+- Lesson 1's exercise numbers did not match its sections.
+- No test drove a lesson.
+
+Decided with Dhruva on 2026-12-14: auto-advance on success, keystroke par with
+stars instead of lives and a timer, and checks for nearly everything.
+
+Prefix: **TU**.
+
+| Slice | What | Status |
+|---|---|---|
+| TU.0 | Design fragment rewritten; this plan | ✅ |
+| TU.1 | Exercise model: labels, practice blocks, `done` text and cursor checks; every sidecar converted; the solver test | 📝 |
+| TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, double-press skip, back restores the block; lives and timer removed | 📝 |
+| TU.3 | Scoring: the move counter, par, stars, the result flash, hint past 2 × par, lesson card, injectable scores path | 📝 |
+| TU.4 | More checks: `used` (command log), `options`, `panes` | 📝 |
+| TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
+| TU.6 | Lessons 2 and 3 rewritten | 📝 |
+| TU.7 | Lessons 4 and 5 rewritten | 📝 |
+| TU.8 | Lessons 6 (as `lesson-6.rs`) and 7 rewritten | 📝 |
+
+## TU.1 — exercise model
+
+- Sidecar schema as in the design §3.2. All seven sidecars are converted. An
+  exercise that is `manual_advance` today becomes `manual = true` for now; the
+  lesson slices replace those with real checks.
+- `TutorSession::load` resolves labels and checks they are unique. A `done`
+  with no conditions is rejected.
+- Practice-block extraction is a pure function, so unit tests cover stop lines,
+  blank trimming and a missing label.
+- `tests/tutor_lessons_solve.rs`: for each lesson, replay each checked
+  exercise's `solution` from its start position. The exercise must not be done
+  before the solution and must be done after it. In this slice it cannot yet
+  check `par` (TU.3) or `used` (TU.4).
+- Exercise 1.7 is fixed by the conversion: its block is the `HELL0 WORLD` line.
+
+## TU.2 — progression
+
+- Remove the check from `publish_render_state`. `tutor_after_move` runs at the
+  exit of depth-0 `handle_action`, gated by the move counter and the tutor
+  buffer's version.
+- `Editor::tutor_buffer: Option<BufferId>` names the live session. Opening a
+  lesson replaces it, and closing that buffer clears it.
+- Advance only in Normal mode. On advance: heading to the top of the view, then
+  the cursor to the practice block.
+- `<CR>`/`<C-j>`: skip on the second press. `<C-k>`: back, with the block
+  restored by one undoable edit.
+- Lives, `GameOver` and the speed timer go. The headerline shows the current
+  exercise. Scoring arrives in TU.3.
+- User docs (`tutor-mode.md`, lesson 1's "How the Tutor Works") updated in the
+  same commit.
+
+## TU.3 — scoring
+
+- `Editor::moves`, incremented at depth-0 `handle_action`, nested calls
+  excluded. One test drives the same keys through the TUI's `press_chord` and
+  the host's `dispatch_chord` and expects the same count.
+- Stars and points as in design §5.2. The result flash lasts until the next
+  move. The hint shows past 2 × par.
+- The solver test asserts `par` for every checked exercise.
+- `Editor::tutor_scores_path`, resolved at boot. Tests use a temp dir and never
+  write the user's config.
+
+## TU.4 — more checks
+
+- Command log: at `dispatch_invocation` entry, when a session is live.
+  `used` names resolve at load, and an unknown name is a load error, so a
+  renamed command fails the sidecar test.
+- `options` via the resolved option values for the tutor buffer; `panes` via
+  the pane tree.
+
+## TU.5–TU.8 — lessons
+
+Each lesson is rewritten to the "one section, one exercise, block last" shape,
+with every exercise checked except the LSP ones. The solver test covers each one
+as it lands. Lesson 6 moves to `lesson-6.rs` (design §7). `do_tutor` picks the
+extension per lesson.

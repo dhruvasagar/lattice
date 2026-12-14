@@ -31,8 +31,8 @@ asynchronicity.
 > executeCommand (`:code-actions`); willSave + didSave +
 > willSaveWaitUntil format-on-save fan-out from
 > `:write` / `:w`.
-> All multi-result LSP lookups + `:diagnostics` route through
-> a unified vertico picker; tag stack `<C-t>` pops drill-down
+> All multi-result LSP lookups route through a unified vertico
+> picker, and `:diagnostics` opens a list with a link per entry; tag stack `<C-t>` pops drill-down
 > chains. Per-feature status tracked in
 > [`../dev/notes/lsp-features.md`](../dev/notes/lsp-features.md).
 
@@ -50,8 +50,8 @@ asynchronicity.
 | **Workspace symbols**       | `:lsp-workspace-symbol [query]` opens a fuzzy picker over workspace symbols across every attached server.                                                                                                                                                          |
 | **Completion**              | Triggered automatically in Insert mode; merges LSP suggestions with buffer-words, snippets, tree-sitter symbols, and path completion. Snippet expansion, lazy `completionItem/resolve`, ghost text, and commit chars all supported.                              |
 | **Signature help**          | Function-call popup with parameter highlighting. Triggers automatically after `(` or `,` in supported languages.                                                                                                                                                  |
-| **Code actions**            | `:lsp-code-action` (alias `:ca`) opens a picker of available quick fixes / refactors. Lazy `codeAction/resolve` runs when needed; `Command` payloads route through `workspace/executeCommand`; multi-file edits apply per-file as one undo unit each.             |
-| **Rename**                  | `:lsp-rename <new-name>` (alias `:rn`) renames across the workspace; `prepareRename` pre-populates the new name when applicable.                                                                                                                                  |
+| **Code actions**            | `:lsp-code-action` opens a picker of available quick fixes / refactors. Lazy `codeAction/resolve` runs when needed; `Command` payloads route through `workspace/executeCommand`; multi-file edits apply per-file as one undo unit each.             |
+| **Rename**                  | `:lsp-rename <new-name>` renames across the workspace; `prepareRename` pre-populates the new name when applicable.                                                                                                                                  |
 | **Format**                  | `:lsp-format` formats the whole buffer; `:lsp-format-range` formats the active Visual selection; on-type formatting fires automatically after server-advertised trigger characters in Insert mode. Format-on-save flows through `willSaveWaitUntil`.              |
 | **Document highlight**      | Parking the cursor on an identifier paints a soft bg tint on every occurrence (read / write / text variants). Gated by `lsp-document-highlight-mode`.                                                                                                              |
 | **Inlay hints**             | Type annotations, parameter names, lifetime hints rendered as italic dim virtual text. Gated by `lsp-inlay-hint-mode` (toggle with `:lsp-inlay-hint-mode`).                                                                                                       |
@@ -140,7 +140,7 @@ editing.
 The 4.2 navigation surface is wired through one consistent
 shape: `K` for hover, `g`-prefixed chords for jumps, `:lsp-*`
 ex commands for outlines / workspace search. Multi-result
-lookups + `:diagnostics` open a vertico picker
+lookups open a vertico picker
 (type-to-filter, `<CR>` to jump, `<Esc>` to dismiss);
 single-result jumps go directly per vim convention.
 
@@ -188,7 +188,6 @@ references-picker rows, diagnostics jumps, etc.).
 | `gr`                         | `textDocument/references` -- every call site of the symbol under cursor (`include_declaration: true`). |
 | `:lsp-symbols`               | `textDocument/documentSymbol` -- the active document's outline; nested DocumentSymbol responses keep their hierarchy as picker indent. |
 | `:lsp-workspace-symbol [q]`  | `workspace/symbol` -- workspace-scoped symbols matching `q` (server-side substring filter). Empty `q` returns the server's idea of "every workspace symbol". Fans out across **every running server**, not just the active buffer's. |
-| `:diagnostics`               | Every workspace diagnostic across attached servers; severity in marginalia.   |
 | `:lsp-complete`              | LSP completion items at the cursor (`textDocument/completion`) — the cmdline-driven peer of the Insert-mode auto-trigger. Full surface: snippet expansion, lazy `completionItem/resolve`, ranking, ghost text, commit chars, cross-source dedup. |
 
 ### Edits
@@ -233,10 +232,9 @@ four places:
   - `ui.diagnostics.inline-min-severity` — `error`, `warning`,
     `info`, or `hint` (default; show everything). Only diagnostics
     at or above this level count toward the summary.
-- **`:diagnostics` picker** — opens a vertico picker over
-  every workspace diagnostic. Severity glyph (`[E]/[W]/[I]/[H]`)
-  rides in the marginalia; type to filter; `<CR>` jumps; `<Esc>`
-  dismisses.
+- **`:diagnostics`** — opens a buffer listing every workspace
+  diagnostic, each with a link to its source; follow one to jump
+  there.
 
 ### Diagnostic navigation
 

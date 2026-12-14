@@ -494,10 +494,10 @@ preserved. `zd` removes a manual fold; for computed folds,
 :set foldmethod=syntax    " tree-sitter scopes (cascades to markdown / indent)
 ```
 
-Default: `syntax` per buffer, with the cascade described above.
-Per-extension defaults (e.g. `markdown` for `*.md`) ship with
-the major-mode registry (Phase 8). Until then, lattice infers
-the right method from the file extension at buffer-open time.
+Default: `manual`. A buffer whose language server offers folding
+ranges gets `lsp` from [`lsp-folding-mode`](help:lsp-folding-mode)
+while it is attached. For tree-sitter folds elsewhere, `:set
+foldmethod=syntax`, or set it in `lattice.toml`.
 
 ### `foldenable` — disable the affordance globally
 

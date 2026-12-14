@@ -53,9 +53,10 @@ untracked or brand-new file is a common and legitimate case.
   with `unknown option`. Use `D` to change them for this view. See
   [`magit`](help:magit#options) for the two magit options that *are*
   registered.
-- **Log arguments aren't interactively configurable either.** There is
-  no Log submenu inside `C-c g` — it's a flat menu, and `l` just opens
-  this buffer.
+- **Set a log's arguments before opening it** from the Log menu:
+  `C-c g l` opens it, `-a` shows every ref rather than the current
+  branch, `-n` sets how many commits, `-A` keeps one author's, and `l`
+  opens this buffer with them. `D` changes them once it is open.
 
 ## See also
 

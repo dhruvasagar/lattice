@@ -62,7 +62,7 @@ edit-propagation work identically in all of them.
 | `:multibuffer-clear-filters` | Drop every filter and show every excerpt again                  |
 | *(edit normally)*            | Edits propagate to the source file                              |
 | `:w`                         | Saves through to the underlying source file(s)                  |
-| `:ls` / `:b N`               | A multibuffer is a listed buffer like any other                 |
+| `:ls` / `:b`                 | A multibuffer is a listed buffer like any other                 |
 
 The excerpt motions compose with operators and counts, exactly like
 the built-in `]`/`[` family: `d]e` deletes through the next excerpt

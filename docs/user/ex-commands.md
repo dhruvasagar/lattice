@@ -172,7 +172,7 @@ See [`lsp`](help:lsp) for the full inventory. Most-used:
 
 | Command     | Action                           |
 |-------------|----------------------------------|
-| `:complete` | Trigger LSP completion at cursor |
+| `:lsp-complete` | Trigger LSP completion at cursor |
 
 ### Misc
 

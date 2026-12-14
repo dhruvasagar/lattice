@@ -28,7 +28,7 @@ Prefixes: **MI** for the implication fixes, **TS** for the styling.
 | Slice | What | Status |
 |---|---|---|
 | MI.1 | A mode going away takes the minors it switched on, and only those | ✅ |
-| MI.2 | Plugin modes declare `implies` (WIT `mode-declaration.implies`, plugin API 0.11.0) | 📝 |
+| MI.2 | Plugin modes declare `implies` (WIT `mode-declaration.implies`, plugin API 0.11.0) | ✅ |
 | TS.1 | The style layer: modes contribute per-line spans and a row tint, built with the rows | 📝 |
 | TS.2 | Chat turn labels: label styles plus a full-width band, LLM chat and opencode | 📝 |
 | TS.3 | Turn navigation: a shared minor with `]]` / `[[`, implied by both chat majors | 📝 |
@@ -65,9 +65,13 @@ Prefixes: **MI** for the implication fixes, **TS** for the styling.
 - WIT `mode-declaration` gains `implies: list<string>`. Adding a record field
   is an ABI change, so it is a minor bump: plugin API 0.11.0 (lattice-wit and
   both SDK crates).
-- `mode_host` keeps ids that are registered and drops unknown ones with a
-  warning, the way it treats an unknown `refresh-action`.
+- `mode_host` keeps an id that names a registered minor, or a minor the same
+  plugin declares in the same load, and drops anything else (a major, the mode
+  itself, an unknown name) with a warning, the way it treats an unknown
+  `refresh-action`. The mode still loads.
 - The bundled plugins, the test guests and the scaffold add `implies: vec![]`.
+  All six plugins and four guests were type-checked against 0.11; the
+  scaffold's compile test (`the_scaffolds_compile`) is left to CI.
 - After this ships, org can imply `table-mode` itself (org repo, after the
   publish). Until then `table-mode`'s policy keeps naming `org-mode`.
 

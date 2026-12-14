@@ -328,6 +328,7 @@ impl Guest for Plugin {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: vec![],
         });
     }
 }

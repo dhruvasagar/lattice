@@ -110,6 +110,7 @@ modes::register_mode(&ModeDeclaration {
     form: None,
     refresh_action: None,
     fold_toggle_action: None,
+    implies: vec![],
 });
 ```
 
@@ -131,6 +132,7 @@ modes::register_mode(&ModeDeclaration {
     }),
     refresh_action: Some("multiseam-read".to_string()),
     fold_toggle_action: None,
+    implies: vec![],
 });
 ```
 
@@ -344,6 +346,7 @@ record mode-declaration {
     form: option<form-spec>,
     refresh-action: option<string>,
     fold-toggle-action: option<string>,
+    implies: list<string>,
 }
 ```
 
@@ -398,4 +401,12 @@ a plugin mode can write ONLY its own layer (PH7.11b write-gate).
   declaration that pulls in `foldable-view-mode`.
   `"action:view-fold-toggle-default"` is the ordinary "cycle the fold at the
   cursor"; `none` keeps `<Tab>` as jump-list-forward.
+- `implies`: `list<string>` — Minor modes this mode switches on when it activates, by id
+  (`"table-mode"`). They are this mode's: when it goes — a minor
+  deactivated, a major swapped away — they go too, unless the user
+  switched one on by name or another active mode also implies it.
+
+  An id must name a minor that is registered when this plugin's modes
+  are, or one this plugin declares alongside it; any other is dropped
+  with a warning naming the mode, and the mode still registers.
 

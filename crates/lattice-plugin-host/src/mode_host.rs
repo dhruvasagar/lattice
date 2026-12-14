@@ -96,6 +96,10 @@ pub(crate) struct PluginModeDecl {
     pub refresh_action: Option<String>,
     /// The command `<Tab>` runs in this mode's buffers.
     pub fold_toggle_action: Option<String>,
+    /// The minors this mode switches on, by id. Checked against the registry
+    /// and the plugin's own declarations before registration
+    /// ([`check_declared_implies`]).
+    pub implies: Vec<String>,
 }
 
 /// MO.1: one option override a mode declares — the native projection of the WIT
@@ -157,6 +161,8 @@ struct PluginMode {
     refresh_action: Option<String>,
     /// What `<Tab>` runs, already checked.
     fold_toggle_action: Option<String>,
+    /// The minors it switches on, already checked.
+    implies: Vec<ModeId>,
 }
 
 impl Mode for PluginMode {
@@ -207,6 +213,10 @@ impl Mode for PluginMode {
         self.fold_toggle_action.clone().map(Into::into)
     }
 
+    fn implies(&self) -> &[ModeId] {
+        &self.implies
+    }
+
     fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
@@ -255,6 +265,39 @@ pub(crate) fn check_declared_commands(commands: &CommandRegistry, decl: &mut Plu
     {
         decl.fold_toggle_action = None;
     }
+}
+
+/// Drop each minor `decl` implies that will not be there to activate,
+/// warning with the mode and the id. Kept: a minor `registry` already holds
+/// (the native ones, and earlier plugins'), or one `batch` — this plugin's own
+/// minor declarations — names, since a major is often declared before the
+/// minor it implies.
+///
+/// Checked here rather than left to the registry, which refuses to activate a
+/// mode whose implied minor is missing: for a native mode that is a wiring bug
+/// worth failing on, but a plugin's implication can name a mode the user has
+/// not installed, and that must cost the one implication, never the mode.
+pub(crate) fn check_declared_implies(
+    registry: &ModeRegistry,
+    batch: &[&str],
+    decl: &mut PluginModeDecl,
+) {
+    let mode = decl.id.clone();
+    decl.implies.retain(|dep| {
+        let native = registry
+            .get(ModeId::new(dep))
+            .map(|entry| entry.kind() == ModeKind::Minor);
+        let keep = *dep != mode
+            && (native == Some(true) || (native.is_none() && batch.contains(&dep.as_str())));
+        if !keep {
+            tracing::warn!(
+                %mode,
+                implies = %dep,
+                "register-mode: implied mode is not a registered minor; the implication is dropped"
+            );
+        }
+        keep
+    });
 }
 
 /// MO.1: resolve a mode's declared overrides against the native option registry.
@@ -369,6 +412,7 @@ pub(crate) fn register_plugin_mode(
         form: decl.form.clone(),
         refresh_action: decl.refresh_action.clone(),
         fold_toggle_action: decl.fold_toggle_action.clone(),
+        implies: decl.implies.iter().map(|id| ModeId::new(id)).collect(),
     };
     // CI.3: a plugin mode registers **available but not enabled** — the user
     // enables it (`enable-mode` / init.rs), the plugin author does not seize
@@ -527,9 +571,16 @@ impl PluginHost {
         // declared kind (OM.2). A mode the registry rejects contributes no
         // keymap (its layer never exists).
         let recorded = store.data_mut().mode_contributions.take();
+        let batch_minors: Vec<String> = recorded
+            .iter()
+            .filter(|d| d.kind == PluginModeKind::Minor)
+            .map(|d| d.id.clone())
+            .collect();
+        let batch_minors: Vec<&str> = batch_minors.iter().map(String::as_str).collect();
         let mut ids = Vec::with_capacity(recorded.len());
         for mut decl in recorded {
             check_declared_commands(commands, &mut decl);
+            check_declared_implies(registry, &batch_minors, &mut decl);
             if let Some(id) = register_plugin_mode(registry, config, &decl) {
                 // OB.3c: provenance for `buffer-text`'s gate — recorded only
                 // once the registry has accepted the mode, and only for a
@@ -582,6 +633,7 @@ mod tests {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: Vec::new(),
         }
     }
 
@@ -598,6 +650,7 @@ mod tests {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: Vec::new(),
         }
     }
 
@@ -624,6 +677,54 @@ mod tests {
         decl.form = Some(FormSpec::compose("no-such-submit").with_discard(known));
         check_declared_commands(&commands, &mut decl);
         assert!(decl.form.is_none(), "a form that cannot submit is dropped");
+    }
+
+    /// An implication survives only when its minor will be there: one the
+    /// registry holds, or one this plugin declares in the same batch.
+    #[test]
+    fn implied_modes_are_kept_only_when_they_are_minors_that_will_exist() {
+        let mut registry = ModeRegistry::new();
+        register_plugin_mode(&mut registry, None, &minor("native-table-mode")).unwrap();
+        register_plugin_mode(&mut registry, None, &major_for("other-major-mode", "x")).unwrap();
+        let mut decl = major_for("my-org-mode", "org");
+        decl.implies = vec![
+            "native-table-mode".into(),
+            "my-org-table-mode".into(),
+            "missing-mode".into(),
+            "other-major-mode".into(),
+            "my-org-mode".into(),
+        ];
+        check_declared_implies(&registry, &["my-org-table-mode"], &mut decl);
+        assert_eq!(decl.implies, ["native-table-mode", "my-org-table-mode"]);
+    }
+
+    /// A major that implies a minor from its own batch activates both.
+    #[tokio::test]
+    async fn a_plugin_major_switches_on_the_minor_it_implies() {
+        let mut registry = ModeRegistry::new();
+        let mut major = major_for("my-org-mode", "org");
+        major.implies = vec!["my-org-table-mode".into()];
+        check_declared_implies(&registry, &["my-org-table-mode"], &mut major);
+        let major_id = register_plugin_mode(&mut registry, None, &major).unwrap();
+        let minor_id =
+            register_plugin_mode(&mut registry, None, &minor("my-org-table-mode")).unwrap();
+        assert_eq!(registry.get(major_id).unwrap().implies(), [minor_id]);
+
+        let mut active = lattice_mode::ActiveModes::new();
+        registry
+            .activate_major(
+                &mut active,
+                &lattice_mode::GuardStoreHandle::new(),
+                &std::sync::Arc::new(ConfigRegistry::new()),
+                &std::sync::Arc::new(lattice_runtime::EventBus::new()),
+                &std::sync::Arc::new(lattice_mode::ServiceRegistry::new()),
+                lattice_protocol::ids::BufferId::new(1),
+                major_id,
+                CapabilitySet::empty(),
+            )
+            .unwrap();
+        assert!(active.has_minor(minor_id));
+        assert_eq!(active.implied_by(minor_id), Some(major_id));
     }
 
     /// What the plugin declared is what the registered mode answers.
@@ -801,6 +902,7 @@ mod tests {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: Vec::new(),
         };
         let id = register_plugin_mode(&mut registry, None, &decl).unwrap();
         let mode = registry.get(id).expect("registered");

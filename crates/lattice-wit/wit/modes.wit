@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.10.0;
+package lattice:plugin-host@0.11.0;
 
 /// Mirrors the `Mode` trait declaration surface + `ModeRegistry` (lattice-mode).
 /// The guest declares a minor mode as DATA (id + kind + activation policy +
@@ -206,6 +206,16 @@ interface modes {
         /// `"action:view-fold-toggle-default"` is the ordinary "cycle the fold at the
         /// cursor"; `none` keeps `<Tab>` as jump-list-forward.
         fold-toggle-action: option<string>,
+
+        /// Minor modes this mode switches on when it activates, by id
+        /// (`"table-mode"`). They are this mode's: when it goes — a minor
+        /// deactivated, a major swapped away — they go too, unless the user
+        /// switched one on by name or another active mode also implies it.
+        ///
+        /// An id must name a minor that is registered when this plugin's modes
+        /// are, or one this plugin declares alongside it; any other is dropped
+        /// with a warning naming the mode, and the mode still registers.
+        implies: list<string>,
     }
 
     /// Declare a mode. Records the declaration; the host builds a `PluginMode`

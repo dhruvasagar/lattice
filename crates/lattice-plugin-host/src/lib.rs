@@ -3974,6 +3974,9 @@ impl crate::mode_host::bindings::lattice::plugin_host::modes::Host for PluginSta
             }),
             refresh_action: decl.refresh_action,
             fold_toggle_action: decl.fold_toggle_action,
+            // Ids cross as strings and are checked against the registry and
+            // the plugin's own minors at drain.
+            implies: decl.implies,
         });
     }
 

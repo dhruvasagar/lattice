@@ -1,5 +1,5 @@
 {
-  "package": "lattice:plugin-host@0.10.0",
+  "package": "lattice:plugin-host@0.11.0",
   "interfaces": [
     {
       "name": "buffer",
@@ -3575,14 +3575,14 @@
               "caption": "Declare a global minor mode that owns the plugin's surface",
               "source": "plugins/comment/src/lib.rs",
               "language": "rust",
-              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"comment-mode\".to_string(),\n    kind: ModeKind::Minor,\n    // `global`, not `universal`: every DOCUMENT buffer. `gc` over\n    // user-edited text is the point; `gc` in `*messages*`, the file\n    // tree or a help popup is noise.\n    activation_policy: ActivationPolicy::Global,\n    capabilities: ModeCapabilities::empty(),\n    // Not language-scoped: `gc` works in every document buffer, and\n    // which leader to use is decided per-buffer from the path.\n    target_language: None,\n    // No option overrides — the mode changes how keys behave, not how\n    // its buffers behave.\n    options: Vec::new(),\n    // No keymap here. The operator's chord is bound by the host into\n    // the operator-pending layer — a plain binding could not\n    // give `gc` a motion, and would kill `gcc` besides.\n    keymap: Vec::new(),\n    form: None,\n    refresh_action: None,\n    fold_toggle_action: None,\n});"
+              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"comment-mode\".to_string(),\n    kind: ModeKind::Minor,\n    // `global`, not `universal`: every DOCUMENT buffer. `gc` over\n    // user-edited text is the point; `gc` in `*messages*`, the file\n    // tree or a help popup is noise.\n    activation_policy: ActivationPolicy::Global,\n    capabilities: ModeCapabilities::empty(),\n    // Not language-scoped: `gc` works in every document buffer, and\n    // which leader to use is decided per-buffer from the path.\n    target_language: None,\n    // No option overrides — the mode changes how keys behave, not how\n    // its buffers behave.\n    options: Vec::new(),\n    // No keymap here. The operator's chord is bound by the host into\n    // the operator-pending layer — a plain binding could not\n    // give `gc` a motion, and would kill `gcc` besides.\n    keymap: Vec::new(),\n    form: None,\n    refresh_action: None,\n    fold_toggle_action: None,\n    implies: vec![],\n});"
             },
             {
               "id": "multiseam-guest:modes.register-mode",
               "caption": "Declare a mode whose buffers are forms, submitted and discarded through the plugin's own actions",
               "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
               "language": "rust",
-              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"multiseam-form-mode\".to_string(),\n    kind: ModeKind::Minor,\n    activation_policy: ActivationPolicy::Manual,\n    capabilities: ModeCapabilities::empty(),\n    keymap: vec![],\n    target_language: None,\n    options: vec![],\n    form: Some(FormSpec {\n        kind: FormKind::Compose,\n        submit: \"multiseam-form-submit\".to_string(),\n        discard: Some(\"multiseam-form-cleanup\".to_string()),\n    }),\n    refresh_action: Some(\"multiseam-read\".to_string()),\n    fold_toggle_action: None,\n});"
+              "code": "modes::register_mode(&ModeDeclaration {\n    id: \"multiseam-form-mode\".to_string(),\n    kind: ModeKind::Minor,\n    activation_policy: ActivationPolicy::Manual,\n    capabilities: ModeCapabilities::empty(),\n    keymap: vec![],\n    target_language: None,\n    options: vec![],\n    form: Some(FormSpec {\n        kind: FormKind::Compose,\n        submit: \"multiseam-form-submit\".to_string(),\n        discard: Some(\"multiseam-form-cleanup\".to_string()),\n    }),\n    refresh_action: Some(\"multiseam-read\".to_string()),\n    fold_toggle_action: None,\n    implies: vec![],\n});"
             }
           ]
         }
@@ -3838,7 +3838,7 @@
           "name": "mode-declaration",
           "kind": "record",
           "doc": "A mode declaration. `id` must carry the conventional `-mode` suffix (the\n`ModeRegistry::register` gate, e.g. `git-blame-mode`); a bare or\nmis-suffixed id is rejected at registration. `keymap` bindings land at\n`KeymapLayer::MinorMode(id)` gated by `KeymapCapability::OwnedLayer{id}` —\na plugin mode can write ONLY its own layer (PH7.11b write-gate).",
-          "definition": "record mode-declaration {\n    id: string,\n    kind: mode-kind,\n    activation-policy: activation-policy,\n    capabilities: mode-capabilities,\n    keymap: list<mode-keymap-binding>,\n    target-language: option<string>,\n    options: list<mode-option-override>,\n    form: option<form-spec>,\n    refresh-action: option<string>,\n    fold-toggle-action: option<string>,\n}",
+          "definition": "record mode-declaration {\n    id: string,\n    kind: mode-kind,\n    activation-policy: activation-policy,\n    capabilities: mode-capabilities,\n    keymap: list<mode-keymap-binding>,\n    target-language: option<string>,\n    options: list<mode-option-override>,\n    form: option<form-spec>,\n    refresh-action: option<string>,\n    fold-toggle-action: option<string>,\n    implies: list<string>,\n}",
           "members": [
             {
               "name": "id",
@@ -3889,6 +3889,11 @@
               "name": "fold-toggle-action",
               "type": "option<string>",
               "doc": "The command `<Tab>` runs in this mode's buffers, and the\ndeclaration that pulls in `foldable-view-mode`.\n`\"action:view-fold-toggle-default\"` is the ordinary \"cycle the fold at the\ncursor\"; `none` keeps `<Tab>` as jump-list-forward."
+            },
+            {
+              "name": "implies",
+              "type": "list<string>",
+              "doc": "Minor modes this mode switches on when it activates, by id\n(`\"table-mode\"`). They are this mode's: when it goes — a minor\ndeactivated, a major swapped away — they go too, unless the user\nswitched one on by name or another active mode also implies it.\n\nAn id must name a minor that is registered when this plugin's modes\nare, or one this plugin declares alongside it; any other is dropped\nwith a warning naming the mode, and the mode still registers."
             }
           ],
           "examples": []

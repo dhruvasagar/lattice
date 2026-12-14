@@ -153,7 +153,7 @@ your CI does and users get a binary, (b).
 
 | | What it is | Where it lives |
 |---|---|---|
-| **The WIT package version** | The ABI identity. `package lattice:plugin-host@0.10.0` at the top of every editor-written `.wit` file. Component Model bakes it into the interface names your component imports. Its `major.minor` is the **generation**: a component importing `@0.10.0` links in an editor serving `@0.10.3`, never in one serving `@0.11.0`. A patch adds to the API; a minor changes it. | `crates/lattice-wit/wit/*.wit` |
+| **The WIT package version** | The ABI identity. `package lattice:plugin-host@0.11.0` at the top of every editor-written `.wit` file. Component Model bakes it into the interface names your component imports. Its `major.minor` is the **generation**: a component importing `@0.11.0` links in an editor serving `@0.11.3`, never in one serving `@0.12.0`. A patch adds to the API; a minor changes it. | `crates/lattice-wit/wit/*.wit` |
 | **The `lattice-wit` crate version** | The delivery vehicle — the crate that carries those files to you. Versioned independently of the editor, because the ABI does not change every time the editor does. | `crates/lattice-wit/Cargo.toml` |
 | **The editor version** | `lattice --version`. Says nothing directly about the ABI. | `[workspace.package]` |
 
@@ -216,7 +216,7 @@ ABI you get, including when the editor has moved on.
 
 ```toml
 [build-dependencies]
-lattice-wit = "0.10"      # this pin IS your ABI generation
+lattice-wit = "0.11"      # this pin IS your ABI generation
 ```
 
 ```rust
@@ -262,7 +262,7 @@ When a release's CHANGELOG has a **Plugin API** entry marked breaking:
 
 1. **Read that entry.** It names what changed (a type, a signature, a new
    seam) and what to pass or rename.
-2. **Bump the pin, if you have one.** Case (b): `lattice-wit = "0.10"`. Update
+2. **Bump the pin, if you have one.** Case (b): `lattice-wit = "0.11"`. Update
    `lattice-plugin-sdk` the same way; the three crates share one version, and
    its `major.minor` is the ABI generation.
 3. **If the editor builds you, there is nothing to do but rebuild**, and that
@@ -646,6 +646,7 @@ out of date. What it cannot tell you is which seam a goal needs:
 | add an operator, motion, text object, action or ex-command | `grammar` + `grammar-callbacks` | [operator](plugin-patterns.md#an-operator), [action](plugin-patterns.md#an-action-bound-to-keys), [motion / text object](plugin-patterns.md#a-motion-or-a-text-object), [ex-command](plugin-patterns.md#an-ex-command) |
 | own a mode, its keymap and its options | `modes`, `config`, `keymap` | [mode + options](plugin-patterns.md#a-mode-that-owns-your-surface-and-its-options) |
 | make a mode's buffers forms (`:w` submits, `C-c C-k` discards), or say what `gr` and `<Tab>` run in them | `modes`: the `form`, `refresh-action` and `fold-toggle-action` fields of `mode-declaration` | reference: [`modes`](../reference/plugin-api/modes.md); what a user sees: [forms](../../user/form-mode.md) |
+| switch other minor modes on with a mode, and off when it goes | `modes`: the `implies` field of `mode-declaration` | reference: [`modes`](../reference/plugin-api/modes.md); what a user sees: [modes](../../user/modes.md) |
 | contribute a picker | `picker-registry` + `picker-source` | [picker](plugin-patterns.md#a-picker) |
 | react to editor events, timers, file changes | `events`, `host-services` | [events](plugin-patterns.md#reacting-to-events-and-time) |
 | read buffer text or the syntax tree | `buffer`, `tree-sitter` | [buffer + tree](plugin-patterns.md#reading-the-buffer-and-the-syntax-tree) |

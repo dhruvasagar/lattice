@@ -313,6 +313,7 @@ impl Guest for Component {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: vec![],
         });
         // AP.0.2 two-hop: a SECOND mode binding the same chord to an action
         // that handles it. Whichever of the two layers the host orders higher,
@@ -335,6 +336,7 @@ impl Guest for Component {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: vec![],
         });
         // OB.3c: a mode scoped to a major, the only kind `buffer-text`'s gate
         // counts. The modes above are `global`, which reach every buffer and
@@ -350,6 +352,7 @@ impl Guest for Component {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: vec![],
         });
         // OS.0: a THIRD mode, owning Insert-mode bindings — the shape eight
         // later org bindings depend on. `<M-CR>` binds to an action that
@@ -380,6 +383,7 @@ impl Guest for Component {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: vec![],
         });
         // A compose form whose submit and cleanup are this plugin's own
         // grammar actions, and whose `gr` is one too: `form-mode` and
@@ -401,6 +405,7 @@ impl Guest for Component {
             }),
             refresh_action: Some("multiseam-read".to_string()),
             fold_toggle_action: None,
+            implies: vec![],
         });
         // @end-example
         // Every command it names is unregistered: each declaration is
@@ -420,6 +425,7 @@ impl Guest for Component {
             }),
             refresh_action: Some("multiseam-no-such-refresh".to_string()),
             fold_toggle_action: Some("multiseam-no-such-fold".to_string()),
+            implies: vec![],
         });
     }
 

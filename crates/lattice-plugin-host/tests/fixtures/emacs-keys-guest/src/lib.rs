@@ -81,6 +81,7 @@ impl Guest for Component {
             form: None,
             refresh_action: None,
             fold_toggle_action: None,
+            implies: vec![],
         });
     }
 }

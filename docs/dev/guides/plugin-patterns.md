@@ -477,11 +477,21 @@ modes::register_mode(&ModeDeclaration {
     form: None,
     refresh_action: None,
     fold_toggle_action: None,
+    implies: vec![],
 });
 ```
 
 List the mode in the manifest's `default_modes` and the loader registers a
 `<plugin-id>.enabled` option that gates it, on by default.
+
+### A mode that switches others on
+
+`implies` names minor modes that switch on with the mode, and off when it
+goes: a chat major can imply `table-mode` rather than `table-mode` listing
+every major that has tables. A name must be a minor that is registered, or one
+of this plugin's own minors, and anything else is dropped with a warning when
+the mode loads. A minor the user switched on before stays on when the mode
+goes, and so does one another active mode implies.
 
 ### A buffer that is a form
 
@@ -511,6 +521,7 @@ modes::register_mode(&ModeDeclaration {
     }),
     refresh_action: Some("multiseam-read".to_string()),
     fold_toggle_action: None,
+    implies: vec![],
 });
 ```
 

@@ -1,8 +1,9 @@
-//! The demo script's pre-flight check names every bundled plugin.
+//! The demo series' pre-flight check names every bundled plugin.
 //!
-//! `docs/media/demo-script.org` opens with a checklist the recording is verified
-//! against, and one line of it asserts which plugins `:plugins` should list as
-//! `bundled`. That line went stale the moment `comment` shipped as the fourth
+//! `docs/media/series/README.org` holds the checklist every episode of the
+//! demo series is recorded against, and one line of it asserts which plugins
+//! `:plugins` should list as `bundled`. That line went stale the moment
+//! `comment` shipped as the fourth
 //! core plugin: the script still said three, so following it either fails the
 //! check against a correct build or teaches you to ignore the check. A
 //! pre-flight list that is wrong is worse than no pre-flight list, because it
@@ -52,10 +53,10 @@ fn core_plugins() -> Vec<String> {
 /// starts a line with `* `.
 fn preflight() -> String {
     let script =
-        std::fs::read_to_string(workspace_root().join("docs/media/demo-script.org")).unwrap();
+        std::fs::read_to_string(workspace_root().join("docs/media/series/README.org")).unwrap();
     let (_, rest) = script
         .split_once("\n* Before you record")
-        .expect("demo-script.org has a `* Before you record` heading");
+        .expect("series/README.org has a `* Before you record` heading");
     rest.split_once("\n* ")
         .map(|(section, _)| section.to_owned())
         .unwrap_or(rest.to_owned())
@@ -70,7 +71,7 @@ fn the_preflight_checklist_names_every_bundled_plugin() {
         .collect();
     assert!(
         missing.is_empty(),
-        "docs/media/demo-script.org's pre-flight checklist does not name every \
+        "docs/media/series/README.org's pre-flight checklist does not name every \
          plugin in xtask's CORE_PLUGINS. Recording against a stale checklist is \
          how `comment` went unnoticed:\n  {}",
         missing.join("\n  ")

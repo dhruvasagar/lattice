@@ -1,0 +1,248 @@
+#+title: Episode 6 — Config is a program (≈9:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* there is no Lua here, no vimscript, no elisp, and no JSON.
+One substrate: your config is Rust, compiled to WebAssembly, loaded by
+the same plugin host that loads plugins, so config is not a settings
+file, it is a program. Static settings stay declarative in
+~lattice.toml~, and a plugin installs from two lines of it with no
+toolchain. Every plugin runs sandboxed, with only the access you grant.
+
+Status: section 1 carries over from the single-video script and was
+driven on 2026-11-26; section 4's install was driven there too, as the
+org teaser. Sections 2, 3, 5 and 6 are source-checked
+(~crates/lattice-mode/src/modes/customize/~, ~crates/lattice-host/src/dispatch.rs~
+for ~:reload-config~, ~crates/lattice-plugin-manager/src/mode.rs~,
+~crates/lattice-cli/src/scaffold.rs~). The series [[file:README.org][README]]
+has the checklist every episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- A Rust toolchain with the ~wasm32-wasip2~ target. The setup builds once,
+  off camera (≈25s), which also warms the target directory so the
+  on-camera rebuild takes about three seconds rather than forty.
+- *Network* for section 4, which downloads org on camera. Run the section
+  once off camera to see how long it takes here, and cut the wait if it
+  drags.
+
+* Setup, off camera
+
+#+begin_src sh
+export XDG_CONFIG_HOME=/tmp/lattice-demo/config
+rm -rf $XDG_CONFIG_HOME
+lattice --scaffold-init
+cp docs/media/tapes/fixtures/config-demo-plugin.toml $XDG_CONFIG_HOME/lattice/init/plugin.toml
+cp docs/media/tapes/fixtures/config-demo-init.rs $XDG_CONFIG_HOME/lattice/init/src/lib.rs
+cd $XDG_CONFIG_HOME/lattice/init && cargo build --release --target wasm32-wasip2 -q \
+  && cp target/wasm32-wasip2/release/lattice_init.wasm init.wasm
+printf '# lattice.toml: static settings and the plugins to install.\n' > $XDG_CONFIG_HOME/lattice/lattice.toml
+#+end_src
+
+In the terminal you film from:
+
+#+begin_example
+export XDG_CONFIG_HOME=/tmp/lattice-demo/config
+cd $XDG_CONFIG_HOME/lattice/init
+lattice src/lib.rs
+#+end_example
+
+Use ~XDG_CONFIG_HOME~, *not* ~HOME~. ~:reload-config~ recompiles
+~init.rs~ with ~cargo~, and with ~HOME~ pointed at an empty directory a
+rustup-managed ~cargo~ cannot find its toolchain. The rebuild then fails
+and the reload keeps the old config.
+
+The fixture has to match the plugin API the editor speaks. If the build
+above fails, fix the fixture before filming; ~docs/user/init.md~'s
+"Custom grammar" example has the current signatures.
+
+* 0. Cold open — 0:00–0:30
+
+*Say:* every extensible editor embeds a scripting language, and that
+language sets the ceiling. Lattice embeds none. Your config is Rust,
+compiled to WebAssembly, running in the same sandbox as every plugin.
+
+* 1. A config that is a program — 0:30–2:30
+
+/Driven (2026-11-26)./
+
+#+begin_example
+gg
+#+end_example
+
+*Say, on the source:* this is not a keybinding. It is a function that
+registers a new ex-command through the grammar seam, the same API a
+plugin uses. A remapped key looks like every other editor's config; this
+does not.
+
+#+begin_example
+:hello Lattice         ← "Hello, Lattice! (from init.rs, compiled to WASM)"
+/Hello<CR>
+cwHowdy<Esc>           ← change the compiled function, live
+:w
+:reload-config         ← wait ~3s: it rebuilds, then swaps the config in
+:hello Lattice         ← "Howdy, Lattice! …"
+#+end_example
+
+*Say:* I just changed a compiled Rust function, and the running editor
+picked it up: no restart, no interpreter. And it is the whole plugin API:
+operators, motions, text objects, modes, keymaps.
+
+*Do not say* "that command did not exist when the editor started". It
+did: ~init.wasm~ is loaded at boot. The edit is what makes the reload
+visibly do something.
+
+*Clip C (≈12s):* the edit → ~:reload-config~ → ~:hello Lattice~ → the new
+output. The single most differentiating ten seconds of the series.
+
+* 2. Options are typed, and editable as a buffer — 2:30–4:00
+
+/Source-checked:/ ~customize/mod.rs~ (~:customize~, ~:customize-save~).
+
+#+begin_example
+:customize editor      ← *customize:editor*: every option, its value, its doc
+/relativenumber<CR>
+#+end_example
+
+*Say:* every option is registered with a type and a doc, and
+~:customize~ shows a group of them as a buffer: one ~key = value~ line
+each, the doc under it.
+
+#+begin_example
+$                      ← on the value
+ciwtrue<Esc>
+:w                     ← applied to the running editor; the gutter changes
+:customize-save        ← and written into lattice.toml, comments kept
+#+end_example
+
+*Say:* edit a value with the grammar, ~:w~ applies it (all of them, or
+none if one is refused, with the refusal marked on its line), and
+~:customize-save~ writes it into ~lattice.toml~, in place.
+
+*Clip:* none.
+
+* 3. One reload, every layer — 4:00–4:45
+
+/Source-checked:/ ~Editor::start_config_reload~ in ~dispatch.rs~.
+
+#+begin_example
+:e ../lattice.toml
+/relativenumber<CR>
+dd                     ← take the setting out
+:w
+:reload-config
+#+end_example
+
+*Say:* ~:reload-config~ re-reads ~lattice.toml~, then its ~[plugins]~,
+then rebuilds ~init.rs~. A setting you delete goes back to its default:
+the config file is the truth, not whatever you set last.
+
+* 4. Plugins, from two lines of TOML — 4:45–6:15
+
+/Driven (2026-11-26, as the org teaser)./
+
+#+begin_example
+G
+o
+[plugins.org]
+release = "dhruvasagar/lattice-org-plugin"<Esc>
+:w
+:reload-config         ← downloads org, checks it, loads it: a few seconds
+:plugins
+#+end_example
+
+*Say, on ~:plugins~:* ~[plugins]~ names a GitHub release. No Rust
+toolchain, no ~init.rs~: lattice downloads the build made for this
+editor's plugin API, checks it, and loads it.
+
+*Say, on the view:* one row per plugin: its version, its health, where it
+came from, and its capabilities, one to a line. A plugin has only the
+access it is granted, file system paths, hosts, processes, and a compute
+budget for every call. One that runs out, or crashes, is quarantined and
+the editor keeps running; ~r~ on its row loads it again.
+
+#+begin_example
+<CR>                   ← on the org row: describe it
+q
+#+end_example
+
+*Clip Q (≈10s):* the two TOML lines → ~:reload-config~ → org's row in
+~:plugins~.
+
+* 5. Write your own — 6:15–7:45
+
+/Source-checked:/ ~scaffold.rs~ (~--scaffold-plugin~); the rebuild key is
+~b~ on the row (~plugin-manager/src/mode.rs~).
+
+In the filming terminal, off the editor:
+
+#+begin_example
+lattice --scaffold-plugin hello-plugin
+#+end_example
+
+*Say:* a plugin is a Rust crate. The scaffold writes one that binds a key
+and owns a mode, and prints what to do next. The API is defined in WIT,
+so any language that builds WebAssembly components can write one; the
+SDK is Rust today.
+
+#+begin_example
+lattice ~/.config/lattice/plugins/hello-plugin/src/lib.rs
+#+end_example
+
+The scaffold writes under ~$XDG_CONFIG_HOME~, which the setup set; say the
+path as it prints it, not as ~~/.config~.
+
+#+begin_example
+:plugins
+/hello-plugin<CR>
+b                      ← build it, from the view
+#+end_example
+
+*Say:* edit, ~b~, and it is running: the same loop as ~init.rs~.
+
+*Be accurate here:* the first build of a new plugin takes a minute. Build
+it once off camera and film the second.
+
+* 6. Seeing what a plugin does — 7:45–8:30
+
+/Source-checked:/ ~*plugin-trace*~ and ~plugin.trace-level~.
+
+#+begin_example
+/org<CR>
+t                      ← that plugin's trace: every call across the boundary
+#+end_example
+
+*Say:* every call between the editor and a plugin can be traced, with
+its time. Nothing a plugin does is invisible to you.
+
+* 7. Close — 8:30–9:00
+
+*Say:* one substrate, for your config and for every plugin: compiled,
+sandboxed, budgeted, and the same API whichever you are writing. Next
+episode: what the editor knows about your code.
+
+*Reset:*
+
+#+begin_example
+:qa!
+unset XDG_CONFIG_HOME  ← in the terminal
+#+end_example
+
+#+begin_src sh
+rm -rf /tmp/lattice-demo/config
+#+end_src
+
+* Clips
+
+| Clip | Section                                 | Length | Pairs with the still            | Goes to                 |
+|------+-----------------------------------------+--------+---------------------------------+-------------------------|
+| C    | edit → ~:reload-config~ → ~:hello~      | ≈12s   | ~config-init-rs-{tui,gpui}.png~ | gallery shot 3          |
+| Q    | two TOML lines → org in ~:plugins~      | ≈10s   | none yet                        | the plugins page        |
+
+* Open issues
+
+- *No quarantine fixture.* Section 4 says what happens when a plugin runs
+  out of budget; showing it needs a plugin built to loop, which does not
+  exist yet. Do not improvise one on camera.
+- *~:customize-save~ refuses while the view holds unapplied edits*: ~:w~
+  first, as section 2 does.

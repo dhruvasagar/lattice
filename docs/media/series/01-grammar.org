@@ -1,0 +1,257 @@
+#+title: Episode 1 — The grammar is the API (≈8:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* vim's grammar, strictly, and then more of it. Operators,
+motions and text objects are lattice's public command API, so the syntax
+tree gives you new nouns (a function, an argument, a loop), a plugin can
+add new verbs that compose with every noun, and every key can tell you
+what it does and who owns it. This is the episode for a vim user who
+assumes "vim mode" means a subset.
+
+Status: source-checked against ~crates/lattice-host/src/keymap_normal.rs~,
+~crates/lattice-syntax/src/~, ~crates/lattice-multibuffer/src/providers/narrow.rs~,
+~plugins/comment/~ and ~plugins/refactor/~. Section 1's ~<C-h>k~ beat ran
+in the single-video script on 2026-11-26; the rest has not been driven.
+The series [[file:README.org][README]] has the checklist every episode
+shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- ~:set which-key.delay~ at its default (300 ms) or a little longer, so the
+  popup in section 1 appears on a deliberate pause and not mid-chord.
+- *~<M-o>~ is Alt.* In the window it arrives; in a terminal or ~tmux~ it
+  may not. Section 4 uses it, so film it in the window.
+
+* Setup, off camera
+
+A 60-line Rust file shaped for the text objects: functions with several
+arguments, a loop, a closure, comments. It has no ~Cargo.toml~, so no
+language server attaches and the refactor plugin works from the syntax
+tree alone, the same on every take.
+
+#+begin_src sh
+D=/tmp/lattice-demo/grammar
+rm -rf $D && mkdir -p $D
+cp docs/media/fixtures/demo-grammar/frames.rs $D/
+#+end_src
+
+In the terminal you film from:
+
+#+begin_example
+cd /tmp/lattice-demo/grammar
+lattice frames.rs
+:set refactor.source=native
+#+end_example
+
+* 0. Cold open — 0:00–0:30
+
+*Say:* lattice is a vim. Not vim keys on top of something else: the
+grammar, operators times motions times text objects, with registers,
+counts, marks and macros. And the grammar is the API: everything in this
+episode composes with everything else in it.
+
+* 1. Every key says what it does — 0:30–1:45
+
+/~<C-h>k~ driven (2026-11-26); which-key and ~<C-h>m~ source-checked
+(~keymap_help.rs~, ~which-key-mode.md~)./
+
+#+begin_example
+g                      ← and pause: the pending-chord hint lists what can follow
+<Esc>
+<C-h>k                 ← "press a chord"
+gcc
+#+end_example
+
+*Say, on the popup:* ~gcc~ toggles a comment, it lives in ~comment-mode~,
+and its source is ~plugin:comment~: a WebAssembly plugin, answering to the
+same help system as the built-ins.
+
+#+begin_example
+q
+<C-h>m                 ← the modes live on this buffer, each with its keys
+q
+#+end_example
+
+*Say:* every command, option, mode and key is self-documenting.
+~:describe-command~, ~:describe-option~ and ~:apropos~ work the same way,
+and ~:tutor~ teaches the grammar by doing.
+
+* 2. The syntax tree gives you nouns — 1:45–3:15
+
+/Source-checked:/ the objects are registered in
+~crates/lattice-syntax/src/text_objects.rs~ and bound in
+~keymap_normal.rs~; twelve languages ship ~textobjects.scm~.
+
+#+begin_example
+/fn summarise<CR>
+j                      ← inside the function
+vaf                    ← the whole function, selected by the parse tree
+<Esc>
+/refresh_hz: f64, label<CR>  ← an argument in summarise's signature
+daa                    ← delete it, and its comma
+u
+/for frame<CR>
+yal                    ← yank the loop
+#+end_example
+
+*Say:* ~af~ a function, ~aa~ an argument, ~al~ a loop, ~ac~ a class, ~aC~ a
+comment, each with an inner form. They are nouns, so every verb takes
+them: ~d~, ~c~, ~y~, ~gc~, and the ones a plugin adds.
+
+#+begin_example
+gg
+]f                     ← the next function's start
+]f
+[f                     ← and back
+d]f                    ← motions compose too: delete to the next function
+u
+#+end_example
+
+*Say:* and the same shapes are motions: ~]f~ and ~[f~ for functions, ~]a~
+for arguments, ~]l~ for loops. A motion and an operator, as vim has
+always worked.
+
+*Be accurate here:* the innermost node wins. Inside the closure on the
+~percent~ line, ~af~ selects the closure, not ~summarise~. Do not put the
+cursor there for the ~vaf~ beat.
+
+*Clip S (≈10s):* ~vaf~ lighting up the function, then ~daa~ taking one
+argument.
+
+* 3. Narrow to what you are working on — 3:15–4:00
+
+/Source-checked:/ ~narrow.rs~ (the ~zn~ operator, ~:widen~).
+
+#+begin_example
+/fn summarise<CR>
+znaf                   ← narrow: a buffer holding only this function
+G                      ← the end of the function, not of the file
+:widen
+#+end_example
+
+*Say:* ~zn~ is an operator, so it takes any noun: ~znaf~ a function,
+~znap~ a paragraph. Edit inside the narrowed view and ~:w~ saves the file
+it came from.
+
+* 4. Plugins add verbs — 4:00–5:45
+
+/Source-checked:/ ~plugins/refactor/src/lib.rs~ registers each refactor as
+an operator through the plugin API's ~grammar~ seam; ~plugins/comment/~
+does the same for ~gc~.
+
+*Say:* the refactor plugin is WebAssembly, and it adds operators, not
+commands. So they take any text object.
+
+#+begin_example
+/Frame::new(2<CR>
+f2                     ← on the first argument, `2`
+cxia                   ← mark it for exchange
+f9                     ← on the last argument, `9.7`
+cxia                   ← exchange them
+u
+#+end_example
+
+*Say:* ~cx~ is exchange, from vim-exchange: mark one thing, mark another,
+and they swap, whatever the nouns are.
+
+#+begin_example
+/Frame::new(1<CR>
+ff                     ← on `frame_budget(120.0)`, the second argument
+creaa                  ← extract it into a variable, declared before `let frames`
+budget                 ← the name, typed once, at both sites
+#+end_example
+
+Rehearse what ends the name (~<Esc>~ or ~<CR>~): the dry run has not
+covered it. Then ~u~ until the extract is gone.
+
+#+begin_example
+/Frame::new(3<CR>
+f(
+cr<CR>i(               ← split the argument list, one per line
+crji(                  ← and join it again
+#+end_example
+
+*Say:* extract, inline, raise, split, join, exchange: each one an
+operator over a text object, from the syntax tree, with or without a
+language server.
+
+#+begin_example
+/percent(missed<CR>
+<M-o>                  ← select the syntax node under the cursor
+<M-o>                  ← grow to the enclosing one
+<M-o>
+<M-i>                  ← and step back
+<Esc>
+#+end_example
+
+*Clip T (≈12s):* ~cxia~ … ~cxia~ swapping two arguments.
+
+*Reset:*
+
+#+begin_example
+:e!
+#+end_example
+
+* 5. Surround and comments — 5:45–6:30
+
+/Source-checked:/ surround is native (~surround_bindings.rs~); ~gc~ is
+~plugins/comment/src/lib.rs~.
+
+#+begin_example
+/window<CR>
+ds"                    ← delete the quotes around "window"
+ysiw"                  ← and put them back
+cs"'                   ← change them to single quotes
+u
+u
+u
+/for frame<CR>
+gcal                   ← comment out the whole loop: gc takes a text object
+u
+#+end_example
+
+*Say:* surround and comment are operators too, so ~gcal~ comments a loop
+and ~gcaf~ a function.
+
+* 6. Back to where you were — 6:30–7:15
+
+/Source-checked:/ ~jump_list/mod.rs~, ~change_list/mod.rs~.
+
+#+begin_example
+gg
+/fn demo<CR>
+<C-o>                  ← back to where the search jumped from
+<C-i>                  ← and forward
+g;                     ← back to the last place you changed
+g,
+:history edits         ← every change in every open file, newest first
+<Esc>
+#+end_example
+
+*Say:* two lists, kept apart: where you jumped from, ~<C-o>~, and where
+you changed something, ~g;~. ~:history~ lists either, and the commands
+you ran, your searches and your shell commands.
+
+* 7. Close — 7:15–8:00
+
+*Say:* vim's grammar, strictly, with nouns from the syntax tree and verbs
+from plugins, all of it composing, and every key able to say what it is.
+Next episode: what happens when everything you look at is a buffer that
+grammar works in.
+
+* Clips
+
+| Clip | Section                         | Length | Goes to                    |
+|------+---------------------------------+--------+----------------------------|
+| S    | ~vaf~ and ~daa~ on the tree     | ≈10s   | the modal-editing guide    |
+| T    | ~cxia~ exchanging two arguments | ≈12s   | the refactor plugin page   |
+
+* Open issues
+
+- *~cw~ then typing may need two ~u~ to undo* (found 2026-11-26, not
+  confirmed fixed). This episode uses ~u~ after operators only; do not
+  add a ~cw~ beat followed by ~u~.
+- *No way to view a recorded macro as data yet.* ~modal-editing.md~ says
+  macros record commands, not keys; there is no buffer to show it in, so
+  do not promise one.

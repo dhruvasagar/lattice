@@ -1,0 +1,234 @@
+#+title: Episode 7 — Code intelligence (≈7:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* language servers without the setup tax, and the results as
+buffers. Lattice installs the servers it knows itself, from a bundled
+plugin, and where an editor would show a references panel it shows an
+editable buffer that saves through to every file. All of it off the UI
+thread: a server indexing never costs a keystroke.
+
+Convention matters more than novelty here (~K~, ~gd~, ~]d~, the
+completion popup): film it as "everything you expect, in the places you
+expect it", and spend the time on the two things that are different,
+installing and the references buffer.
+
+Status: source-checked against ~crates/lattice-lsp/src/~,
+~plugins/lighthouse/~, ~crates/lattice-snippet/src/~ and
+~plugins/treesitter-context/~. Nothing has been driven. The series
+[[file:README.org][README]] has the checklist every episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- *rust-analyzer installed through lighthouse* before filming
+  (~:lsp-install rust-analyzer~, off camera, once). Section 1 shows the
+  installed state; downloading on camera depends on the network.
+- ~cargo~ on ~PATH~: rust-analyzer needs it.
+
+* Setup, off camera
+
+The demo crate, with the grammar episode's ~frames.rs~ added as a module
+(a file long enough for folds and the sticky context header), and one
+project snippet that wraps text, read from the crate's ~.lattice/snippets/~.
+
+#+begin_src sh
+D=/tmp/lattice-demo/code
+rm -rf $D && mkdir -p /tmp/lattice-demo
+cp -r docs/media/fixtures/demo-buffers $D
+cp docs/media/fixtures/demo-grammar/frames.rs $D/src/frames.rs
+perl -0pi -e 's/^mod paint;/mod frames;\nmod paint;/m; s/(paint::frame\(frame_budget\);)/$1\n    println!("{}", frames::demo());/' $D/src/main.rs
+mkdir -p $D/.lattice/snippets
+cat > $D/.lattice/snippets/rust.json <<'JSON'
+{
+    "dbg!": {
+        "prefix": "dbg",
+        "body": "dbg!($TM_SELECTED_TEXT)$0",
+        "description": "wrap in dbg!"
+    }
+}
+JSON
+cd $D && cargo build -q   # warms the build and the language server
+#+end_src
+
+In the terminal you film from:
+
+#+begin_example
+cd /tmp/lattice-demo/code
+lattice src/frames.rs
+#+end_example
+
+Wait for ~lsp ✓~ in the modeline; section 1 narrates the wait.
+
+* 0. Cold open — 0:00–0:20
+
+*Say:* the code intelligence you expect, in the keys you expect, with two
+differences worth a look: the servers install themselves, and the results
+are buffers.
+
+* 1. Servers, installed and watched — 0:20–1:20
+
+/Source-checked:/ ~:lsp-servers~ and ~:lsp-install~ are
+~plugins/lighthouse/src/lib.rs~; the modeline segment is
+~crates/lattice-lsp/src/modeline.rs~.
+
+*Say, on the modeline:* ~lsp ⟳~ while rust-analyzer indexes, with what it
+is doing; ~lsp ✓~ once it has settled. I have been able to type the whole
+time.
+
+#+begin_example
+:lsp-servers           ← every server lattice knows, and which are installed
+#+end_example
+
+*Say:* lattice's bundled lighthouse plugin knows twelve common servers.
+~:lsp-install rust-analyzer~ downloads one from its release, checks it
+against a pinned checksum, and keeps it in lattice's own directory: no
+~PATH~ entry, no package manager.
+
+#+begin_example
+q
+:lsp-status            ← each server's process, root, buffers and uptime
+q
+#+end_example
+
+* 2. The keys you expect — 1:20–2:45
+
+/Source-checked:/ ~crates/lattice-lsp/src/modes.rs~.
+
+#+begin_example
+/frame_budget(refresh_hz)<CR>
+K                      ← hover: the signature and its doc
+<Esc>
+gd                     ← to its definition
+<C-o>                  ← and back
+#+end_example
+
+*Say:* ~K~ hovers, ~gd~ goes to the definition, ~gy~ to the type, ~gI~ to
+an implementation, and ~<C-o>~ comes back, through the same jump list as
+everything else.
+
+#+begin_example
+/let budget<CR>
+o                      ← a new line, in Insert
+let x = frame_budget(  ← signature help opens at `(`
+120.0);<Esc>
+dd                     ← take the line out again
+#+end_example
+
+*Say:* signature help as you type the call, inlay hints for the types
+the compiler infers, and the uses of the symbol under the cursor
+highlighted. Completion opens on ~<C-Space>~, or as you type with
+~:set completion.auto_trigger~.
+
+* 3. References are a buffer — 2:45–4:00
+
+/Source-checked:/ ~:lsp-references~ (~excommand.rs~,
+~docs/user/lsp-references-mode.md~).
+
+#+begin_example
+/fn frame_budget<CR>
+w
+:lsp-references        ← every use, as excerpts of the files
+#+end_example
+
+*Say:* this is the references list, and it is not a panel: it is a
+buffer of excerpts from the real files, so editing it edits them and
+~:w~ saves each file it touched. ~gr~ opens the same list as a picker,
+for when you only want to jump.
+
+#+begin_example
+]e                     ← excerpt to excerpt
+<CR>                   ← jump to one
+<C-o>
+#+end_example
+
+*Clip R (≈10s):* ~:lsp-references~ filling in → ~]e~ through the
+excerpts.
+
+* 4. Rename, actions, format — 4:00–5:00
+
+/Source-checked:/ ~lsp.md~ "Rename".
+
+#+begin_example
+/fn frame_budget<CR>
+w
+:lsp-rename frame_deadline           ← every use, saved
+#+end_example
+
+*Say:* a rename across the workspace, saved in every file it changes;
+~:lsp-code-action~ lists the server's fixes and refactors, and
+~:lsp-format~ formats the buffer. All of it through ~:lsp-~ commands, so
+~:lsp-<Tab>~ lists everything a server can do here.
+
+#+begin_example
+:lsp-rename frame_budget             ← and back
+#+end_example
+
+* 5. Diagnostics — 5:00–5:45
+
+/Source-checked:/ ~]d~, ~[d~ and ~gl~ in ~crates/lattice-lsp/src/modes.rs~.
+
+#+begin_example
+/1000.0<CR>
+A + "ms"<Esc>          ← a type error, on purpose
+:w
+]d                     ← to it, with its message
+gl                     ← every diagnostic on this line, in a popup
+<Esc>
+u
+:w
+#+end_example
+
+*Say:* errors in the gutter and under the text, the message on the
+cursor's line, ~]d~ and ~[d~ to walk them, ~:diagnostics~ for the
+workspace.
+
+* 6. Snippets and folds — 5:45–6:30
+
+/Source-checked:/ ~crates/lattice-snippet/src/~ (~gS~, ~<C-x><C-s>~),
+~plugins/treesitter-context/~.
+
+#+begin_example
+/missed, frames<CR>
+gSiw                   ← wrap the word in a snippet: the picker opens
+dbg<CR>                ← missed becomes dbg!(missed)
+u
+zM                     ← close every fold
+zR                     ← open them again
+/missed += 1<CR>       ← deep in summarise
+#+end_example
+
+*Say:* snippets expand on ~<C-x><C-s>~ and wrap text with ~gS~, an
+operator like any other. And when the function you are in starts above
+the screen, its header stays pinned at the top, so you always know
+where you are.
+
+* 7. Close — 6:30–7:00
+
+*Say:* everything you expect from a language server, installed for you,
+off the UI thread, and with the results as buffers you can edit. Next
+episode: org-mode, the plugin that shows how far the plugin API goes.
+
+*Reset:*
+
+#+begin_example
+:qa!
+#+end_example
+
+#+begin_src sh
+rm -rf /tmp/lattice-demo/code
+#+end_src
+
+* Clips
+
+| Clip | Section                         | Length | Goes to          |
+|------+---------------------------------+--------+------------------|
+| R    | ~:lsp-references~ as a buffer   | ≈10s   | the LSP guide    |
+
+* Open issues
+
+- *The sticky context header* needs a function taller than the window.
+  ~summarise~ is about twenty lines; film section 6 with the window short
+  enough, or skip the line.
+- *~gSiw~ wraps with the setup's project snippet*, ~dbg!~. If the picker
+  does not list it, ~:reload-snippets~ and check its echo counts a user
+  snippet.

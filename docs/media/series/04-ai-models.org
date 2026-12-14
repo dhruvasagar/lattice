@@ -1,0 +1,357 @@
+#+title: Episode 4 — AI 1: models, through the grammar (≈10:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* in most editors the AI is a sidebar with its own rules. In
+lattice a model is reached the way everything else is, as an operator, a
+motion and a buffer, and what it proposes goes through the same review as
+any other change. Nothing it writes lands without a diff, and nothing it
+is sent is hidden from you.
+
+This is the episode where *lattice runs the loop*: it calls the model's
+API itself, so you choose the model, see every request and decide what
+each tool may do. Episode 5 is the other half, where an agent runs its own
+loop in a buffer. Say that distinction once, in the cold open, and keep
+the two apart: do not show an agent here.
+
+Status: sections 1, 2 and 5 carry over from the single-video script and
+were driven against 0.10.0, with a local mock standing in for the
+provider. Sections 3, 4, 6 and 7 are source-checked against
+~crates/lattice-ai/src/llm/~ and ~docs/user/llm-guide.md~. The series
+[[file:README.org][README]] has the checklist every episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- *~ANTHROPIC_API_KEY~* exported in the shell you launch from. Set it off
+  camera, and not where shell history or a scrollback will show it. Then
+  send one ask before filming: it proves the key and the model id in
+  ~fixtures/demo-llm/lattice.toml~, and warms the connection so the first
+  on-camera answer does not stall.
+- *Optional, for section 4:* Ollama running with ~qwen2.5-coder~ pulled.
+  The setup adds a ~local~ provider only when ~ollama~ is on ~PATH~;
+  without it, skip that beat and say the line instead.
+
+* Setup, off camera
+
+A throwaway config holding only the fixture's provider, so nothing from
+your own config is on camera, and a copy of a three-line crate that fails
+to build on purpose (E0382: ~greeting~ is moved into a closure, then used
+again).
+
+#+begin_src sh
+D=/tmp/lattice-demo/llm
+rm -rf $D && mkdir -p $D/config/lattice
+cp docs/media/fixtures/demo-llm/lattice.toml $D/config/lattice/
+if command -v ollama >/dev/null; then
+  printf '\n[llm.providers.local]\nkind     = "openai-compatible"\nbase_url = "http://localhost:11434/v1"\nmodel    = "qwen2.5-coder"\n' \
+    >> $D/config/lattice/lattice.toml
+fi
+cp -r docs/media/fixtures/demo-llm/project $D/demo
+echo 'API_TOKEN=not-a-real-secret' > $D/demo/.env
+cd $D/demo && cargo build -q 2>/dev/null; true   # fails on purpose; warms the build
+#+end_src
+
+In the terminal you film from, where ~ANTHROPIC_API_KEY~ is already
+exported:
+
+#+begin_example
+export XDG_CONFIG_HOME=/tmp/lattice-demo/llm/config
+cd /tmp/lattice-demo/llm/demo
+lattice src/main.rs
+#+end_example
+
+Wait for ~lsp ✓~ in the modeline before going on. Until rust-analyzer has
+settled, its own ~cargo check~ holds the build lock, and ~*compilation*~
+fills with ~Blocking waiting for file lock~ lines.
+
+* 0. Cold open — 0:00–0:30
+
+*Say:* two ways to work with AI in lattice. In this episode, lattice calls
+the model itself: you pick it, you see every byte it is sent, and you
+reach it with the vim grammar you already have. Next episode, a coding
+agent runs its own loop in a buffer. Both end in the same place: a diff
+you accept or reject.
+
+*Clip:* none.
+
+* 1. Asking is an operator — 0:30–2:00
+
+/Driven (0.10.0, mock provider)./
+
+#+begin_example
+:compile cargo build   ← fails: error[E0382], borrow of moved value
+#+end_example
+
+Wait for ~✗ "cargo build"~ in the header line. Searching before the output
+has landed finds nothing.
+
+#+begin_example
+/E0382<CR>             ← the error (search, don't count: the line moves)
+<Space>aaip            ← ask about the error's paragraph
+what is wrong, and how do I fix it?<CR>
+#+end_example
+
+*Say, as the chat opens:* that was a read-only build buffer, and asking
+about it was an operator and a text object: ~<Space>aa~ takes any motion,
+from any buffer, a function, a paragraph, a terminal's output. The answer
+opened beside me; my cursor did not move, and the error went with the
+question.
+
+Move to the chat (~<C-w>l~) and let the answer finish.
+
+*Say, in the chat:* and the chat is a buffer. It is markdown, highlighted,
+with the code in its own language; the transcript is history you search
+and yank from with motions, and the prompt at the bottom is the one
+editable place. ~gf~ on the question goes back to the line it came from.
+
+#+begin_example
+gf                     ← on the first turn: back to the compiler error
+#+end_example
+
+*Clip H (≈12s):* ~<Space>aaip~ → the prompt → the chat opening beside the
+build output, cursor unmoved.
+
+* 2. A rewrite is a diff — 2:00–3:30
+
+/Driven (0.10.0, mock provider)./
+
+#+begin_example
+:only
+:e src/main.rs
+6G                     ← anywhere inside main
+<Space>araf            ← rewrite: an operator again, `af` the function
+fix the borrow error the compiler reported<CR>
+#+end_example
+
+*Say, as the diff opens:* nothing has been written. This is the same diff
+review lattice uses for every proposed change: the file as it is on one
+side, the proposal on the other, and the right side is editable before I
+take it.
+
+#+begin_example
+]c                     ← to the changed hunk
+:diff-accept
+:w
+:recompile             ← ✔ "cargo build" ok
+#+end_example
+
+*Say:* one change, and one ~u~ would undo it. And ~.~ repeats a rewrite on
+the next text object, as it repeats any other change.
+
+*Be accurate here:* narrate the mechanism, never the answer; the model's
+wording changes every take. If the rewrite proposes anything other than a
+fix that builds (dropping ~move~, or cloning before it), ~:diff-reject~
+and run it again. Never accept a wrong fix on camera.
+
+*Clip F (≈15s):* the diff opening → ~]c~ → ~:diff-accept~ → ~:recompile~
+going ✔. The series' lead AI clip.
+
+*Reset:*
+
+#+begin_src sh
+cp docs/media/fixtures/demo-llm/project/src/main.rs /tmp/lattice-demo/llm/demo/src/main.rs
+#+end_src
+
+#+begin_example
+:e!
+#+end_example
+
+* 3. Where the answer goes — 3:30–4:30
+
+/Source-checked./ ~:llm-ask~ with leading ~key=value~ words sets one
+request only (~llm/operators.rs~, ~docs/user/llm-guide.md~ "Destinations").
+
+#+begin_example
+/for name<CR>
+V2j                    ← the loop, three lines
+:                      ← the line reads :'<,'>
+llm-ask destination=below write a one-line comment for this loop<CR>
+#+end_example
+
+*Say, as it streams:* the answer is going straight into the file, under
+the text I asked about, while my cursor stays where it was. I can keep
+typing above it.
+
+#+begin_example
+u                      ← takes the whole answer back, at once
+#+end_example
+
+*Say:* one ~u~. The same ask can go to a register for ~p~, to the echo
+area, or into a chat that is already open: where an answer goes is a
+setting, not a different command.
+
+*Clip:* none; the beat is the ~u~.
+
+* 4. Which model, and where its settings came from — 4:30–5:30
+
+/Source-checked./ ~:llm-menu~ is ~llm/menu.rs~.
+
+#+begin_example
+<Space>am              ← :llm-menu
+#+end_example
+
+*Say, on the menu:* every setting the next request would use, and where
+each value came from: the built-in default, my config, a profile, this
+buffer. I can change the model, temperature or destination here, for the
+session or for the next request only.
+
+#+begin_example
+q
+#+end_example
+
+If the setup added the ~local~ provider (Ollama running):
+
+#+begin_example
+:llm-ask model=local temperature=0 explain this line<CR>
+#+end_example
+
+*Say:* the same ask, sent to a model on this machine. A local server is
+three lines of config and no key, and a ~model=~ word on one ask switches
+it for that ask.
+
+Without Ollama, *say* that line over the menu and skip the ask.
+
+*Clip:* none.
+
+* 5. What leaves the machine — 5:30–7:00
+
+/Driven (0.10.0, mock provider) for ~.env~ and ~*llm-requests*~; the
+in-chat preview is source-checked (~docs/user/llm-inspect-mode.md~)./
+
+#+begin_example
+:llm-context-add .env  ← "llm: .env matches llm.exclude (`.env`); not attached"
+#+end_example
+
+*Say, on the refusal:* ~.env~ files, keys and certificates are excluded by
+default. A project can add to that list in its ~.lattice/llm.toml~, but
+never take from it, and a project's config can narrow what a model may do
+but never widen it. Cloning a repository never hands it your keys or your
+permissions.
+
+#+begin_example
+:llm-context-add Cargo.toml
+<Space>aC              ← *llm-context*: what every ask from here carries
+q
+#+end_example
+
+*Say:* context belongs to the buffer, and it is read when each request is
+sent, not when it was attached, so it is never stale.
+
+#+begin_example
+:llm                   ← a fresh chat
+i                      ← the prompt
+what does this crate do?
+<Esc>
+<Space>ai              ← *llm-inspect*: what sending this WOULD send
+#+end_example
+
+*Say, on ~*llm-inspect*~:* that is the request before it has been sent:
+the address, the headers and the body, the system prompt and the context,
+with the key as ~<redacted>~. Nothing the editor sends is hidden from you,
+and you can read it before it goes.
+
+#+begin_example
+<Space>aq              ← *llm-requests*: every request since the editor started
+#+end_example
+
+*Say:* and every request that has gone, with its state; ~<CR>~ shows any
+of them as it went over the wire, and ~dd~ stops one still running.
+
+*Clip I (≈10s):* ~<Space>ai~ on the unsent prompt → the request with
+~<redacted>~ in its headers.
+
+*Reset:*
+
+#+begin_example
+:qa!
+#+end_example
+
+Relaunch with the same lines as the setup (~lattice src/main.rs~ from the
+filming terminal).
+
+* 6. Tools: the model works on the project — 7:00–9:00
+
+/Source-checked./ The ~coding~ profile and its tools are
+~llm/tools/~ and "Built-in profiles" in ~docs/user/llm-guide.md~. Reset
+~main.rs~ first (section 2's reset block) so the crate fails to build
+again.
+
+*Say:* so far the model saw only what I sent. Tools let it look for itself,
+change files and run commands, and none of them is on until you choose.
+The built-in ~coding~ profile turns on the project's tools.
+
+#+begin_example
+:llm coding make cargo build succeed, then run it to check
+#+end_example
+
+*Say, as it works:* each thing it does is a folded block in the
+transcript. Reading and searching run without asking, kept to what I
+could see myself: inside the project, never ~.git~, never an excluded
+file.
+
+When the ~edit_file~ diff opens:
+
+*Say:* an edit is a diff, the same review as before. I accept it, and the
+model is told I did.
+
+#+begin_example
+]c
+:diff-accept
+#+end_example
+
+When the command menu opens over ~run_command~:
+
+*Say, on the menu:* and a command asks first, showing the whole command,
+with invisible characters spelled out so nothing hides in it. Allow it
+once, allow it for this chat, or deny it, and the model is told.
+
+#+begin_example
+<CR>                   ← on "allow once"
+#+end_example
+
+*Say:* ~<C-t>~ would trust this chat's edits so they apply without a
+diff. It covers edits only, never commands, it lasts for this chat, and it
+is never saved.
+
+*Be accurate here:* the model's plan changes every take. If it tries
+anything other than reading ~main.rs~, editing it and running
+~cargo build~, deny it and start the section again. *Do not trust the chat
+on camera.*
+
+*Clip J (≈15s):* the ~edit_file~ diff → ~:diff-accept~ → the
+~run_command~ menu → the build passing in the transcript.
+
+*Reset:*
+
+#+begin_example
+:qa!
+#+end_example
+
+* 7. Close — 9:00–10:00
+
+*Say, in three lines, no beats:*
+
+- MCP servers plug in the same way: list one in ~lattice.toml~ and its
+  tools appear beside lattice's, each asking before it runs.
+- A chat saves to a file and resumes later (~:llm-save~, ~:llm-resume~),
+  and ~:llm-fork~ (~gb~) branches one from any question.
+- Anthropic, Gemini, or any OpenAI-compatible server, local ones included.
+
+*Say:* that is lattice running the loop. Next episode: when you want an
+agent's loop instead, it runs in a buffer, and its edits come through the
+same diff.
+
+* Clips
+
+| Clip | Section                         | Length | Pairs with the still | Goes to                        |
+|------+---------------------------------+--------+----------------------+--------------------------------|
+| H    | ask from a compile error        | ≈12s   | none yet             | a gallery candidate            |
+| F    | rewrite diff → accept → ✔       | ≈15s   | none yet             | the landing page's AI card     |
+| I    | inspect an unsent request       | ≈10s   | none yet             | the FAQ's "what does it send"  |
+| J    | tools: edit diff, command menu  | ≈15s   | none yet             | the AI guide                   |
+
+* Open issues
+
+- *Tools are non-deterministic.* Section 6 depends on the model choosing
+  to read, edit and build in that order. Budget two or three takes.
+- *The ~local~ provider is optional*, and section 4 must not depend on it.

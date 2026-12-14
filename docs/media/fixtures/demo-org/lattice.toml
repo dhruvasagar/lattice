@@ -1,6 +1,6 @@
 # ~/.config/lattice/lattice.toml
 #
-# Shown on camera in both demos (demo-script.org §6, org-demo-script.org), which
+# Shown on camera in the org episode and the intro's org beat (series/), which
 # run with HOME pointed at a throwaway directory: `~/notes` is the fixture.
 
 # Two lines install org from its GitHub release: no Rust toolchain, no init.rs.

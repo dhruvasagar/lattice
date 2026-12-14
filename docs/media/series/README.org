@@ -1,0 +1,135 @@
+#+title: Lattice — the demo series
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+Ten videos: a short introduction, then one episode per thing lattice does
+that no other editor ships in this form. The introduction gives each idea
+about forty seconds and ends it on "episode N goes deeper"; each episode
+has room to show its idea working, not only claim it.
+
+| # | Episode                                                        | Length | Status            |
+|---+----------------------------------------------------------------+--------+-------------------|
+| 0 | [[file:00-intro.org][Introduction]]                            | ≈6:00  | partly driven     |
+| 1 | [[file:01-grammar.org][The grammar is the API]]                | ≈8:00  | source-checked    |
+| 2 | [[file:02-buffers.org][Everything is a buffer]]                | ≈9:00  | partly driven     |
+| 3 | [[file:03-magit.org][A real magit]]                            | ≈10:00 | source-checked    |
+| 4 | [[file:04-ai-models.org][AI 1: models through the grammar]]    | ≈10:00 | partly driven     |
+| 5 | [[file:05-ai-agents.org][AI 2: coding agents, held to review]] | ≈8:00  | source-checked    |
+| 6 | [[file:06-config.org][Config is a program]]                    | ≈9:00  | partly driven     |
+| 7 | [[file:07-code.org][Code intelligence]]                        | ≈7:00  | source-checked    |
+| 8 | [[file:08-org.org][Org, as a plugin]]                          | ≈8:00  | driven 2026-11-26 |
+| 9 | [[file:09-renderers.org][Fast, in a window or a terminal]]     | ≈5:00  | source-checked    |
+
+AI gets two episodes, not one. Language models and coding agents are
+among the first things people now ask an editor about, and lattice's
+answer is two different things. In episode 4 lattice runs the loop: a
+model reached through an operator and a motion, every edit a diff, every
+request inspectable. In episode 5 an agent runs its own loop in a buffer,
+and lattice holds its edits to the same review. One video would lose
+exactly that distinction.
+
+*Status* says how far each script has been checked:
+
+- *driven*: every keystroke was run end to end through ~tmux~ against a
+  real build, on the date given.
+- *partly driven*: the beats carried over from the single-video script
+  were driven on 2026-11-26 (the LLM beats against 0.10.0 with a mock
+  provider); the beats added for the series are source-checked only. Each
+  section says which it is.
+- *source-checked*: every key and command was checked against the source
+  that registers it, and nothing has been run. A source-checked episode is
+  a draft until it has been driven once. Do that dry run before filming,
+  and change the status here when it passes.
+
+* Running a script
+
+Open it in lattice, with org installed. Every setup and reset step is a
+~sh~ block: ~C-c C-c~ in one runs it, from the repository root, after
+asking. A block writes nothing into the script (~:results silent~), so the
+working tree stays clean for the magit beats; what it printed shows in the
+echo area. Your own ~lattice.toml~ must list ~sh~ in
+~org.babel.languages~, as the demo fixture's does, or org refuses to run
+it.
+
+A block cannot export a variable to the terminal you film from, so each
+episode works in a fixed directory under =/tmp/lattice-demo/=. Setup,
+reset and the launch lines all name the same path, and a setup removes its
+directory first, so any block can be run again on its own. The
+~#+begin_example~ blocks are keys you press, or lines you type in that
+terminal; nothing runs them for you.
+
+Each episode is numbered sections with *Say*, *Do*, a *Clip* mark where a
+clip for the site is cut, and a *Reset*. One take per section: a fluffed
+section costs one section, not the whole episode.
+
+* Before you record
+
+This list holds for every episode. An episode's own *Before you record*
+adds what it needs on top.
+
+- ~lattice --version~ prints the *released* version, never ~cargo run~.
+  The viewer should be watching the thing they can download.
+- ~:plugins~ lists *six* bundled plugins: ~auto-pair~,
+  ~treesitter-context~, ~project~, ~comment~, ~lighthouse~ and ~refactor~
+  (plus ~init~ once a config is loaded). Fewer means the build is wrong,
+  and the beats that use ~gcc~ or the refactor chords will name keys
+  nobody owns. The authoritative list is ~CORE_PLUGINS~ in
+  ~xtask/src/main.rs~; a test (~lattice-cli~'s
+  ~the_demo_script_names_every_bundled_plugin~) fails if this line and
+  that constant disagree, so trust the constant over this sentence if they
+  ever do.
+- *Film in the window.* A bare ~lattice~ has opened the GPU window since
+  0.9.8, so it is what a viewer gets on download; the terminal appears as
+  ~lattice --tui~ where an episode says so. Window at 1400×800, 16pt, dark
+  theme, Nerd Fonts on if that is your daily setup. No transparency. Same
+  geometry as the stills ([[file:../screenshot-ideas.md][screenshot-ideas.md]],
+  the ~-gpui~ variants), so a clip and a screenshot of the same feature
+  line up.
+- The dry runs drive the terminal renderer; the recording is in the
+  window. Both share one dispatcher, so the keys are the same, but pane
+  widths and timing are not. *Dry-run each section once in the window
+  before filming it.*
+- ~cd~ to a clean checkout of this repository, ~git status~ clean. The
+  episodes that work in it assume a predictable starting point.
+- *Your global gitignore applies to the fixtures.* A pattern such as
+  ~scratch.*~ or ~todo.md~ in =~/.gitignore= hides a file the magit beats
+  expect to see as untracked. After a setup that builds a repository, run
+  ~git status --short~ in it and check every file the episode names is
+  listed.
+- ~:set noclipboard~ first in any session where you yank and put, unless
+  you mean to show the system clipboard: otherwise a ~p~ on camera pastes
+  whatever you copied last.
+- Close anything with personal content. You are filming your real
+  machine.
+- *Do not improvise commands on camera.* A demo that shows
+  ~unknown command~ costs more than a missing section.
+
+* Open issues
+
+Bugs that change what is safe to show, across the series. Each episode's
+own list has the ones only it meets. Delete an entry once its fix ships,
+and say so in the episode that worked around it.
+
+- *~:b~ takes no argument.* ~:b 1~ and ~:b name~ say "trailing characters
+  after command"; ~:b~ only opens the buffer picker. Say ~:b~ "picks".
+- *~/^…~ and ~$~ may anchor only at the buffer's edges.* Found on
+  2026-11-26: the search regex was not compiled in multi-line mode. No
+  beat uses either; do not add one until a dry run shows it fixed.
+- *An ACP agent may outlive the editor.* Quitting stops the language
+  servers, MCP servers, compile runs and plugin jobs the editor started.
+  An agent ~:opencode~ started is not in that set. After filming episode
+  5, check ~ps~ for a stray ~opencode acp~.
+- *The LLM fixture's model id is ~claude-sonnet-4-5~*, as every example in
+  the user guide is. Episodes 0 and 4 send a pre-flight ask that proves it
+  still answers; if it does not, update the fixture and the guide
+  together.
+
+* Clips
+
+Each episode lists its own clips. The introduction's are the ones the
+README and the landing page use; the stills that pair with them are
+specified in [[file:../screenshot-ideas.md][screenshot-ideas.md]], and the
+landing gallery reads ~site/data/gallery.toml~, which renders nothing for
+a shot until its file exists.
+
+Keep each clip under 4 MB if committed; prefer linking a hosted video and
+committing only the stills.

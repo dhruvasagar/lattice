@@ -1,0 +1,247 @@
+#+title: Episode 2 — Everything is a buffer (≈9:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* most editors give you panels: a file tree, a terminal, a
+search pane, a build pane, each with its own keys and its own rules.
+Lattice has none. Every one of them is a buffer, so the same grammar
+works in all of them, and if a buffer holds text you can edit it, and
+saving writes the edit to wherever the text came from.
+
+Status: sections 1, 3 and 4 carry over from the single-video script and
+were driven on 2026-11-26. Sections 2, 5 and 6 are source-checked
+(~crates/lattice-compilation/~, ~crates/lattice-listing/~,
+~docs/user/{compilation-mode,shell-exec-mode,history}.md~). The series
+[[file:README.org][README]] has the checklist every episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- ~:set noclipboard~ (section 1 yanks out of a terminal).
+
+* Setup, off camera
+
+A small crate: ~frame_budget~ appears in three of its files, and ~src/~
+has a ~draft.rs~ nothing uses. The setup adds a notes file for the shell
+section.
+
+#+begin_src sh
+D=/tmp/lattice-demo/buffers
+rm -rf $D && mkdir -p /tmp/lattice-demo
+cp -r docs/media/fixtures/demo-buffers $D
+printf '# Notes\n\nls src\n\nTo check, in order:\n\n- paint\n- config\n- budget\n- main\n' > $D/notes.md
+cd $D && cargo build -q   # warms the build and the language server
+#+end_src
+
+In the terminal you film from:
+
+#+begin_example
+cd /tmp/lattice-demo/buffers
+lattice src/main.rs
+#+end_example
+
+* 0. Cold open — 0:00–0:30
+
+*Say:* no file tree pane, no terminal pane, no search pane. One idea,
+everything is a buffer, and the rest of this episode is what that buys
+you.
+
+* 1. A tree, results and a terminal take one grammar — 0:30–2:15
+
+/Driven (2026-11-26), except the ~<Esc>~ wording, which follows 0.10.13's
+terminal change./
+
+#+begin_example
+:Tree .
+G                      ← navigate the tree with a normal motion
+<CR>                   ← open the file under the cursor
+:search frame_budget
+#+end_example
+
+*Say, on the search results:* this is not a results panel. It is a
+buffer, filling in as the walk runs off the UI thread. ~j~ and ~k~ work,
+~/~ works, you can yank out of it.
+
+#+begin_example
+<CR>                   ← jump to a result
+:vsplit
+:terminal
+echo 'a terminal is a buffer too'<CR>
+<Esc>                  ← stop typing: Normal mode, in the terminal's output
+?buffer<CR>            ← search it
+yy                     ← yank the line
+:ls
+#+end_example
+
+*Say, on ~:ls~:* every one of those, the tree, the search results, the
+terminal and the file, is a listed buffer. ~:bn~ and ~:bp~ move between
+all of them, and ~:b~ picks one by name. In the terminal, ~<Esc>~ stops
+typing, and a second ~<Esc>~ goes to the program, for a vim running in
+it.
+
+*Clip B (≈15s):* ~:terminal~ → ~<Esc>~ → ~?~ → ~:ls~. The
+"everything is a buffer" clip.
+
+*Reset:*
+
+#+begin_example
+:qa!
+#+end_example
+
+Relaunch with ~lattice src/main.rs~.
+
+* 2. Builds and errors are buffers — 2:15–3:45
+
+/Source-checked:/ ~:compile~, ~:recompile~ and ~<C-g>~ are
+~crates/lattice-compilation/src/~; ~]qq~ / ~[qq~ are bound in
+~keymap_normal.rs~.
+
+#+begin_example
+:e src/config.rs
+/1000<CR>
+A                      ← end of the `1000.0 / f64::from(hz)` line
+ + "ms"<Esc>           ← a type error, on purpose
+:w
+:compile cargo build   ← *compilation*, streaming; the header says ✗ when it fails
+#+end_example
+
+*Say:* the build is a buffer too: it streams in off the UI thread, the
+header line says how it went, and ~<C-g>~ from any buffer stops it.
+
+#+begin_example
+]qq                    ← to the first error, in the source
+u
+:w
+:recompile             ← ✔ "cargo build" ok
+#+end_example
+
+*Say:* ~]qq~ walks the errors through the files, ~<CR>~ on a line of the
+output jumps too, and ~:recompile~ (or ~gr~ in the build buffer) runs it
+again.
+
+* 3. Edit the search results, save the files — 3:45–5:00
+
+/Driven (2026-11-26)./
+
+*Say:* a rename across files, without a rename tool.
+
+#+begin_example
+:search frame_budget
+:%s/frame_budget/frame_deadline/g    ← "7 substitutions", in three files
+:w                                   ← writes each file it touched
+#+end_example
+
+*Say, on the results:* that was vim's ~:s~, run over a search result. The
+results are excerpts of the real files, so editing them edits the files,
+and ~:w~ saves every file the edit touched.
+
+*Clip G (≈12s):* ~:%s~ over the results → ~:w~.
+
+* 4. A directory is a buffer — 5:00–6:15
+
+/Driven (2026-11-26) for ~:%s~ and ~:w~; ~cc~ source-checked (it now
+enters Insert, fixed in 0.10.11)./
+
+#+begin_example
+:Oil src
+:%s/draft/sketch/                    ← the line now reads sketch.rs
+:w                                   ← "oil: applied changes": renamed on disk
+#+end_example
+
+*Say:* rename by editing the name, delete with ~dd~, create with ~o~, and
+~:w~ turns the diff into file operations, so a macro or a ~:g~ can
+reorganise a folder.
+
+#+begin_example
+/sketch<CR>
+ccnotes.rs<Esc>                      ← clear the row, type the new name
+:w                                   ← renamed again
+dd                                   ← and now delete it: nothing uses it
+o                                    ← a new line is a new file
+util.rs<Esc>
+:w                                   ← one delete, one create
+#+end_example
+
+*Say:* ~-~ from any file opens its directory like this. And a directory
+that still holds something is never deleted without a question.
+
+*Reset:*
+
+#+begin_example
+:qa!
+#+end_example
+
+* 5. Shell commands, without leaving the buffer — 6:15–7:45
+
+/Source-checked:/ ~shell_exec.rs~ (~g!~), ~mode.rs~ (~q!~),
+"Shell commands" in ~docs/user/ex-commands.md~.
+
+#+begin_example
+lattice notes.md       ← relaunch on the notes file
+/ls src<CR>
+g!!                    ← run this line; the output opens in *shell-command*
+#+end_example
+
+*Say:* ~g!~ runs text as a shell command: ~g!!~ the line, ~g!ip~ a
+paragraph, a selection in Visual. The text stays where it is.
+
+#+begin_example
+<C-w>p
+/- paint<CR>
+vip                    ← the list
+:                      ← the line reads :'<,'>
+!sort<CR>              ← through sort, and back
+#+end_example
+
+*Say:* and a range through ~!~ is vim's filter: the lines go through
+~sort~ and come back sorted, as one undo step, run in the background.
+
+#+begin_example
+q!                     ← every shell command run so far
+<CR>                   ← loads it onto the : line, unexecuted
+<Esc>
+#+end_example
+
+*Say:* ~q!~ is the shell commands, as ~q:~ is the ~:~ commands and ~q/~
+the searches. Choosing one puts it back on the line to edit; it never
+runs on its own.
+
+* 6. Everything you did is a list — 7:45–8:30
+
+/Source-checked:/ ~docs/user/history.md~.
+
+#+begin_example
+:history <Tab>         ← commands, searches, shell, filter, jumps, edits, pane-buffers
+<Esc>
+:messages              ← every message the editor raised, as a buffer
+#+end_example
+
+*Say:* histories, messages, help, the version page, a bug report draft:
+buffers, all of them, with the same grammar, the same search, the same
+yank.
+
+* 7. Close — 8:30–9:00
+
+*Say:* that is what everything-is-a-buffer buys: one set of keys for the
+tree, the results, the build, the terminal and the directory, and an
+edit to any of them that is text writes through. Next episode: magit,
+which is the same idea applied to git.
+
+*Reset:*
+
+#+begin_src sh
+rm -rf /tmp/lattice-demo/buffers
+#+end_src
+
+* Clips
+
+| Clip | Section                         | Length | Pairs with the still           | Goes to                |
+|------+---------------------------------+--------+--------------------------------+------------------------|
+| B    | ~:terminal~ → ~<Esc>~ → ~:ls~   | ≈15s   | ~buffer-splits-{tui,gpui}.png~ | gallery shot 2         |
+| G    | ~:%s~ over results → ~:w~       | ≈12s   | none yet                       | a gallery candidate    |
+
+* Open issues
+
+- *~:b~ takes no argument* (series open issues). Say ~:b~ "picks".
+- *The search header* stayed on ~⟳ Searching~ after the walk finished, in
+  the 2026-11-26 dry run. The source now sets a finished summary; check it
+  in the dry run, and narrate the results, not the header, until then.

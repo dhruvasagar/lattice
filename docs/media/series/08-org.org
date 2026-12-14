@@ -1,8 +1,8 @@
-#+title: Org in lattice — demo script (≈8:00)
-#+PROPERTY: header-args:sh :dir ../.. :results silent
+#+title: Episode 8 — Org, as a plugin (≈8:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
 
-The second video. [[file:demo-script.org][demo-script.org]] introduces the
-editor and gives org one short beat; this one is org's own tour, for a
+The introduction ([[file:00-intro.org][episode 0]]) gives org one short
+beat; this episode is org's own tour, for a
 viewer who already knows what org-mode is, or who wants to. It is also the
 strongest argument for the plugin host: a whole emacs feature set shipped
 as one WebAssembly component, installed from two lines of ~lattice.toml~.
@@ -33,7 +33,7 @@ it.
 
 A block cannot export a variable to the terminal you film from, so the
 video works in a fixed directory, =/tmp/lattice-demo/org=, the same one
-the first video's org section uses. The ~#+begin_example~ blocks are keys
+the introduction's org beat uses. The ~#+begin_example~ blocks are keys
 you press, or lines you type in that terminal; nothing runs them for you.
 
 * Before you record
@@ -337,7 +337,8 @@ what is scheduled, due and overdue, with each change shown as a diff
 first. The same tools reach Claude Code over MCP.
 
 Not driven in the dry run: it needs a provider and a key. Leave the line
-out rather than say it untested.
+out rather than say it untested. [[file:05-ai-agents.org][Episode 5]]
+section 5 shows the same tools reaching an agent.
 
 * 10. Close — 7:15–8:00
 

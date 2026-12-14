@@ -1,0 +1,260 @@
+#+title: Episode 5 — AI 2: coding agents, held to review (≈8:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* an agent you already use runs inside lattice, in a buffer,
+and its edits come through the same diff review as everything else.
+Lattice does not reimplement the agent; it gives it a pane, the vim
+grammar over its output, and a review step it cannot skip by asking.
+
+Episode 4 was lattice running the loop. Here the agent runs its own: its
+model, its tools, its plan. Say so once in the cold open and do not
+compare models; the point is what the editor does around the agent.
+
+Status: source-checked against ~crates/lattice-ai/src/{acp,mcp,opencode,pi,permission}/~
+and ~docs/user/{coding-agents,opencode-mode,claude-code-mode,ai-permission-mode}.md~.
+Nothing here has been driven. ~claude-code-mode.md~ calls its wire shapes
+provisional until validated against a live ~claude~ CLI, so *section 3
+must be dry-run before it is filmed*, and dropped if the diff does not
+arrive. The series [[file:README.org][README]] has the checklist every
+episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- *~opencode~* on ~PATH~ and logged in to a provider, with a model chosen
+  in its own config (=~/.config/opencode/=). Set its permissions to *ask*
+  for edits and for shell commands: lattice sees only what opencode asks
+  about, so an opencode that edits without asking shows no diff here.
+- *~claude~* on ~PATH~ and logged in, for section 3.
+- *~pi~* only if you film its one line in section 4.
+- Org's setup from [[file:08-org.org][episode 8]] for section 5: it uses
+  the same =/tmp/lattice-demo/org= home.
+- Send one prompt to each agent off camera first. A first run downloads,
+  logs in or indexes, and none of that should be filmed.
+- After filming, check ~ps~ for a stray ~opencode acp~ (see the series'
+  open issues).
+
+* Setup, off camera
+
+The same failing crate as episode 4, so the task is the same and the
+difference is who runs the loop.
+
+#+begin_src sh
+D=/tmp/lattice-demo/agents
+rm -rf $D && mkdir -p $D
+cp -r docs/media/fixtures/demo-llm/project $D/demo
+cd $D/demo && git init -q && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm init
+cargo build -q 2>/dev/null; true   # fails on purpose; warms the build
+#+end_src
+
+The crate is a git repository so the agents treat it as a project root,
+and so ~git diff~ after the episode shows exactly what was accepted.
+
+In the terminal you film from:
+
+#+begin_example
+cd /tmp/lattice-demo/agents/demo
+lattice src/main.rs
+#+end_example
+
+* 0. Cold open — 0:00–0:30
+
+*Say:* most editors that add an agent add a panel beside the editor, with
+its own keys and its own idea of what "accept" means. In lattice an agent
+is a buffer. You can split it, search it and yank from it, and every edit
+it proposes opens in the same diff you have seen all series.
+
+* 1. opencode, in a conversation buffer — 0:30–3:00
+
+/Source-checked:/ ~:opencode~ is ~acp/commands.rs~; the conversation
+buffer's keys are ~docs/user/ai-conversation-mode.md~; the permission
+decisions are the table in ~docs/user/opencode-mode.md~.
+
+#+begin_example
+:opencode              ← starts `opencode acp`; *ai:opencode* opens
+i                      ← jumps to the prompt
+the crate does not build; fix it, then run cargo build to check<CR>
+#+end_example
+
+*Say, as the transcript fills:* this is opencode, the agent, talking to
+lattice over the Agent Client Protocol. The transcript is an ordinary
+buffer: it is in ~:ls~, it goes in any split, and I can search it while a
+reply is still arriving. Reads run without asking.
+
+When opencode proposes its edit, the diff opens:
+
+*Say:* the edit is a diff, the file as it is beside the proposal. Nothing
+is written until I accept it. An edit offered without a diff is refused
+outright, because there would be nothing to review.
+
+#+begin_example
+]c
+:diff-accept
+#+end_example
+
+When it asks to run ~cargo build~, the permission menu opens:
+
+*Say, on the menu:* and a command asks. The options are the agent's own;
+~<Esc>~ would put the question aside and keep the agent waiting, and
+~:ai-permission~ brings it back.
+
+#+begin_example
+<CR>                   ← on "allow once"
+#+end_example
+
+*Be accurate here:* narrate the mechanism, never the agent's plan, which
+changes every take. If it tries anything other than reading, editing
+~main.rs~ and building, reject or deny it and run the section again.
+
+*Clip K (≈15s):* the prompt sent → the edit diff → ~:diff-accept~ → the
+permission menu → ~<CR>~.
+
+*Reset:*
+
+#+begin_example
+:ai-stop
+:qa!
+#+end_example
+
+#+begin_src sh
+cd /tmp/lattice-demo/agents/demo && git checkout -q -- . && git clean -qfd -e target
+#+end_src
+
+* 2. Trust is yours to give — 3:00–3:45
+
+No new keys; say it over the conversation buffer from section 1, or over
+a fresh ~:opencode~.
+
+*Say:* every session starts with trust off. ~<C-t>~ in the conversation
+turns it on, and then the agent's requests are allowed without asking,
+commands included, so it is a deliberate, per-session choice and it is
+never saved. And lattice sees only what the agent asks about: set the
+agent itself to ask for what you want to review.
+
+*Do not press ~<C-t>~ on camera.*
+
+* 3. Claude Code, as its own interface — 3:45–5:45
+
+/Source-checked; dry-run before filming./ ~:claude~ and ~:claude-send~ are
+~mcp/commands.rs~; the diff path is "Reviewing proposed edits" in
+~docs/user/claude-code-mode.md~.
+
+#+begin_example
+:claude                ← Claude Code's own UI, in a terminal buffer
+#+end_example
+
+*Say:* this is Claude Code exactly as you know it, its own interface, in a
+terminal buffer. Lattice started a loopback server for it and Claude Code
+connected back, so it knows which editor it is in: my selection, my open
+buffers, the diagnostics.
+
+#+begin_example
+<C-w>h                 ← back to main.rs
+/for name<CR>
+V2j                    ← the loop
+:claude-send           ← the file and the selection, as an @-mention
+<C-w>l
+i                      ← type to Claude Code
+fix the borrow error above this loop<CR>
+#+end_example
+
+When the edit arrives as a side-by-side diff:
+
+*Say:* the same review. Claude Code's edit is a diff in the editor, not a
+file rewritten behind my back.
+
+#+begin_example
+:diff-accept
+#+end_example
+
+*Say:* ~<Esc><Esc>~ while typing interrupts it mid-turn, and ~<Esc>~ once
+drops me to Normal mode in its output, to scroll, search and yank with
+motions.
+
+*Clip L (≈12s):* ~:claude-send~ → the prompt → the side-by-side diff.
+
+*Reset:*
+
+#+begin_example
+:claude-code-stop
+:qa!
+#+end_example
+
+#+begin_src sh
+cd /tmp/lattice-demo/agents/demo && git checkout -q -- . && git clean -qfd -e target
+#+end_src
+
+* 4. pi, in one line — 5:45–6:00
+
+*Say, no beat:* ~:pi~ runs pi the same way, its own interface in a
+terminal buffer. Lattice adds nothing on top of it, which is why it feels
+like pi.
+
+If ~pi~ is installed and you want a beat, ~:pi~ and let it render; say
+nothing more.
+
+* 5. The plugins' tools, in any agent — 6:00–7:15
+
+/Source-checked:/ ~acp/mcp_servers.rs~ hands an ACP session
+~lattice --mcp~ while ~llm.serve_tools~ is on; "In other agents" in
+~docs/user/llm-tools-mode.md~.
+
+Uses org's demo home from episode 8 (run its setup first).
+
+#+begin_example
+export DEMO_HOME=/tmp/lattice-demo/org
+cd $DEMO_HOME/notes
+HOME=$DEMO_HOME lattice agenda.org
+:set llm.serve_tools
+:opencode
+i
+what is on my agenda this week?<CR>
+#+end_example
+
+*Say:* opencode knows nothing about org. But lattice handed this session
+its own MCP server, ~lattice --mcp~, and that server carries the tools
+the loaded plugins offer: here, org's agenda. Any agent that speaks MCP
+can have the same with one command,
+~claude mcp add lattice -- lattice --mcp~, and anything one of those tools
+changes opens as a diff here, whichever agent asked.
+
+Opencode must be logged in under the demo ~HOME~ too; if it is not, copy
+its config into =$DEMO_HOME/.config/opencode/= during the setup, off
+camera.
+
+*Clip M (≈10s):* the question → opencode calling ~org__agenda~ → the
+answer listing this week's entries.
+
+*Reset:*
+
+#+begin_example
+:ai-stop
+:qa!
+#+end_example
+
+* 6. When an agent misbehaves — 7:15–7:30
+
+*Say, over ~:ai-log~ if a session is still up, or as one line:* ~:ai-log~
+opens the agent process's log, streamed live; with several sessions
+running it asks which.
+
+* 7. Close — 7:30–8:00
+
+*Say:* two halves of the same idea. Lattice can run the loop, or an agent
+can, and either way the edit is a diff you accept, the command is a
+question you answer, and the conversation is a buffer like every other.
+
+* Clips
+
+| Clip | Section                                | Length | Goes to                          |
+|------+----------------------------------------+--------+----------------------------------|
+| K    | opencode: diff → accept → permission   | ≈15s   | the landing page's agents card   |
+| L    | Claude Code: send → side-by-side diff  | ≈12s   | the coding-agents page           |
+| M    | an agent calling org's agenda tool     | ≈10s   | the org plugin page              |
+
+* Open issues
+
+- *Claude Code's wire shapes are provisional* (~claude-code-mode.md~,
+  "Provisional status"). If the diff does not open in the dry run, cut
+  section 3 to its one line and file the bug.
+- *An ACP agent may outlive the editor*; see the series' open issues.

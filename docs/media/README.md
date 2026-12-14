@@ -5,9 +5,12 @@ Screenshots and motion clips for the README and the website.
 ## Motion comes from the demo video, not from VHS
 
 **Decided 2026-09-21.** Clips for the site and README are cut from the
-demo videos (`demo-script.org`, the editor's introduction, and
-`org-demo-script.org`, org's own tour) rather than rendered from
-`.tape` files. One capture session produces both the video and its clips,
+demo videos rather than rendered from `.tape` files. They are a series,
+under [`series/`](series/README.org): a six-minute introduction
+(`00-intro.org`), then one episode per idea (the grammar, buffers,
+magit, models, agents, config, code intelligence, org and the two
+renderers), long enough to show each properly. The series README has the
+episode list and the checklist every recording shares. One capture session produces both the video and its clips,
 and nothing has to be installed to regenerate them.
 
 The scripts are org files so their setup and reset steps run in place:
@@ -43,7 +46,7 @@ they are declarative and keystroke-verified.
 keystroke sequence in them was verified end to end through `tmux` against
 a real `lattice` binary, so they are the most reliable record of *how to
 demonstrate each feature* — which is exactly what a video script needs.
-`demo-script.org` draws on them. Read them as choreography, not as a build
+The series draws on them. Read them as choreography, not as a build
 step.
 
 `config.tape` is the one worth reading before filming the config section:

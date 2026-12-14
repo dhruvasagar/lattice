@@ -1,0 +1,106 @@
+#+title: Episode 9 — Fast, in a window or a terminal (≈5:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* one editor core, two first-class renderers: a GPU window,
+and a terminal UI that is a peer of it, not a fallback, which is why the
+same editor runs over SSH on a machine with no GPU. And in both, the UI
+thread does no I/O, no parsing and no text shaping, so a key reaches the
+screen within one display frame whatever is running behind it.
+
+Say numbers only as the benchmarks state them (~docs/dev/operations/benchmarks.md~):
+keystroke to glyph is about 0.7 ms at the median, in the terminal UI, on
+a 2,300-line file, and CI fails a change that makes it slower. Do not
+round it down or quote it for the window.
+
+Status: source-checked. The side-by-side beat was the single-video
+script's section 7, which was not driven. The series
+[[file:README.org][README]] has the checklist every episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- A terminal beside the window, same font size, for section 1.
+- For section 3, an SSH host with lattice installed, or skip it.
+
+* Setup, off camera
+
+Nothing to build; both renderers open a file in this repository.
+
+#+begin_example
+lattice crates/lattice-host/src/excommand.rs          ← the window
+lattice --tui crates/lattice-host/src/excommand.rs    ← in the terminal beside it
+#+end_example
+
+* 0. Cold open — 0:00–0:20
+
+*Say:* every episode so far was the GPU window, which is what ~lattice~
+opens. Here is the same editor in a terminal.
+
+* 1. One core, two renderers — 0:20–1:30
+
+*Do:* the window and ~lattice --tui~ side by side, on the same file.
+Scroll both with ~<C-d>~; open the same split in both (~:vsplit~,
+~:Tree .~).
+
+*Say:* same modes, same commands, same plugins, same keys: both
+renderers share one dispatcher, so nothing is "supported in the GUI
+only" by accident. The window adds what a terminal cannot draw: images,
+PDF pages, ligatures, variable-width text.
+
+*Say:* Zed has no terminal UI. Helix has no GPU renderer. Lattice ships
+both from one core.
+
+*Clip E (≈8s):* the side-by-side scroll.
+
+* 2. Nothing blocks the keystroke — 1:30–3:00
+
+#+begin_example
+:search fn             ← a search over this whole repository, in the background
+#+end_example
+
+While the search fills in, type in the file pane: ~o~, a line of text,
+~<Esc>~, ~u~.
+
+*Say:* that search is walking thousands of files, and the keys I type
+land as fast as they did before it started. The UI thread does no file
+access, no parsing and no shaping: language servers, plugins, searches
+and model requests all run off it. A keystroke reaches the screen in
+about 0.7 milliseconds in the terminal UI, and CI fails any change that
+makes that slower.
+
+* 3. Over SSH — 3:00–4:00
+
+Optional; needs a host with lattice installed.
+
+#+begin_example
+ssh <host>
+lattice --tui some-file.rs
+#+end_example
+
+*Say:* with no display, ~lattice~ opens the terminal UI on its own. The
+same config, the same plugins, the same keys.
+
+* 4. Themes — 4:00–4:30
+
+#+begin_example
+:colorscheme           ← the theme picker, previewing as you move
+<C-n>
+<C-n>
+<Esc>                  ← back to the theme you had
+#+end_example
+
+*Say:* twenty-one themes, the same in both renderers, previewed live.
+
+* 5. Close the series — 4:30–5:00
+
+*Say:* that is lattice: vim's grammar with the syntax tree and plugins
+in it, everything a buffer, a real magit, models and agents held to the
+same review, a config that is a program, and two renderers on a core
+that never makes you wait. It is pre-1.0, and feedback is the point:
+~:report-issue~ drafts a bug report from inside the editor.
+
+* Clips
+
+| Clip | Section                  | Length | Pairs with the still  | Goes to        |
+|------+--------------------------+--------+-----------------------+----------------|
+| E    | window + TUI side by side | ≈8s   | ~two-renderers.png~   | gallery shot 5 |

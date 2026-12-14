@@ -1,0 +1,291 @@
+#+title: Episode 3 — A real magit (≈10:00)
+#+PROPERTY: header-args:sh :dir ../../.. :results silent
+
+*The claim:* this is a port of magit, the porcelain, not a status panel
+over ~git~. Emacs users know what that is worth; everyone else should know
+it is the reason many people never leave Emacs. Zed, Helix and Neovim have
+nothing equivalent; fugitive is a fine thing and it is not this. And every
+magit buffer is a buffer, driven with the same vim grammar as a file.
+
+Status: section 1's staging beat carries over from the single-video
+script and was driven on 2026-11-26. The rest is source-checked against
+~crates/lattice-magit/src/~ (each section names the file) and has not
+been run. The series [[file:README.org][README]] has the checklist every
+episode shares.
+
+* Before you record
+
+- Everything in the series' [[file:README.org::*Before you record][Before you record]].
+- Run the setup below. It builds a throwaway repository with a known
+  shape, so nothing you film touches a real one: a bare "remote" beside
+  it, so even an accidental push goes nowhere that matters.
+
+* Setup, off camera (also the reset)
+
+Run it again to reset the whole episode: it removes both repositories and
+builds them again. It leaves ~main~ three commits ahead of ~origin/main~;
+a ~feature~ branch that conflicts with ~main~ on line 2 of ~notes.txt~; a
+stash; an untracked ~ideas.md~; and an unstaged change to ~app.py~ in
+two hunks, far enough apart to stay two.
+
+#+begin_src sh
+D=/tmp/lattice-demo/magit; R=/tmp/lattice-demo/magit-remote.git
+rm -rf "$D" "$R" && mkdir -p "$D"
+git init -q --bare -b main "$R"
+cd "$D" && git init -q -b main
+git config user.name Demo; git config user.email demo@example.com
+git config commit.gpgsign false; git config core.editor true
+git remote add origin "$R"
+for i in $(seq 1 30); do echo "def f$i(x): return x + $i"; done > app.py
+printf 'title: demo\nowner: alice\nstatus: draft\n' > notes.txt
+printf '# demo\n' > README.md
+git add -A && git commit -qm "init: app, notes, readme"
+git push -q -u origin main
+git checkout -q -b feature
+perl -pi -e 's/alice/bob/ if $. == 2' notes.txt && git commit -qam "notes: bob owns it"
+git checkout -q main
+echo 'assert True' > tests.py && git add -A && git commit -qm "add tests"
+echo 'a typo-free readme' >> README.md && git commit -qam "fix typo"
+perl -pi -e 's/alice/carol/ if $. == 2' notes.txt && git commit -qam "wip: tweak notes"
+echo 'rewrite in progress' >> README.md && git stash push -q -m "wip: readme rewrite"
+perl -pi -e 's/x \+ 3$/x * 3/ if $. == 3; s/x \+ 27$/x * 27/ if $. == 27' app.py
+echo '# ideas' > ideas.md
+#+end_src
+
+In the terminal you film from:
+
+#+begin_example
+cd /tmp/lattice-demo/magit
+lattice app.py
+#+end_example
+
+* 0. Cold open — 0:00–0:30
+
+#+begin_example
+:magit-status
+#+end_example
+
+*Say:* this is magit. Not a git plugin, not a status panel: the porcelain,
+with hunk-level staging, rebase, blame and transient menus. Let it render
+and say nothing else yet.
+
+* 1. The status buffer, and staging — 0:30–2:30
+
+/Staging a file: driven (2026-11-26). Hunks and lines: source-checked,
+~magit_hunk_mode.rs~./
+
+#+begin_example
+]]                     ← section to section
+<Tab>                  ← fold a section; again to open it
+/ideas<CR>             ← the untracked entry
+s                      ← stage it: it moves to Staged
+u                      ← and back
+#+end_example
+
+*Say:* the sections fold with ~<Tab>~, ~]]~ walks them, and ~/~ is search,
+as in any buffer. Stage is ~s~, unstage is ~u~.
+
+#+begin_example
+/app.py<CR>
+=                      ← its diff, inline
+]c                     ← the first hunk
+s                      ← stage this hunk only
+#+end_example
+
+*Say:* and that is one hunk staged out of the file, the thing that makes
+magit magit. The cursor is already on the next hunk.
+
+#+begin_example
+]]                     ← to Staged
+/app.py<CR>
+=
+]c
+u                      ← unstage the hunk again
+V                      ← or less than a hunk: select lines
+j
+s                      ← stage just those lines
+#+end_example
+
+*Say:* down to single lines, with Visual mode. Select the removal and the
+addition together; they are one change.
+
+#+begin_example
+x                      ← on the other hunk: "Discard hunk at app.py:27?"
+n                      ← no
+#+end_example
+
+*Say:* ~x~ discards, and asks first. *Answer ~n~ on camera.*
+
+*Clip A (≈12s):* ~=~ → ~]c~ → ~s~, the hunk moving to Staged. The
+series' lead magit clip.
+
+* 2. Transient menus — 2:30–3:15
+
+/Source-checked:/ ~magit_global_mode.rs~ (~<C-c>g~), ~transients.rs~.
+
+#+begin_example
+<C-c>g                 ← the dispatch menu (NOT `?`: that is backward search)
+#+end_example
+
+*Say, while it is up:* every entry is a real command with its own help.
+~<C-c>g~ works from any buffer in the repository, a file included, and
+~<C-c>f~ is the same for the file you are in. ~<BS>~ goes back a level,
+~q~ or ~<Esc>~ closes.
+
+#+begin_example
+<Esc>
+#+end_example
+
+* 3. A commit is a form — 3:15–4:15
+
+/Source-checked:/ ~magit_status_mode.rs~ (~cc~), ~lattice-mode/src/form_mode.rs~.
+
+#+begin_example
+cc                     ← the commit buffer: message above, staged diff below
+#+end_example
+
+*Say, on the buffer:* the message is a buffer like any other, and the
+diff of what you are committing is under it. The line at the top names
+the keys: ~:w~ or ~C-c C-c~ commits, ~C-c C-k~ throws it away. It is the
+same for every buffer you fill in and submit in lattice.
+
+#+begin_example
+i
+app: f3 multiplies
+<Esc>
+:w                     ← committed; back to the status buffer
+#+end_example
+
+*Clip:* none; the hint row is the still.
+
+* 4. History: log, revision, blame — 4:15–5:45
+
+/Source-checked:/ ~transients.rs~ (the Log menu), ~magit_log_mode.rs~,
+~magit_blame_mode.rs~.
+
+#+begin_example
+<C-c>g
+l                      ← the Log menu: -a every ref, -n how many, -A an author
+-a
+l                      ← the log, every branch
+<CR>                   ← on "notes: bob owns it": that commit
+q
+q
+#+end_example
+
+*Say:* the log is a buffer, a row is a commit, ~<CR>~ opens it. ~D~ would
+change the log's arguments now that it is open.
+
+#+begin_example
+:e notes.txt
+:magit-blame
+<CR>                   ← on a line: the commit that wrote it
+q
+gq                     ← stop blaming
+#+end_example
+
+*Say:* blame is a mode on the file, not a separate view; ~gq~ turns it
+off and you are back to the file.
+
+* 5. Branches, stashes, and what a push would do — 5:45–7:00
+
+/Source-checked:/ ~transients.rs~ (branch, stash and push menus),
+~magit_stash_mode.rs~.
+
+#+begin_example
+:magit-status
+<C-c>g
+b                      ← the branch menu
+<Esc>
+<C-c>g
+z                      ← the stash menu
+l                      ← the list: one stash, "wip: readme rewrite"
+<CR>                   ← its patch
+q
+q
+<C-c>g
+P                      ← the push menu
+-f                     ← --force-with-lease, and the preview line shows it
+<Esc>
+<Esc>
+#+end_example
+
+*Say, on the push menu:* the line at the bottom is the command this would
+run, updated as the flags change. Nothing has run.
+
+*Do not press ~P~ twice:* the second ~P~ pushes.
+
+* 6. Rewriting history — 7:00–8:00
+
+/Source-checked:/ ~:magit-rebase~ is registered in ~lib.rs~; the todo
+buffer is ~magit_rebase_mode.rs~ and is a form.
+
+#+begin_example
+:magit-rebase HEAD~3   ← the todo list, as a buffer
+#+end_example
+
+*Say:* an interactive rebase is a buffer of verbs, edited with the same
+grammar as code.
+
+#+begin_example
+cwsquash<Esc>          ← on the second line
+ddp                    ← swap two commits
+<C-c><C-k>             ← throw it away (it asks)
+y
+#+end_example
+
+*Say:* ~:w~ would run it. Throw it away for now; the next section needs
+the history as it is.
+
+* 7. A conflict, in three panes — 8:00–9:30
+
+/Source-checked:/ ~:magit-merge~ (~lib.rs~), ~conflict_diff.rs~, the
+conflict keys in ~lattice-diff/src/mode.rs~. *Rehearse this section*: the
+write of the resolved file has not been driven.
+
+#+begin_example
+:magit-merge feature   ← stops: notes.txt conflicts; the header reads MERGING
+/notes.txt<CR>         ← the "both modified" row
+dd                     ← ours | the file | theirs, on the first conflict
+#+end_example
+
+*Say:* a conflict opens as a three-way diff: what this branch has, what
+the file holds now, and what the other branch has.
+
+#+begin_example
+d3o                    ← take theirs
+:w
+:magit-status
+gr
+/notes.txt<CR>
+s                      ← stage the resolution
+cc                     ← the commit buffer, holding git's merge message
+<C-c><C-c>             ← the merge is concluded
+#+end_example
+
+*Say:* and the merge commit is the same form as every commit, with git's
+message already in it.
+
+*Clip N (≈15s):* ~dd~ → the three panes → ~d3o~.
+
+* 8. Close — 9:30–10:00
+
+*Say:* that is magit: in a modal editor, as buffers, with the grammar you
+already know. The changes in the files you edit show in the gutter too, and
+~]c~ walks them there as it does here.
+
+*Reset:* run the setup block again.
+
+* Clips
+
+| Clip | Section                         | Length | Pairs with the still   | Goes to                 |
+|------+---------------------------------+--------+------------------------+-------------------------|
+| A    | stage one hunk                  | ≈12s   | ~magit-{tui,gpui}.png~ | README lead, gallery 1  |
+| N    | a conflict in three panes       | ≈15s   | none yet               | the diff guide          |
+
+* Open issues
+
+- *~:w~ in the conflict view* is not covered by a test that writes the
+  resolved file and stages it; rehearse section 7 end to end.
+- *~p~ is bound but does nothing yet:* it says interactive ~git add -p~
+  is not supported. Stage lines with ~V~ and ~s~ instead.

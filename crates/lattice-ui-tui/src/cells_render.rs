@@ -341,6 +341,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count,
             fold: None,
+            row_tint: None,
         }
     }
 

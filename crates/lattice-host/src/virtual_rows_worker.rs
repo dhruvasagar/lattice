@@ -528,6 +528,7 @@ mod tests {
         crate::render_state::PaneCellsInputs {
             conceal_reveal_line: None,
             field_source: None,
+            style_sources: Default::default(),
             // IG.2: default guide inputs — enabled with the default indent
             // unit, which is the shape a test pane has unless it is
             // exercising guides specifically.

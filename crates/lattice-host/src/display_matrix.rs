@@ -116,6 +116,11 @@ pub struct DisplayLine {
     pub col_count: u32,
     /// `Some` when this line heads a closed fold.
     pub fold: Option<FoldHead>,
+    /// A full-width background a mode gave the row
+    /// ([`lattice_mode::LineStyle::row`]), painted from the element's `bg`
+    /// under any diff tint and over the code-block tint. `None` for nearly
+    /// every row.
+    pub row_tint: Option<lattice_theme::ElementId>,
 }
 
 /// The fields of a line that has none, which is every line of a buffer
@@ -138,6 +143,7 @@ impl DisplayLine {
             fields: self.fields.clone(),
             col_count: self.col_count,
             fold: self.fold,
+            row_tint: self.row_tint,
         }
     }
 
@@ -427,6 +433,19 @@ impl DisplayMatrix {
         self.covered_start_line() <= lo && hi <= self.covered_end_line()
     }
 
+    /// The background a mode set for `line`'s row (a chat's turn-label
+    /// band), resolved in `theme`. `None` when the row has no tint, its
+    /// element has no background, or the line is not built. Both renderers
+    /// read the band through this, so they agree on which rows have one.
+    pub fn row_tint_bg(
+        &self,
+        line: u32,
+        theme: &lattice_theme::ResolvedTheme,
+    ) -> Option<lattice_theme::Color> {
+        let id = self.row_at_source_line(line)?.row_tint?;
+        theme.get(id).bg
+    }
+
     /// Row whose `source_line == target`, walking chunks in order.
     /// `None` when folded or outside coverage (the renderer falls back
     /// to its rope/plain path only transiently, off-window).
@@ -472,6 +491,7 @@ mod tests {
             fields: no_fields(),
             col_count,
             fold: None,
+            row_tint: None,
         }
     }
 

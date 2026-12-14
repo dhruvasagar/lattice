@@ -19921,6 +19921,37 @@ impl Editor {
             .and_then(|sources| sources.get(buffer_id))
             .map_or((0, None), |(stamp, source)| (stamp, Some(source)));
 
+        // The modes styling this buffer's text. Their stamp joins the syntax
+        // axis too, and moves with a source set, removed, or restyled.
+        let styles = self
+            .services
+            .get::<lattice_mode::StyleSourcesHandle>()
+            .map(|sources| sources.for_buffer(buffer_id))
+            .unwrap_or_default();
+        // A source reads the code-block lines, so they join the version: the
+        // reparse that moves them can land after the rows were rebuilt for
+        // its syntax. Looked up only for a styled buffer.
+        let style_inputs = if styles.sources.is_empty() {
+            crate::render_state::PaneStyles::default()
+        } else {
+            crate::render_state::PaneStyles {
+                sources: styles.sources.into(),
+                code_block_lines: self
+                    .code_block_lines
+                    .get(&buffer_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            }
+        };
+        let styles_version = if style_inputs.is_empty() {
+            0
+        } else {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            style_inputs.code_block_lines.hash(&mut h);
+            styles.version.wrapping_add(h.finish())
+        };
+
         // IG.2: guides are buffer-local, so they resolve per pane rather
         // than from the publish-wide option cache.
         let guides = self.indent_guide_inputs(buffer_id);
@@ -19968,6 +19999,8 @@ impl Editor {
                     .wrapping_add(refine_ver)
                     // A field source set or removed. 0 for a buffer with none.
                     .wrapping_add(field_stamp)
+                    // A style source set, removed or restyled. 0 for none.
+                    .wrapping_add(styles_version)
             },
             inlay_hints: inlay_version,
             folds: if foldenable { folds_hash } else { !folds_hash },
@@ -20005,6 +20038,7 @@ impl Editor {
         PaneCellsInputs {
             conceal_reveal_line,
             field_source,
+            style_sources: style_inputs,
             pane_id,
             buffer_id,
             matrix: self.cells_matrix_for(buffer_id),
@@ -55523,6 +55557,7 @@ mod tests {
             fields: crate::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
+            row_tint: None,
         };
         let chunk = DisplayChunk::new(line, vec![row], lattice_cells::MatrixVersion::default());
         editor
@@ -60658,6 +60693,7 @@ mod tests {
             fields: crate::display_matrix::no_fields(),
             col_count: 5,
             fold: None,
+            row_tint: None,
         };
         let chunk = DisplayChunk::new(0, vec![row], lattice_cells::MatrixVersion::default());
         editor

@@ -1462,6 +1462,22 @@ impl std::fmt::Debug for ExcerptSyntax {
     }
 }
 
+/// The modes styling one pane's buffer, and what they style from beyond the
+/// text: the buffer's code-block lines, so a source can leave code alone
+/// without scanning the file for fences.
+#[derive(Clone, Default, Debug)]
+pub struct PaneStyles {
+    pub sources: Arc<[Arc<dyn lattice_mode::StyleSource>]>,
+    /// Sorted. Empty unless a source is set: nothing else reads them here.
+    pub code_block_lines: Arc<Vec<u32>>,
+}
+
+impl PaneStyles {
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+}
+
 /// `last_edit` is `Some(delta)` only for the active pane
 /// (edits land on the active document; the publish path
 /// `take()`s `Editor::last_edit_for_cells` exactly once);
@@ -1525,6 +1541,10 @@ pub struct PaneCellsInputs {
     /// worker builds ([`lattice_core::fields`]). `None` for a buffer whose
     /// mode marks none, which costs the row build nothing.
     pub field_source: Option<Arc<dyn lattice_core::FieldSource>>,
+    /// The modes styling this buffer's text ([`lattice_mode::style_source`]),
+    /// asked for each window the worker builds. Empty for a buffer no mode
+    /// styles, which costs the row build nothing.
+    pub style_sources: PaneStyles,
     /// IG.2: this buffer's resolved indent level. Guides are spaced by
     /// `shiftwidth` (one level of indent), not by `tabstop` (the width
     /// of a tab byte); `tabstop` is here too because measuring a

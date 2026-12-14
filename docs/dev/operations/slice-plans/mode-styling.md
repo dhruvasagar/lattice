@@ -29,7 +29,7 @@ Prefixes: **MI** for the implication fixes, **TS** for the styling.
 |---|---|---|
 | MI.1 | A mode going away takes the minors it switched on, and only those | ✅ |
 | MI.2 | Plugin modes declare `implies` (WIT `mode-declaration.implies`, plugin API 0.11.0) | ✅ |
-| TS.1 | The style layer: modes contribute per-line spans and a row tint, built with the rows | 📝 |
+| TS.1 | The style layer: modes contribute per-line spans and a row tint, built with the rows | ✅ |
 | TS.2 | Chat turn labels: label styles plus a full-width band, LLM chat and opencode | 📝 |
 | TS.3 | Turn navigation: a shared minor with `]]` / `[[`, implied by both chat majors | 📝 |
 | TS.4 | Table styling in `table-mode`, behind `table.highlight` | 📝 |
@@ -78,8 +78,25 @@ Prefixes: **MI** for the implication fixes, **TS** for the styling.
 ## TS.1 — the style layer
 
 See the design fragment. Seam in `lattice-mode`, built in `lattice-host`'s cells
-worker, painted by both renderers. Bench: building rows for a 2000-line buffer
-with a style source registered.
+worker, painted by both renderers.
+
+- A source answers from a `StyleContext`: the snapshot, plus the buffer's
+  code-block lines from the syntax tree. The table source needs to leave code
+  alone, and it runs on the edit path for the rows an edit rebuilds. Counting
+  fences from the top of the file would cost the file on every keystroke,
+  while the code-block lines are already kept, reparse-driven, for the
+  code-block tint. They join the matrix version only for a styled buffer.
+- Both renderers read a row's band through `DisplayMatrix::row_tint_bg`, so
+  they agree on which rows have one. GPUI's per-row lane is `row_tints`.
+- Tests:
+  - the worker: a source styles its spans and tints its rows, is asked only for
+    the window, and a buffer with none builds rows as before;
+  - the host: both panes on a buffer get the styles, a restyle (a version bump)
+    reaches both without an edit, and removing the source leaves the rows plain;
+  - the TUI peer paints the band to the pane's edge and no other row;
+  - the GPUI peer's lane carries the band, which wins over a code-block tint.
+- Bench: `cells_worker_windowed_build_styled` at 5k and 100k lines, against
+  `cells_worker_windowed_build`.
 
 ## TS.2–TS.5
 

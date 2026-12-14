@@ -531,6 +531,7 @@ fn publish_sticky_context(
             fields: crate::display_matrix::no_fields(),
             col_count,
             fold: None,
+            row_tint: None,
         };
         let row = display_line_to_cell_row(&dl, ct, default_fg, default_flags);
         rows.push(StickyContextRow {
@@ -817,7 +818,13 @@ pub fn recompute_pane(
         return WorkerDecision::RecomputedIncremental;
     }
 
-    let rebuilt = if pane.extra_spans.is_empty() && pane.extra_refine.is_empty() {
+    // A style source can restyle a row the edit did not touch (typing a
+    // table's rule row makes the row above it a header), so its buffer takes
+    // the full windowed rebuild too.
+    let rebuilt = if pane.extra_spans.is_empty()
+        && pane.extra_refine.is_empty()
+        && pane.style_sources.is_empty()
+    {
         try_incremental_display_build(&existing, snapshot.as_ref(), pane, ct, whitespace, true)
             .and_then(|mut dm| {
                 dm.wrap_width = effective_wrap;
@@ -856,6 +863,7 @@ pub fn recompute_pane(
                     version: pane.version,
                     reveal_line: pane.conceal_reveal_line,
                     field_source: pane.field_source.as_deref(),
+                    style_sources: Some(&pane.style_sources),
                 },
                 ct,
                 whitespace,
@@ -1141,6 +1149,7 @@ fn try_incremental_build(
                 excerpt_conceal: &[],
                 semantic_tokens: &[],
                 field_source: None,
+                style_sources: Default::default(),
             };
             let rows = build_chunk_rows(&inputs, 0, new_line_count);
             let chunk = Arc::new(CellChunk::new(0, rows, new_version));
@@ -1186,6 +1195,7 @@ fn try_incremental_build(
             conceal_reveal_line: None,
             semantic_tokens: &[],
             field_source: None,
+            style_sources: Default::default(),
         };
         rows.extend(build_chunk_rows(&inputs, edit_lo, affected_hi));
         // Suffix: lines past the edit — reuse with shifted source line.
@@ -1286,6 +1296,7 @@ fn try_incremental_build(
         conceal_reveal_line: None,
         semantic_tokens: &[],
         field_source: None,
+        style_sources: Default::default(),
     };
     let mut cur = rebuild_lo;
     while cur < rebuild_hi {
@@ -1410,6 +1421,7 @@ fn build_matrix(
                 conceal_reveal_line: None,
                 semantic_tokens: &[],
                 field_source: None,
+                style_sources: Default::default(),
             };
             let rows = build_chunk_rows(&inputs, 0, line_count);
             let chunk = Arc::new(CellChunk::new(0, rows, version));
@@ -1449,6 +1461,7 @@ fn build_matrix(
                 conceal_reveal_line: None,
                 semantic_tokens: &[],
                 field_source: None,
+                style_sources: Default::default(),
             };
             let mut chunks: Vec<Arc<CellChunk>> =
                 Vec::with_capacity(((win_hi - win_lo) / chunk_size + 1) as usize);
@@ -1746,6 +1759,8 @@ struct ChunkInputs<'a> {
     /// The buffer's field source, asked for each row built; `None` for
     /// every buffer whose mode marks no fields.
     field_source: Option<&'a dyn lattice_core::FieldSource>,
+    // The modes styling the buffer's text, asked for each window built.
+    style_sources: Option<&'a crate::render_state::PaneStyles>,
 }
 
 /// Build the row vector for one chunk covering source lines
@@ -2314,6 +2329,7 @@ fn build_display_rows(
     // which aborts the editor on an edit far from the viewport.
     let mut rows: Vec<DisplayLine> =
         Vec::with_capacity(end_line.saturating_sub(start_line) as usize);
+    let mode_styles = mode_styles_for(inputs, start_line, end_line);
     for line_idx in start_line..end_line {
         if inputs.fold_index.line_inside_closed_fold(line_idx) {
             continue;
@@ -2327,6 +2343,15 @@ fn build_display_rows(
             })
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        let mode_style = mode_styles.get(&line_idx);
+        let with_mode;
+        let line_spans = match mode_style {
+            Some(style) if !style.spans.is_empty() => {
+                with_mode = mode_spans_over(style, line_spans);
+                with_mode.as_slice()
+            }
+            _ => line_spans,
+        };
         let line_inlays = inputs
             .inlays_by_line
             .get(&line_idx)
@@ -2390,9 +2415,68 @@ fn build_display_rows(
             // `DisplayMatrix` (B2); the cell path carried no fold info
             // on the row either (the renderer computes the fold suffix).
             fold: None,
+            row_tint: mode_style.and_then(|style| style.row),
         });
     }
     rows
+}
+
+/// What the buffer's style sources give `start_line..end_line`, by line, with
+/// every source's answer for a line merged: spans concatenated in source
+/// order (the first source wins an overlap), and the first row tint kept.
+/// Empty, and free, for a buffer no mode styles.
+fn mode_styles_for(
+    inputs: &ChunkInputs,
+    start_line: u32,
+    end_line: u32,
+) -> std::collections::HashMap<u32, lattice_mode::LineStyle> {
+    let mut by_line: std::collections::HashMap<u32, lattice_mode::LineStyle> =
+        std::collections::HashMap::new();
+    let Some(styles) = inputs.style_sources.filter(|s| !s.is_empty()) else {
+        return by_line;
+    };
+    if end_line <= start_line {
+        return by_line;
+    }
+    let cx = lattice_mode::StyleContext {
+        snapshot: inputs.snapshot,
+        code_block_lines: &styles.code_block_lines,
+    };
+    for source in styles.sources.iter() {
+        for style in source.styles(&cx, start_line..end_line) {
+            if style.line < start_line || style.line >= end_line {
+                continue;
+            }
+            let merged = by_line
+                .entry(style.line)
+                .or_insert_with(|| lattice_mode::LineStyle {
+                    line: style.line,
+                    ..Default::default()
+                });
+            merged.spans.extend(style.spans);
+            if merged.row.is_none() {
+                merged.row = style.row;
+            }
+        }
+    }
+    by_line
+}
+
+/// `spans` with a mode's styled ranges laid over them: the mode's come first,
+/// so they win the first-match lookup over the grammar's and the language
+/// server's. A field still wins over both, being laid over this result.
+fn mode_spans_over(
+    style: &lattice_mode::LineStyle,
+    spans: &[lattice_syntax::StyledSpan],
+) -> Vec<lattice_syntax::StyledSpan> {
+    let mut out = Vec::with_capacity(style.spans.len() + spans.len());
+    out.extend(style.spans.iter().map(|s| lattice_syntax::StyledSpan {
+        start: s.bytes.start as usize,
+        end: s.bytes.end as usize,
+        style: lattice_syntax::Style::Element(s.element),
+    }));
+    out.extend_from_slice(spans);
+    out
 }
 
 /// `spans` with each field's style laid over its value: the field spans
@@ -2605,6 +2689,8 @@ struct DisplayMatrixInputs<'a> {
     reveal_line: Option<u32>,
     // The buffer's field source; `None` for a buffer with no fields.
     field_source: Option<&'a dyn lattice_core::FieldSource>,
+    // The modes styling the buffer's text, asked for each window built.
+    style_sources: Option<&'a crate::render_state::PaneStyles>,
 }
 
 fn build_display_matrix(
@@ -2628,6 +2714,7 @@ fn build_display_matrix(
         version,
         reveal_line,
         field_source,
+        style_sources,
     } = inputs;
     // CV.2: the row range, in **content** space. This is where the
     // phantom trailing row was born: ropey's raw `line_count()` counts
@@ -2723,6 +2810,7 @@ fn build_display_matrix(
                 conceal_reveal_line: reveal_line,
                 semantic_tokens,
                 field_source,
+                style_sources,
             };
             let rows = build_display_rows(&inputs, 0, line_count);
             let chunk = Arc::new(DisplayChunk::new(0, rows, version));
@@ -2754,6 +2842,7 @@ fn build_display_matrix(
                 conceal_reveal_line: reveal_line,
                 semantic_tokens,
                 field_source,
+                style_sources,
             };
             let mut chunks: Vec<Arc<DisplayChunk>> =
                 Vec::with_capacity(((win_hi - win_lo) / chunk_size + 1) as usize);
@@ -2815,6 +2904,10 @@ fn try_incremental_reveal_build(
     if pane.semantic_tokens.is_some() {
         return None;
     }
+    // Nor do the mode's styles, for the same reason.
+    if !pane.style_sources.is_empty() {
+        return None;
+    }
 
     let touched: Vec<u32> = [published.reveal_line, pane.conceal_reveal_line]
         .into_iter()
@@ -2867,6 +2960,7 @@ fn try_incremental_reveal_build(
                 fields: row.fields.clone(),
                 col_count,
                 fold: row.fold,
+                row_tint: row.row_tint,
             };
         }
         chunks.push(Arc::new(DisplayChunk::new(
@@ -3091,6 +3185,7 @@ fn try_incremental_display_build(
                 conceal_reveal_line: pane.conceal_reveal_line,
                 semantic_tokens: mod_tokens,
                 field_source: pane.field_source.as_deref(),
+                style_sources: Some(&pane.style_sources),
             };
             let rows = build_display_rows(&inputs, 0, new_line_count);
             let chunk = Arc::new(DisplayChunk::new(0, rows, new_version));
@@ -3129,6 +3224,7 @@ fn try_incremental_display_build(
             conceal_reveal_line: None,
             semantic_tokens: mod_tokens,
             field_source: pane.field_source.as_deref(),
+            style_sources: Some(&pane.style_sources),
         };
         rows.extend(build_display_rows(&inputs, edit_lo, affected_hi));
         rows.extend(
@@ -3241,6 +3337,7 @@ fn try_incremental_display_build(
         excerpt_conceal: &excerpt_conceal,
         semantic_tokens: mod_tokens,
         field_source: pane.field_source.as_deref(),
+        style_sources: Some(&pane.style_sources),
     };
 
     // Assemble the zone rows in source-line order:
@@ -3779,6 +3876,7 @@ mod tests {
         let pane_entry = crate::render_state::PaneCellsInputs {
             conceal_reveal_line: None,
             field_source: None,
+            style_sources: Default::default(),
             pane_id: lattice_core::ui::pane::PaneId::default(),
             buffer_id: lattice_core::BufferId::default(),
             matrix: matrix_cell.clone(),
@@ -5352,6 +5450,7 @@ mod tests {
             fields: crate::display_matrix::no_fields(),
             col_count,
             fold: None,
+            row_tint: None,
         };
         // `[[id:A][` is columns 0..8; every one of them resolves to 0.
         for c in 0..=8 {
@@ -5498,6 +5597,7 @@ mod tests {
                 version: v(1),
                 reveal_line: None,
                 field_source: None,
+                style_sources: Default::default(),
             },
             ct,
             &ws,
@@ -5516,6 +5616,162 @@ mod tests {
                 .iter()
                 .all(|r| r.style != lattice_syntax::Style::Link),
             "line 1 carries no extra span, so it must have no Link styling"
+        );
+    }
+
+    // ── Style sources: a mode's styles ride the matrix ───────────────
+
+    /// Styles `label` lines: the label's bytes take `text`, the row `band`.
+    /// Answers only the lines it is asked for, and records each range, so a
+    /// test can see that the worker asked for the window and no more.
+    #[derive(Debug)]
+    struct LabelStyles {
+        text: lattice_theme::ElementId,
+        band: lattice_theme::ElementId,
+        asked: std::sync::Mutex<Vec<std::ops::Range<u32>>>,
+    }
+
+    impl lattice_mode::StyleSource for LabelStyles {
+        fn styles(
+            &self,
+            cx: &lattice_mode::StyleContext<'_>,
+            lines: std::ops::Range<u32>,
+        ) -> Vec<lattice_mode::LineStyle> {
+            self.asked.lock().unwrap().push(lines.clone());
+            lines
+                .filter_map(|l| {
+                    let text = cx.snapshot.buffer.line(l)?;
+                    let len = text.trim_end_matches('\n').strip_suffix(':')?.len() as u32 + 1;
+                    Some(lattice_mode::LineStyle {
+                        line: l,
+                        spans: vec![lattice_mode::StyleSpan {
+                            bytes: 0..len,
+                            element: self.text,
+                        }],
+                        row: Some(self.band),
+                    })
+                })
+                .collect()
+        }
+    }
+
+    fn label_matrix(
+        text: &str,
+        source: &Arc<LabelStyles>,
+        viewport_height: u32,
+    ) -> crate::display_matrix::DisplayMatrix {
+        let (resolved, ids) = test_cell_theme();
+        let ct = CellTheme {
+            resolved: &resolved,
+            ids: &ids,
+        };
+        let sources = crate::render_state::PaneStyles {
+            sources: Arc::from(vec![source.clone() as Arc<dyn lattice_mode::StyleSource>]),
+            code_block_lines: Default::default(),
+        };
+        build_display_matrix(
+            snap_of_versioned(text, 1).as_ref(),
+            DisplayMatrixInputs {
+                syntax_handle: None,
+                excerpt_syntax: &[],
+                extra_spans: &[],
+                extra_refine: &[],
+                semantic_tokens: &[],
+                inlay_hints: &[],
+                folds: &[],
+                foldenable: true,
+                viewport_height,
+                scroll: 0,
+                version: v(1),
+                reveal_line: None,
+                field_source: None,
+                style_sources: Some(&sources),
+            },
+            ct,
+            &WhitespaceConfig::default(),
+        )
+    }
+
+    fn label_source() -> Arc<LabelStyles> {
+        Arc::new(LabelStyles {
+            text: lattice_theme::ElementId(9001),
+            band: lattice_theme::ElementId(9002),
+            asked: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    #[test]
+    fn a_style_source_styles_its_spans_and_tints_its_rows() {
+        let source = label_source();
+        let dm = label_matrix("you:\nhello\nmodel:\nhi", &source, 10);
+        let label = dm.row_at_source_line(0).expect("line 0");
+        let first = label.runs.first().expect("a run");
+        assert_eq!(first.style, lattice_syntax::Style::Element(source.text));
+        assert_eq!(first.len, 4, "the whole `you:` label");
+        assert_eq!(label.row_tint, Some(source.band));
+        let body = dm.row_at_source_line(1).expect("line 1");
+        assert!(
+            body.runs
+                .iter()
+                .all(|r| r.style == lattice_syntax::Style::Default)
+        );
+        assert_eq!(body.row_tint, None, "an unstyled row has no tint");
+        assert_eq!(
+            dm.row_at_source_line(2).unwrap().row_tint,
+            Some(source.band)
+        );
+    }
+
+    #[test]
+    fn a_style_source_is_asked_only_for_the_lines_built() {
+        let source = label_source();
+        let text: String = (0..5000).map(|i| format!("line{i}\n")).collect();
+        let dm = label_matrix(&text, &source, 40);
+        assert!(dm.row_at_source_line(0).is_some());
+        let asked = source.asked.lock().unwrap();
+        let total: u32 = asked.iter().map(|r| r.end - r.start).sum();
+        assert!(
+            total < 5000,
+            "a 5000-line buffer must be styled by window, not whole ({total} lines asked)"
+        );
+    }
+
+    #[test]
+    fn a_buffer_with_no_style_source_builds_byte_identical_rows() {
+        let (resolved, ids) = test_cell_theme();
+        let ct = CellTheme {
+            resolved: &resolved,
+            ids: &ids,
+        };
+        let build = || {
+            build_display_matrix(
+                snap_of_versioned("you:\nhello", 1).as_ref(),
+                DisplayMatrixInputs {
+                    syntax_handle: None,
+                    excerpt_syntax: &[],
+                    extra_spans: &[],
+                    extra_refine: &[],
+                    semantic_tokens: &[],
+                    inlay_hints: &[],
+                    folds: &[],
+                    foldenable: true,
+                    viewport_height: 5,
+                    scroll: 0,
+                    version: v(1),
+                    reveal_line: None,
+                    field_source: None,
+                    style_sources: None,
+                },
+                ct,
+                &WhitespaceConfig::default(),
+            )
+        };
+        let row = build().row_at_source_line(0).unwrap().clone();
+        assert_eq!(row.row_tint, None);
+        assert!(
+            row.runs
+                .iter()
+                .all(|r| r.style == lattice_syntax::Style::Default)
         );
     }
 
@@ -5840,6 +6096,7 @@ mod tests {
                 version: v(1),
                 reveal_line: None,
                 field_source: None,
+                style_sources: Default::default(),
             },
             ct,
             &ws,
@@ -7574,6 +7831,7 @@ mod tests {
                 let inputs = crate::render_state::PaneCellsInputs {
                     conceal_reveal_line: None,
                     field_source: None,
+                    style_sources: Default::default(),
                     // IG.2: default guide inputs — enabled with the default indent
                     // unit, which is the shape a test pane has unless it is
                     // exercising guides specifically.
@@ -7742,6 +8000,7 @@ mod tests {
             let inputs = crate::render_state::PaneCellsInputs {
                 conceal_reveal_line: None,
                 field_source: None,
+                style_sources: Default::default(),
                 // IG.2: default guide inputs — enabled with the default indent
                 // unit, which is the shape a test pane has unless it is
                 // exercising guides specifically.
@@ -7849,6 +8108,7 @@ mod tests {
         crate::render_state::PaneCellsInputs {
             conceal_reveal_line: None,
             field_source: None,
+            style_sources: Default::default(),
             // IG.2: default guide inputs — enabled with the default indent
             // unit, which is the shape a test pane has unless it is
             // exercising guides specifically.

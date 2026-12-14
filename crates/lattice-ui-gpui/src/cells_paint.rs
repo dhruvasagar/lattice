@@ -701,6 +701,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
+            row_tint: None,
         };
         let (combined, runs, offsets) =
             display_line_to_text_runs(&line, &resolved, &ids, &font("monospace"));
@@ -760,6 +761,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
+            row_tint: None,
         };
         let (_, runs, _) = display_line_to_text_runs(&line, &resolved, &ids, &font("monospace"));
         assert_eq!(runs.len(), 1, "single heading run");
@@ -823,6 +825,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
+            row_tint: None,
         };
 
         let (prefix_cols, title_scale) =
@@ -855,6 +858,7 @@ mod tests {
                 fields: lattice_host::display_matrix::no_fields(),
                 col_count: 3,
                 fold: None,
+                row_tint: None,
             };
             heading_scale_split(&l, &resolved, &ids).map(|(_, s)| s)
         };
@@ -906,6 +910,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
+            row_tint: None,
         };
         let (prefix_cols, title_scale) =
             heading_scale_split(&heading, &resolved, &ids).expect("heading splits");
@@ -932,6 +937,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: 5,
             fold: None,
+            row_tint: None,
         };
         assert_eq!(
             heading_scale_split(&body, &resolved, &ids),
@@ -978,6 +984,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: text.chars().count() as u32,
             fold: None,
+            row_tint: None,
         };
         let (prefix_cols, title_scale) =
             heading_scale_split(&line, &resolved, &ids).expect("splits");
@@ -1032,6 +1039,7 @@ mod tests {
             fields: lattice_host::display_matrix::no_fields(),
             col_count: 2,
             fold: None,
+            row_tint: None,
         };
         let (_, runs, _) = display_line_to_text_runs(&line, &resolved, &ids, &font("monospace"));
         assert_eq!(

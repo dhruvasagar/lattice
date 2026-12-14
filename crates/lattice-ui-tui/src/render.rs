@@ -5795,6 +5795,21 @@ pub(crate) fn compose_pane_lines(
             Some(bg) => apply_diff_tint(body, bg),
             None => body,
         };
+        // A mode's row tint (a chat's turn-label band): full width, under the
+        // diff and compilation tints and over the code-block one. Read from
+        // the display row built with this text, never a stale one.
+        let mode_tint = (display_matrix.version.text == snap.text_version)
+            .then(|| display_matrix.row_tint_bg(line_idx, &cells_rs.resolved_theme))
+            .flatten()
+            .map(crate::theme::host_color_to_ratatui);
+        let body = match mode_tint {
+            Some(bg) => {
+                let mut body = apply_diff_tint(body, bg);
+                pad_row_background(&mut body, buffer_w as usize, bg);
+                body
+            }
+            None => body,
+        };
         // MC.3: fenced/indented code-block background — the weakest, widest
         // tint, applied LAST so any narrower background already set (diff line,
         // compilation location, search match, visual selection) wins on
@@ -8298,6 +8313,72 @@ mod tests {
         // through the cells / `DisplayMatrix` substrate (rebuilt on
         // publish); no explicit prime is needed for these render tests.
         a
+    }
+
+    /// A mode's row tint (a turn label's band) paints its row from the text
+    /// to the pane's edge, and no other row: read from the display row the
+    /// worker built, as the GPUI peer reads it.
+    #[test]
+    fn a_mode_row_tint_paints_its_row_to_the_edge() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        #[derive(Debug)]
+        struct Band(lattice_host::ui::theme::ElementId);
+        impl lattice_mode::StyleSource for Band {
+            fn styles(
+                &self,
+                _cx: &lattice_mode::StyleContext<'_>,
+                lines: std::ops::Range<u32>,
+            ) -> Vec<lattice_mode::LineStyle> {
+                lines
+                    .filter(|&l| l == 0)
+                    .map(|line| lattice_mode::LineStyle {
+                        line,
+                        spans: Vec::new(),
+                        row: Some(self.0),
+                    })
+                    .collect()
+            }
+        }
+
+        let (tw, th): (u16, u16) = (40, 6);
+        let mut a = app_with("you:\nhello\n", th as u32);
+        a.mutate_editor(|e: &mut lattice_host::editor::Editor| {
+            // `search.current` has a literal background, so the expected
+            // colour does not depend on the theme's palette.
+            let band = e.render_state.load().theme_ids.search_current;
+            e.services
+                .get::<lattice_mode::StyleSourcesHandle>()
+                .expect("the style-source service is booted")
+                .set(
+                    e.document_buffer_id,
+                    lattice_mode::ModeId::new("test-mode"),
+                    std::sync::Arc::new(Band(band)),
+                );
+            e.publish_render_state();
+            lattice_host::cells_worker::recompute(&e.render_state);
+        });
+
+        let snap = a.ad().snapshot.clone();
+        let mut terminal = Terminal::new(TestBackend::new(tw, th)).unwrap();
+        terminal
+            .draw(|f| {
+                let _ = draw_frame(f, &a, &snap);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let row =
+            |y: u16| -> String { (0..tw).map(|x| buf[(x, y)].symbol().to_string()).collect() };
+        let label = row(0);
+        let col = label.find("you:").expect("the label paints") as u16;
+        let tint = Color::Rgb(0x6c, 0x5a, 0x1e);
+        assert_eq!(buf[(col, 0)].bg, tint, "the label's text: {label:?}");
+        assert_eq!(buf[(tw - 1, 0)].bg, tint, "to the edge: {label:?}");
+        let body = row(1);
+        let body_col = body.find("hello").expect("the body paints") as u16;
+        assert_ne!(buf[(body_col, 1)].bg, tint, "the next row: {body:?}");
+        assert_ne!(buf[(tw - 1, 1)].bg, tint, "the next row's edge: {body:?}");
     }
 
     /// SI.12: a mode's range highlight paints its element's background on

@@ -201,6 +201,8 @@ pub mod range_highlight;
 pub mod registry;
 pub mod services;
 pub mod session_probe;
+// How a mode styles text it does not own the grammar for, built with the rows.
+pub mod style_source;
 // DB.5 (design.md §9.1): the generic `Startup` boot-completion typed event.
 // Declared here (alongside `ModeEvent`) so subsystem `install(&mut boot)`
 // fns can subscribe without a `lattice-host` dependency.
@@ -300,6 +302,10 @@ pub use crate::scanned_excerpt_source::{
 pub use crate::services::ServiceRegistry;
 pub use crate::session_probe::{SessionPredicate, SessionProbe};
 pub use crate::startup::Startup;
+pub use crate::style_source::{
+    BufferStyles, LineStyle, StyleContext, StyleRegistration, StyleSource, StyleSources,
+    StyleSourcesHandle, StyleSpan, register_style_source,
+};
 pub use crate::subsystem_boot::SubsystemBoot;
 pub use crate::tick_callback::{
     TickCallback, TickCallbackRegistration, TickCallbackRegistry, TickCallbackRegistryHandle,

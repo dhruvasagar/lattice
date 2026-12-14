@@ -2840,22 +2840,28 @@ impl EditorView {
         // MC.3: fenced/indented code-block bg tint, from the render-state
         // code-block line set (sorted, so `binary_search` is O(log n)). Same
         // shape as the diff / compilation tints above.
-        let code_block_tint_per_row: Vec<Option<u32>> = visible_lines
-            .iter()
-            .map(|l| *l as usize)
-            .map(|line_idx| {
-                rs_guard
-                    .code_block_lines
-                    .get(&pane.buffer_id)
-                    .filter(|lines| lines.binary_search(&(line_idx as u32)).is_ok())
-                    .and_then(|_| {
-                        resolved_theme
-                            .get(theme_ids.syntax_code_block)
-                            .bg
-                            .map(|c| c.to_rgb_u32(0))
-                    })
-            })
-            .collect();
+        // A mode's row tint (a chat's turn-label band) rides the same per-row
+        // lane, and wins over the code-block tint on the rows it covers: the
+        // more specific owner. Read from the display row built with this
+        // text, so it never lands on a line from an older one — parity with
+        // the TUI peer's `mode_tint`.
+        let mode_rows = {
+            let cells = rs_guard.cells.load();
+            cells
+                .display_matrix_for_pane(pane.id)
+                .map(|cell| cell.load_full())
+                .filter(|m| m.version.text == snapshot.text_version)
+        };
+        let code_block_tint_per_row = row_tints(
+            &visible_lines,
+            mode_rows.as_deref(),
+            rs_guard
+                .code_block_lines
+                .get(&pane.buffer_id)
+                .map(|lines| lines.as_slice()),
+            &resolved_theme,
+            theme_ids.syntax_code_block,
+        );
 
         // Active-pane cursor state. `None` on inactive panes so the
         // element doesn't paint a cursor marker there.
@@ -6905,6 +6911,112 @@ fn build_transient_minibuffer_gpui(
             .bg(rgb(theme.background))
             .children(transient_rows_gpui(spec, picker, palette, max_rows)),
     )
+}
+
+/// One background per visible row, for the element's full-row lane: a mode's
+/// row tint where its row has one (read through the same
+/// [`DisplayMatrix::row_tint_bg`](lattice_host::display_matrix::DisplayMatrix::row_tint_bg)
+/// the TUI peer reads), otherwise the code-block tint on a code-block line.
+/// The mode's wins because it is the more specific owner of the row.
+fn row_tints(
+    visible_lines: &[u32],
+    mode_rows: Option<&lattice_host::display_matrix::DisplayMatrix>,
+    code_block_lines: Option<&[u32]>,
+    theme: &lattice_host::ui::theme::ResolvedTheme,
+    code_block: lattice_host::ui::theme::ElementId,
+) -> Vec<Option<u32>> {
+    visible_lines
+        .iter()
+        .map(|&line| {
+            mode_rows
+                .and_then(|m| m.row_tint_bg(line, theme))
+                .or_else(|| {
+                    code_block_lines
+                        .filter(|lines| lines.binary_search(&line).is_ok())
+                        .and_then(|_| theme.get(code_block).bg)
+                })
+                .map(|c| c.to_rgb_u32(0))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod row_tint_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::row_tints;
+    use lattice_host::editor::Editor;
+    use std::sync::Arc;
+
+    /// Gives line 0 a row tint of `band`.
+    #[derive(Debug)]
+    struct FirstLine(lattice_host::ui::theme::ElementId);
+
+    impl lattice_mode::StyleSource for FirstLine {
+        fn styles(
+            &self,
+            _cx: &lattice_mode::StyleContext<'_>,
+            lines: std::ops::Range<u32>,
+        ) -> Vec<lattice_mode::LineStyle> {
+            lines
+                .filter(|&l| l == 0)
+                .map(|line| lattice_mode::LineStyle {
+                    line,
+                    spans: Vec::new(),
+                    row: Some(self.0),
+                })
+                .collect()
+        }
+    }
+
+    /// The lane carries the mode's band on its row, the code-block tint on a
+    /// code line without one, and the mode's over the code-block's where a
+    /// row has both: the same rows the TUI peer tints, from the same rows.
+    #[test]
+    fn a_mode_band_takes_its_row_and_wins_over_the_code_block_tint() {
+        let mut editor = Editor::boot(lattice_core::Document::from_text("you:\nfn x() {}\nhi\n"));
+        editor.viewport_height = 10;
+        // The theme ids are captured into the render state by a publish.
+        editor.publish_render_state();
+        let band = editor.render_state.load().theme_ids.search_current;
+        let sources = editor
+            .services
+            .get::<lattice_mode::StyleSourcesHandle>()
+            .unwrap();
+        sources.set(
+            editor.active_buffer_id(),
+            lattice_mode::ModeId::new("test-mode"),
+            Arc::new(FirstLine(band)),
+        );
+        editor.publish_render_state();
+        lattice_host::cells_worker::recompute(&editor.render_state);
+        let rs = editor.render_state.load_full();
+        let pane = editor.pane_tree.active().id;
+        let matrix = rs
+            .cells
+            .load()
+            .display_matrix_for_pane(pane)
+            .map(|c| c.load_full())
+            .unwrap();
+        let theme = &rs.resolved_theme;
+        let rgb = |id| {
+            theme
+                .get(id)
+                .bg
+                .map(|c: lattice_host::ui::theme::Color| c.to_rgb_u32(0))
+        };
+        let code = rs.theme_ids.syntax_code_block;
+
+        // Lines 0 and 1 are both code lines here, so line 0 has both tints.
+        let lanes = row_tints(&[0, 1, 2], Some(&matrix), Some(&[0, 1]), theme, code);
+        assert!(rgb(band).is_some(), "the band's element has a background");
+        assert_ne!(rgb(band), rgb(code), "the two tints can be told apart");
+        assert_eq!(lanes[0], rgb(band), "the band wins on its row");
+        assert_eq!(lanes[1], rgb(code), "a code line without a band");
+        assert_eq!(lanes[2], None, "neither");
+
+        let without = row_tints(&[0], None, None, theme, code);
+        assert_eq!(without, vec![None], "no rows, no band");
+    }
 }
 
 #[cfg(test)]

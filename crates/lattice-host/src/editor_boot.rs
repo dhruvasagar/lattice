@@ -2275,6 +2275,10 @@ impl Editor {
         // The buffers whose modes mark typed values as fields: a mode sets its
         // source on activation, the cells worker reads it for each row.
         boot.register_service::<lattice_core::FieldSourcesHandle>(Arc::default());
+        // The modes styling text they do not own the grammar for (a table's
+        // borders, a chat's turn labels): set on activation, read by the cells
+        // worker for the lines it builds.
+        boot.register_service::<lattice_mode::StyleSourcesHandle>(Arc::default());
         // DX.3-C7 (2026-06-24): publish the diff subsystem so
         // `DiffMode::on_activate` can look up a buffer's session and
         // register its `HunkFoldSource` via the fold service above

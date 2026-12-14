@@ -70,9 +70,13 @@ mode's Guard, so the source goes when the mode does. This is the
 
 ### Precedence
 
-Style sources sit over the grammar and the language-server tokens, and under
-`ExtraHighlights`. A help link's label still wins. The row tint sits under a
-diff tint and over the code-block tint, because the more specific owner wins.
+Style sources sit over the grammar, the language-server tokens and
+`ExtraHighlights`: a mode that claims a range has the more specific view of it.
+A form's field spans sit over the style sources, since a field's state (a
+toggle on or off) is what the user acts on. Sources should style only what they
+own (a table's `|` and rule rows, a turn's label), so the overlap is the
+exception. The row tint sits under a diff tint and over the code-block tint, for
+the same reason: the more specific owner wins.
 
 ### Edits
 

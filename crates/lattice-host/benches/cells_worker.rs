@@ -107,6 +107,7 @@ fn rs_for(
         &[],
         &[],
         0,
+        Default::default(),
     )
 }
 
@@ -128,6 +129,8 @@ fn rs_for_with_strip(
     // every other bench here, so their numbers are unaffected.
     fold_spec: &[(u32, u32)],
     scroll: u32,
+    // Modes styling the buffer. Empty for every bench but the styled build.
+    style_sources: lattice_host::render_state::PaneStyles,
 ) -> ArcSwap<RenderState> {
     use lattice_core::BufferId;
     use lattice_core::ui::pane::PaneId;
@@ -145,6 +148,7 @@ fn rs_for_with_strip(
     let pane_entry = PaneCellsInputs {
         conceal_reveal_line: None,
         field_source: None,
+        style_sources,
         indent_guides: Default::default(),
         indent_unit: lattice_core::IndentUnit::default(),
         indent_guides_enabled: true,
@@ -524,6 +528,86 @@ fn bench_windowed_build(c: &mut Criterion) {
     group.finish();
 }
 
+/// A style source the shape of `table-mode`'s: every line opening with `fn`
+/// gets a span and a row tint. Answers the lines it is asked for, as a real
+/// source must, so the bench measures the window and not the file.
+#[derive(Debug)]
+struct PrefixStyles;
+
+impl lattice_mode::StyleSource for PrefixStyles {
+    fn styles(
+        &self,
+        cx: &lattice_mode::StyleContext<'_>,
+        lines: std::ops::Range<u32>,
+    ) -> Vec<lattice_mode::LineStyle> {
+        lines
+            .filter_map(|l| {
+                let text = cx.snapshot.buffer.line(l)?;
+                text.starts_with("fn").then(|| lattice_mode::LineStyle {
+                    line: l,
+                    spans: vec![lattice_mode::StyleSpan {
+                        bytes: 0..2,
+                        element: lattice_theme::ElementId(1),
+                    }],
+                    row: Some(lattice_theme::ElementId(2)),
+                })
+            })
+            .collect()
+    }
+}
+
+/// The windowed full build of a buffer a mode styles: what every rebuild of
+/// a styled buffer costs, since a style source opts the buffer out of the
+/// incremental path. Compare with `cells_worker_windowed_build` at the same
+/// size; the difference is the style layer. It must stay flat across
+/// `line_count`, like the build it rides.
+fn bench_windowed_build_styled(c: &mut Criterion) {
+    let mut group = c.benchmark_group("cells_worker_windowed_build_styled");
+    for &line_count in &[5_000usize, 100_000] {
+        let doc = synthetic_rust_doc(line_count);
+        let text = doc.text();
+        let snap_version = doc.text_version();
+        let snapshot = Arc::new(DocumentSnapshot::__bench_from_document(&doc));
+        let version = MatrixVersion {
+            text: 1,
+            ..MatrixVersion::ZERO
+        };
+        let mut syn = lattice_syntax::Syntax::for_language(lattice_syntax::Lang::Rust)
+            .unwrap()
+            .unwrap();
+        syn.parse_at(&text, snap_version);
+        let handle = Arc::new(lattice_syntax::SyntaxHandle::seeded(syn));
+        let sources = lattice_host::render_state::PaneStyles {
+            sources: Arc::from(vec![
+                Arc::new(PrefixStyles) as Arc<dyn lattice_mode::StyleSource>
+            ]),
+            code_block_lines: Default::default(),
+        };
+        group.bench_with_input(
+            BenchmarkId::from_parameter(format!("{line_count}_lines")),
+            &(snapshot, version, handle, sources),
+            |b, (snap, ver, handle, sources)| {
+                b.iter(|| {
+                    let rs = rs_for_with_strip(
+                        snap.clone(),
+                        *ver,
+                        None,
+                        Arc::default(),
+                        Some(handle.clone()),
+                        empty_display(),
+                        &[],
+                        &[],
+                        0,
+                        sources.clone(),
+                    );
+                    black_box(recompute(&rs));
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
 /// B2.3 (2026-06-04): the synchronous edit-path cost the ACTOR pays in the
 /// publish tail (`sync_rebuild_pane_on_edit`) on every keystroke, BEFORE it
 /// replies to the UI thread — so this latency is directly on the
@@ -657,6 +741,7 @@ fn bench_sticky_context_build(c: &mut Criterion) {
                         lines,
                         &[],
                         0,
+                        Default::default(),
                     );
                     black_box(recompute(&rs));
                 });
@@ -722,6 +807,7 @@ fn bench_folded_viewport_build(c: &mut Criterion) {
                         &[],
                         folds,
                         0,
+                        Default::default(),
                     );
                     black_box(recompute(&rs));
                 });
@@ -739,6 +825,7 @@ criterion_group!(
     bench_incremental_build,
     bench_incremental_build_highlighted,
     bench_windowed_build,
+    bench_windowed_build_styled,
     bench_cache_hit,
     bench_display_edit_path
 );

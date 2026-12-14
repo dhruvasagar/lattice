@@ -13,6 +13,7 @@ pub mod model;
 pub mod projection;
 pub mod tool_fold;
 pub mod transcript;
+pub mod turns;
 
 pub use model::{
     Block, Conversation, ConversationProjected, ConversationStore, ConversationUpdated, Cost,

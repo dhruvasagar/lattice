@@ -477,3 +477,50 @@ async fn each_turn_label_is_styled_by_role_on_a_band() {
         "a body line"
     );
 }
+
+/// `]]` and `[[` step between the chat's turn labels, through the minor the
+/// chat major implies. Past the last turn `]]` goes to the prompt, and a count
+/// steps that many turns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_turn_keys_step_between_turn_labels() {
+    let addr = serve(Duration::ZERO);
+    let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
+    chats(&editor).set_config(config_for(addr));
+    let id = chat_with_reply(&mut editor).await;
+    let text = text_of(&editor, id);
+    let you = text.lines().position(|l| l == "you:").unwrap() as u32;
+    let model = text
+        .lines()
+        .position(|l| l.ends_with(':') && l != "you:" && !l.starts_with('#'))
+        .unwrap() as u32;
+    let prompt = text.lines().count() as u32 - 1;
+    assert!(you < model && model < prompt, "{text:?}");
+
+    editor.cursor = Position::new(you, 0);
+    editor.modal = lattice_grammar::ModalState::Normal;
+    let mut partial: Vec<KeyChord> = Vec::new();
+    let mut press = |editor: &mut Editor, keys: &str| {
+        for c in keys.chars() {
+            editor.dispatch_chord(KeyChord::char(c), &mut partial);
+        }
+        editor.cursor.line
+    };
+    assert_eq!(press(&mut editor, "]]"), model, "the model's turn");
+    assert_eq!(press(&mut editor, "]]"), prompt, "no turn left: the prompt");
+    assert_eq!(press(&mut editor, "[["), model, "back to the model's turn");
+    assert_eq!(press(&mut editor, "[["), you, "back to the question");
+
+    // A typed count rides on the invocation a peer's input loop builds, not
+    // on the chord.
+    editor.cursor = Position::new(prompt, 0);
+    let back = editor
+        .registry
+        .load()
+        .id_by_name("action:conversation-prev-turn")
+        .expect("conversation-turns-mode registers its actions");
+    editor.dispatch_invocation(
+        lattice_grammar::CommandInvocation::of(back).with_count(lattice_grammar::command::Count(2)),
+        &mut DispatchOutcome::default(),
+    );
+    assert_eq!(editor.cursor.line, you, "a count steps two turns");
+}

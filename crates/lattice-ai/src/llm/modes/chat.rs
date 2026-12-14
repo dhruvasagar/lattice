@@ -131,7 +131,12 @@ impl Mode for LlmChatMode {
 
     fn implies(&self) -> &[ModeId] {
         static IMPLIES: OnceLock<Vec<ModeId>> = OnceLock::new();
-        IMPLIES.get_or_init(|| vec![ReplMode::mode_id()])
+        IMPLIES.get_or_init(|| {
+            vec![
+                ReplMode::mode_id(),
+                crate::conversation::turns::ConversationTurnsMode::mode_id(),
+            ]
+        })
     }
 
     fn editable_tail(&self, buffer: lattice_core::BufferId) -> Option<EditableTail> {

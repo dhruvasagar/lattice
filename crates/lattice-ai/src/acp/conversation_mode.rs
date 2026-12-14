@@ -265,7 +265,12 @@ impl Mode for AiConversationMode {
 /// back a `&'static [ModeId]`.
 fn ai_conversation_implies() -> &'static [ModeId] {
     static IMPLIES: OnceLock<Vec<ModeId>> = OnceLock::new();
-    IMPLIES.get_or_init(|| vec![ReplMode::mode_id()])
+    IMPLIES.get_or_init(|| {
+        vec![
+            ReplMode::mode_id(),
+            crate::conversation::turns::ConversationTurnsMode::mode_id(),
+        ]
+    })
 }
 
 /// The Insert- and Normal-mode chords the `ai-conversation` mode contributes.
@@ -518,14 +523,17 @@ mod tests {
         );
     }
 
-    /// The major implies `repl-mode` — that is what brings the generic
-    /// insert-entry surface onto the conversation buffer.
+    /// The major implies `repl-mode`, which brings the generic insert-entry
+    /// surface onto the conversation buffer, and the turn keys.
     #[test]
-    fn implies_repl_mode() {
+    fn implies_repl_mode_and_the_turn_keys() {
         let mode = AiConversationMode::new();
         assert_eq!(
             <AiConversationMode as Mode>::implies(&mode),
-            &[ReplMode::mode_id()],
+            &[
+                ReplMode::mode_id(),
+                crate::conversation::turns::ConversationTurnsMode::mode_id(),
+            ],
         );
     }
 

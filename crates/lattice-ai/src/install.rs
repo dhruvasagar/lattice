@@ -40,6 +40,9 @@ pub fn install(boot: &mut impl SubsystemBoot) {
     // LL.18: the permission popup, before the producers that add their stores.
     #[cfg(any(feature = "acp", feature = "llm"))]
     let permissions = crate::permission::install(boot);
+    // `]]` / `[[` between turns, in both chat majors.
+    #[cfg(any(feature = "acp", feature = "llm"))]
+    crate::conversation::turns::install(boot);
     #[cfg(feature = "acp")]
     crate::acp::install::install(boot, &logger, &permissions);
 

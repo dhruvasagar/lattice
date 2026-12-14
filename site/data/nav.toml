@@ -413,6 +413,7 @@ title = "AI agent surfaces"
 description = "The conversation transcript, permission popups, and agent process logs."
 docs = [
   "ai-conversation-mode",
+  "conversation-turns-mode",
   "ai-permission-mode",
   "ai-log-mode",
 ]

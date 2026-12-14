@@ -31,6 +31,8 @@ wrote it on a band across the window. Themes set them as `chat.turn.user`,
 | `<C-j>` | Insert | Insert a newline in the prompt |
 | `<C-c>` | Insert | Interrupt the active turn |
 | `<C-t>` | Normal | Toggle trust mode (auto-accept vs review) |
+| `]]` | Normal | Go to the next turn; past the last, to the prompt |
+| `[[` | Normal | Go to the previous turn |
 
 `<CR>` sends, which is why a newline needs its own key — a multi-line
 prompt is common enough (paste a stack trace, write a spec) that

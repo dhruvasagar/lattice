@@ -38,6 +38,8 @@ is made of. The colours are the theme's `chat.turn.user` and
 | `gf` | Normal | On text an ask sent, go back to where it came from |
 | `gb` | Normal | Fork a new chat from the question under the cursor |
 | `<C-t>` | Normal, Insert | Trust this chat's edits (apply without a diff); again to stop |
+| `]]` | Normal | Go to the next turn; past the last, to the prompt |
+| `[[` | Normal | Go to the previous turn |
 
 `<CR>` sends, which is why a newline needs its own key.
 

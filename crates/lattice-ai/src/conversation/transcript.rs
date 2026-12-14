@@ -365,6 +365,8 @@ pub struct TranscriptGuard {
     /// The turn-label styles. Its removal is stamped, so a late drop of an
     /// old guard leaves a re-activation's source in place.
     _label_styles: Option<lattice_mode::StyleRegistration>,
+    /// The frames the turn keys step through, stamped the same way.
+    _turn_frames: Option<crate::conversation::turns::TurnFramesRegistration>,
 }
 
 impl Drop for TranscriptGuard {
@@ -401,6 +403,7 @@ impl TranscriptGuard {
             headerline: None,
             fold_registrations: Vec::new(),
             _label_styles: None,
+            _turn_frames: None,
         }
     }
 }
@@ -497,6 +500,15 @@ pub async fn bind(b: TranscriptBinding<'_>) -> TranscriptGuard {
             let source = Arc::new(TurnLabelStyles::new(frames.clone(), elements));
             lattice_mode::register_style_source(ctx, ctx.current_mode(), source)
         });
+    let turn_frames = ctx
+        .service::<crate::conversation::turns::TurnFrames>()
+        .map(|turns| {
+            crate::conversation::turns::TurnFramesRegistration::new(
+                (*turns).clone(),
+                buffer_id,
+                frames.clone(),
+            )
+        });
 
     let bus_handle = ctx.events_handle();
     // A separate handle for the drain to *publish* `ConversationProjected` once
@@ -580,6 +592,7 @@ pub async fn bind(b: TranscriptBinding<'_>) -> TranscriptGuard {
         headerline: headerline_registrar,
         fold_registrations,
         _label_styles: label_styles,
+        _turn_frames: turn_frames,
     }
 }
 

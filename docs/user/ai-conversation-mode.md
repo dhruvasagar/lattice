@@ -18,6 +18,11 @@ trying to insert into the read-only transcript.
 The headerline reports the session's token usage and cost, plus a
 `⌛ N queued` count when prompts are waiting behind the running turn.
 
+Each turn opens with a label, `you:` or the agent's name, coloured by who
+wrote it on a band across the window. Themes set them as `chat.turn.user`,
+`chat.turn.assistant` and their `.band` elements, as in
+[`llm-chat-mode`](help:llm-chat-mode).
+
 ## Chords
 
 | Chord | Mode | Action |

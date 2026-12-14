@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **A chat's turns are marked.** In an `:llm` chat and an `:opencode` conversation, each turn opens with its label, `you:` or the model's name, in a colour of its own on a band across the window, so a long chat reads as the turns it is made of. The band shows in every window on the chat, not only the focused one. A theme sets them as `chat.turn.user`, `chat.turn.assistant` and their `.band` elements. See [`llm-chat-mode`](help:llm-chat-mode).
 - **Plugin API 0.11.0: a plugin mode can switch other minor modes on.** `mode-declaration` gains `implies: list<string>`, the minors that switch on with the mode and off when it goes, as a native mode's do. A name must be a registered minor or one of the plugin's own; anything else is dropped with a warning and the mode still loads. This is a new generation: every plugin is rebuilt against 0.11, and passes `implies: vec![]` where it registers a mode. Your `init.rs` needs the same if it registers modes; its `wit/` files update themselves the next time lattice builds it.
 
 ### Fixed

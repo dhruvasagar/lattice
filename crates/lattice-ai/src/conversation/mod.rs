@@ -8,6 +8,7 @@
 //!
 //! Compiled whenever a conversation producer is (`acp` or `llm`).
 
+pub mod label_style;
 pub mod model;
 pub mod projection;
 pub mod tool_fold;
@@ -20,6 +21,7 @@ pub use model::{
     UsageSnapshot,
 };
 pub use projection::{
-    FoldDisplay, ProjectionOptions, ProjectionSource, project_conversation,
-    project_conversation_with, render_conversation, render_conversation_with, turn_at_line,
+    FoldDisplay, Projection, ProjectionOptions, ProjectionSource, TurnLabel, project_conversation,
+    project_conversation_labelled, project_conversation_with, render_conversation,
+    render_conversation_with, turn_at_line,
 };

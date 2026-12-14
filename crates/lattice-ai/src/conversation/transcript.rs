@@ -23,12 +23,13 @@ use lattice_mode::{
     VirtualRowRegistrar,
 };
 
+use crate::conversation::label_style::{LabelElements, TurnLabelStyles};
 use crate::conversation::tool_fold::{
     FrameCell, ProjectionFrame, ReasoningFoldSource, ToolCallFoldSource,
 };
 use crate::conversation::{
     Conversation, ConversationProjected, ConversationStore, ConversationUpdated, ProjectionSource,
-    project_conversation_with,
+    project_conversation_labelled,
 };
 
 /// The shortest gap between two writes a stream makes into a buffer: one
@@ -361,6 +362,9 @@ pub struct TranscriptGuard {
         lattice_core::FoldOverlayServiceHandle,
         lattice_core::ProviderId,
     )>,
+    /// The turn-label styles. Its removal is stamped, so a late drop of an
+    /// old guard leaves a re-activation's source in place.
+    _label_styles: Option<lattice_mode::StyleRegistration>,
 }
 
 impl Drop for TranscriptGuard {
@@ -396,6 +400,7 @@ impl TranscriptGuard {
             generation,
             headerline: None,
             fold_registrations: Vec::new(),
+            _label_styles: None,
         }
     }
 }
@@ -437,10 +442,12 @@ pub async fn bind(b: TranscriptBinding<'_>) -> TranscriptGuard {
     // again from a source would let text and folds come from different moments.
     let frames = FrameCell::default();
     let seed_options = projection.get();
-    let (seed_text, seed_folds) = project_conversation_with(&seed, &seed_options);
+    let seed_projection = project_conversation_labelled(&seed, &seed_options);
+    let seed_text = seed_projection.text;
     frames.publish(ProjectionFrame {
         options: seed_options,
-        folds: seed_folds,
+        folds: seed_projection.folds,
+        labels: seed_projection.labels,
     });
     let mut last = seed_text;
     let mut last_submissions = seed.submission_count();
@@ -482,6 +489,15 @@ pub async fn bind(b: TranscriptBinding<'_>) -> TranscriptGuard {
         })
         .unwrap_or_default();
 
+    // Turn labels styled by role, from the same frames the folds read.
+    let label_styles = ctx
+        .service::<lattice_theme::ThemeRegistryHandle>()
+        .and_then(|theme| LabelElements::from_registry(theme.as_ref().as_ref()))
+        .and_then(|elements| {
+            let source = Arc::new(TurnLabelStyles::new(frames.clone(), elements));
+            lattice_mode::register_style_source(ctx, ctx.current_mode(), source)
+        });
+
     let bus_handle = ctx.events_handle();
     // A separate handle for the drain to *publish* `ConversationProjected` once
     // its edit lands.
@@ -512,11 +528,16 @@ pub async fn bind(b: TranscriptBinding<'_>) -> TranscriptGuard {
             }
             let snap: Conversation = store.snapshot();
             let options = projection.get();
-            let (new, folds) = project_conversation_with(&snap, &options);
+            let projection = project_conversation_labelled(&snap, &options);
+            let (new, folds, labels) = (projection.text, projection.folds, projection.labels);
             // Published BEFORE the edit: the recompute the edit triggers then
             // reads folds for this very text. After it, that recompute could
             // run against the previous frame.
-            frames.publish(ProjectionFrame { options, folds });
+            frames.publish(ProjectionFrame {
+                options,
+                folds,
+                labels,
+            });
             let submissions = snap.submission_count();
             // Keep the editable-region anchor on the transcript-end line: a
             // re-projection may grow the transcript above the prompt (streaming)
@@ -558,6 +579,7 @@ pub async fn bind(b: TranscriptBinding<'_>) -> TranscriptGuard {
         generation,
         headerline: headerline_registrar,
         fold_registrations,
+        _label_styles: label_styles,
     }
 }
 

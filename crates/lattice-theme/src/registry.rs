@@ -1460,6 +1460,30 @@ pub fn register_builtins(reg: &dyn ThemeRegistry) {
         spec().fg("subtext").bold(),
         "Generic markup punctuation.",
     );
+
+    // ---- Conversation turns (LLM chat, agent conversations) ----
+    // The band is a canvas surface, not `surface0`: that is the code-block
+    // tint, and a turn's label must not read as a one-line code block.
+    reg_one(
+        "chat.turn.user",
+        spec().fg("blue").bold(),
+        "A conversation's `you:` label.",
+    );
+    reg_one(
+        "chat.turn.assistant",
+        spec().fg("purple").bold(),
+        "A conversation's model label (`claude-…:`, `opencode:`).",
+    );
+    reg_one(
+        "chat.turn.user.band",
+        spec().bg("mantle"),
+        "Full-width background of a `you:` label's row.",
+    );
+    reg_one(
+        "chat.turn.assistant.band",
+        spec().bg("mantle"),
+        "Full-width background of a model label's row.",
+    );
 }
 
 // ---- builtin element id capture (T.4) ----

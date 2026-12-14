@@ -124,20 +124,34 @@ pub fn reasoning_fold_identity(ordinal: usize) -> u64 {
 pub struct ProjectionFrame {
     pub options: crate::conversation::ProjectionOptions,
     pub folds: Vec<ConversationFold>,
+    /// The turn labels of the same text, which the label styles read.
+    pub labels: Vec<crate::conversation::projection::TurnLabel>,
 }
 
-/// Where the drain publishes its latest [`ProjectionFrame`]. Shared by the drain
-/// and both fold sources of one buffer.
+/// Where the drain publishes its latest [`ProjectionFrame`]. Shared by the drain,
+/// both fold sources and the label styles of one buffer.
 #[derive(Debug, Clone, Default)]
-pub struct FrameCell(std::sync::Arc<std::sync::RwLock<Option<std::sync::Arc<ProjectionFrame>>>>);
+pub struct FrameCell {
+    frame: std::sync::Arc<std::sync::RwLock<Option<std::sync::Arc<ProjectionFrame>>>>,
+    /// Counts publishes, so a reader can tell the frame moved without
+    /// comparing it.
+    generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
 
 impl FrameCell {
     pub fn publish(&self, frame: ProjectionFrame) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(frame));
+        *self.frame.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(frame));
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
 
     pub fn latest(&self) -> Option<std::sync::Arc<ProjectionFrame>> {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.frame.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// How many frames have been published.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 

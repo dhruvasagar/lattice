@@ -30,7 +30,7 @@ Prefixes: **MI** for the implication fixes, **TS** for the styling.
 | MI.1 | A mode going away takes the minors it switched on, and only those | ✅ |
 | MI.2 | Plugin modes declare `implies` (WIT `mode-declaration.implies`, plugin API 0.11.0) | ✅ |
 | TS.1 | The style layer: modes contribute per-line spans and a row tint, built with the rows | ✅ |
-| TS.2 | Chat turn labels: label styles plus a full-width band, LLM chat and opencode | 📝 |
+| TS.2 | Chat turn labels: label styles plus a full-width band, LLM chat and opencode | ✅ |
 | TS.3 | Turn navigation: a shared minor with `]]` / `[[`, implied by both chat majors | 📝 |
 | TS.4 | Table styling in `table-mode`, behind `table.highlight` | 📝 |
 | TS.5 | Both chat majors imply `table-mode`; the transcript's tables are read-only | 📝 |

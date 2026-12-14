@@ -400,3 +400,80 @@ async fn an_opened_block_stays_open_after_the_transcript_grows() {
         "the opened block was re-closed by the recompute"
     );
 }
+
+/// The display rows the active pane shows, rebuilt from the latest publish.
+fn rows(editor: &mut Editor) -> std::sync::Arc<lattice_host::display_matrix::DisplayMatrix> {
+    editor.publish_render_state();
+    lattice_host::cells_worker::recompute(&editor.render_state);
+    let pane = editor.pane_tree.active().id;
+    editor
+        .render_state
+        .load()
+        .cells
+        .load()
+        .display_matrix_for_pane(pane)
+        .map(|c| c.load_full())
+        .expect("the chat pane publishes rows")
+}
+
+fn element(editor: &Editor, name: &'static str) -> lattice_theme::ElementId {
+    editor
+        .services
+        .get::<lattice_theme::ThemeRegistryHandle>()
+        .and_then(|t| t.id(&lattice_theme::ElementName::from_static(name)))
+        .unwrap_or_else(|| panic!("{name} is registered"))
+}
+
+/// Each turn's label is styled by role on a band across the row, from the
+/// rows the worker builds, so it shows in every pane on the chat; a body line
+/// gets neither.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_turn_label_is_styled_by_role_on_a_band() {
+    let addr = serve(Duration::ZERO);
+    let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
+    chats(&editor).set_config(config_for(addr));
+    let id = chat_with_reply(&mut editor).await;
+    let text = text_of(&editor, id);
+    let you = text.lines().position(|l| l == "you:").unwrap() as u32;
+    let model = text
+        .lines()
+        .position(|l| l.ends_with(':') && l != "you:" && !l.starts_with('#'))
+        .unwrap() as u32;
+    let body = line_of(&text, "body text");
+    let (user, user_band, assistant_band) = (
+        element(&editor, "chat.turn.user"),
+        element(&editor, "chat.turn.user.band"),
+        element(&editor, "chat.turn.assistant.band"),
+    );
+
+    let mut m = rows(&mut editor);
+    for _ in 0..200 {
+        if m.row_at_source_line(you).and_then(|r| r.row_tint).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        editor.run_tick_pending();
+        m = rows(&mut editor);
+    }
+    let label = m.row_at_source_line(you).unwrap();
+    assert_eq!(
+        label.row_tint,
+        Some(user_band),
+        "the `you:` band in {text:?}"
+    );
+    assert_eq!(
+        label.runs.first().map(|r| r.style),
+        Some(lattice_cells::Style::Element(user)),
+        "the `you:` text"
+    );
+    assert_eq!(
+        m.row_at_source_line(model).and_then(|r| r.row_tint),
+        Some(assistant_band),
+        "the model's label, line {model} of {text:?}"
+    );
+    assert_eq!(
+        m.row_at_source_line(body).and_then(|r| r.row_tint),
+        None,
+        "a body line"
+    );
+}

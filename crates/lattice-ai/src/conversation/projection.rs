@@ -137,6 +137,37 @@ pub fn project_conversation_with(
     (layout.text, layout.folds)
 }
 
+/// A turn's label line in the projected text: where it is, what it reads
+/// (`you:`, `claude-x:`), and whose turn it opens. A styling source checks
+/// `text` against the buffer before styling the line, so a label is never
+/// painted onto a line the text has since moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnLabel {
+    pub line: u32,
+    pub text: String,
+    pub role: Role,
+}
+
+/// One projection: the text, its folds, and its turn labels, from a single
+/// layout pass so the three cannot disagree.
+#[derive(Debug, Clone, Default)]
+pub struct Projection {
+    pub text: String,
+    pub folds: Vec<ConversationFold>,
+    /// In line order.
+    pub labels: Vec<TurnLabel>,
+}
+
+/// [`project_conversation_with`], with the turn labels.
+pub fn project_conversation_labelled(conv: &Conversation, opts: &ProjectionOptions) -> Projection {
+    let layout = layout(conv, opts);
+    Projection {
+        text: layout.text,
+        folds: layout.folds,
+        labels: layout.labels,
+    }
+}
+
 /// LL.10b: the source a [`Block::Source`] spanning `line` links back to, in the
 /// projection `opts` give. Re-runs the layout pass, so the answer can never
 /// disagree with the text; it is pure and runs only on a `gf`.
@@ -170,6 +201,8 @@ struct Layout {
     sources: Vec<(u32, u32, SourceLink)>,
     /// The line each turn's label starts on, in turn order.
     turn_starts: Vec<u32>,
+    /// Every label line, the queued prompts' included, in line order.
+    labels: Vec<TurnLabel>,
 }
 
 fn layout(conv: &Conversation, opts: &ProjectionOptions) -> Layout {
@@ -186,12 +219,18 @@ fn layout(conv: &Conversation, opts: &ProjectionOptions) -> Layout {
     // stable.
     let mut reasoning_ordinal: usize = 0;
     let mut turn_starts: Vec<u32> = Vec::with_capacity(conv.turns.len());
+    let mut labels: Vec<TurnLabel> = Vec::with_capacity(conv.turns.len());
     for turn in &conv.turns {
         turn_starts.push(s.line);
         let who = match turn.role {
             Role::User => "you",
             Role::Assistant => conv.assistant_label(),
         };
+        labels.push(TurnLabel {
+            line: s.line,
+            text: format!("{who}:"),
+            role: turn.role,
+        });
         s.push(who);
         s.line(":");
         label_guard(&mut s, opts.markdown);
@@ -325,6 +364,11 @@ fn layout(conv: &Conversation, opts: &ProjectionOptions) -> Layout {
     // Prompts waiting behind a streaming reply, then the last failure. Both
     // sit after the turns so the history above them never shifts.
     for text in &conv.queued {
+        labels.push(TurnLabel {
+            line: s.line,
+            text: "you (queued):".to_string(),
+            role: Role::User,
+        });
         s.line("you (queued):");
         label_guard(&mut s, opts.markdown);
         push_text(&mut s, text, opts.markdown);
@@ -342,6 +386,7 @@ fn layout(conv: &Conversation, opts: &ProjectionOptions) -> Layout {
         folds,
         sources,
         turn_starts,
+        labels,
     }
 }
 

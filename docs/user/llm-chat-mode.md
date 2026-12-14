@@ -21,6 +21,12 @@ The headerline shows the model, its state, the token count and, if you
 configured prices, the cost. `⌛ N queued` appears while prompts wait
 behind a reply.
 
+Each turn opens with a label, `you:` or the model's name, in a colour of
+its own on a band across the window, so a long chat reads as the turns it
+is made of. The colours are the theme's `chat.turn.user` and
+`chat.turn.assistant` elements, and the bands `chat.turn.user.band` and
+`chat.turn.assistant.band`.
+
 ## Chords
 
 | Chord | Mode | Action |

@@ -34,6 +34,8 @@ lattice-config = { path = "../lattice-config" }
 # LL.10c: `llm.exclude` globs (the workspace pin the file watcher uses).
 globset = { workspace = true }
 lattice-cells = { path = "../lattice-cells" }
+# The chat's turn-label elements: registered on activation, by name.
+lattice-theme = { path = "../lattice-theme" }
 # llm: `:llm-menu` is a `TransientSpec`, the one menu mechanism (magit, org). Picker
 # depends on neither this crate nor anything that does.
 lattice-picker = { path = "../lattice-picker" }

@@ -1,8 +1,9 @@
 //! Every tutor lesson can be played through, the way a user plays it.
 //!
 //! For each exercise: the tutor has put the cursor on its practice text, the
-//! exercise is not done yet, and typing its reference `solution` completes it,
-//! so the tutor records it as done and moves to the next. A manual exercise
+//! exercise is not done yet, and typing its reference `solution` completes it
+//! in exactly `par` moves, so the tutor records it as done and moves to the
+//! next. A manual exercise
 //! is skipped with `<C-s>`, after replaying its solution when it has one (a
 //! later exercise can depend on it: 3.2.2 pastes what 3.2.1 yanked). At the
 //! end the lesson is complete.
@@ -63,6 +64,8 @@ fn open(lesson: u32) -> (Editor, tempfile::TempDir) {
 fn solve(lesson: u32) {
     let (mut editor, _scores) = open(lesson);
     let exercises = live(&editor).exercises;
+    // Every par that does not match its solution, so one run reports them all.
+    let mut wrong_par = Vec::new();
 
     for (i, ex) in exercises.iter().enumerate() {
         let id = &ex.id;
@@ -92,7 +95,7 @@ fn solve(lesson: u32) {
                 press(&mut editor, &ex.solution);
             }
             press(&mut editor, "<C-s>");
-            assert_eq!(live(&editor).results[i], Some(Outcome::Skipped), "{id}");
+            assert_eq!(live(&editor).results[i], Some(Outcome::Marked), "{id}");
             continue;
         }
         assert!(
@@ -107,17 +110,28 @@ fn solve(lesson: u32) {
             ex.solution
         );
         let after = live(&editor);
-        if after.results[i] != Some(Outcome::Done) {
-            let now = text(&editor);
-            let lines: Vec<&str> = now.lines().collect();
-            let block = after.block(i, &lines).map(|b| b.text(&lines));
-            panic!(
-                "exercise {id}: after {:?} it is {:?}; the block reads {block:?}, cursor {:?}",
-                ex.solution, after.results[i], editor.cursor
-            );
+        match after.results[i] {
+            Some(Outcome::Done { moves, par }) if moves == par => {}
+            Some(Outcome::Done { moves, par }) => {
+                wrong_par.push(format!("{id}: par = {moves} (sidecar says {par})"));
+            }
+            other => {
+                let now = text(&editor);
+                let lines: Vec<&str> = now.lines().collect();
+                let block = after.block(i, &lines).map(|b| b.text(&lines));
+                panic!(
+                    "exercise {id}: after {:?} it is {other:?}; the block reads {block:?}, cursor {:?}",
+                    ex.solution, editor.cursor
+                );
+            }
         }
     }
     assert!(live(&editor).is_complete(), "lesson {lesson} ends complete");
+    assert!(
+        wrong_par.is_empty(),
+        "lesson {lesson}: par is the moves its solution takes:\n{}",
+        wrong_par.join("\n")
+    );
 }
 
 #[test]
@@ -188,8 +202,15 @@ fn the_answer_moves_on_and_flashes_the_result() {
     press(&mut editor, "wdiw");
     let s = live(&editor);
     assert_eq!(s.current, 1);
-    assert_eq!(s.score(), 100);
-    assert_eq!(s.flash.map(|f| f.outcome), Some(Outcome::Done));
+    assert_eq!(s.score(), 300, "four moves, par four");
+    assert!(
+        matches!(
+            s.flash.map(|f| f.outcome),
+            Some(Outcome::Done { moves: 4, .. })
+        ),
+        "w d i w is four moves: {:?}",
+        s.flash
+    );
     let header = s.exercises[1].label.clone();
     assert!(
         text(&editor).lines().nth(editor.cursor.line as usize - 2) == Some(header.as_str()),
@@ -240,7 +261,7 @@ fn ctrl_k_goes_back_and_restores_the_practice_text() {
     // And it can be done again.
     press(&mut editor, "wdiw");
     assert_eq!(live(&editor).current, 1);
-    assert_eq!(live(&editor).score(), 100);
+    assert_eq!(live(&editor).score(), 300, "at par again");
 }
 
 #[test]
@@ -285,8 +306,14 @@ fn enter_does_not_skip_in_a_lesson() {
     let mut plain = Editor::boot(CoreDocument::from_text(text(&editor)));
     plain.set_cursor(editor.cursor);
     for key in ["<CR>", "<C-j>"] {
+        let before = (editor.moves, plain.moves);
         press(&mut editor, key);
         press(&mut plain, key);
+        assert_eq!(
+            editor.moves - before.0,
+            plain.moves - before.1,
+            "{key} costs the moves it costs outside the tutor, not one more for declining"
+        );
         assert_eq!(
             editor.cursor, plain.cursor,
             "{key} moves as it does outside the tutor"
@@ -326,10 +353,10 @@ fn a_completed_lesson_saves_its_high_score() {
     assert!(live(&editor).is_complete());
     let saved =
         lattice_host::tutor::TutorScores::load_or_default(&scores.path().join("tutor-scores.toml"));
-    assert_eq!(saved.high_score(2), 100);
+    assert_eq!(saved.high_score(2), 300);
     // A reopened lesson shows it.
     editor.do_tutor(Some(2));
-    assert_eq!(live(&editor).high_score, 100);
+    assert_eq!(live(&editor).high_score, 300);
 }
 
 /// `:tutor N` restarts the lesson, from fresh text, whether it is the lesson
@@ -348,4 +375,82 @@ fn reopening_a_lesson_restarts_it() {
     assert_eq!(live(&editor).lesson, 2, "a lesson left in another buffer");
     assert_eq!(live(&editor).current, 0);
     assert_eq!(block_text(&editor, 0), QUICK);
+}
+
+// ---- Moves, par and the hint -------------------------------------------
+
+/// The headerline the live session draws.
+fn headerline(editor: &Editor) -> String {
+    let mut view = lattice_host::tutor::TutorViewState::default();
+    view.update_for_display(&live(editor));
+    view.text()
+}
+
+#[test]
+fn a_slower_run_earns_fewer_stars() {
+    let (mut editor, _scores) = open(2);
+    // 2.4 is `3dw`, par 3; `dwdwdw` gets there in twice that.
+    for _ in 0..6 {
+        press(&mut editor, "<C-s>");
+    }
+    assert_eq!(live(&editor).exercises[live(&editor).current].id, "2.4");
+    press(&mut editor, "dwdwdw");
+    let s = live(&editor);
+    assert_eq!(
+        s.flash.map(|f| f.outcome),
+        Some(Outcome::Done { moves: 6, par: 3 })
+    );
+    assert_eq!(s.score(), 200, "twice par is two stars");
+    assert!(
+        headerline(&editor).starts_with(" ✓ ★★☆ 6/3"),
+        "{}",
+        headerline(&editor)
+    );
+}
+
+#[test]
+fn the_hint_shows_once_an_exercise_passes_twice_par() {
+    let (mut editor, _scores) = open(2);
+    // 2.1, par 4: eight moves that change nothing keep the hint away.
+    press(&mut editor, "llllhhhh");
+    assert!(
+        !headerline(&editor).contains("Hint:"),
+        "{}",
+        headerline(&editor)
+    );
+    press(&mut editor, "l");
+    assert!(
+        headerline(&editor).contains("Hint:"),
+        "{}",
+        headerline(&editor)
+    );
+    assert!(
+        !headerline(&editor).contains("SCORE"),
+        "the hint replaces the score"
+    );
+}
+
+#[test]
+fn a_macro_replay_costs_the_keys_that_start_it() {
+    let (mut editor, _scores) = open(2);
+    press(&mut editor, "qallllq");
+    let before = editor.moves;
+    press(&mut editor, "@a");
+    // `@`, `a`, and the replay action `@a` queues; not the four `l`s.
+    assert_eq!(editor.moves - before, 3);
+    let before = editor.moves;
+    press(&mut editor, "@@");
+    assert_eq!(editor.moves - before, 3);
+    assert_eq!(editor.unmoved_actions, 0, "the budget is spent");
+}
+
+#[test]
+fn renderer_housekeeping_is_not_a_move() {
+    let (mut editor, _scores) = open(2);
+    let before = editor.moves;
+    for _ in 0..10 {
+        let _ = editor.dispatch(lattice_host::action::Action::EnsureCursorVisible);
+    }
+    assert_eq!(editor.moves, before);
+    assert!(!headerline(&editor).contains("Hint:"));
 }

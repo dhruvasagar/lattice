@@ -2849,12 +2849,55 @@ pub fn action_escapes_focused_popup(action: &Action) -> bool {
 /// a follow-up a key queued) the tutor checks its exercise; nested actions,
 /// a macro replay's for instance, do not trigger the check.
 pub(crate) fn handle_action(editor: &mut Editor, action: Action, out: &mut DispatchOutcome) {
+    // A move is a top-level action that is not renderer housekeeping: GPUI
+    // dispatches `EnsureCursorVisible` on every painted frame, and counting
+    // it would charge the tutor's player for idle frames.
+    let top_level = editor.action_depth == 0 && !is_renderer_housekeeping(&action);
+    // A macro replay is not nested: `@a` queues the recorded actions as
+    // follow-ups, which every renderer drains at depth 0. So the replay
+    // leaves a budget of actions that are not moves, the queued ones plus
+    // whatever they queue in turn, and those draw it down. A budget rather
+    // than a marker on each action keeps the count the same whatever order
+    // a renderer drains in.
+    let replayed = top_level && editor.unmoved_actions > 0;
+    if replayed {
+        editor.unmoved_actions -= 1;
+    } else if top_level {
+        editor.moves += 1;
+    }
+    let plays_macro = matches!(action, Action::PlayMacro(_) | Action::PlayLastMacro);
+    let queued_before = out.next_actions.len();
+    let declined_before = out.declined;
     editor.action_depth += 1;
     handle_action_inner(editor, action, out);
     editor.action_depth -= 1;
-    if editor.action_depth == 0 {
+    if top_level && (replayed || plays_macro) {
+        let queued = out.next_actions.len().saturating_sub(queued_before);
+        editor.unmoved_actions += queued as u64;
+    }
+    // A binding that declined did nothing, and the key is dispatched again
+    // to the layer below, which is the move. Without this a declined key
+    // would cost two.
+    if top_level && !replayed && out.declined && !declined_before {
+        editor.moves = editor.moves.saturating_sub(1);
+    }
+    if top_level {
         editor.tutor_after_move();
     }
+}
+
+/// Actions a renderer fires for its own bookkeeping, between or without
+/// keystrokes (per frame or per tick). They are not the user's: they must not
+/// clear a pending chord, and they are not moves.
+fn is_renderer_housekeeping(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::EnsureCursorVisible
+            | Action::SetViewportHeight(_)
+            | Action::SetTerminalWidth(_)
+            | Action::SetCellMetrics { .. }
+            | Action::AcknowledgeRedraw
+    )
 }
 
 fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchOutcome) {
@@ -2911,16 +2954,8 @@ fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchO
     // per-frame path dispatches `EnsureCursorVisible` & friends), so
     // exempting `None` here would leak the prefix and swallow input
     // until a valid continuation (the `gjcg` → `gg` bug, 2026-06-03).
-    let is_renderer_housekeeping = matches!(
-        action,
-        Action::EnsureCursorVisible
-            | Action::SetViewportHeight(_)
-            | Action::SetTerminalWidth(_)
-            | Action::SetCellMetrics { .. }
-            | Action::AcknowledgeRedraw
-    );
     if !matches!(action, Action::AbsorbPartialChord(_) | Action::PushDigit(_))
-        && !is_renderer_housekeeping
+        && !is_renderer_housekeeping(&action)
     {
         editor.partial_chord.clear();
     }

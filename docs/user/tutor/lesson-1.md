@@ -27,13 +27,19 @@ and the cursor lands on its practice text. Nothing to confirm.
 The bar above the text shows where you are:
 
 ```
- ✓ 1.1 done │ TUTOR 1·2/7  Move with h j k l │ SCORE 100  HI 250
+ ✓ ★★★ 4/4 │ TUTOR 1·2/7  Move with h j k l  par 6 │ ★ 3/9  SCORE 300  HI 900
 ```
 
-- `✓ 1.1 done`: the exercise you just finished, until your next key
-- `TUTOR 1·2/7`: lesson 1, exercise 2 of 7, and its title
-- `SCORE`: 100 for each exercise done this run
-- `HI`: your best score for this lesson, saved between sessions
+- `✓ ★★★ 4/4`: the exercise you just finished, in stars and moves against
+  its par, until your next key
+- `TUTOR 1·2/7`: lesson 1, exercise 2 of 7, its title and its **par**: the
+  moves the reference answer takes
+- `★ 3/9`: stars so far, out of what the lesson can give
+- `SCORE` and `HI`: this run's score and your best for this lesson
+
+Within par earns three stars and 300 points, fewer moves than par 350. Within
+twice par earns two stars, more than that one. Take more than twice par and
+a hint appears in the headerline.
 
 **Keys**
 

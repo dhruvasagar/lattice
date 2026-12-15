@@ -194,23 +194,23 @@ mod pal {
     pub const WARN: u32 = 0xff4444;
     pub const WIN: u32 = 0xff00ff;
     pub const KEY_HINT: u32 = 0x666699;
+    pub const HINT: u32 = 0xffcc66;
+    pub const STAR: u32 = 0xffd700;
 }
 
 /// Build the headerline spans for `session`.
+///
+/// From left to right: the result of the exercise that just ended, until the
+/// next move; lesson·exercise/total, the title and its par; then stars, score
+/// and high score, which the hint replaces once it is due. On the lesson card,
+/// the lesson's totals and the key that opens the next one.
 fn tutor_headerline_spans(session: &TutorSession) -> Vec<(String, u32)> {
     let mut s: Vec<(String, u32)> = Vec::new();
     let sep = || (" │ ".to_owned(), pal::SEP);
     let total = session.exercises.len();
 
-    if let Some(flash) = session.flash
-        && let Some(ex) = session.exercises.get(flash.index)
-    {
-        let (text, colour) = match flash.outcome {
-            Outcome::Done => (format!(" ✓ {} done", ex.id), pal::CLEAR),
-            Outcome::DoneEarly => (format!(" ✓ {} done early", ex.id), pal::CLEAR),
-            Outcome::Skipped => (format!(" ↷ {} skipped", ex.id), pal::SKIP),
-        };
-        s.push((text, colour));
+    if let Some(flash) = session.flash {
+        s.push(flash_span(flash.outcome));
         s.push(sep());
     }
 
@@ -224,11 +224,15 @@ fn tutor_headerline_spans(session: &TutorSession) -> Vec<(String, u32)> {
             ));
         }
         s.push(sep());
+        push_stars(&mut s, session);
         s.push((
-            format!("{}/{total} done", session.done_count()),
+            format!("  {}/{total} done", session.done_count()),
             pal::LV_NUM,
         ));
         push_score(&mut s, session);
+        if session.new_record() {
+            s.push(("  NEW RECORD!".to_owned(), pal::WIN));
+        }
         s.push(sep());
         if session.is_all_complete() {
             s.push(("that was the last lesson ".to_owned(), pal::KEY_HINT));
@@ -243,27 +247,75 @@ fn tutor_headerline_spans(session: &TutorSession) -> Vec<(String, u32)> {
         format!("{}·{}/{total}", session.lesson, session.current + 1),
         pal::LV_NUM,
     ));
-    if let Some(ex) = session.current_exercise() {
-        s.push(("  ".to_owned(), pal::SEP));
-        s.push((ex.title.clone(), pal::DESC));
-        if session.label_missing {
-            s.push(sep());
-            s.push((
-                format!("exercise text is gone: :tutor {} restarts", session.lesson),
-                pal::WARN,
-            ));
-        } else if ex.is_manual() {
-            s.push(("  (<C-s> when done)".to_owned(), pal::KEY_HINT));
-        }
+    let Some(ex) = session.current_exercise() else {
+        return s;
+    };
+    s.push(("  ".to_owned(), pal::SEP));
+    s.push((ex.title.clone(), pal::DESC));
+    if ex.is_manual() {
+        s.push(("  (<C-s> when done)".to_owned(), pal::KEY_HINT));
+    } else if ex.par > 0 {
+        s.push((format!("  par {}", ex.par), pal::KEY_HINT));
     }
-    push_score(&mut s, session);
-    s.push((" ".to_owned(), pal::SEP));
+    s.push(sep());
+    if session.label_missing {
+        s.push((
+            format!("exercise text is gone: :tutor {} restarts ", session.lesson),
+            pal::WARN,
+        ));
+    } else if session.hint_shown {
+        s.push((format!("Hint: {} ", ex.hint), pal::HINT));
+    } else {
+        push_stars(&mut s, session);
+        s.push(("  ".to_owned(), pal::SEP));
+        push_score(&mut s, session);
+        s.push((" ".to_owned(), pal::SEP));
+    }
     s
 }
 
+/// The result of the exercise that just ended.
+fn flash_span(outcome: Outcome) -> (String, u32) {
+    match outcome {
+        Outcome::Done { moves, par: 0 } => (
+            format!(" ✓ {} {moves} moves", star_bar(outcome.stars())),
+            pal::CLEAR,
+        ),
+        Outcome::Done { moves, par } => {
+            let under = if outcome.under_par() {
+                "  under par!"
+            } else {
+                ""
+            };
+            (
+                format!(" ✓ {} {moves}/{par}{under}", star_bar(outcome.stars())),
+                pal::CLEAR,
+            )
+        }
+        Outcome::DoneEarly => (
+            format!(" ✓ {} done early", star_bar(outcome.stars())),
+            pal::CLEAR,
+        ),
+        Outcome::Marked => (" ✓ done".to_owned(), pal::CLEAR),
+        Outcome::Skipped => (" ↷ skipped".to_owned(), pal::SKIP),
+    }
+}
+
+/// `stars` filled stars out of three.
+fn star_bar(stars: u32) -> String {
+    let filled = stars.min(3) as usize;
+    format!("{}{}", "★".repeat(filled), "☆".repeat(3 - filled))
+}
+
+fn push_stars(s: &mut Vec<(String, u32)>, session: &TutorSession) {
+    s.push((
+        format!("★ {}/{}", session.stars(), session.max_stars()),
+        pal::STAR,
+    ));
+}
+
 fn push_score(s: &mut Vec<(String, u32)>, session: &TutorSession) {
-    s.push((" │ ".to_owned(), pal::SEP));
-    s.push(("SCORE ".to_owned(), pal::SCORE_LABEL));
+    s.push(("  SCORE ".to_owned(), pal::SCORE_LABEL));
     s.push((session.score().to_string(), pal::SCORE_VAL));
     if session.high_score > 0 {
         s.push(("  HI ".to_owned(), pal::HI_LABEL));
@@ -312,10 +364,11 @@ mod tests {
     }
 
     #[test]
-    fn shows_the_lesson_exercise_and_score() {
+    fn shows_the_lesson_exercise_par_and_score() {
         let text = headerline(&session());
         assert!(text.contains("TUTOR 2·1/3"), "{text}");
-        assert!(text.contains("Fix it"), "{text}");
+        assert!(text.contains("Fix it  par 4"), "{text}");
+        assert!(text.contains("★ 0/6"), "two checked exercises: {text}");
         assert!(text.contains("SCORE 0"), "{text}");
         assert!(!text.contains("HI"), "no high score yet: {text}");
     }
@@ -323,20 +376,60 @@ mod tests {
     #[test]
     fn flashes_the_exercise_that_just_ended() {
         let mut s = session();
-        s.finish_current(Outcome::Done);
+        s.finish_current(Outcome::Done { moves: 3, par: 4 });
+        let text = headerline(&s);
+        assert!(text.starts_with(" ✓ ★★★ 3/4  under par!"), "{text}");
+        assert!(text.contains("★ 3/6"), "{text}");
+        assert!(text.contains("SCORE 350"), "{text}");
+        s.finish_current(Outcome::Done { moves: 9, par: 4 });
         assert!(
-            headerline(&s).starts_with(" ✓ 1 done"),
+            headerline(&s).starts_with(" ✓ ★☆☆ 9/4"),
             "{}",
             headerline(&s)
         );
+        s.finish_current(Outcome::Marked);
+        assert!(headerline(&s).starts_with(" ✓ done"), "{}", headerline(&s));
+        s.retreat();
         s.finish_current(Outcome::Skipped);
         assert!(
-            headerline(&s).starts_with(" ↷ 2 skipped"),
+            headerline(&s).starts_with(" ↷ skipped"),
+            "{}",
+            headerline(&s)
+        );
+        s.retreat();
+        s.finish_current(Outcome::DoneEarly);
+        assert!(
+            headerline(&s).starts_with(" ✓ ★☆☆ done early"),
             "{}",
             headerline(&s)
         );
         s.flash = None;
-        assert!(headerline(&s).starts_with(" TUTOR"), "{}", headerline(&s));
+        assert!(
+            headerline(&s).starts_with(" *** LESSON"),
+            "{}",
+            headerline(&s)
+        );
+    }
+
+    #[test]
+    fn the_hint_replaces_the_score() {
+        let mut s = session();
+        s.hint_shown = true;
+        let text = headerline(&s);
+        assert!(text.contains("Hint: type r0"), "{text}");
+        assert!(!text.contains("SCORE"), "{text}");
+    }
+
+    #[test]
+    fn a_manual_exercise_says_how_to_finish_it() {
+        let mut s = session();
+        s.finish_current(Outcome::Skipped);
+        s.finish_current(Outcome::Skipped);
+        assert!(
+            headerline(&s).contains("Empty  (<C-s> when done)"),
+            "{}",
+            headerline(&s)
+        );
     }
 
     #[test]
@@ -354,13 +447,15 @@ mod tests {
     fn the_lesson_card_offers_the_next_lesson() {
         let mut s = session();
         s.high_score = 250;
-        for _ in 0..3 {
-            s.finish_current(Outcome::Done);
-        }
+        s.finish_current(Outcome::Done { moves: 4, par: 4 });
+        s.finish_current(Outcome::Done { moves: 2, par: 1 });
+        s.finish_current(Outcome::Marked);
         let text = headerline(&s);
         assert!(text.contains("LESSON 2 CLEAR"), "{text}");
+        assert!(text.contains("★ 5/6"), "{text}");
         assert!(text.contains("3/3 done"), "{text}");
-        assert!(text.contains("HI 250"), "{text}");
+        assert!(text.contains("SCORE 500"), "{text}");
+        assert!(text.contains("HI 250  NEW RECORD!"), "{text}");
         assert!(text.contains("<CR> next lesson"), "{text}");
         s.lesson = 7;
         let text = headerline(&s);

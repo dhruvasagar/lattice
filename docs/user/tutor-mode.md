@@ -1,5 +1,5 @@
 ---
-summary: "The interactive tutor: lessons that check your work, move you on when it is right, and keep a score and a high score."
+summary: "The interactive tutor: lessons that check your work, move you on when it is right, and score each exercise in stars against a par."
 related: [modal-editing, modes, help]
 ---
 
@@ -69,22 +69,45 @@ headerline marks those `(<C-s> when done)`. Do them, then press `<C-s>`.
 If you delete an exercise's `--->` label, the tutor cannot find the exercise.
 The headerline says so: `:tutor N` restarts the lesson.
 
+## Par and stars
+
+Every checked exercise has a **par**: the number of moves the reference answer
+takes. A move is a key you press, plus the odd step a key takes on its own
+(`V` and `c` each count one more). Keys a macro replays are free: `@a` costs
+what it takes to type it. Beat par and you score more:
+
+| Moves | Stars | Points |
+|---|---|---|
+| fewer than par | ★★★ under par | 350 |
+| par | ★★★ | 300 |
+| up to twice par | ★★ | 200 |
+| more | ★ | 100 |
+| done early | ★ | 100 |
+| skipped | | 0 |
+
+An exercise you mark done with `<C-s>` (the unchecked kind) scores nothing and
+earns no stars, so it does not count against you either. Take more than twice
+par and the exercise's **hint** appears.
+
 ## The headerline
 
 ```
- ✓ 2.1 done │ TUTOR 2·2/9  Duplicate this line │ SCORE 100  HI 400
+ ✓ ★★☆ 6/4 │ TUTOR 2·3/9  Uppercase "wrong"  par 5 │ ★ 5/21  SCORE 500  HI 1800
 ```
 
-- **`✓ 2.1 done`**: how the exercise you just finished ended (`done`, `done
-  early`, or `↷ skipped`). It shows until your next key.
-- **`TUTOR 2·2/9`**: lesson 2, exercise 2 of 9, then its title.
-- **`SCORE`**: this run's score, 100 for each exercise done. A skip scores 0.
-- **`HI`**: your best score for this lesson, kept between sessions.
+- **`✓ ★★☆ 6/4`**: how the exercise you just finished went, in stars and
+  moves against par (or `done early`, `done`, `↷ skipped`). It shows until
+  your next key.
+- **`TUTOR 2·3/9`**: lesson 2, exercise 3 of 9, then its title and par.
+- **`★ 5/21`**: stars so far, out of what the lesson can give.
+- **`SCORE`**: this run's score. **`HI`**: your best score for this lesson,
+  kept between sessions.
+- When the hint is due it takes the place of the stars and score.
 
 When the last exercise ends, the headerline shows the **lesson card**:
-`*** LESSON 2 CLEAR ***`, how many you did, your score and high score. Press
-`<CR>` to open the next lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR
-***`.
+`*** LESSON 2 CLEAR ***`, your stars, how many you did, your score and high
+score, and `NEW RECORD!` when you beat it. Press `<CR>` to open the next
+lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR ***`.
 
 ## Notes
 

@@ -203,21 +203,48 @@ struct ExerciseSidecar {
 /// How an exercise ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// Done while it was the current exercise.
-    Done,
+    /// Done while it was the current exercise, in `moves` against `par`.
+    /// `par` 0 means the exercise has none, which scores as at par.
+    Done { moves: u32, par: u32 },
     /// Already done when it became current: you did it while reading ahead.
     DoneEarly,
+    /// A manual exercise you marked done with `<C-s>`. The tutor cannot
+    /// check it, so it scores nothing and earns no stars.
+    Marked,
     /// Skipped with `<C-s>`.
     Skipped,
 }
 
 impl Outcome {
-    /// Points the outcome scores.
+    /// Stars earned, 0 to 3: within par 3, within twice par 2, else 1.
+    pub fn stars(self) -> u32 {
+        match self {
+            Self::Done { par: 0, .. } => 3,
+            Self::Done { moves, par } if moves <= par => 3,
+            Self::Done { moves, par } if moves <= 2 * par => 2,
+            Self::Done { .. } | Self::DoneEarly => 1,
+            Self::Marked | Self::Skipped => 0,
+        }
+    }
+
+    /// Points scored: 350 under par, 300 at par, 200 within twice par, 100
+    /// past it or done early, nothing for a skip or a manual exercise.
     pub fn points(self) -> u32 {
         match self {
-            Self::Done | Self::DoneEarly => 100,
-            Self::Skipped => 0,
+            Self::Done { moves, par } if par > 0 && moves < par => 350,
+            Self::Done { .. } => match self.stars() {
+                3 => 300,
+                2 => 200,
+                _ => 100,
+            },
+            Self::DoneEarly => 100,
+            Self::Marked | Self::Skipped => 0,
         }
+    }
+
+    /// `true` when the exercise was done in fewer moves than par.
+    pub fn under_par(self) -> bool {
+        matches!(self, Self::Done { moves, par } if par > 0 && moves < par)
     }
 }
 
@@ -260,6 +287,11 @@ pub struct TutorSession {
     pub label_missing: bool,
     /// All-time high score for this lesson, read when the lesson opens.
     pub high_score: u32,
+    /// `Editor::moves` when the current exercise began.
+    pub started_at: u64,
+    /// The current exercise's hint is showing: its moves have passed twice
+    /// par.
+    pub hint_shown: bool,
 }
 
 impl TutorSession {
@@ -336,6 +368,8 @@ impl TutorSession {
             last_stamp: None,
             label_missing: false,
             high_score: 0,
+            started_at: 0,
+            hint_shown: false,
         })
     }
 
@@ -359,12 +393,47 @@ impl TutorSession {
         self.results.iter().flatten().map(|o| o.points()).sum()
     }
 
-    /// Exercises done so far, early or not; skipped ones do not count.
+    /// Exercises done so far, early, checked or marked; skipped ones do not
+    /// count.
     pub fn done_count(&self) -> usize {
         self.results
             .iter()
-            .filter(|r| matches!(r, Some(Outcome::Done | Outcome::DoneEarly)))
+            .filter(|r| r.is_some_and(|o| o != Outcome::Skipped))
             .count()
+    }
+
+    /// Stars earned so far.
+    pub fn stars(&self) -> u32 {
+        self.results.iter().flatten().map(|o| o.stars()).sum()
+    }
+
+    /// The most stars the lesson can give: three for each checked exercise.
+    /// A manual exercise counts toward neither.
+    pub fn max_stars(&self) -> u32 {
+        3 * self.exercises.iter().filter(|e| !e.is_manual()).count() as u32
+    }
+
+    /// `true` when the lesson's score beats the high score it opened with.
+    pub fn new_record(&self) -> bool {
+        self.is_complete() && self.score() > self.high_score
+    }
+
+    /// Whether the current exercise's hint is due with the move counter at
+    /// `moves`: it has a hint and a par, and more than twice par moves have
+    /// gone into it.
+    pub fn hint_due(&self, moves: u64) -> bool {
+        self.current_exercise().is_some_and(|ex| {
+            !ex.hint.is_empty()
+                && ex.par > 0
+                && moves.saturating_sub(self.started_at) > 2 * u64::from(ex.par)
+        })
+    }
+
+    /// The outcome for the current exercise done at move counter `moves`.
+    pub fn done_now(&self, moves: u64) -> Outcome {
+        let par = self.current_exercise().map_or(0, |e| e.par);
+        let taken = u32::try_from(moves.saturating_sub(self.started_at)).unwrap_or(u32::MAX);
+        Outcome::Done { moves: taken, par }
     }
 
     /// Exercise `index`'s practice block in `lines`, or `None` when the
@@ -425,6 +494,7 @@ impl TutorSession {
         });
         self.current += 1;
         self.label_missing = false;
+        self.hint_shown = false;
     }
 
     /// Go back one exercise and forget how it ended, so it can be done
@@ -437,6 +507,7 @@ impl TutorSession {
         self.results[self.current] = None;
         self.flash = None;
         self.label_missing = false;
+        self.hint_shown = false;
     }
 }
 
@@ -523,6 +594,8 @@ result = compute(some, args) + offset;
 id    = "1"
 title = "Fix it"
 label = "---> Fix it"
+par   = 4
+hint  = "type r0"
 [exercises.done]
 text = "HELLO WORLD"
 
@@ -682,13 +755,13 @@ label = "---> Fix it"
         let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
         s.retreat();
         assert_eq!(s.current, 0, "nothing before the first exercise");
-        s.finish_current(Outcome::Done);
+        s.finish_current(Outcome::Done { moves: 1, par: 1 });
         assert_eq!(s.current, 1);
         assert_eq!(
             s.flash,
             Some(Flash {
                 index: 0,
-                outcome: Outcome::Done
+                outcome: Outcome::Done { moves: 1, par: 1 }
             })
         );
         s.finish_current(Outcome::Skipped);
@@ -700,17 +773,17 @@ label = "---> Fix it"
         s.finish_current(Outcome::Skipped);
         assert!(s.is_complete());
         assert!(s.current_exercise().is_none());
-        s.finish_current(Outcome::Done);
+        s.finish_current(Outcome::Done { moves: 1, par: 1 });
         assert_eq!(s.results.len(), 3, "finishing past the end does nothing");
     }
 
     #[test]
     fn a_skip_scores_nothing() {
         let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
-        s.finish_current(Outcome::Done);
+        s.finish_current(Outcome::Done { moves: 1, par: 1 });
         s.finish_current(Outcome::Skipped);
         s.finish_current(Outcome::DoneEarly);
-        assert_eq!(s.score(), 200);
+        assert_eq!(s.score(), 400);
         assert_eq!(s.done_count(), 2);
     }
 
@@ -718,7 +791,7 @@ label = "---> Fix it"
     fn only_the_last_lesson_completes_them_all() {
         let mut s = TutorSession::load(1, 2, LESSON, EXERCISES).unwrap();
         for _ in 0..3 {
-            s.finish_current(Outcome::Done);
+            s.finish_current(Outcome::Done { moves: 1, par: 1 });
         }
         assert!(s.is_complete() && !s.is_all_complete());
         s.lesson = 2;
@@ -737,5 +810,56 @@ label = "---> Fix it"
         let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
         assert_eq!(&*s.originals[0], "HELL0 WORLD");
         assert_eq!(&*s.originals[2], "");
+    }
+
+    #[test]
+    fn stars_and_points_follow_par() {
+        let done = |moves, par| Outcome::Done { moves, par };
+        assert_eq!((done(2, 3).stars(), done(2, 3).points()), (3, 350));
+        assert!(done(2, 3).under_par());
+        assert_eq!((done(3, 3).stars(), done(3, 3).points()), (3, 300));
+        assert!(!done(3, 3).under_par());
+        assert_eq!((done(6, 3).stars(), done(6, 3).points()), (2, 200));
+        assert_eq!((done(7, 3).stars(), done(7, 3).points()), (1, 100));
+        assert_eq!((done(40, 0).stars(), done(40, 0).points()), (3, 300));
+        assert_eq!(
+            (Outcome::DoneEarly.stars(), Outcome::DoneEarly.points()),
+            (1, 100)
+        );
+        assert_eq!((Outcome::Marked.stars(), Outcome::Marked.points()), (0, 0));
+        assert_eq!(
+            (Outcome::Skipped.stars(), Outcome::Skipped.points()),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn a_manual_exercise_counts_toward_no_stars() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        assert_eq!(s.max_stars(), 6);
+    }
+
+    #[test]
+    fn the_hint_is_due_past_twice_par() {
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        s.started_at = 10;
+        assert!(!s.hint_due(18), "8 moves is twice par 4");
+        assert!(s.hint_due(19));
+        assert_eq!(s.done_now(13), Outcome::Done { moves: 3, par: 4 });
+        s.finish_current(Outcome::Skipped);
+        assert!(!s.hint_due(1000), "exercise 2 has no par");
+    }
+
+    #[test]
+    fn a_new_record_needs_a_complete_lesson_and_a_better_score() {
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        s.high_score = 300;
+        s.finish_current(Outcome::Done { moves: 1, par: 1 });
+        s.finish_current(Outcome::Done { moves: 1, par: 1 });
+        assert!(!s.new_record(), "not complete");
+        s.finish_current(Outcome::Marked);
+        assert!(s.new_record(), "600 beats 300");
+        s.high_score = 600;
+        assert!(!s.new_record(), "a tie is no record");
     }
 }

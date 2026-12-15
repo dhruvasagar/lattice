@@ -204,15 +204,30 @@ lose, so Enter is safe there.
 A **move** is one top-level action: `handle_action` entered at depth 0. That is
 one per key pressed, plus one per follow-up action the key queues (`v` queues
 its Visual entry). Both renderers and `Editor::dispatch_chord` go through the
-same path, so the TUI, GPUI and tests count alike. Nested actions, a macro
-replay's for instance, are not counted. `@a` costs the moves it takes to type it.
-Renderer housekeeping is not counted either: `EnsureCursorVisible`,
+same path, so the TUI, GPUI and tests count alike; the peer conformance
+scenario `a_tutor_exercise_costs_its_par` holds each renderer to the pars the
+lesson test measured through `dispatch_chord`. Nested actions are not counted.
+
+A macro replay is not nested: `@a` queues the recorded actions as follow-ups,
+and every renderer drains them at depth 0. So `@a` leaves a budget,
+`Editor::unmoved_actions`, of as many actions as it queued; each top-level
+action draws it down instead of counting, and adds to it whatever it queues
+in turn. A budget rather than a marker on each queued action, because the
+TUI drains depth-first and `dispatch_chord` in batches: a marker would be
+lost on the follow-ups a replayed action queues in one order and not the
+other, and the count is the same either way. `@a` costs the keys that type
+it plus the one action it queues.
+
+A binding that declines is not a move: it did nothing, and the key is
+dispatched again to the layer below, which is. Renderer housekeeping is not
+counted either: `EnsureCursorVisible`,
 `SetViewportHeight` and the like, the same set that leaves the partial chord
 alone. GPUI dispatches `EnsureCursorVisible` on every painted frame, so counting
 it would charge you for idle frames.
 
 The counter is `Editor::moves`: one `u64`, incremented always. The tutor reads
-how much it changed. It is called moves, not keys, because follow-ups count. Par
+how much it changed since the exercise began (`TutorSession::started_at`, set
+when the exercise is seated). It is called moves, not keys, because follow-ups count. Par
 is measured with the same counter, so the comparison is fair whichever it counts.
 
 ### 5.2 Stars and score
@@ -226,22 +241,33 @@ is measured with the same counter, so the comparison is fair whichever it counts
 | skipped | — | 0 |
 | done early | ★ | 100 |
 
-The lesson score is the sum. The high score per lesson is kept in
-`<config-home>/lattice/tutor-scores.toml` (`TutorScores`). The path is resolved
-at boot into `Editor::tutor_scores_path`, so tests can point it at a temp dir.
+A `manual` exercise marked done with `<C-s>` shows "done" and scores nothing.
+An exercise with no par scores as at par.
 
-The hint appears in the headerline once the move count passes 2 × par.
+The lesson score is the sum. The high score per lesson is kept in
+`<config-home>/lattice/tutor-scores.toml` (`TutorScores`), keyed by the
+lesson number as a string, because TOML table keys are strings.
+`Editor::tutor_scores_path` overrides the file, so tests point it at a temp
+dir.
+
+The hint appears in the headerline once the move count passes 2 × par. The
+tutor refreshes the headerline on every move, not only on a change to the
+text or cursor, so the hint shows when it is due and the last result clears
+on the next key, whatever that key did.
 
 ### 5.3 The headerline
 
 ```
- ✓ ★★☆ 5/3 │ TUTOR 1·4/9  Change a word with  cw │ ★ 9/27  SCORE 900  HI 1250
+ ✓ ★★☆ 5/3 │ TUTOR 1·4/9  Change a word with  cw  par 2 │ ★ 9/27  SCORE 900  HI 1250
 ```
 
 From left to right:
 
-- the previous exercise's result, until the next move;
-- lesson·exercise/total and the title;
+- the previous exercise's result, until the next move: stars and moves/par,
+  "under par!" when beaten, "done early", "done" for a marked manual one, or
+  "↷ skipped";
+- lesson·exercise/total, the title and its par, so the target is visible
+  before you start; a manual exercise shows `(<C-s> when done)` instead;
 - stars so far out of the lesson's maximum;
 - score and high score.
 

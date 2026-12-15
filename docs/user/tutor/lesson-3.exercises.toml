@@ -6,6 +6,7 @@ id       = "3.1.1"
 title    = "Delete lines in Visual-Line mode:  V  j  d"
 label    = "---> Delete the first two lines:"
 solution = "Vjd"
+par      = 4
 hint     = "Press V to select the line, j to extend, then d to delete"
 [exercises.done]
 contains = ["But leave this line."]
@@ -16,6 +17,7 @@ id       = "3.1.2"
 title    = "Uppercase a selection:  v  gU"
 label    = "---> Uppercase \"world\":"
 solution = "wvegU"
+par      = 6
 hint     = "v to enter visual, select 'world', then gU to uppercase it"
 [exercises.done]
 contains = ["hello WORLD"]
@@ -25,6 +27,7 @@ id       = "3.1.3"
 title    = "Block-insert  ##  before each item:  <C-v>  I"
 label    = "---> Prefix each item with ##:"
 solution = "<C-v>jjI## <Esc>"
+par      = 10
 hint     = "<C-v> to block-select, I to insert, type '## ', <Esc>"
 [exercises.done]
 text = "## item one\n## item two\n## item three"
@@ -43,6 +46,7 @@ id       = "3.2.2"
 title    = "Paste from register a:  \"a p"
 label    = "---> Paste register a below this line:"
 solution = "\"ap"
+par      = 5
 hint     = "\"a then p pastes from register a below the cursor"
 [exercises.done]
 contains = ["(paste here)\nRegister a holds this line."]
@@ -60,6 +64,7 @@ id       = "3.2.4"
 title    = "Delete to black hole register:  \"_ d i w"
 label    = "---> Delete \"secret\" into the black hole:"
 solution = "3w\"_diw"
+par      = 8
 hint     = "\"_ sends the deletion to the black hole — nothing is yanked"
 [exercises.done]
 contains = ["There is a"]
@@ -86,6 +91,7 @@ id       = "3.3.3"
 title    = "Substitute first match per line:  :s/cat/dog/"
 label    = "---> Replace the first cat:"
 solution = ":s/cat/dog/<CR>"
+par      = 14
 hint     = ":s/cat/dog/ replaces only the first 'cat' on this line"
 [exercises.done]
 contains = ["The dog sat on the cat mat."]
@@ -95,6 +101,7 @@ id       = "3.3.4"
 title    = "Substitute all matches:  :s/cat/dog/g"
 label    = "---> Replace every cat:"
 solution = ":s/cat/dog/g<CR>"
+par      = 15
 hint     = ":s/cat/dog/g replaces every 'cat' on the current line"
 [exercises.done]
 text = "The dog sat on the dog mat again."
@@ -104,6 +111,7 @@ id       = "3.4.1"
 title    = "Record and play a macro:  qa ... q  then  @a"
 label    = "---> Uppercase each first word with a macro:"
 solution = "qa0gUwqj@aj@@"
+par      = 16
 hint     = "qa starts recording into a; make your change; q stops; @a replays"
 [exercises.done]
 text = "FIRST line to fix\nSECOND line to fix\nTHIRD line to fix"

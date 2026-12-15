@@ -6,6 +6,7 @@ id       = "2.1"
 title    = "Delete a word with  d i w"
 label    = "---> Delete \"quick\" with d i w:"
 solution = "wdiw"
+par      = 4
 hint     = "Put the cursor on 'quick' and type:  d  i  w"
 [exercises.done]
 text = "The  brown fox jumps over the lazy dog."
@@ -24,6 +25,7 @@ id       = "2.2.2"
 title    = "Uppercase a word with  g U i w"
 label    = "---> Uppercase \"wrong\":"
 solution = "wgUiw"
+par      = 5
 hint     = "Place cursor on 'wrong' and type:  g U i w"
 [exercises.done]
 text = "The WRONG word stands out."
@@ -33,6 +35,7 @@ id       = "2.3.1"
 title    = "Change text inside quotes with  c i \""
 label    = "---> Change the quoted phrase:"
 solution = "f\"ci\"hi<Esc>"
+par      = 9
 hint     = "Place cursor anywhere inside the quotes and type:  c i \""
 [exercises.done]
 contains = ["She said \""]
@@ -43,6 +46,7 @@ id       = "2.3.2"
 title    = "Delete function args with  d a ("
 label    = "---> Delete the call's arguments:"
 solution = "f(da("
+par      = 5
 hint     = "Place cursor on or inside the parens and type:  d a ("
 [exercises.done]
 contains = ["result = compute + offset;"]
@@ -60,6 +64,7 @@ id       = "2.4"
 title    = "Delete three words with  3 d w"
 label    = "---> Delete three words at once:"
 solution = "3dw"
+par      = 3
 hint     = "Place cursor on 'one' and type:  3  d  w"
 [exercises.done]
 text = "four five six remaining."
@@ -69,6 +74,7 @@ id       = "2.5"
 title    = "Dot-repeat: delete REMOVE, then  .  to repeat"
 label    = "---> Delete both REMOVEs:"
 solution = "fRdiw/REMOVE<CR>."
+par      = 17
 hint     = "Delete first REMOVE with d i w, search /REMOVE, press . to repeat"
 [exercises.done]
 contains = ["Please"]

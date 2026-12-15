@@ -54,6 +54,7 @@ id       = "1.7"
 title    = "Replace one char with  r"
 label    = "---> Fix the zero: put the cursor on the 0 and press r O"
 solution = "f0rO"
+par      = 4
 hint     = "Put the cursor on the 0, then press r followed by capital O"
 [exercises.done]
 contains = ["HELLO WORLD"]

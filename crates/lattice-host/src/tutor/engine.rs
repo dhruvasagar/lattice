@@ -177,7 +177,9 @@ impl Editor {
         self.do_tutor(Some(session.lesson + 1))
     }
 
-    /// End the current exercise without scoring it and move to the next.
+    /// End the current exercise without scoring it and move to the next. A
+    /// manual exercise is marked done rather than skipped: `<C-s>` is how
+    /// you say you did it.
     fn do_tutor_skip(&mut self) -> Vec<RendererSignal> {
         let Some((buffer_id, mut session)) = self.tutor_session() else {
             return Vec::new();
@@ -185,7 +187,12 @@ impl Editor {
         if session.is_complete() {
             return Vec::new();
         }
-        session.finish_current(Outcome::Skipped);
+        let outcome = if session.current_exercise().is_some_and(|e| e.is_manual()) {
+            Outcome::Marked
+        } else {
+            Outcome::Skipped
+        };
+        session.finish_current(outcome);
         self.tutor_seat_current(&mut session);
         self.tutor_store(buffer_id, session);
         Vec::new()
@@ -210,10 +217,15 @@ impl Editor {
         Vec::new()
     }
 
-    /// Check the current exercise after a move. Runs at the end of every
-    /// top-level action; returns at once unless the lesson buffer is the
-    /// focused document, the editor is in Normal mode with no chord pending,
-    /// and the text or cursor changed since the last check.
+    /// Bring the tutor up to date after a move. Runs at the end of every
+    /// top-level action that is a move (`Editor::moves`), and only while the
+    /// lesson buffer is the focused document with no popup.
+    ///
+    /// The last exercise's result shows until this move, and the hint
+    /// appears once the exercise has taken more than twice par. The
+    /// exercise is checked only in Normal mode with no chord pending, and
+    /// only when the text or cursor changed since the last check. With
+    /// nothing to change it returns before the session is cloned.
     pub(crate) fn tutor_after_move(&mut self) {
         let Some(buffer_id) = self.tutor_buffer else {
             return;
@@ -221,11 +233,10 @@ impl Editor {
         if self.document_buffer_id != buffer_id
             || self.active_buffer != BufferKind::Document
             || self.popup_focused
-            || self.modal != ModalState::Normal
-            || !self.partial_chord.is_empty()
         {
             return;
         }
+        let checkable = self.modal == ModalState::Normal && self.partial_chord.is_empty();
         let stamp = (self.document.version(), self.cursor.line, self.cursor.byte);
         let Some(session) = self
             .buffer_locals
@@ -235,23 +246,26 @@ impl Editor {
             self.tutor_buffer = None;
             return;
         };
-        // Housekeeping actions (GPUI's per-frame EnsureCursorVisible) and
-        // moves that change nothing stop here, before the session is cloned.
-        if session.last_stamp == Some(stamp) {
+        let check = checkable && session.last_stamp != Some(stamp);
+        let hint = session.hint_due(self.moves);
+        if !check && session.flash.is_none() && session.hint_shown == hint {
             return;
         }
         let mut session = session.clone();
-        session.last_stamp = Some(stamp);
-        // The result of the previous exercise shows until this move.
         session.flash = None;
-        if !session.is_complete() {
-            let text = self.document.snapshot().buffer.as_string();
-            let lines: Vec<&str> = text.lines().collect();
-            let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
-            session.label_missing = session.block(session.current, &lines).is_none();
-            if session.exercise_done(session.current, &lines, cursor) {
-                session.finish_current(Outcome::Done);
-                self.tutor_seat_current(&mut session);
+        session.hint_shown = hint;
+        if check {
+            session.last_stamp = Some(stamp);
+            if !session.is_complete() {
+                let text = self.document.snapshot().buffer.as_string();
+                let lines: Vec<&str> = text.lines().collect();
+                let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
+                session.label_missing = session.block(session.current, &lines).is_none();
+                if session.exercise_done(session.current, &lines, cursor) {
+                    let outcome = session.done_now(self.moves);
+                    session.finish_current(outcome);
+                    self.tutor_seat_current(&mut session);
+                }
             }
         }
         self.tutor_store(buffer_id, session);
@@ -265,6 +279,9 @@ impl Editor {
         let Some(buffer_id) = self.tutor_buffer else {
             return;
         };
+        // The new exercise's moves start from here, even off-screen.
+        session.started_at = self.moves;
+        session.hint_shown = false;
         if self.document_buffer_id != buffer_id {
             return;
         }

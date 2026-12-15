@@ -415,6 +415,53 @@ pub fn a_replayed_macro_types_into_the_buffer_it_opened<P: PeerUnderTest>() {
     );
 }
 
+/// A tutor exercise costs the same moves in this peer as through
+/// `Editor::dispatch_chord`, where the lesson test measured its par.
+///
+/// The tutor scores by `Editor::moves`, and a peer that drains follow-up
+/// actions differently, or counts its own housekeeping, would make par
+/// unfair in that window. Two exercises: `Vjd`, whose `V` queues a
+/// follow-up, and a macro, whose replay must not count.
+pub fn a_tutor_exercise_costs_its_par<P: PeerUnderTest>() {
+    use crate::tutor::{Outcome, TutorSession};
+    fn session<P: PeerUnderTest>(peer: &P) -> TutorSession {
+        let editor = peer.editor();
+        editor
+            .tutor_buffer
+            .and_then(|b| editor.buffer_locals.get(&b))
+            .and_then(|l| l.get::<TutorSession>())
+            .cloned()
+            .expect("a lesson is open")
+    }
+    fn play<P: PeerUnderTest>(peer: &mut P, id: &str) {
+        let s = session(peer);
+        let i = s.current;
+        let ex = &s.exercises[i];
+        assert_eq!(ex.id, id, "test premise: the tutor is on {id}");
+        press(peer, &ex.solution);
+        assert_eq!(
+            session(peer).results[i],
+            Some(Outcome::Done {
+                moves: ex.par,
+                par: ex.par
+            }),
+            "{id}: {:?} takes par",
+            ex.solution
+        );
+    }
+
+    let mut peer = boot::<P>("");
+    let scores = temp_path("tutor-scores");
+    peer.editor_mut().tutor_scores_path = Some(scores.clone());
+    press(&mut peer, ":tutor 3<CR>");
+    play(&mut peer, "3.1.1");
+    while session(&peer).exercises[session(&peer).current].id != "3.4.1" {
+        press(&mut peer, "<C-s>");
+    }
+    play(&mut peer, "3.4.1");
+    let _ = std::fs::remove_file(&scores);
+}
+
 /// A renderer effect queued with no keystroke in flight is applied on the
 /// peer's idle wake.
 ///
@@ -520,6 +567,7 @@ macro_rules! peer_conformance_tests {
             the_cursor_stays_in_view,
             the_completion_popups_keymap_layer_follows_the_popup,
             a_replayed_macro_types_into_the_buffer_it_opened,
+            a_tutor_exercise_costs_its_par,
             a_queued_renderer_effect_is_applied_on_an_idle_wake,
             quitting_is_published,
             a_declined_chord_falls_through_to_the_layer_below,

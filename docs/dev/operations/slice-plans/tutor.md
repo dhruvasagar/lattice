@@ -30,7 +30,7 @@ Prefix: **TU**.
 | TU.0 | Design fragment rewritten; this plan | ✅ |
 | TU.1 | Exercise model: labels, practice blocks, `done` text and cursor checks; every sidecar converted; the solver test | ✅ |
 | TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, `<C-s>` skips, `<C-k>` goes back and restores the block, `<CR>`/`<C-j>` stay motions, result flash, lesson card, injectable scores path; lives and timer removed | ✅ |
-| TU.3 | Scoring: the move counter, par, stars, hint past 2 × par | 📝 |
+| TU.3 | Scoring: the move counter, par, stars, hint past 2 × par | ✅ |
 | TU.4 | More checks: `used` (command log), `options`, `panes` | 📝 |
 | TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
 | TU.6 | Lessons 2 and 3 rewritten | 📝 |
@@ -87,12 +87,17 @@ Prefix: **TU**.
 
 ## TU.3 — scoring
 
-- `Editor::moves`, incremented at depth-0 `handle_action`, nested calls
-  excluded. One test drives the same keys through the TUI's `press_chord` and
-  the host's `dispatch_chord` and expects the same count.
+- `Editor::moves`, incremented at depth-0 `handle_action`, nested calls and
+  renderer housekeeping excluded. The parity test is a peer conformance
+  scenario (`a_tutor_exercise_costs_its_par`), so the TUI and GPUI both run it
+  against the pars measured through `dispatch_chord`.
+- Found on the way: a macro replay is not nested, it is queued, so the first
+  cut counted 3.4.1's replay (24 moves for 13 keys). `Editor::unmoved_actions`
+  is the budget that excludes it (design §5.1).
 - Stars and points as in design §5.2. The result flash lasts until the next
   move. The hint shows past 2 × par.
-- The solver test asserts `par` for every checked exercise.
+- The solver test asserts `par` for every checked exercise, and reports every
+  mismatch in one run. Pars for lessons 1–3 are filled in from it.
 
 ## TU.4 — more checks
 

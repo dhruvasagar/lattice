@@ -662,6 +662,14 @@ pub struct Editor {
     /// How deeply `handle_action` is nested right now; 0 between actions.
     /// A top-level action is one entered at depth 0.
     pub action_depth: u32,
+    /// Moves made so far: top-level actions that are not renderer
+    /// housekeeping. One per key, plus one per follow-up action a key
+    /// queues; a macro replay's nested actions are not counted. The tutor
+    /// scores an exercise by how much this changed while it was current.
+    pub moves: u64,
+    /// Queued actions still to run that are not moves: a macro replay's,
+    /// and the follow-ups they queue. See `handle_action`.
+    pub unmoved_actions: u64,
     /// The buffer holding the live tutor session, if a lesson is open.
     pub tutor_buffer: Option<BufferId>,
     /// Where tutor high scores are read and written. `None` uses the file

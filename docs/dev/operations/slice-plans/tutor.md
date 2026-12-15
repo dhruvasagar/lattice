@@ -37,6 +37,7 @@ Prefix: **TU**.
 | TU.6 | Lessons 2 and 3 rewritten | ✅ |
 | TU.7 | Lessons 4 and 5 rewritten | ✅ |
 | TU.8 | Lessons 6 (as `lesson-6.rs`) and 7 rewritten | ✅ |
+| TU.9 | Celebration: a finished lesson's banner twinkles, finishing the tutor sets off fireworks over the view; `tutor.animations` | ✅ |
 
 ## TU.1 — exercise model
 
@@ -194,3 +195,27 @@ own hour-long build on the dev box to prove it green):
   lost in the section view after the tutor re-points it, which looks like the
   multibuffer composed_doc desync. Restore the `dd` form as that fix's
   regression test.
+
+## TU.9 — celebration
+
+Design §5.4. Asked for after the lessons landed: something to mark the end of a
+lesson, and a bigger one for the end of the tutor.
+
+**As built:**
+
+- `tutor/celebrate.rs`: the frames (`sparkle_stars`, `sky_frame`), the
+  `Fireworks` provider, the `Celebration` the editor holds while the card
+  shows, and the `tutor.animations` option.
+- The idle gate re-arms itself per frame through `IdleGateHandle::rearmer`.
+  The gate fix that made this possible (handlers ran under the registry lock,
+  so a self re-arm deadlocked) landed first, in its own commit.
+- `TutorScores::record` now records a lesson finished at 0, so "finished"
+  means reaching the card. `finished` and `total` serve the fireworks.
+- Tests: frame size, determinism and settling (unit), and in the play-through
+  a twinkle that settles with no key pressed, fireworks on finishing the set,
+  none for an earlier lesson replayed or for lesson 7 alone, the still frames
+  with animations off, and the sky coming down when another lesson opens.
+- `:tutor-fireworks` previews the sky in any buffer, asked for once the
+  fireworks existed. It goes through `AppEffect::TutorFireworks`, as the
+  tutor's other commands do, and is refused at the plugin boundary like
+  `tutor-next-section`.

@@ -913,6 +913,9 @@ pub enum AppEffect {
     /// `:tutor-prev-section` / `<C-k>` in tutor-mode: the previous section.
     /// Host-internal, as [`Self::TutorNextSection`].
     TutorPrevSection,
+    /// `:tutor-fireworks`: play the tutor's finale over the focused window.
+    /// Host-internal, as [`Self::TutorNextSection`].
+    TutorFireworks,
     /// M.5 (2026-06-01): `:multibuffer-expand [n]` /
     /// `:multibuffer-contract [n]` ex-commands. `delta` is the
     /// signed row count (positive expands, negative contracts).

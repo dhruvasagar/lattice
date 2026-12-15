@@ -685,3 +685,185 @@ fn renderer_housekeeping_is_not_a_move() {
     assert_eq!(editor.moves, before);
     assert!(!headerline(&editor).contains("Hint:"));
 }
+
+// ---- Celebrations ------------------------------------------------------
+
+/// Skip to the lesson card.
+fn skip_to_card(editor: &mut Editor) {
+    for _ in 0..200 {
+        if live(editor).is_complete() {
+            return;
+        }
+        press(editor, "<C-s>");
+    }
+    panic!("<C-s> never reached the lesson card");
+}
+
+/// Every virtual row on the section view, as text: the headerline first,
+/// then whatever else is painted above its first line.
+fn painted_rows(editor: &Editor) -> Vec<String> {
+    let view = editor.tutor_view.expect("a section view");
+    editor
+        .virtual_row_providers
+        .snapshot(view)
+        .iter()
+        .flat_map(|p| p.collect())
+        .map(|row| {
+            row.cells
+                .iter()
+                .filter_map(|c| char::from_u32(c.codepoint))
+                .collect::<String>()
+        })
+        .collect()
+}
+
+/// Play a celebration to its end the way the editor actor does, firing the
+/// gate whenever it is due, with no key pressed. Returns the frames fired.
+fn play_out(editor: &Editor) -> u32 {
+    let gates = editor
+        .services
+        .get::<lattice_mode::idle_gate::IdleGateRegistryHandle>()
+        .expect("the idle-gate registry");
+    let mut fired = 0;
+    while gates.earliest().is_some() {
+        gates.fire_elapsed(tokio::time::Instant::now() + std::time::Duration::from_secs(60));
+        fired += 1;
+        assert!(fired < 100, "the celebration never ends");
+    }
+    fired
+}
+
+/// A scores file that says lessons `lessons` are finished.
+fn seed_scores(editor: &Editor, lessons: std::ops::RangeInclusive<u32>) {
+    let path = editor.tutor_scores_path.clone().unwrap();
+    let body: String = lessons.map(|n| format!("\"{n}\" = 100\n")).collect();
+    std::fs::write(path, format!("[lessons]\n{body}")).unwrap();
+}
+
+#[test]
+fn a_finished_lesson_twinkles_then_settles() {
+    let (mut editor, _scores) = open(1);
+    skip_to_card(&mut editor);
+    let first = painted_rows(&editor)[0].clone();
+    assert!(first.contains("LESSON 1 CLEAR"), "{first}");
+    assert!(
+        !first.contains("***") && first.contains('✦'),
+        "the banner twinkles at once: {first}"
+    );
+    let frames = play_out(&editor);
+    assert!(frames >= 10, "it plays a while, not one frame: {frames}");
+    let settled = painted_rows(&editor);
+    assert!(
+        settled[0].contains(" *** LESSON 1 CLEAR *** "),
+        "and settles on the plain banner: {}",
+        settled[0]
+    );
+    assert_eq!(settled.len(), 1, "one lesson earns no fireworks");
+}
+
+#[test]
+fn finishing_the_tutor_sets_off_fireworks() {
+    let (mut editor, _scores) = open_raw(7);
+    seed_scores(&editor, 1..=6);
+    enter(&mut editor);
+    skip_to_card(&mut editor);
+    let rows = painted_rows(&editor);
+    assert_eq!(
+        rows.len(),
+        9,
+        "the headerline and eight rows of sky: {rows:#?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains('|')),
+        "a rocket goes up: {rows:#?}"
+    );
+    assert_eq!(
+        editor.cursor,
+        Position::new(0, 0),
+        "the view shows its top, where the sky is"
+    );
+    play_out(&editor);
+    let sky = painted_rows(&editor).join("\n");
+    assert!(sky.contains("YOU FINISHED THE LATTICE TUTOR"), "{sky}");
+    assert!(sky.contains("7 lessons · 600 points"), "{sky}");
+}
+
+#[test]
+fn finishing_an_earlier_lesson_again_sets_off_none() {
+    let (mut editor, _scores) = open_raw(3);
+    seed_scores(&editor, 1..=7);
+    enter(&mut editor);
+    skip_to_card(&mut editor);
+    assert_eq!(
+        painted_rows(&editor).len(),
+        1,
+        "only the last lesson replays them"
+    );
+}
+
+#[test]
+fn the_last_lesson_alone_sets_off_none() {
+    let (mut editor, _scores) = open(7);
+    skip_to_card(&mut editor);
+    assert_eq!(
+        painted_rows(&editor).len(),
+        1,
+        "lessons 1-6 are not finished, so the tutor is not"
+    );
+}
+
+#[test]
+fn without_animations_each_shows_its_last_frame() {
+    let (mut editor, _scores) = open_raw(7);
+    editor
+        .config
+        .set_typed::<lattice_host::tutor::TutorAnimations>(false)
+        .unwrap();
+    seed_scores(&editor, 1..=6);
+    enter(&mut editor);
+    skip_to_card(&mut editor);
+    assert_eq!(play_out(&editor), 0, "nothing to play");
+    let rows = painted_rows(&editor);
+    assert!(
+        rows[0].contains(" *** ALL LESSONS CLEAR *** "),
+        "{}",
+        rows[0]
+    );
+    assert!(rows.join("\n").contains("YOU FINISHED THE LATTICE TUTOR"));
+}
+
+#[test]
+fn opening_a_lesson_takes_the_fireworks_down() {
+    let (mut editor, _scores) = open_raw(7);
+    seed_scores(&editor, 1..=6);
+    enter(&mut editor);
+    skip_to_card(&mut editor);
+    assert_eq!(painted_rows(&editor).len(), 9);
+    editor.do_tutor(Some(1));
+    assert_eq!(
+        painted_rows(&editor).len(),
+        1,
+        "{:#?}",
+        painted_rows(&editor)
+    );
+    assert_eq!(play_out(&editor), 0, "and stops the gate");
+}
+
+#[test]
+fn tutor_fireworks_plays_over_any_window_then_comes_down() {
+    let (mut editor, _scores) = bare_editor();
+    press(&mut editor, ":tutor-fireworks<CR>");
+    let buffer = editor.active_pane_buffer_id();
+    let rows = || -> usize {
+        editor
+            .virtual_row_providers
+            .snapshot(buffer)
+            .iter()
+            .map(|p| p.collect().len())
+            .sum()
+    };
+    assert_eq!(rows(), 8, "the sky is up at once");
+    let frames = play_out(&editor);
+    assert!(frames > 30, "it plays, holds, then stops: {frames}");
+    assert_eq!(rows(), 0, "and leaves nothing behind");
+}

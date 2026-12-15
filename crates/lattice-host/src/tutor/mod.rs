@@ -1,11 +1,13 @@
 //! Tutor subsystem — session data, minor mode, headerline, and score persistence.
 
+pub mod celebrate;
 pub mod engine;
 pub mod lessons;
 pub mod mode;
 pub mod scores;
 pub mod session;
 
+pub use celebrate::{Celebration, Fireworks, SkyTotals, TutorAnimations};
 pub use lessons::{LESSONS, ShippedLesson, shipped_lesson};
 pub use mode::{
     ACTION_CARD_NEXT, TUTOR_PROVIDER_TAG, TutorCard, TutorHeaderlineState, TutorMode,

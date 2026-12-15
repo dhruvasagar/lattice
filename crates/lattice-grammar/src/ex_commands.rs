@@ -192,6 +192,8 @@ pub struct ExBuiltins {
     pub tutor_next_section: ExCommandId,
     /// `ex:tutor-prev-section`: `:tutor-prev-section` — previous tutor section (`<C-k>`).
     pub tutor_prev_section: ExCommandId,
+    /// `ex:tutor-fireworks`: `:tutor-fireworks` — play the tutor's finale over the window.
+    pub tutor_fireworks: ExCommandId,
     /// `ex:hover`: `:hover [markdown]` — open a hover popup at the cursor.
     pub hover: ExCommandId,
     /// `ex:hover-close`: `:hover-close` — dismiss the hover popup.
@@ -1758,6 +1760,20 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             surface_form: SurfaceForm::Keyword,
         },
     );
+    let tutor_fireworks = registry.register_ex_command(
+        "ex:tutor-fireworks",
+        "Play the fireworks the tutor sets off when you finish every lesson, \
+         over the top of the window, then take them down.",
+        ExCommandSpec {
+            latency_class: LatencyClass::Display,
+            accepts_bang: false,
+            accepts_range: false,
+            parse_args: Arc::new(parse_no_args),
+            apply: Arc::new(|_| Ok(Effect::AppAction(AppEffect::TutorFireworks))),
+            args_schema: vec![],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
     let hover = registry.register_ex_command(
         "ex:hover",
         "Open a hover popup at the cursor (`:hover [markdown]`). v1 path: feed text manually; \
@@ -2709,6 +2725,7 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
         tutor_prev,
         tutor_next_section,
         tutor_prev_section,
+        tutor_fireworks,
         hover,
         hover_close,
         help,

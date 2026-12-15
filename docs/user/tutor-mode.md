@@ -137,6 +137,17 @@ When the last exercise ends, the headerline shows the **lesson card**:
 score, and `NEW RECORD!` when you beat it. Press `<CR>` (or `<C-s>`) to open
 the next lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR ***`.
 
+Finishing a lesson makes its banner twinkle for a moment. Finish every lesson
+and the tutor sets off fireworks above the lesson, then leaves a banner with
+your total. A lesson counts as finished once you reach its card, even if you
+skipped your way there. You get the fireworks again each time you finish
+lesson 7 with all seven done. `:set notutor.animations` keeps the
+celebrations still: each one shows at its last frame.
+
+To see the fireworks without earning them, run `:tutor-fireworks`. They play at
+the top of the window you are in, in any buffer, and go away after a couple of
+seconds.
+
 ## Notes
 
 - The lesson buffer is a real buffer: `:w` it elsewhere, split it, `:bn` away

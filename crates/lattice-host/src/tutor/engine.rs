@@ -218,6 +218,7 @@ impl Editor {
         }
         let provider_id = view.0 as u64 ^ crate::tutor::TUTOR_PROVIDER_TAG;
         self.virtual_row_providers.unregister(view, provider_id);
+        self.tutor_end_celebration();
         self.forget_transient_buffer(view);
     }
 
@@ -709,7 +710,10 @@ impl Editor {
                 .and_then(|l| l.get::<TutorSession>())
                 .is_some_and(|old| !old.is_complete());
         if just_completed {
-            self.tutor_save_score(&session);
+            let finished_tutor = self.tutor_save_score(&session);
+            self.tutor_celebrate(buffer_id, finished_tutor);
+        } else if !session.is_complete() {
+            self.tutor_end_celebration();
         }
         if let Some(view) = self.tutor_view {
             self.buffer_locals
@@ -744,13 +748,169 @@ impl Editor {
     }
 
     /// Record the lesson's score if it beats the saved high score.
-    fn tutor_save_score(&self, session: &TutorSession) {
+    /// Save a finished lesson's score. Returns whether this finished the
+    /// tutor: every shipped lesson is now finished, and either this lesson is
+    /// the last one or the set was not whole before. Finishing the last
+    /// lesson again earns the fireworks again; finishing an earlier one
+    /// again does not.
+    fn tutor_save_score(&self, session: &TutorSession) -> bool {
         let Some(path) = self.tutor_scores_file() else {
-            return;
+            return false;
         };
         let mut scores = crate::tutor::TutorScores::load_or_default(&path);
+        let all = |s: &crate::tutor::TutorScores| (1..=LESSON_COUNT).all(|n| s.finished(n));
+        let before = all(&scores);
         if scores.record(session.lesson, session.score()) {
             scores.save(&path);
+        }
+        all(&scores) && (session.lesson == LESSON_COUNT || !before)
+    }
+
+    /// Celebrate a finished lesson: twinkle its banner, and when this
+    /// finished the tutor, set off fireworks over the section view. With
+    /// `tutor.animations` off, each shows at its last frame.
+    fn tutor_celebrate(&mut self, buffer_id: BufferId, finished_tutor: bool) {
+        use crate::tutor::celebrate::{SKY_FRAMES, SKY_PROVIDER_TAG};
+        self.tutor_end_celebration();
+        let animate = self
+            .config
+            .get_typed::<crate::tutor::TutorAnimations>()
+            .is_none_or(|on| *on);
+        let sky = match (finished_tutor, self.tutor_view) {
+            (true, Some(view)) => {
+                let scores = self
+                    .tutor_scores_file()
+                    .map(|p| crate::tutor::TutorScores::load_or_default(&p))
+                    .unwrap_or_default();
+                let sky = std::sync::Arc::new(crate::tutor::Fireworks::new(
+                    view.0 as u64 ^ SKY_PROVIDER_TAG,
+                    crate::tutor::SkyTotals {
+                        lessons: LESSON_COUNT,
+                        points: scores.total(),
+                    },
+                ));
+                if !animate {
+                    sky.set_frame(SKY_FRAMES - 1);
+                }
+                self.virtual_row_providers.register(view, sky.clone());
+                // The sky sits above the view's first line: bring it into
+                // sight. The lesson is over, so the cursor is free to move.
+                if self.active_pane_buffer_id() == view {
+                    self.cursor = Position::new(0, 0);
+                    self.do_scroll_cursor_to(lattice_grammar::ScrollPos::Top);
+                }
+                Some((view, sky))
+            }
+            _ => None,
+        };
+        let header = self
+            .buffer_locals
+            .get(&buffer_id)
+            .and_then(|l| l.get::<crate::tutor::TutorHeaderlineState>())
+            .map(|state| state.0.clone());
+        let gate = if animate {
+            if let Some(header) = &header {
+                header.update(|s| s.sparkle = Some(0));
+            }
+            let frames_sky = sky.as_ref().map(|(_, s)| s.clone());
+            self.tutor_play(header, frames_sky)
+        } else {
+            None
+        };
+        self.tutor_celebration = Some(crate::tutor::Celebration { gate, sky });
+    }
+
+    /// `:tutor-fireworks`: play the finale over the focused window, at the
+    /// top of what it shows, then take it down. A preview, so it ignores
+    /// `tutor.animations` (you asked to see it move) and needs no lesson.
+    pub fn do_tutor_fireworks(&mut self) {
+        use crate::tutor::celebrate::SKY_PROVIDER_TAG;
+        use lattice_cells::virtual_rows::AnchorPosition;
+        self.tutor_end_celebration();
+        let buffer = self.active_pane_buffer_id();
+        let scores = self
+            .tutor_scores_file()
+            .map(|p| crate::tutor::TutorScores::load_or_default(&p))
+            .unwrap_or_default();
+        // Above the first line when it is in sight; otherwise under the top
+        // line on screen, which is in sight whatever the scroll.
+        let (line, position) = match self.scroll {
+            0 => (0, AnchorPosition::Above),
+            top => (top, AnchorPosition::Below),
+        };
+        let sky = std::sync::Arc::new(crate::tutor::Fireworks::preview(
+            buffer.0 as u64 ^ SKY_PROVIDER_TAG,
+            crate::tutor::SkyTotals {
+                lessons: LESSON_COUNT,
+                points: scores.total(),
+            },
+            line,
+            position,
+        ));
+        self.virtual_row_providers.register(buffer, sky.clone());
+        let gate = self.tutor_play(None, Some(sky.clone()));
+        self.tutor_celebration = Some(crate::tutor::Celebration {
+            gate,
+            sky: Some((buffer, sky)),
+        });
+    }
+
+    /// Play a celebration's frames on an idle gate that re-arms itself
+    /// until the last: the banner's twinkle on `header`, the fireworks on
+    /// `sky`. `None` when the editor has no gate registry.
+    fn tutor_play(
+        &self,
+        header: Option<lattice_cells::SimpleHeaderlineHandle<crate::tutor::TutorViewState>>,
+        sky: Option<std::sync::Arc<crate::tutor::Fireworks>>,
+    ) -> Option<lattice_mode::idle_gate::IdleGateHandle> {
+        use crate::tutor::celebrate::{FRAME, SPARKLE_FRAMES};
+        let registry = self
+            .services
+            .get::<lattice_mode::idle_gate::IdleGateRegistryHandle>()?;
+        // The banner always gets its full twinkle, so a sky shorter than it
+        // still lets it finish.
+        let last = sky
+            .as_ref()
+            .map_or(SPARKLE_FRAMES, |s| s.end_frame().max(SPARKLE_FRAMES));
+        let rearm: std::sync::Arc<std::sync::OnceLock<lattice_mode::idle_gate::IdleGateRearmer>> =
+            std::sync::Arc::default();
+        let mut frame = 0u32;
+        let handler = {
+            let rearm = rearm.clone();
+            Box::new(move || {
+                frame += 1;
+                if frame <= SPARKLE_FRAMES
+                    && let Some(header) = &header
+                {
+                    header.update(|s| s.sparkle = (frame < SPARKLE_FRAMES).then_some(frame));
+                }
+                if let Some(sky) = &sky
+                    && frame <= sky.end_frame()
+                {
+                    sky.set_frame(frame);
+                }
+                if frame < last
+                    && let Some(rearm) = rearm.get()
+                {
+                    rearm.arm(tokio::time::Instant::now() + FRAME);
+                }
+                Vec::new()
+            })
+        };
+        let gate = registry.register("tutor-celebration", handler);
+        let _ = rearm.set(gate.rearmer());
+        gate.arm(tokio::time::Instant::now() + FRAME);
+        Some(gate)
+    }
+
+    /// Stop a celebration and take its fireworks down.
+    fn tutor_end_celebration(&mut self) {
+        let Some(celebration) = self.tutor_celebration.take() else {
+            return;
+        };
+        if let Some((view, sky)) = celebration.sky {
+            use lattice_cells::virtual_rows::VirtualRowProvider;
+            self.virtual_row_providers.unregister(view, sky.id());
         }
     }
 

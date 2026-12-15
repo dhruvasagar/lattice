@@ -422,10 +422,12 @@ impl WitBoundary for NativeAppEffect {
             NativeAppEffect::DiffPut => WitAppEffect::DiffPut,
             NativeAppEffect::TutorAdvance => WitAppEffect::TutorAdvance,
             NativeAppEffect::TutorRetreat => WitAppEffect::TutorRetreat,
-            NativeAppEffect::TutorNextSection | NativeAppEffect::TutorPrevSection => {
+            NativeAppEffect::TutorNextSection
+            | NativeAppEffect::TutorPrevSection
+            | NativeAppEffect::TutorFireworks => {
                 return Err(
-                    "tutor-next-section / tutor-prev-section are host-internal (the \
-                     tutor's own keys), not representable over WIT"
+                    "tutor-next-section / tutor-prev-section / tutor-fireworks are \
+                     host-internal (the tutor's own), not representable over WIT"
                         .into(),
                 );
             }

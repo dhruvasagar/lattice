@@ -149,6 +149,8 @@ pub struct TutorViewState {
     pub spans: Vec<(String, u32)>,
     /// Row background color (`0xRRGGBB`); `0` = transparent.
     pub row_bg: u32,
+    /// The frame a finished lesson's banner is twinkling on, while it is.
+    pub sparkle: Option<u32>,
 }
 
 impl TutorViewState {
@@ -156,6 +158,9 @@ impl TutorViewState {
     pub fn update_for_display(&mut self, session: &TutorSession) {
         self.spans = tutor_headerline_spans(session);
         self.row_bg = pal::BG;
+        if !session.is_complete() {
+            self.sparkle = None;
+        }
     }
 
     /// The headerline as plain text, for tests and `:describe-buffer`.
@@ -377,8 +382,13 @@ pub fn render_tutor_headerline(s: &TutorViewState) -> Option<HeaderlineRow> {
         .spans
         .iter()
         .flat_map(|(text, fg)| {
-            let fg = *fg;
-            text.chars().map(move |c| Cell::new(c as u32, fg, 0, 0))
+            let (text, fg) = match s.sparkle {
+                Some(frame) => twinkle(text, *fg, frame),
+                None => (std::borrow::Cow::Borrowed(text.as_str()), *fg),
+            };
+            text.chars()
+                .map(move |c| Cell::new(c as u32, fg, 0, 0))
+                .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>()
         .into();
@@ -386,6 +396,24 @@ pub fn render_tutor_headerline(s: &TutorViewState) -> Option<HeaderlineRow> {
         cells,
         bg: Some(s.row_bg),
     })
+}
+
+/// A banner span (` *** LESSON 3 CLEAR *** `) on twinkle `frame`: its stars
+/// swapped for the frame's, which are as wide, and its colour cycled. Any
+/// other span is left as it is.
+fn twinkle(text: &str, fg: u32, frame: u32) -> (std::borrow::Cow<'_, str>, u32) {
+    let Some(core) = text
+        .strip_prefix(" *** ")
+        .and_then(|t| t.strip_suffix(" *** "))
+    else {
+        return (std::borrow::Cow::Borrowed(text), fg);
+    };
+    let left = crate::tutor::celebrate::sparkle_stars(frame);
+    let right = crate::tutor::celebrate::sparkle_stars(frame + 3);
+    (
+        std::borrow::Cow::Owned(format!(" {left} {core} {right} ")),
+        crate::tutor::celebrate::sparkle_colour(frame),
+    )
 }
 
 #[cfg(test)]

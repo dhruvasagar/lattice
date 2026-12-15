@@ -34,15 +34,31 @@ impl TutorScores {
         self.lessons.get(&lesson.to_string()).copied().unwrap_or(0)
     }
 
-    /// Update the high score for `lesson` if `score` beats the current
-    /// record.  Returns `true` when the record was broken.
+    /// Whether `lesson` has been finished, at any score.
+    pub fn finished(&self, lesson: u32) -> bool {
+        self.lessons.contains_key(&lesson.to_string())
+    }
+
+    /// The sum of every lesson's high score.
+    pub fn total(&self) -> u32 {
+        self.lessons.values().sum()
+    }
+
+    /// Note that `lesson` was finished with `score`, keeping the higher of it
+    /// and the record. A lesson finished at 0, every exercise skipped, still
+    /// counts as finished. Returns `true` when this changed anything, so the
+    /// file needs writing.
     pub fn record(&mut self, lesson: u32, score: u32) -> bool {
-        let entry = self.lessons.entry(lesson.to_string()).or_insert(0);
-        if score > *entry {
-            *entry = score;
-            true
-        } else {
-            false
+        match self.lessons.entry(lesson.to_string()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(score);
+                true
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) if score > *e.get() => {
+                e.insert(score);
+                true
+            }
+            std::collections::btree_map::Entry::Occupied(_) => false,
         }
     }
 
@@ -153,6 +169,18 @@ mod tests {
         assert_eq!(back.high_score(2), 300);
         assert_eq!(back.high_score(10), 50);
         assert_eq!(back.high_score(3), 0);
+    }
+
+    #[test]
+    fn a_lesson_finished_at_nothing_is_still_finished() {
+        let mut scores = TutorScores::default();
+        assert!(!scores.finished(4));
+        assert!(scores.record(4, 0), "the first finish is written");
+        assert!(scores.finished(4));
+        assert!(!scores.record(4, 0), "and the same again is not");
+        assert!(scores.record(4, 120));
+        assert!(scores.record(5, 30));
+        assert_eq!(scores.total(), 150);
     }
 
     #[test]

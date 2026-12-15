@@ -12765,6 +12765,7 @@ impl Editor {
             AppEffect::TutorPrevSection => {
                 out.renderer_signals.extend(self.do_tutor_prev_section());
             }
+            AppEffect::TutorFireworks => self.do_tutor_fireworks(),
             AppEffect::MultibufferExpand { delta } => {
                 // M.10.4 (2026-06-03): the work moved to a
                 // substrate helper in `lattice-multibuffer`. No

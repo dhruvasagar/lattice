@@ -682,6 +682,8 @@ pub struct Editor {
     /// Where tutor high scores are read and written. `None` uses the file
     /// under the config home; tests point it at a scratch file.
     pub tutor_scores_path: Option<std::path::PathBuf>,
+    /// A finished lesson's celebration, while its card shows.
+    pub tutor_celebration: Option<crate::tutor::Celebration>,
     /// Anchor position when Visual mode was entered. `None`
     /// outside Visual; restored on Esc. The `head` of the
     /// selection follows the cursor; the anchor stays put so

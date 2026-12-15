@@ -728,6 +728,7 @@ static ALIAS_TABLE: &[(&str, &str)] = &[
     ("tutor-next", "ex:tutor-next"),
     ("tutor-next-section", "ex:tutor-next-section"),
     ("tutor-prev-section", "ex:tutor-prev-section"),
+    ("tutor-fireworks", "ex:tutor-fireworks"),
     ("tutor-prev", "ex:tutor-prev"),
     ("hover", "ex:hover"),
     ("HoverClose", "ex:hover-close"),

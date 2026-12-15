@@ -375,6 +375,56 @@ From left to right:
 `manual` exercises count toward neither. The hint replaces the right-hand side
 when it shows.
 
+### 5.4 Celebration
+
+Finishing a lesson is a small moment; finishing the tutor is a big one.
+
+- **A lesson:** the card's banner twinkles for about a second and a half. Its
+  `***` change to frames of `✦ ✧ ★`, three characters like the stars they
+  replace, and its colour cycles. Then it settles on the plain banner. Only
+  the stars change, so the rest of the headerline does not move.
+- **The tutor:** when a finish leaves every shipped lesson finished, eight
+  rows of fireworks appear above the section view's first line. Rockets
+  climb and burst for about two and a half seconds, then the sky settles on
+  a banner with the lessons and the total of their high scores, which stays
+  while the card shows. The view moves its cursor to the top so the sky is
+  in sight: the lesson is over, so nothing is lost by moving it.
+
+A lesson is **finished** once you reach its card, at any score, even with every
+exercise skipped: the scores file records it at 0. The fireworks go off when
+the set becomes whole, and again whenever you finish the last lesson with the
+set whole. Replaying an earlier lesson does not set them off: that would make
+every replay after the first a finale.
+
+Both run on one idle gate that re-arms itself each frame (90 ms). The gate's
+handler moves the headerline state's `sparkle` frame and the `Fireworks`
+provider's frame on. Each bumps a version; the virtual-rows worker sees that,
+rebuilds, and requests a paint. So the frames reach the screen with no key
+pressed, which is the gate's purpose, and the actor thread does no per-frame
+work beyond bumping two counters. A frame is a pure function of its number,
+which is what lets the tests check one.
+
+The sky is a fixed block of 72 columns, about the width the lessons wrap at.
+The editor keeps no pane width to centre it on, and a block as wide as the
+prose lines up with it. Its height is the same from first frame to last, so
+the lesson text moves down once, when it starts, and not again. It comes down
+when the card does: the next lesson, `:tutor N`, or the view closing.
+
+`:tutor-fireworks` plays the sky as a preview, in whatever buffer is focused
+and with no lesson open. It sits above line 0 when the window shows it, and
+otherwise under the window's top line, so it is in sight without moving the
+cursor. It holds its last frame for about two seconds, then comes down: the
+provider stays registered but empty until the next celebration replaces it.
+A preview ignores `tutor.animations`, since running it is asking to see the
+motion.
+
+`tutor.animations` (on by default) turns the motion off, for anyone who finds
+it distracting or reads through a slow link: each celebration then shows its
+last frame at once.
+
+Both renderers paint the sky from cells like any other virtual row, so there
+is no renderer code to keep in step.
+
 ---
 
 ## 6. Observation seams
@@ -434,6 +484,14 @@ measured in the same unit.
 **A "command executed" event on the bus.** It would fan out per keystroke to
 every subscriber, for one consumer. The tutor reads a log written at the
 dispatch seam instead.
+
+**A notification for a finished lesson.** Notifications are for work that
+finishes away from where you are (`docs/dev/architecture/notifications.md`).
+The card is already where you are looking, so it is the place to celebrate.
+
+**Fireworks in the lesson text.** Drawing them as buffer edits would put them
+in undo, in `:w` and in the tutor's own checks. Virtual rows are paint, not
+text.
 
 **A narrow view per section.** Each section change would create one view and
 close another, filling `:ls` and the jump list with `*narrow:…*` entries. One

@@ -915,6 +915,68 @@ impl MultibufferDocumentHandle {
         Some(self.lock_state().sources.get(&source_buffer_id)?.snapshot())
     }
 
+    /// Land one edit made in the view: clip it to the excerpt it starts in,
+    /// apply it to the composed document, publish, and move the excerpt
+    /// bounds by the rows it added or removed. Returns the message that
+    /// carries it to its source, for the caller to send.
+    ///
+    /// The clip is the one the source edit gets (`build_source_edit`). An
+    /// edit that ran on past its excerpt, a `dd` on an excerpt's last row
+    /// say, would otherwise take a row from the composed text that its
+    /// source keeps, and from there on every row below would map to a line
+    /// one off from the one on screen.
+    fn apply_one(
+        &self,
+        edit: Edit,
+    ) -> Result<(AppliedEdit, Option<SourceForwardMsg>), RuntimeError> {
+        let target = resolve_edit_target(&self.lock_state(), edit.range.start);
+        let applied = {
+            let mut doc = self
+                .inner
+                .composed_doc
+                .lock()
+                .expect("composed_doc mutex poisoned");
+            let edit = match &target {
+                Some(t) => clip_to_excerpt(edit, t, doc.buffer()),
+                None => edit,
+            };
+            let applied = doc.apply_edit(edit).map_err(RuntimeError::Core)?;
+            // Publish before releasing the lock, so readers see the rope and
+            // its version together.
+            let selections = self.lock_state().selections.clone();
+            self.inner
+                .snapshot_cell
+                .store(doc.snapshot(self.inner.id, selections));
+            applied
+        };
+        let forward = target.map(|t| {
+            let edit = Edit {
+                range: applied.original_range,
+                kind: lattice_protocol::edit::EditKind::Replace {
+                    text: applied.inserted_text.clone(),
+                },
+            };
+            self.track_view_edit(&t, &applied);
+            SourceForwardMsg::Edit {
+                source_handle: t.source_handle.clone(),
+                source_edit: build_source_edit(&t, &edit),
+                announce: self.announce_for(t.source_id),
+            }
+        });
+        Ok((applied, forward))
+    }
+
+    /// Move the excerpt bounds for an edit made in the view, and republish
+    /// the row translation when they moved. See [`track_excerpts`].
+    fn track_view_edit(&self, target: &EditTarget, applied: &AppliedEdit) {
+        let mut state = self.lock_state();
+        if track_excerpts(&mut state, target, applied) {
+            let translation = RowTranslation::build(&state.excerpts);
+            drop(state);
+            self.inner.row_translation.store(Arc::new(translation));
+        }
+    }
+
     /// OA.23b: apply an edit in SOURCE coordinates to one of this view's
     /// sources — a line the view does not compose.
     ///
@@ -938,28 +1000,27 @@ impl MultibufferDocumentHandle {
         if applied.is_empty() {
             return;
         }
-        let messages: Vec<SourceForwardMsg> = {
-            let state = self.lock_state();
-            applied
-                .iter()
-                .filter_map(|a| {
-                    let edit = Edit {
-                        range: a.original_range,
-                        kind: lattice_protocol::edit::EditKind::Replace {
-                            text: a.inserted_text.clone(),
-                        },
-                    };
-                    let target = resolve_edit_target(&state, edit.range.start)?;
-                    let source_edit = build_source_edit(&target, &edit);
-                    let announce = self.announce_for(target.source_id);
-                    Some(SourceForwardMsg::Edit {
-                        source_handle: target.source_handle.clone(),
-                        source_edit,
-                        announce,
-                    })
-                })
-                .collect()
-        };
+        // Each edit is resolved against the bounds the edits before it left,
+        // the order the composed document applied them in.
+        let mut messages = Vec::with_capacity(applied.len());
+        for a in applied {
+            let edit = Edit {
+                range: a.original_range,
+                kind: lattice_protocol::edit::EditKind::Replace {
+                    text: a.inserted_text.clone(),
+                },
+            };
+            let Some(target) = resolve_edit_target(&self.lock_state(), edit.range.start) else {
+                continue;
+            };
+            let source_edit = build_source_edit(&target, &edit);
+            messages.push(SourceForwardMsg::Edit {
+                source_handle: target.source_handle.clone(),
+                source_edit,
+                announce: self.announce_for(target.source_id),
+            });
+            self.track_view_edit(&target, a);
+        }
         for msg in messages {
             let _ = self.inner.source_forward_tx.send(msg);
         }
@@ -1972,57 +2033,20 @@ impl Document for MultibufferDocumentHandle {
         // with M.4 forwarder. Source actors catch up async via
         // the source-forwarder task spawned at construction.
         //
-        // Look up where the edit lands so the source forwarder
-        // can translate to source coords. The lookup uses the
-        // PRE-edit row translation (the only one that still
-        // describes the source position the cursor is on); after
-        // the edit the composed_doc's contents diverge from the
-        // source until the forwarder catches up, but the row
-        // translation continues to describe excerpt boundaries
-        // in the composed view (one row per excerpt today).
-        let state = self.lock_state();
-        let source_forward = resolve_edit_target(&state, edit.range.start).map(|target| {
-            let source_edit = build_source_edit(&target, &edit);
-            SourceForwardMsg::Edit {
-                source_handle: target.source_handle.clone(),
-                source_edit,
-                announce: self.announce_for(target.source_id),
-            }
-        });
-        drop(state);
-
-        // Mutate the local composed_doc synchronously.
-        let applied = {
-            let mut doc = self
-                .inner
-                .composed_doc
-                .lock()
-                .expect("composed_doc mutex poisoned");
-            match doc.apply_edit(edit) {
-                Ok(applied) => {
-                    // Publish the post-edit snapshot before
-                    // releasing the lock so consumers see a
-                    // consistent (rope, version) pair.
-                    let selections = self.lock_state().selections.clone();
-                    let snap = doc.snapshot(self.inner.id, selections);
-                    self.inner.snapshot_cell.store(snap);
-                    applied
-                }
-                Err(e) => return Pending::ready(Err(RuntimeError::Core(e))),
-            }
+        // The edit is resolved against the excerpt bounds as they are before
+        // it lands, then the bounds move with it (`track_view_edit`), so the
+        // next edit resolves against rows that describe the composed text.
+        let (applied, forward) = match self.apply_one(edit) {
+            Ok(done) => done,
+            Err(e) => return Pending::ready(Err(e)),
         };
-
-        // Fire-and-forget source forwarding. `try_send` so a full
-        // unbounded mpsc (effectively impossible) doesn't block;
-        // the forwarder task drains FIFO order so source actors
-        // see edits in the same order the user typed them. If
-        // construction had no tokio runtime (test paths), the rx
-        // half was dropped and try_send returns Err — that's
-        // expected, edits stay local-only.
-        if let Some(msg) = source_forward {
+        // Fire-and-forget: the forwarder drains in FIFO order, so the source
+        // sees edits in the order they were typed. Without a runtime at
+        // construction (some test paths) the receiver is gone and the edit
+        // stays local.
+        if let Some(msg) = forward {
             let _ = self.inner.source_forward_tx.send(msg);
         }
-
         Pending::ready(Ok(applied))
     }
 
@@ -2383,37 +2407,9 @@ impl MultibufferDocumentHandle {
         let mut forwards = Vec::with_capacity(edits.len());
 
         for edit in edits {
-            // Pre-resolve source forward target before mutating
-            // (the row translation uses composed coords valid
-            // before this edit lands).
-            let state = self.lock_state();
-            let source_forward = resolve_edit_target(&state, edit.range.start).map(|target| {
-                let source_edit = build_source_edit(&target, &edit);
-                SourceForwardMsg::Edit {
-                    source_handle: target.source_handle.clone(),
-                    source_edit,
-                    announce: self.announce_for(target.source_id),
-                }
-            });
-            drop(state);
-
-            let mut doc = self
-                .inner
-                .composed_doc
-                .lock()
-                .expect("composed_doc mutex poisoned");
-            match doc.apply_edit(edit) {
-                Ok(applied) => {
-                    let selections = self.lock_state().selections.clone();
-                    let snap = doc.snapshot(self.inner.id, selections);
-                    self.inner.snapshot_cell.store(snap);
-                    applied_results.push(applied);
-                    if let Some(msg) = source_forward {
-                        forwards.push(msg);
-                    }
-                }
-                Err(e) => return Err(RuntimeError::Core(e)),
-            }
+            let (applied, forward) = self.apply_one(edit)?;
+            applied_results.push(applied);
+            forwards.extend(forward);
         }
 
         for msg in forwards {
@@ -2807,6 +2803,8 @@ impl lattice_grammar::ScopeResolver for ComposedScopeResolver {
 /// subscription bookkeeping; M.3 only needs the handle.
 #[allow(dead_code)]
 struct EditTarget {
+    /// The excerpt the edit starts in.
+    excerpt: ExcerptId,
     source_id: BufferId,
     source_handle: Arc<dyn Document>,
     /// The composed `Position` we translated from.
@@ -2821,9 +2819,12 @@ struct EditTarget {
 
 /// Walk excerpts in display order to find the one that contains
 /// `composed_pos`. Returns the source handle + the source
-/// position equivalent. `None` when the position is past the
-/// last excerpt or the source map doesn't have the excerpt's
-/// source (an invariant violation, treated as out-of-range).
+/// position equivalent.
+///
+/// The start of the row just past the view's end belongs to the last
+/// excerpt, after its last line: it is where a line put or opened below the
+/// view's last line goes. `None` past that, or when the source map lacks the
+/// excerpt's source (an invariant violation, treated as out of range).
 fn resolve_edit_target(state: &MultibufferState, composed_pos: Position) -> Option<EditTarget> {
     let mut composed_cursor: u32 = 0;
     for excerpt in &state.excerpts {
@@ -2834,6 +2835,7 @@ fn resolve_edit_target(state: &MultibufferState, composed_pos: Position) -> Opti
             let source_row = excerpt.start_line.saturating_add(offset_in_excerpt);
             let source_handle = state.sources.get(&excerpt.source)?.clone();
             return Some(EditTarget {
+                excerpt: excerpt.id,
                 source_id: excerpt.source,
                 source_handle,
                 composed_start: composed_pos,
@@ -2847,7 +2849,24 @@ fn resolve_edit_target(state: &MultibufferState, composed_pos: Position) -> Opti
         }
         composed_cursor = next_cursor;
     }
-    None
+    let last = state.excerpts.last()?;
+    if composed_pos.line != composed_cursor || composed_pos.byte != 0 {
+        return None;
+    }
+    let after = last.end_line.saturating_add(1);
+    Some(EditTarget {
+        excerpt: last.id,
+        source_id: last.source,
+        source_handle: state.sources.get(&last.source)?.clone(),
+        composed_start: composed_pos,
+        source_start: Position {
+            line: after,
+            byte: 0,
+        },
+        // Nothing past this row to clip an edit back from.
+        excerpt_end_composed_row: composed_pos.line,
+        excerpt_end_source_row: after,
+    })
 }
 
 /// Build the source-coordinate `Edit` from a translation target +
@@ -2887,6 +2906,65 @@ fn build_source_edit(target: &EditTarget, edit: &Edit) -> Edit {
         },
         kind: edit.kind.clone(),
     }
+}
+
+/// `edit`, its end pulled back to the end of the excerpt's last row when it
+/// runs past it: the composed-side twin of the clip in [`build_source_edit`],
+/// so the view and the source make the same change.
+fn clip_to_excerpt(edit: Edit, target: &EditTarget, composed: &lattice_core::Buffer) -> Edit {
+    let last = target.excerpt_end_composed_row;
+    if edit.range.end.line <= last {
+        return edit;
+    }
+    let len = composed
+        .line(last)
+        .map_or(0, |l| l.trim_end_matches('\n').len() as u32);
+    Edit {
+        range: lattice_protocol::position::Range {
+            start: edit.range.start,
+            end: Position {
+                line: last,
+                byte: len,
+            },
+        },
+        kind: edit.kind,
+    }
+}
+
+/// Move excerpt bounds for an edit made in the view, `applied` in composed
+/// coordinates. The excerpt it was made in grows or shrinks by the rows it
+/// added or removed; excerpts of the same source that start below the edit
+/// slide by as many. Hidden excerpts move too, so clearing a filter shows
+/// them where their lines are now. Returns whether anything moved.
+///
+/// This is what lets the view skip its own edit when the source announces
+/// it: the bounds already describe the text after it.
+fn track_excerpts(
+    state: &mut MultibufferState,
+    target: &EditTarget,
+    applied: &AppliedEdit,
+) -> bool {
+    let delta =
+        i64::from(applied.inserted_range.end.line) - i64::from(applied.original_range.end.line);
+    if delta == 0 {
+        return false;
+    }
+    let rows = applied.original_range.end.line - applied.original_range.start.line;
+    let old_end = target.source_start.line.saturating_add(rows);
+    let shift = |row: u32| (i64::from(row) + delta).max(0) as u32;
+    let MultibufferState {
+        excerpts, filter, ..
+    } = state;
+    let hidden = filter.iter_mut().flat_map(|f| f.all.iter_mut());
+    for excerpt in excerpts.iter_mut().chain(hidden) {
+        if excerpt.id == target.excerpt {
+            excerpt.end_line = shift(excerpt.end_line).max(excerpt.start_line);
+        } else if excerpt.source == target.source_id && excerpt.start_line > old_end {
+            excerpt.start_line = shift(excerpt.start_line);
+            excerpt.end_line = shift(excerpt.end_line);
+        }
+    }
+    true
 }
 
 // M.11 (2026-06-02): `translate_applied_to_composed` deleted —
@@ -5451,6 +5529,119 @@ mod tests {
         assert_eq!(mb.snapshot().buffer.as_string(), "Zaa\nQbb\n");
         mb.sources_settled().await.unwrap();
         assert_eq!(source.text(), "Zaa\nQbb\n");
+    }
+
+    /// A line added in one excerpt moves every row below it down one. An edit
+    /// on a later excerpt's row must still reach that excerpt's line.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_line_added_above_keeps_a_later_edit_on_its_line() {
+        let (sources, ids) = make_sources(&["a1\na2\n", "b1\nb2\n"]);
+        let b = sources.get(&ids[1]).unwrap().clone();
+        let excerpts = vec![Excerpt::new(ids[0], 0, 1), Excerpt::new(ids[1], 0, 1)];
+        let mb = MultibufferDocumentHandle::new(sources, excerpts, empty_registry()).unwrap();
+
+        mb.apply_edit(Edit::insert(Position::new(1, 0), "new\n"))
+            .await
+            .unwrap();
+        // `b1` is composed row 3 now.
+        mb.apply_edit(Edit::insert(Position::new(3, 0), "X"))
+            .await
+            .unwrap();
+        mb.sources_settled().await.unwrap();
+        assert_eq!(b.text(), "Xb1\nb2\n");
+    }
+
+    /// `dd` on an excerpt's last row is clipped to that row, in the view as
+    /// in the file: the row empties and stays, so the next excerpt's rows
+    /// still map to their own lines.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dd_on_an_excerpts_last_row_stays_in_the_excerpt() {
+        use lattice_protocol::position::Range;
+        let (sources, ids) = make_sources(&["a1\na2\n", "b1\nb2\n"]);
+        let (a, b) = (
+            sources.get(&ids[0]).unwrap().clone(),
+            sources.get(&ids[1]).unwrap().clone(),
+        );
+        let excerpts = vec![Excerpt::new(ids[0], 0, 1), Excerpt::new(ids[1], 0, 1)];
+        let mb = MultibufferDocumentHandle::new(sources, excerpts, empty_registry()).unwrap();
+
+        mb.apply_edit(Edit::delete(Range::new(
+            Position::new(1, 0),
+            Position::new(2, 0),
+        )))
+        .await
+        .unwrap();
+        assert_eq!(mb.snapshot().buffer.as_string(), "a1\n\nb1\nb2\n");
+        mb.apply_edit(Edit::insert(Position::new(2, 0), "X"))
+            .await
+            .unwrap();
+        mb.sources_settled().await.unwrap();
+        assert_eq!(a.text(), "a1\n\n");
+        assert_eq!(b.text(), "Xb1\nb2\n");
+    }
+
+    /// A line deleted in one excerpt moves a later excerpt of the same file
+    /// up by one, once: the view's own edit coming back from the source
+    /// must not slide it again. `u` puts both excerpts back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_view_edit_slides_a_later_excerpt_of_its_file_once() {
+        use lattice_protocol::position::Range;
+        let bus = Arc::new(lattice_runtime::EventBus::new());
+        let (sources, ids) = make_sources(&["l0\nl1\nl2\nl3\nl4\n"]);
+        let source = sources.get(&ids[0]).unwrap().clone();
+        let excerpts = vec![Excerpt::new(ids[0], 0, 1), Excerpt::new(ids[0], 3, 4)];
+        let mb = MultibufferDocumentHandle::new(sources, excerpts, empty_registry()).unwrap();
+        mb.attach_event_subscriptions(&bus);
+        let bounds = |mb: &MultibufferDocumentHandle| {
+            mb.excerpts()
+                .iter()
+                .map(|e| (e.start_line, e.end_line))
+                .collect::<Vec<_>>()
+        };
+
+        mb.apply_edit(Edit::delete(Range::new(
+            Position::new(0, 0),
+            Position::new(1, 0),
+        )))
+        .await
+        .unwrap();
+        assert_eq!(bounds(&mb), vec![(0, 0), (2, 3)]);
+        mb.sources_settled().await.unwrap();
+        pump_forwarder().await;
+        assert_eq!(bounds(&mb), vec![(0, 0), (2, 3)], "the echo slid it again");
+
+        // `l3` is composed row 1 now.
+        mb.apply_edit(Edit::insert(Position::new(1, 0), "X"))
+            .await
+            .unwrap();
+        mb.sources_settled().await.unwrap();
+        assert_eq!(source.text(), "l1\nl2\nXl3\nl4\n");
+
+        mb.undo().await.unwrap();
+        mb.undo().await.unwrap();
+        mb.sources_settled().await.unwrap();
+        assert_eq!(bounds(&mb), vec![(0, 1), (3, 4)]);
+        assert_eq!(source.text(), "l0\nl1\nl2\nl3\nl4\n");
+        assert_eq!(mb.snapshot().buffer.as_string(), "l0\nl1\nl3\nl4\n");
+    }
+
+    /// A line put below the view's last line goes into the last excerpt's
+    /// file after that line, and the excerpt grows to show it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_line_put_below_the_view_reaches_its_file() {
+        let (sources, ids) = make_sources(&["a\nb\nc\n"]);
+        let source = sources.get(&ids[0]).unwrap().clone();
+        let excerpts = vec![Excerpt::new(ids[0], 0, 1)];
+        let mb = MultibufferDocumentHandle::new(sources, excerpts, empty_registry()).unwrap();
+
+        mb.apply_edit(Edit::insert(Position::new(2, 0), "new\n"))
+            .await
+            .unwrap();
+        mb.sources_settled().await.unwrap();
+        assert_eq!(mb.snapshot().buffer.as_string(), "a\nb\nnew\n");
+        assert_eq!(source.text(), "a\nb\nnew\nc\n");
+        let excerpt = &mb.excerpts()[0];
+        assert_eq!((excerpt.start_line, excerpt.end_line), (0, 2));
     }
 
     // ─────────────────────────────────────────────────────────────

@@ -154,9 +154,11 @@ When the exercise is done:
 
 1. Score it (§5) and keep the result for the headerline.
 2. Make the next exercise current. Its move count and command log start empty.
-3. Put the next section's heading at the top of the view (`zt`). Then put the
-   cursor on the first line of the practice block, or on the label when the
-   block is empty.
+3. If the next exercise is in the section on screen, put the cursor on the
+   first line of its practice block, or on the label when the block is empty.
+   If it is in a later section, the section is clear and the view stays
+   (§4.3). On the whole document (after `:widen`) the next exercise's heading
+   goes to the top of the view (`zt`) and the cursor to its block.
 
 If an exercise is already done when it becomes current (you did it while
 reading ahead), it passes at once with one star and the result says "done
@@ -169,25 +171,99 @@ high score and "NEW RECORD" when beaten. `<CR>` then opens the next lesson.
 edited it reloads (forced, so unsaved practice does not block it). If it is
 open in another buffer, that buffer's text is put back to the lesson's.
 
-### 4.3 Keys
+### 4.3 One section at a time
+
+A lesson shows one section at a time. A **section** runs from a level-2
+heading (`## ` in markdown, `// ## ` in a lesson written as code) to the line
+before the next one; the lines above the first heading, the lesson's title and
+introduction, are a section of their own. An exercise belongs to the section
+holding its label.
+
+The headings are read once, from the lesson as it ships (lines in fenced code
+are not headings), and then found by their text, the way labels are (§4.1).
+They are not re-detected from the `## ` pattern on the text being edited:
+lesson 3 has you put `## ` in front of practice lines, and a pattern would turn
+each into a section mid-exercise. A user who deletes a heading leaves its
+section empty rather than shifting every section after it, so a section's
+index names it for the whole lesson. Blank lines and a `---` rule before the
+next heading are left off the view, except an exercise's own room: practice
+text can be blank lines (where a paste lands), so a section always runs to the
+stop line of each practice block in it.
+
+The tutor shows the section in a **section view**: a one-excerpt multibuffer
+over the lesson buffer, the substrate `narrow` uses, with `narrow-mode` on it,
+so `:w` saves the lesson and `:widen` drops back to the whole document. The
+lesson buffer itself is never cut up or copied: the view's excerpt is moved to
+each section in turn (`MultibufferDocumentHandle::replace_excerpts`), so one
+lesson is one view, one `:ls` entry, and the jump list does not fill with a
+buffer per section. The gutter shows the lesson's own line numbers, as in any
+narrow view, and the view's own `[narrow]` header is left empty: the tutor's
+headerline is the one row above the text.
+
+The session stays on the lesson buffer; the view is where it is played. The
+engine reads the lesson's text from the lesson buffer, and translates the
+cursor between the view and the lesson by the excerpt's first line: a
+one-excerpt view with no header row is the lesson's lines from there, row for
+row. A user who `:widen`s keeps playing on the whole document, which the
+engine also handles: the view is a presentation, not where the state lives.
+
+The view forwards its edits to the lesson buffer asynchronously, through the
+multibuffer's FIFO to the source. A check reads the lesson right after the
+edit, so the engine first waits on `MultibufferDocumentHandle::sources_settled`,
+the barrier `:w` already uses. The wait happens only when there is something to
+check: after a Normal-mode move that changed the text or the cursor, never in
+Insert mode and never on a move that changes nothing. A check is keyed on the
+view's own text version, which moves with each edit at once.
+
+The **frontier** is the furthest section reached. The current exercise is the
+first one that has not ended, so it is always in the frontier section or, once
+that section is clear, the first exercise after it. Exercises are checked only
+while their section is the one on screen.
+
+Within a section the tutor still moves you on by itself (§4.2). When the
+section's last exercise ends, the view stays: the headerline says the section
+is clear and that `<C-j>` goes on. Reaching the end of a section is a natural
+pause to read the result.
+
+`<C-j>` leaves a section only once every exercise in it has ended. Pressed
+early, it says how many are left and that `<C-s>` skips; it does not skip for
+you, because a habitual key must not cost an exercise (decided 2026-12-15).
+A section with no exercises is always clear. `<C-k>` goes back one section,
+to read again; going back does not reset anything, and returning with `<C-j>`
+is always allowed, because every section behind the frontier is clear.
+Moving between sections is reading, not playing, so neither key is a move:
+looking back mid-exercise costs it nothing.
+
+The section's heading is the view's first line, so a section always opens at
+the top; the cursor goes to the current exercise's practice text when it is in
+that section, otherwise to the heading.
+
+### 4.4 Keys
 
 | Key | Action |
 |---|---|
-| `<C-s>` / `:tutor-next` | Skip the exercise: no stars. On the lesson card, open the next lesson. |
-| `<C-k>` / `:tutor-prev` | Go back one exercise and restore its practice block to the lesson's text, so it can be done again. The restore is one edit, so `u` brings back what you had. |
-| `<CR>` / `<C-j>` | Their usual motion, except on the lesson card, where they open the next lesson. |
+| `<C-j>` / `:tutor-next-section` | Next section, once every exercise in this one has ended. Otherwise say how many are left and that `<C-s>` skips. On the last section, the next lesson. |
+| `<C-k>` / `:tutor-prev-section` | Previous section. Nothing is reset. |
+| `<C-s>` / `:tutor-next` | Skip the current exercise: no stars. When that clears the section, go to the next one; with nothing left on screen, go to the next section. On the lesson card, open the next lesson. |
+| `:tutor-prev` | Go back one exercise and restore its practice block to the lesson's text, so it can be done again. The restore is one edit, so `u` brings back what you had. |
+| `<CR>` | Its usual motion, except on the lesson card, where it opens the next lesson. |
 
 Skip and next lesson are one command, `:tutor-next` ("move on"), because they
 never apply at the same time: mid-lesson there is an exercise to move past, on
 the card there is a lesson. One command keeps the tutor on the existing
-`AppEffect::TutorAdvance`, which crosses the plugin boundary; a separate skip
-effect would have been a WIT change for a builtin's private key.
+`AppEffect::TutorAdvance`, which crosses the plugin boundary. The section keys
+are new `AppEffect` variants marked host-internal at the WIT boundary (the
+`InsertRegister` precedent): a builtin's private keys, not plugin API.
 
-`<CR>` and `<C-j>` are bound in `tutor-mode` to a mode-owned action whose
-handler declines unless the lesson card is showing. A declined chord
-re-resolves one keymap layer down, so off the card the key does exactly what
-it does in any other buffer. A mode action handler's `Effect::Declined` takes
-the same path as a grammar action's.
+`<CR>` is bound in `tutor-mode` to a mode-owned action whose handler declines
+unless the lesson card is showing. A declined chord re-resolves one keymap
+layer down, so off the card the key does exactly what it does in any other
+buffer. A mode action handler's `Effect::Declined` takes the same path as a
+grammar action's. The handler reads whether the card is showing from the
+buffer the key is pressed in: the session itself on the lesson buffer, and on
+the section view a `TutorCard` buffer-local the engine keeps beside it, because
+the session lives on the lesson buffer and a handler sees only its own
+buffer's locals.
 
 Skipping is not on `<CR>` or `<C-j>`. People press those out of habit, and a
 habit must not cost an exercise. `<C-s>` is a deliberate chord, so one press
@@ -320,6 +396,14 @@ measured in the same unit.
 **A "command executed" event on the bus.** It would fan out per keystroke to
 every subscriber, for one consumer. The tutor reads a log written at the
 dispatch seam instead.
+
+**A narrow view per section.** Each section change would create one view and
+close another, filling `:ls` and the jump list with `*narrow:…*` entries. One
+view re-pointed per section shows the same thing without the churn.
+
+**Folding away the other sections.** It needs no engine change, but the fold
+lines stay on screen, `j` and `k` walk into them and `zR` shows everything:
+not one section by itself.
 
 **A dedicated `TutorBuffer` kind.** It would branch the renderer on buffer kind.
 The tutor overlays a plain document.

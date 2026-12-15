@@ -1,9 +1,10 @@
 //! `tutor-mode`: the minor mode on a tutor lesson, and its headerline.
 //!
-//! The mode owns the lesson's keys. `<C-s>` skips, `<C-k>` goes back, and
-//! `<CR>` / `<C-j>` open the next lesson from the lesson card, declining
-//! everywhere else so they keep their vim motion. The headerline is drawn from
-//! the [`TutorSession`](super::TutorSession) by [`TutorViewState`].
+//! The mode owns the lesson's keys, on the lesson buffer and its section
+//! view. `<C-j>` / `<C-k>` move between sections, `<C-s>` skips, and `<CR>`
+//! opens the next lesson from the lesson card, declining everywhere else so it
+//! keeps its vim meaning. The headerline is drawn from the
+//! [`TutorSession`](super::TutorSession) by [`TutorViewState`].
 
 use std::sync::{Arc, OnceLock};
 
@@ -17,9 +18,24 @@ use lattice_mode::{
 
 use super::{Outcome, TutorSession};
 
-/// `<CR>` / `<C-j>` in a lesson: the next lesson from the lesson card,
-/// declined everywhere else.
+/// `<CR>` in a lesson: the next lesson from the lesson card, declined
+/// everywhere else.
 pub const ACTION_CARD_NEXT: &str = "action:tutor-card-next";
+
+/// Whether the lesson card is showing, kept on the section view. The view is
+/// where `<CR>` is pressed, and the session lives on the lesson buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TutorCard(pub bool);
+
+impl lattice_mode::BufferLocal for TutorCard {
+    const NAME: &'static str = "tutor-mode.card";
+    const DOC: &'static str = "Whether the tutor's lesson card is showing in this section view.";
+    const OWNER_MODE: &'static str = "tutor-mode";
+
+    fn describe(&self) -> String {
+        if self.0 { "lesson card" } else { "playing" }.to_owned()
+    }
+}
 
 // ──────────────────────────────────────────────────────────────
 // TutorMode — the minor mode
@@ -53,10 +69,13 @@ impl Mode for TutorMode {
         vec![ActionHandlerContribution {
             action_name: ACTION_CARD_NEXT,
             handler: Arc::new(|ctx: &ActionContext<'_>| {
-                let on_card = ctx
-                    .buffer_locals
+                let locals = ctx.buffer_locals;
+                let on_card = locals
                     .and_then(|l| l.get::<TutorSession>())
-                    .is_some_and(TutorSession::is_complete);
+                    .is_some_and(TutorSession::is_complete)
+                    || locals
+                        .and_then(|l| l.get::<TutorCard>())
+                        .is_some_and(|c| c.0);
                 Some(if on_card {
                     Effect::AppAction(AppEffect::TutorAdvance)
                 } else {
@@ -81,17 +100,17 @@ fn keymap_entries() -> &'static [KeymapEntry] {
                 cmd: "ex:tutor-next"
             },
             keymap_entry! {
+                mode: Normal, chord: "<C-j>",
+                doc: "Next tutor section, once this one is finished",
+                cmd: "ex:tutor-next-section"
+            },
+            keymap_entry! {
                 mode: Normal, chord: "<C-k>",
-                doc: "Go back one tutor exercise and restore its practice text",
-                cmd: "ex:tutor-prev"
+                doc: "Previous tutor section",
+                cmd: "ex:tutor-prev-section"
             },
             keymap_entry! {
                 mode: Normal, chord: "<CR>",
-                doc: "On the lesson card, open the next lesson; otherwise the usual motion",
-                cmd: Some(ACTION_CARD_NEXT)
-            },
-            keymap_entry! {
-                mode: Normal, chord: "<C-j>",
                 doc: "On the lesson card, open the next lesson; otherwise the usual motion",
                 cmd: Some(ACTION_CARD_NEXT)
             },
@@ -239,6 +258,28 @@ fn tutor_headerline_spans(session: &TutorSession) -> Vec<(String, u32)> {
         } else {
             s.push(("<CR> next lesson ".to_owned(), pal::KEY_HINT));
         }
+        return s;
+    }
+
+    // A section with nothing left to do: its name and the key that goes on.
+    if let Some(note) = &session.section_note
+        && note.left == 0
+    {
+        s.push((format!(" TUTOR {}", session.lesson), pal::LV_LABEL));
+        let title = if note.title.is_empty() {
+            "introduction"
+        } else {
+            note.title.as_str()
+        };
+        s.push(("  ".to_owned(), pal::SEP));
+        s.push((title.to_owned(), pal::DESC));
+        s.push(sep());
+        s.push(("<C-j> next section".to_owned(), pal::KEY_HINT));
+        s.push(sep());
+        push_stars(&mut s, session);
+        s.push(("  ".to_owned(), pal::SEP));
+        push_score(&mut s, session);
+        s.push((" ".to_owned(), pal::SEP));
         return s;
     }
 

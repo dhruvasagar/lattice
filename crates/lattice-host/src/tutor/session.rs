@@ -198,6 +198,153 @@ struct ExerciseSidecar {
     exercises: Vec<TutorExercise>,
 }
 
+// ---- Sections ---------------------------------------------------------
+
+/// A lesson section: lines `start..end` of the lesson, shown by itself in the
+/// section view. A section runs from one of the lesson's level-2 headings to
+/// the line before the next; the lines above the first heading are a section
+/// of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Section {
+    /// The heading line, or 0 for the preamble.
+    pub start: usize,
+    /// One past the section's last line worth showing: blank lines and a
+    /// `---` rule before the next heading are left out, except where they
+    /// are an exercise's room to type into.
+    pub end: usize,
+    /// Which of the lesson's headings starts it; `None` for the preamble.
+    pub heading: Option<usize>,
+}
+
+impl Section {
+    /// `true` when the section's heading has been deleted: it then has no
+    /// lines, and no exercise is in it.
+    pub fn is_empty(&self) -> bool {
+        self.start == self.end
+    }
+}
+
+/// `true` for a level-2 heading: `## ` in markdown, `// ## ` in a lesson
+/// written as code.
+fn is_section_heading(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("## ") || t.starts_with("// ## ")
+}
+
+/// The heading's text, without its `##` marker.
+pub fn section_title(line: &str) -> &str {
+    let t = line.trim_start();
+    t.strip_prefix("// ## ")
+        .or_else(|| t.strip_prefix("## "))
+        .unwrap_or(t)
+        .trim()
+}
+
+/// How a lesson divides into sections, read once from the lesson as it
+/// ships. The headings are then found by their text, as labels are, so an
+/// edit cannot make a section or split one: typing `## ` at the start of a
+/// practice line (lesson 3 has you do exactly that) adds no heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionMap {
+    /// The level-2 heading lines, trimmed, in order. Lines in fenced code
+    /// are not headings.
+    pub headings: Arc<[String]>,
+    /// The lesson has lines above its first heading, shown as section 0.
+    pub preamble: bool,
+}
+
+impl SectionMap {
+    /// Read the sections from the lesson's own text.
+    pub fn read(lines: &[&str]) -> Self {
+        let mut fenced = false;
+        let mut headings = Vec::new();
+        let mut first = None;
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim_start().starts_with("```") {
+                fenced = !fenced;
+                continue;
+            }
+            if !fenced && is_section_heading(line) {
+                first.get_or_insert(i);
+                headings.push(line.trim().to_owned());
+            }
+        }
+        Self {
+            headings: headings.into(),
+            preamble: first != Some(0),
+        }
+    }
+
+    /// The lesson's sections in `lines`, the lesson as it is now. Always the
+    /// same number, so a section's index names it for the whole lesson.
+    pub fn sections(&self, lines: &[&str]) -> Vec<Section> {
+        // Each heading's line, searched for after the one before it.
+        let mut found = Vec::with_capacity(self.headings.len());
+        let mut from = 0;
+        for h in self.headings.iter() {
+            let at = (from..lines.len()).find(|&i| lines[i].trim() == h.as_str());
+            if let Some(i) = at {
+                from = i + 1;
+            }
+            found.push(at);
+        }
+        let mut starts: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+        if self.preamble {
+            starts.push((Some(0), None));
+        }
+        starts.extend(found.iter().enumerate().map(|(k, at)| (*at, Some(k))));
+
+        let mut out = Vec::with_capacity(starts.len());
+        for (k, &(at, heading)) in starts.iter().enumerate() {
+            let next = starts[k + 1..]
+                .iter()
+                .find_map(|(a, _)| *a)
+                .unwrap_or(lines.len());
+            let Some(start) = at else {
+                // A deleted heading: an empty section where it was.
+                out.push(Section {
+                    start: next,
+                    end: next,
+                    heading,
+                });
+                continue;
+            };
+            let mut end = next.max(start + 1);
+            while end > start + 1 {
+                let t = lines.get(end - 1).map_or("", |l| l.trim());
+                if t.is_empty() || t == "---" || t == "// ---" {
+                    end -= 1;
+                } else {
+                    break;
+                }
+            }
+            // An exercise's practice text can be blank lines (the room a
+            // paste lands in): keep each one's lines up to its stop line.
+            for label in (start..next).filter(|&i| lines.get(i).is_some_and(|l| is_label(l))) {
+                let stop = (label + 1..next)
+                    .find(|&i| is_stop(lines[i]))
+                    .unwrap_or(next);
+                end = end.max(stop.min(next));
+            }
+            out.push(Section {
+                start,
+                end: end.min(lines.len().max(start + 1)),
+                heading,
+            });
+        }
+        out
+    }
+}
+
+/// The section holding `line`: the last non-empty one starting at or above
+/// it.
+pub fn section_of(sections: &[Section], line: usize) -> usize {
+    sections
+        .iter()
+        .rposition(|s| !s.is_empty() && s.start <= line)
+        .unwrap_or(0)
+}
+
 // ---- Session ----------------------------------------------------------
 
 /// How an exercise ended.
@@ -292,6 +439,24 @@ pub struct TutorSession {
     /// The current exercise's hint is showing: its moves have passed twice
     /// par.
     pub hint_shown: bool,
+    /// The lesson's sections.
+    pub section_map: SectionMap,
+    /// The section on screen, when the lesson is played in its section view.
+    pub section: usize,
+    /// What the headerline says about the section on screen; `None` when the
+    /// lesson is played on the whole document.
+    pub section_note: Option<SectionNote>,
+}
+
+/// The section on screen, as the headerline shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionNote {
+    /// The heading's text, empty for the preamble.
+    pub title: String,
+    /// Exercises in the section that have not ended.
+    pub left: usize,
+    /// It is the lesson's last section.
+    pub last: bool,
 }
 
 impl TutorSession {
@@ -370,6 +535,9 @@ impl TutorSession {
             high_score: 0,
             started_at: 0,
             hint_shown: false,
+            section_map: SectionMap::read(&lines),
+            section: 0,
+            section_note: None,
         })
     }
 
@@ -427,6 +595,33 @@ impl TutorSession {
                 && ex.par > 0
                 && moves.saturating_sub(self.started_at) > 2 * u64::from(ex.par)
         })
+    }
+
+    /// The lesson's sections in `lines`, the lesson as it is now.
+    pub fn sections(&self, lines: &[&str]) -> Vec<Section> {
+        self.section_map.sections(lines)
+    }
+
+    /// The section exercise `index`'s label is in, or `None` when the label
+    /// is gone.
+    pub fn exercise_section(
+        &self,
+        index: usize,
+        lines: &[&str],
+        sections: &[Section],
+    ) -> Option<usize> {
+        let block = self.block(index, lines)?;
+        Some(section_of(sections, block.label_line))
+    }
+
+    /// Exercises in `section` that have not ended.
+    pub fn left_in_section(&self, section: usize, lines: &[&str], sections: &[Section]) -> usize {
+        (0..self.exercises.len())
+            .filter(|&i| {
+                self.results[i].is_none()
+                    && self.exercise_section(i, lines, sections) == Some(section)
+            })
+            .count()
     }
 
     /// The outcome for the current exercise done at move counter `moves`.
@@ -861,5 +1056,80 @@ label = "---> Fix it"
         assert!(s.new_record(), "600 beats 300");
         s.high_score = 600;
         assert!(!s.new_record(), "a tie is no record");
+    }
+
+    /// Every shipped lesson: its sections cover it from the first line, in
+    /// order, and every exercise is in one that is not empty.
+    #[test]
+    fn every_lesson_divides_into_sections_holding_its_exercises() {
+        macro_rules! lesson {
+            ($n:literal) => {
+                (
+                    $n,
+                    include_str!(concat!("../../../../docs/user/tutor/lesson-", $n, ".md")),
+                    include_str!(concat!(
+                        "../../../../docs/user/tutor/lesson-",
+                        $n,
+                        ".exercises.toml"
+                    )),
+                )
+            };
+        }
+        for (n, text, toml) in [
+            lesson!("1"),
+            lesson!("2"),
+            lesson!("3"),
+            lesson!("4"),
+            lesson!("5"),
+            lesson!("6"),
+            lesson!("7"),
+        ] {
+            let s = TutorSession::load(1, 7, text, toml).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let secs = s.sections(&lines);
+            assert!(secs.len() > 1, "lesson {n} has sections");
+            assert_eq!(secs[0].start, 0, "lesson {n} starts at its first line");
+            for w in secs.windows(2) {
+                assert!(w[0].end <= w[1].start, "lesson {n}: {w:?} overlap");
+                assert!(!w[1].is_empty(), "lesson {n}: no heading is missing");
+            }
+            for i in 0..s.exercises.len() {
+                let k = s.exercise_section(i, &lines, &secs).unwrap();
+                let block = s.block(i, &lines).unwrap();
+                assert!(
+                    block.label_line >= secs[k].start && block.end <= secs[k].end,
+                    "lesson {n}: exercise {} lies in section {k} {:?}",
+                    s.exercises[i].id,
+                    secs[k]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typing_a_heading_marker_makes_no_section() {
+        let text = "# T\n\n## One\n\n```\n## not a heading\n```\n\n## Two\nend\n";
+        let map = SectionMap::read(&text.lines().collect::<Vec<_>>());
+        assert_eq!(
+            &*map.headings,
+            ["## One", "## Two"],
+            "fenced code has no heading"
+        );
+        let edited = "# T\n\n## One\n## item\n\n## Two\nend\n";
+        let secs = map.sections(&edited.lines().collect::<Vec<_>>());
+        assert_eq!(secs.len(), 3, "preamble, One, Two");
+        assert_eq!((secs[1].start, secs[2].start), (2, 5));
+    }
+
+    #[test]
+    fn a_deleted_heading_leaves_its_section_empty() {
+        let text = "# T\n## One\na\n## Two\nb\n## Three\nc\n";
+        let map = SectionMap::read(&text.lines().collect::<Vec<_>>());
+        let edited = "# T\n## One\na\nb\n## Three\nc\n";
+        let secs = map.sections(&edited.lines().collect::<Vec<_>>());
+        assert_eq!(secs.len(), 4, "the count, so every index, is unchanged");
+        assert!(secs[2].is_empty());
+        assert_eq!(secs[3].start, 4);
+        assert_eq!(section_of(&secs, 3), 1, "`b` now belongs to One");
     }
 }

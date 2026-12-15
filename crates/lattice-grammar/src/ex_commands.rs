@@ -188,6 +188,10 @@ pub struct ExBuiltins {
     pub tutor_next: ExCommandId,
     /// `ex:tutor-prev`: `:tutor-prev` — previous tutor exercise.
     pub tutor_prev: ExCommandId,
+    /// `ex:tutor-next-section`: `:tutor-next-section` — next tutor section, once this one is finished (`<C-j>`).
+    pub tutor_next_section: ExCommandId,
+    /// `ex:tutor-prev-section`: `:tutor-prev-section` — previous tutor section (`<C-k>`).
+    pub tutor_prev_section: ExCommandId,
     /// `ex:hover`: `:hover [markdown]` — open a hover popup at the cursor.
     pub hover: ExCommandId,
     /// `ex:hover-close`: `:hover-close` — dismiss the hover popup.
@@ -1700,7 +1704,7 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
         "ex:tutor-next",
         "Move on in the tutor: skip the current exercise (it scores \
          nothing), or, on a finished lesson's card, open the next lesson. \
-         `<C-s>` in a lesson; `<CR>` and `<C-j>` on the card.",
+         `<C-s>` in a lesson; `<CR>` on the card.",
         ExCommandSpec {
             latency_class: LatencyClass::Display,
             accepts_bang: false,
@@ -1714,13 +1718,42 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
     let tutor_prev = registry.register_ex_command(
         "ex:tutor-prev",
         "Go back to the previous tutor exercise and restore its practice \
-         text, so it can be done again. `<C-k>` in a lesson.",
+         text, so it can be done again.",
         ExCommandSpec {
             latency_class: LatencyClass::Display,
             accepts_bang: false,
             accepts_range: false,
             parse_args: Arc::new(parse_no_args),
             apply: Arc::new(|_| Ok(Effect::AppAction(AppEffect::TutorRetreat))),
+            args_schema: vec![],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
+    let tutor_next_section = registry.register_ex_command(
+        "ex:tutor-next-section",
+        "Go to the next section of the tutor lesson, once every exercise in \
+         this one has ended; otherwise say how many are left. On the last \
+         section, the next lesson. `<C-j>` in a lesson.",
+        ExCommandSpec {
+            latency_class: LatencyClass::Display,
+            accepts_bang: false,
+            accepts_range: false,
+            parse_args: Arc::new(parse_no_args),
+            apply: Arc::new(|_| Ok(Effect::AppAction(AppEffect::TutorNextSection))),
+            args_schema: vec![],
+            surface_form: SurfaceForm::Keyword,
+        },
+    );
+    let tutor_prev_section = registry.register_ex_command(
+        "ex:tutor-prev-section",
+        "Go back to the previous section of the tutor lesson. `<C-k>` in a \
+         lesson.",
+        ExCommandSpec {
+            latency_class: LatencyClass::Display,
+            accepts_bang: false,
+            accepts_range: false,
+            parse_args: Arc::new(parse_no_args),
+            apply: Arc::new(|_| Ok(Effect::AppAction(AppEffect::TutorPrevSection))),
             args_schema: vec![],
             surface_form: SurfaceForm::Keyword,
         },
@@ -2674,6 +2707,8 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
         tutor,
         tutor_next,
         tutor_prev,
+        tutor_next_section,
+        tutor_prev_section,
         hover,
         hover_close,
         help,

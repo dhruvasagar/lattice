@@ -1,12 +1,13 @@
 //! Every tutor lesson can be played through, the way a user plays it.
 //!
-//! For each exercise: the tutor has put the cursor on its practice text, the
-//! exercise is not done yet, and typing its reference `solution` completes it
-//! in exactly `par` moves, so the tutor records it as done and moves to the
-//! next. A manual exercise
-//! is skipped with `<C-s>`, after replaying its solution when it has one (a
-//! later exercise can depend on it: 3.2.2 pastes what 3.2.1 yanked). At the
-//! end the lesson is complete.
+//! The lesson is played in its section view, one section at a time. For each
+//! exercise: `<C-j>` brings its section on screen once the one before is
+//! clear, the tutor has put the cursor on its practice text, the exercise is
+//! not done yet, and typing its reference `solution` completes it in exactly
+//! `par` moves, so the tutor records it as done. A manual exercise is marked
+//! done with `<C-s>`, after replaying its solution when it has one (a later
+//! exercise can depend on it: 3.2.2 pastes what 3.2.1 yanked). At the end the
+//! lesson is complete.
 //!
 //! ## The trap this closes
 //!
@@ -24,6 +25,7 @@ use lattice_core::Document as CoreDocument;
 use lattice_grammar::ModalState;
 use lattice_host::editor::Editor;
 use lattice_host::tutor::{Outcome, TutorSession};
+use lattice_protocol::position::Position;
 
 fn press(editor: &mut Editor, keys: &str) {
     let chords = lattice_protocol::parse_chord_sequence(keys)
@@ -34,12 +36,45 @@ fn press(editor: &mut Editor, keys: &str) {
     }
 }
 
+/// The lesson's text, from the lesson buffer whichever pane shows it.
 fn text(editor: &Editor) -> String {
-    editor.document.snapshot().buffer.as_string()
+    let source = editor.tutor_buffer.expect("a lesson is open");
+    editor
+        .buffers
+        .document_handle(source)
+        .expect("the lesson buffer has a document")
+        .snapshot()
+        .buffer
+        .as_string()
 }
 
+/// The first lesson line the focused pane shows: the section view's
+/// excerpt start, or 0 on the whole document.
+fn offset(editor: &Editor) -> u32 {
+    let Some(view) = editor
+        .tutor_view
+        .filter(|v| *v == editor.active_pane_buffer_id())
+    else {
+        return 0;
+    };
+    editor
+        .services
+        .get::<lattice_multibuffer::MultibufferRegistryHandle>()
+        .and_then(|reg| reg.handle(view))
+        .and_then(|h| h.excerpts().first().map(|e| e.start_line))
+        .unwrap_or(0)
+}
+
+/// The cursor, as a position in the lesson.
 fn cursor(editor: &Editor) -> Option<(usize, usize)> {
-    Some((editor.cursor.line as usize, editor.cursor.byte as usize))
+    let line = editor.cursor.line + offset(editor);
+    Some((line as usize, editor.cursor.byte as usize))
+}
+
+/// Put the cursor at lesson line `line`, in the focused pane's coordinates.
+fn put_cursor(editor: &mut Editor, line: usize) {
+    let at = (line as u32).saturating_sub(offset(editor));
+    editor.set_cursor(Position::new(at, 0));
 }
 
 fn live(editor: &Editor) -> TutorSession {
@@ -51,13 +86,44 @@ fn live(editor: &Editor) -> TutorSession {
         .expect("a live tutor session")
 }
 
-/// An editor with lesson `lesson` open, keeping high scores in a scratch
-/// file so the test never writes the user's.
-fn open(lesson: u32) -> (Editor, tempfile::TempDir) {
+/// Whether the current exercise is in the section on screen.
+fn on_screen(editor: &Editor) -> bool {
+    let s = live(editor);
+    let now = text(editor);
+    let lines: Vec<&str> = now.lines().collect();
+    let secs = s.sections(&lines);
+    s.exercise_section(s.current, &lines, &secs) == Some(s.section)
+}
+
+/// Press `<C-j>` until the current exercise is on screen, as a player does
+/// at each cleared section.
+fn enter(editor: &mut Editor) {
+    for _ in 0..64 {
+        if live(editor).is_complete() || on_screen(editor) {
+            return;
+        }
+        press(editor, "<C-j>");
+    }
+    panic!("<C-j> never reached exercise {}", live(editor).current);
+}
+
+/// An editor with lesson `lesson` open in its section view, keeping high
+/// scores in a scratch file so the test never writes the user's.
+fn open_raw(lesson: u32) -> (Editor, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut editor = Editor::boot(CoreDocument::from_text(""));
     editor.tutor_scores_path = Some(dir.path().join("tutor-scores.toml"));
+    // Tall enough that a section's heading and its practice text share
+    // the screen, as they do in a terminal.
+    editor.viewport_height = 40;
     editor.do_tutor(Some(lesson));
+    (editor, dir)
+}
+
+/// As [`open_raw`], on the first exercise.
+fn open(lesson: u32) -> (Editor, tempfile::TempDir) {
+    let (mut editor, dir) = open_raw(lesson);
+    enter(&mut editor);
     (editor, dir)
 }
 
@@ -69,6 +135,7 @@ fn solve(lesson: u32) {
 
     for (i, ex) in exercises.iter().enumerate() {
         let id = &ex.id;
+        enter(&mut editor);
         let session = live(&editor);
         assert_eq!(
             session.current, i,
@@ -121,7 +188,8 @@ fn solve(lesson: u32) {
                 let block = after.block(i, &lines).map(|b| b.text(&lines));
                 panic!(
                     "exercise {id}: after {:?} it is {other:?}; the block reads {block:?}, cursor {:?}",
-                    ex.solution, editor.cursor
+                    ex.solution,
+                    cursor(&editor)
                 );
             }
         }
@@ -169,6 +237,130 @@ fn lesson_7_solves() {
     solve(7);
 }
 
+// ---- One section at a time ---------------------------------------------
+
+/// The text the focused pane shows.
+fn pane_text(editor: &Editor) -> String {
+    editor.document.snapshot().buffer.as_string()
+}
+
+#[test]
+fn a_lesson_opens_on_its_first_section_alone() {
+    let (editor, _scores) = open_raw(2);
+    assert_eq!(editor.active_pane_buffer_id(), editor.tutor_view.unwrap());
+    let shown = pane_text(&editor);
+    assert!(shown.starts_with("# Lesson 2"), "{shown}");
+    assert!(!shown.contains("## 2.1"), "only the introduction: {shown}");
+    assert!(
+        text(&editor).contains("## 2.1"),
+        "the lesson itself is whole"
+    );
+}
+
+#[test]
+fn ctrl_j_goes_on_once_the_section_is_clear() {
+    let (mut editor, _scores) = open(2);
+    let shown = pane_text(&editor);
+    assert!(shown.starts_with("## 2.1"), "{shown}");
+    assert!(!shown.contains("## 2.2"), "{shown}");
+    press(&mut editor, "<C-j>");
+    assert!(
+        pane_text(&editor).starts_with("## 2.1"),
+        "2.1 is not done yet"
+    );
+    assert_eq!(live(&editor).results[0], None, "and <C-j> did not skip it");
+    press(&mut editor, "wdiw");
+    assert_eq!(live(&editor).results[0].map(|o| o.stars()), Some(3));
+    assert!(
+        pane_text(&editor).starts_with("## 2.1"),
+        "the view stays on a cleared section"
+    );
+    assert!(
+        headerline(&editor).contains("<C-j> next section"),
+        "{}",
+        headerline(&editor)
+    );
+    press(&mut editor, "<C-j>");
+    let shown = pane_text(&editor);
+    assert!(shown.starts_with("## 2.2 The Operators"), "{shown}");
+    assert_eq!(editor.scroll, 0, "the heading is at the top");
+    let s = live(&editor);
+    let lines_now = text(&editor);
+    let lines: Vec<&str> = lines_now.lines().collect();
+    assert_eq!(cursor(&editor), s.start_position(s.current, &lines));
+}
+
+#[test]
+fn ctrl_k_goes_back_a_section_and_ctrl_j_returns() {
+    let (mut editor, _scores) = open(2);
+    press(&mut editor, "wdiw<C-j>");
+    assert!(pane_text(&editor).starts_with("## 2.2"));
+    press(&mut editor, "<C-k>");
+    assert!(pane_text(&editor).starts_with("## 2.1"));
+    assert_eq!(
+        live(&editor).results[0].map(|o| o.stars()),
+        Some(3),
+        "going back resets nothing"
+    );
+    press(&mut editor, "<C-k><C-k>");
+    assert!(
+        pane_text(&editor).starts_with("# Lesson 2"),
+        "back to the introduction"
+    );
+    press(&mut editor, "<C-j><C-j>");
+    assert!(
+        pane_text(&editor).starts_with("## 2.2"),
+        "every section behind is clear"
+    );
+}
+
+#[test]
+fn a_skip_that_clears_a_section_goes_on() {
+    let (mut editor, _scores) = open(2);
+    press(&mut editor, "<C-s>");
+    let s = live(&editor);
+    assert_eq!(s.results[0], Some(Outcome::Skipped));
+    assert_eq!(s.score(), 0);
+    assert!(
+        pane_text(&editor).starts_with("## 2.2"),
+        "{}",
+        pane_text(&editor)
+    );
+    assert_eq!(s.current, 1);
+}
+
+#[test]
+fn growing_a_practice_block_keeps_the_section_in_view() {
+    let (mut editor, _scores) = open(2);
+    press(&mut editor, "wdiw<C-j>");
+    // 2.2.1 is "duplicate this line": `yyp` adds a line to the section.
+    let before = pane_text(&editor).lines().count();
+    press(&mut editor, "yyp");
+    let after = pane_text(&editor);
+    assert_eq!(after.lines().count(), before + 1, "{after}");
+    assert!(
+        after.contains("Uppercase \"wrong\""),
+        "the rest of the section is still shown: {after}"
+    );
+}
+
+#[test]
+fn widening_keeps_the_lesson_playable() {
+    let (mut editor, _scores) = open(2);
+    press(&mut editor, ":widen<CR>");
+    assert_eq!(editor.active_pane_buffer_id(), editor.tutor_buffer.unwrap());
+    let s = live(&editor);
+    let now = text(&editor);
+    let lines: Vec<&str> = now.lines().collect();
+    put_cursor(&mut editor, s.start_position(0, &lines).unwrap().0);
+    press(&mut editor, "wdiw");
+    assert!(
+        matches!(live(&editor).results[0], Some(Outcome::Done { .. })),
+        "{:?}",
+        live(&editor).results[0]
+    );
+}
+
 // ---- Moving through a lesson -------------------------------------------
 
 /// Lesson 2's first block: `The quick brown fox …`.
@@ -211,63 +403,49 @@ fn the_answer_moves_on_and_flashes_the_result() {
         "w d i w is four moves: {:?}",
         s.flash
     );
-    let header = s.exercises[1].label.clone();
-    assert!(
-        text(&editor).lines().nth(editor.cursor.line as usize - 2) == Some(header.as_str()),
-        "the cursor sits on 2.2.1's practice line, two below its label"
-    );
     // The next move clears the flash.
     press(&mut editor, "l");
     assert_eq!(live(&editor).flash, None);
 }
 
 #[test]
-fn the_next_section_heading_is_at_the_top_of_the_view() {
+fn the_next_exercise_in_a_section_is_seated() {
     let (mut editor, _scores) = open(2);
-    editor.viewport_height = 40;
-    press(&mut editor, "wdiw");
-    let now = text(&editor);
-    let top = now.lines().nth(editor.scroll as usize).unwrap();
-    assert_eq!(top, "## 2.2 The Operators");
-}
-
-#[test]
-fn ctrl_s_skips_for_no_points() {
-    let (mut editor, _scores) = open(2);
-    press(&mut editor, "<C-s>");
+    press(&mut editor, "wdiw<C-j><C-s>");
+    // 2.2.1 marked done; 2.2.2 is in the same section.
     let s = live(&editor);
-    assert_eq!(s.current, 1);
-    assert_eq!(s.results[0], Some(Outcome::Skipped));
-    assert_eq!(s.score(), 0);
-    assert_eq!(
-        block_text(&editor, 0),
-        QUICK,
-        "skipping leaves the text alone"
-    );
+    assert_eq!(s.exercises[s.current].id, "2.2.2");
+    let now = text(&editor);
+    let lines: Vec<&str> = now.lines().collect();
+    assert_eq!(cursor(&editor), s.start_position(s.current, &lines));
 }
 
 #[test]
-fn ctrl_k_goes_back_and_restores_the_practice_text() {
+fn tutor_prev_goes_back_and_restores_the_practice_text() {
     let (mut editor, _scores) = open(2);
-    press(&mut editor, "wdiw");
+    press(&mut editor, "wdiw<C-j>");
     assert_eq!(live(&editor).current, 1);
-    press(&mut editor, "<C-k>");
+    press(&mut editor, ":tutor-prev<CR>");
     let s = live(&editor);
     assert_eq!(s.current, 0);
     assert_eq!(s.results[0], None);
     assert_eq!(block_text(&editor, 0), QUICK);
+    assert!(
+        pane_text(&editor).starts_with("## 2.1"),
+        "its section is shown"
+    );
     let start = s.start_position(0, &text(&editor).lines().collect::<Vec<_>>());
     assert_eq!(cursor(&editor), start);
     // And it can be done again.
     press(&mut editor, "wdiw");
-    assert_eq!(live(&editor).current, 1);
+    assert_eq!(live(&editor).results[0].map(|o| o.stars()), Some(3));
     assert_eq!(live(&editor).score(), 300, "at par again");
 }
 
 #[test]
-fn ctrl_k_restore_is_one_undo() {
+fn tutor_prev_restore_is_one_undo() {
     let (mut editor, _scores) = open(2);
-    press(&mut editor, "wdiw<C-k>");
+    press(&mut editor, "wdiw<C-j>:tutor-prev<CR>");
     assert_eq!(block_text(&editor, 0), QUICK);
     press(&mut editor, "u");
     assert_eq!(
@@ -279,78 +457,92 @@ fn ctrl_k_restore_is_one_undo() {
 #[test]
 fn an_exercise_done_while_reading_ahead_counts_as_done_early() {
     let (mut editor, _scores) = open(2);
-    // Do 2.2.2 (uppercase "wrong") while still on 2.1, then 2.1.
+    press(&mut editor, "wdiw<C-j>");
+    // On 2.2.1 (manual), do 2.2.2 (uppercase "wrong") further down the
+    // same section, then mark 2.2.1 done.
     let now = text(&editor);
     let lines: Vec<&str> = now.lines().collect();
     let (line, _) = live(&editor).start_position(2, &lines).unwrap();
-    editor.set_cursor(lattice_protocol::position::Position::new(line as u32, 0));
+    put_cursor(&mut editor, line);
     press(&mut editor, "wgUiw");
-    assert_eq!(live(&editor).current, 0, "2.1 is still current");
-    let (line, _) = live(&editor).start_position(0, &lines).unwrap();
-    editor.set_cursor(lattice_protocol::position::Position::new(line as u32, 0));
-    press(&mut editor, "wdiw");
-    // 2.2.1 (duplicate a line) is manual, so the tutor waits there.
-    let s = live(&editor);
-    assert_eq!(s.current, 1);
+    assert_eq!(live(&editor).current, 1, "2.2.1 is still current");
     press(&mut editor, "<C-s>");
     let s = live(&editor);
     assert_eq!(s.results[2], Some(Outcome::DoneEarly));
     assert_eq!(s.current, 3);
+    assert!(
+        pane_text(&editor).starts_with("## 2.3"),
+        "the skip cleared 2.2, so it went on: {}",
+        pane_text(&editor)
+    );
 }
 
-/// In a lesson `<CR>` and `<C-j>` decline, so they do what they do in any
-/// other buffer. Neither skips the exercise.
+#[test]
+fn a_section_cleared_by_playing_waits_for_ctrl_j() {
+    let (mut editor, _scores) = open(2);
+    press(&mut editor, "wdiw");
+    assert!(pane_text(&editor).starts_with("## 2.1"));
+    assert_eq!(live(&editor).current, 1, "the next exercise is in 2.2");
+}
+
+#[test]
+fn moving_between_sections_costs_no_moves() {
+    let (mut editor, _scores) = open(2);
+    let before = editor.moves;
+    press(&mut editor, "<C-j><C-k><C-j>");
+    assert_eq!(editor.moves, before);
+}
+
+/// In a lesson `<CR>` declines, so it does what it does in any other buffer.
+/// It does not skip the exercise.
 #[test]
 fn enter_does_not_skip_in_a_lesson() {
     let (mut editor, _scores) = open(2);
-    let mut plain = Editor::boot(CoreDocument::from_text(text(&editor)));
+    let mut plain = Editor::boot(CoreDocument::from_text(pane_text(&editor)));
     plain.set_cursor(editor.cursor);
-    for key in ["<CR>", "<C-j>"] {
-        let before = (editor.moves, plain.moves);
-        press(&mut editor, key);
-        press(&mut plain, key);
-        assert_eq!(
-            editor.moves - before.0,
-            plain.moves - before.1,
-            "{key} costs the moves it costs outside the tutor, not one more for declining"
-        );
-        assert_eq!(
-            editor.cursor, plain.cursor,
-            "{key} moves as it does outside the tutor"
-        );
-        assert_eq!(
-            text(&editor),
-            text(&plain),
-            "{key} edits as it does outside the tutor"
-        );
-        assert_eq!(live(&editor).current, 0, "{key} does not skip");
-        assert_eq!(live(&editor).results[0], None);
-    }
+    let before = (editor.moves, plain.moves);
+    press(&mut editor, "<CR>");
+    press(&mut plain, "<CR>");
+    assert_eq!(
+        editor.moves - before.0,
+        plain.moves - before.1,
+        "<CR> costs the moves it costs outside the tutor, not one more for declining"
+    );
+    assert_eq!(
+        editor.cursor, plain.cursor,
+        "<CR> moves as it does outside the tutor"
+    );
+    assert_eq!(live(&editor).current, 0, "<CR> does not skip");
+    assert_eq!(live(&editor).results[0], None);
 }
 
 #[test]
 fn enter_on_the_lesson_card_opens_the_next_lesson() {
     let (mut editor, _scores) = open(2);
-    let n = live(&editor).exercises.len();
-    for _ in 0..n {
-        press(&mut editor, "<C-s>");
-    }
-    assert!(live(&editor).is_complete());
+    finish_by_skipping(&mut editor);
     press(&mut editor, "<CR>");
     let s = live(&editor);
     assert_eq!(s.lesson, 3);
     assert_eq!(s.current, 0);
 }
 
+/// `<C-s>` to the end of the lesson. A section with no exercise left on
+/// screen takes a press of its own, to go on.
+fn finish_by_skipping(editor: &mut Editor) {
+    for _ in 0..200 {
+        if live(editor).is_complete() {
+            return;
+        }
+        press(editor, "<C-s>");
+    }
+    panic!("<C-s> never finished the lesson");
+}
+
 #[test]
 fn a_completed_lesson_saves_its_high_score() {
     let (mut editor, scores) = open(2);
     press(&mut editor, "wdiw");
-    let n = live(&editor).exercises.len();
-    for _ in 1..n {
-        press(&mut editor, "<C-s>");
-    }
-    assert!(live(&editor).is_complete());
+    finish_by_skipping(&mut editor);
     let saved =
         lattice_host::tutor::TutorScores::load_or_default(&scores.path().join("tutor-scores.toml"));
     assert_eq!(saved.high_score(2), 300);
@@ -366,6 +558,7 @@ fn reopening_a_lesson_restarts_it() {
     let (mut editor, _scores) = open(2);
     press(&mut editor, "wdiw");
     editor.do_tutor(Some(2));
+    enter(&mut editor);
     assert_eq!(live(&editor).current, 0, "the same lesson, edited");
     assert_eq!(block_text(&editor, 0), QUICK);
 
@@ -389,7 +582,8 @@ fn headerline(editor: &Editor) -> String {
 #[test]
 fn a_slower_run_earns_fewer_stars() {
     let (mut editor, _scores) = open(2);
-    // 2.4 is `3dw`, par 3; `dwdwdw` gets there in twice that.
+    // 2.4 is `3dw`, par 3; `dwdwdw` gets there in twice that. Skips that
+    // clear a section go on to the next, so six reach it.
     for _ in 0..6 {
         press(&mut editor, "<C-s>");
     }

@@ -31,6 +31,7 @@ Prefix: **TU**.
 | TU.1 | Exercise model: labels, practice blocks, `done` text and cursor checks; every sidecar converted; the solver test | ✅ |
 | TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, `<C-s>` skips, `<C-k>` goes back and restores the block, `<CR>`/`<C-j>` stay motions, result flash, lesson card, injectable scores path; lives and timer removed | ✅ |
 | TU.3 | Scoring: the move counter, par, stars, hint past 2 × par | ✅ |
+| TU.3b | One section at a time: a section view (one-excerpt multibuffer with `narrow-mode`) re-pointed per section; `<C-j>` next section once clear, `<C-k>` previous; `:tutor-prev` keeps the per-exercise redo | ✅ |
 | TU.4 | More checks: `used` (command log), `options`, `panes` | 📝 |
 | TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
 | TU.6 | Lessons 2 and 3 rewritten | 📝 |
@@ -65,7 +66,7 @@ Prefix: **TU**.
 - `<C-s>` skips with one press. Built as `:tutor-next` rather than a new
   `:tutor-skip`: the two never apply at once, and one command keeps the
   existing `AppEffect::TutorAdvance`, where a new effect would have been a WIT
-  change (design §4.3). Decided 2026-12-15: not `<CR>`
+  change (design §4.4). Decided 2026-12-15: not `<CR>`
   or `<C-j>`, which people press by habit. Those keep their motion, except on
   the lesson card, where they open the next lesson. `<C-k>`: back, with the block
   restored by one undoable edit.
@@ -98,6 +99,49 @@ Prefix: **TU**.
   move. The hint shows past 2 × par.
 - The solver test asserts `par` for every checked exercise, and reports every
   mismatch in one run. Pars for lessons 1–3 are filled in from it.
+
+## TU.3b — one section at a time
+
+Asked for 2026-12-15, after TU.3: each section shown by itself, through narrow,
+without cutting up the lesson document. Decided: one view per lesson,
+re-pointed (not a view per section, not folds); `<C-j>` refuses until the
+section is clear and points at `<C-s>`; `<C-k>` is the previous section. Design
+§4.3–4.4.
+
+- Sections: split at level-2 headings (`## `, `// ## `); the preamble is
+  section 0. A unit test per shipped lesson that every exercise's label falls
+  in a section and sections cover the document. **As built:** the headings are
+  read once from the shipped lesson (`SectionMap`, fenced code skipped) and
+  found by text, because lesson 3.1.3 has you type `## ` at the start of
+  practice lines and a pattern split the section mid-exercise. A deleted
+  heading leaves an empty section, so indices stay stable. The trailing trim
+  keeps each practice block's room (1.5's practice text is blank lines).
+- The section view: `create_narrow_view`, its `[narrow]` header set `Idle`,
+  `tutor-mode` and the tutor headerline on the view. `tutor_view` alongside
+  `tutor_buffer`. Re-pointed with `replace_excerpts` on a section change, and
+  after a check when edits moved the section's bounds.
+- The engine reads lesson text from the lesson buffer and translates the cursor
+  view ↔ lesson; the focus gate becomes "the focused pane shows the lesson or
+  its view", replacing the `BufferKind::Document` check.
+- `<C-j>` / `:tutor-next-section`, `<C-k>` / `:tutor-prev-section` as
+  host-internal `AppEffect`s (refused at the WIT boundary, no API change).
+  `<C-s>` that clears a section also moves on. `<CR>`'s card check reads a
+  services flag, since the session is not on the view. **As built:** a
+  `TutorCard` buffer-local on the view, not a services flag: the handler reads
+  its own buffer's locals. Section keys cost no moves.
+- **As built:** the view forwards edits to the lesson asynchronously, so the
+  engine waits on `MultibufferDocumentHandle::sources_settled` before reading
+  the lesson, only when it has something to check. Playing the lessons in the
+  view found three multibuffer bugs, each its own commit before this slice:
+  views dropped blank lines (`278c6939f`), Visual operators ignored the
+  selection (`cdcfa5f2a`), and an insert was undone a character at a time
+  (`84ef8e022`).
+- `:widen` leaves the view; play continues on the whole document.
+- Tests: the play-through drives every lesson inside the view, pressing
+  `<C-j>` at each clear section; `<C-j>` refused with exercises left; `<C-k>`
+  then `<C-j>` returns; a skip that clears a section moves on; edits that add
+  lines keep the whole section in view; `:widen` keeps playing; the peer
+  scenario runs in the view.
 
 ## TU.4 — more checks
 

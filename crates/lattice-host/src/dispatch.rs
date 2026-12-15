@@ -9668,7 +9668,7 @@ impl Editor {
     /// `ai-permission-mode`'s guard is what tells its auto-open the menu
     /// closed) and one kept a deferred activation for a buffer that no
     /// longer exists. `:e!`'s swap does not use it: see there.
-    fn forget_transient_buffer(&mut self, id: BufferId) {
+    pub(crate) fn forget_transient_buffer(&mut self, id: BufferId) {
         self.remove_buffer(id);
         self.active_modes.remove(&id);
         self.deferred_mode_activations.retain(|(b, _)| *b != id);
@@ -12758,6 +12758,12 @@ impl Editor {
             }
             AppEffect::TutorRetreat => {
                 out.renderer_signals.extend(self.do_tutor_retreat());
+            }
+            AppEffect::TutorNextSection => {
+                out.renderer_signals.extend(self.do_tutor_next_section());
+            }
+            AppEffect::TutorPrevSection => {
+                out.renderer_signals.extend(self.do_tutor_prev_section());
             }
             AppEffect::MultibufferExpand { delta } => {
                 // M.10.4 (2026-06-03): the work moved to a

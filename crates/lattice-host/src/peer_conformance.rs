@@ -421,7 +421,8 @@ pub fn a_replayed_macro_types_into_the_buffer_it_opened<P: PeerUnderTest>() {
 /// The tutor scores by `Editor::moves`, and a peer that drains follow-up
 /// actions differently, or counts its own housekeeping, would make par
 /// unfair in that window. Two exercises: `Vjd`, whose `V` queues a
-/// follow-up, and a macro, whose replay must not count.
+/// follow-up, and a macro, whose replay must not count. Both are played in
+/// the lesson's section view, as a user plays them.
 pub fn a_tutor_exercise_costs_its_par<P: PeerUnderTest>() {
     use crate::tutor::{Outcome, TutorSession};
     fn session<P: PeerUnderTest>(peer: &P) -> TutorSession {
@@ -433,7 +434,28 @@ pub fn a_tutor_exercise_costs_its_par<P: PeerUnderTest>() {
             .cloned()
             .expect("a lesson is open")
     }
+    /// `<C-j>` until the current exercise's section is on screen, as a
+    /// player does at each cleared section.
+    fn enter<P: PeerUnderTest>(peer: &mut P) {
+        for _ in 0..32 {
+            let s = session(peer);
+            let editor = peer.editor();
+            let text = editor
+                .tutor_buffer
+                .and_then(|b| editor.buffers.document_handle(b))
+                .map(|d| d.snapshot().buffer.as_string())
+                .unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            let secs = s.sections(&lines);
+            if s.exercise_section(s.current, &lines, &secs) == Some(s.section) {
+                return;
+            }
+            press(peer, "<C-j>");
+        }
+        panic!("<C-j> never reached the current exercise");
+    }
     fn play<P: PeerUnderTest>(peer: &mut P, id: &str) {
+        enter(peer);
         let s = session(peer);
         let i = s.current;
         let ex = &s.exercises[i];

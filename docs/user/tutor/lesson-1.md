@@ -45,9 +45,14 @@ a hint appears in the headerline.
 
 | Key | Action |
 |-----|--------|
+| `<C-j>` | next section, once every exercise in this one is done |
+| `<C-k>` | previous section, to read it again |
 | `<C-s>` | skip this exercise (it scores nothing) |
-| `<C-k>` | go back one exercise and put its practice text back |
 | `<CR>` | on the lesson card at the end, open the next lesson |
+
+The tutor shows one section of the lesson at a time. Press `<C-j>` now to
+start section 1.1. `:widen` shows the whole lesson, and `:tutor-prev` redoes
+the last exercise.
 
 A wrong edit costs nothing: undo it or try again. Some exercises cannot be
 checked from the text. The headerline marks those `(<C-s> when done)`: do

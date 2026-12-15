@@ -672,6 +672,9 @@ pub struct Editor {
     pub unmoved_actions: u64,
     /// The buffer holding the live tutor session, if a lesson is open.
     pub tutor_buffer: Option<BufferId>,
+    /// The lesson's section view: where the lesson is played, one section at
+    /// a time. The session stays on `tutor_buffer`.
+    pub tutor_view: Option<BufferId>,
     /// Where tutor high scores are read and written. `None` uses the file
     /// under the config home; tests point it at a scratch file.
     pub tutor_scores_path: Option<std::path::PathBuf>,

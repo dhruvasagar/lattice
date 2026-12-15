@@ -9,8 +9,8 @@ The **tutor** is an interactive lesson sequence, vim's `vimtutor` with a
 scoreboard. You learn lattice *inside* lattice: each lesson opens as a real
 editable buffer, you do each exercise on the practice text under its `--->`
 label, and the tutor checks your work. When it is right, the tutor moves you
-to the next exercise. A headerline above the text shows where you are and your
-score.
+to the next exercise. A lesson shows one section at a time, and a headerline
+above the text shows where you are and your score.
 
 ## Quick reference
 
@@ -18,9 +18,12 @@ score.
 |----------------------------------|----------------------------------------------------|
 | Start the tutor (lesson 1)       | `:tutor`                                            |
 | Start (or restart) a lesson      | `:tutor 5`                                          |
+| Next section, once this one is done | `<C-j>` (or `:tutor-next-section`)            |
+| Previous section                 | `<C-k>` (or `:tutor-prev-section`)                  |
 | Skip an exercise                 | `<C-s>` (or `:tutor-next`)                          |
-| Go back one exercise             | `<C-k>` (or `:tutor-prev`)                          |
-| Open the next lesson             | `<CR>` on the lesson card (or `<C-j>`, `:tutor-next`) |
+| Redo the last exercise           | `:tutor-prev`                                       |
+| See the whole lesson             | `:widen`                                            |
+| Open the next lesson             | `<CR>` on the lesson card (or `<C-s>`, `:tutor-next`) |
 
 ## Starting
 
@@ -29,8 +32,8 @@ score.
 :tutor 6        " jump straight to lesson 6
 ```
 
-`:Tutor` is an alias. The lesson opens in a normal buffer (you can edit, move,
-undo like any file) with the tutor headerline above the first line.
+`:Tutor` is an alias. The lesson opens on its introduction, with the tutor
+headerline above the first line. You can edit, move and undo as in any file.
 
 The seven lessons:
 
@@ -44,11 +47,28 @@ The seven lessons:
 | 6 | Advanced editing (tree-sitter text objects, narrow, folding, soft-wrap) |
 | 7 | Customization (`:colorscheme`, `:set`, `:customize`, the modeline) |
 
+## One section at a time
+
+A lesson is split at its `##` headings, and the tutor shows one **section** at
+a time, heading at the top. The lesson itself stays whole: the window is a
+narrow view onto it (as `zn` makes), so `:w` saves the lesson and `:widen`
+shows all of it. You can keep playing on the whole lesson after `:widen`.
+
+- `<C-j>` goes to the next section, once every exercise in this one is done
+  or skipped. Pressed early, it says how many are left: `<C-s>` skips one.
+- `<C-k>` goes back a section to read it again. Nothing is reset, and `<C-j>`
+  brings you back.
+- Neither key costs a move, so looking back in the middle of an exercise is
+  free.
+
+When a section's last exercise is done, the view stays put, so you can see how
+you did. The headerline says the section is clear and that `<C-j>` goes on.
+
 ## Playing an exercise
 
 Each exercise has a `--->` label in the lesson, and its **practice text** sits
-below it. When an exercise begins, the tutor puts its section heading at the
-top of the window and the cursor on the practice text.
+below it. When an exercise begins, the tutor puts the cursor on its practice
+text.
 
 Do what the lesson asks. The tutor checks after every key, and once the text
 is right, and you are back in Normal mode, it moves you on by itself. Nothing
@@ -60,11 +80,13 @@ A few exercises cannot be checked from the text: copying to the system
 clipboard, or re-indenting where the result depends on your settings. The
 headerline marks those `(<C-s> when done)`. Do them, then press `<C-s>`.
 
-- `<C-s>` skips the current exercise. It scores nothing.
-- `<C-k>` goes back one exercise and puts its practice text back the way the
-  lesson has it, so you can do it again. `u` brings back what you had.
-- `<CR>` and `<C-j>` are not tutor keys while an exercise is open: they do what
-  they do in any buffer, so pressing them out of habit never skips anything.
+- `<C-s>` skips the current exercise. It scores nothing. When that was the
+  section's last exercise, the next section opens.
+- `:tutor-prev` goes back one exercise and puts its practice text back the way
+  the lesson has it, so you can do it again. `u` brings back what you had.
+- `<CR>` is not a tutor key while an exercise is open: it does what it does in
+  any buffer, and `<C-j>` never skips, so pressing either out of habit costs
+  nothing.
 
 If you delete an exercise's `--->` label, the tutor cannot find the exercise.
 The headerline says so: `:tutor N` restarts the lesson.
@@ -98,7 +120,9 @@ par and the exercise's **hint** appears.
 - **`✓ ★★☆ 6/4`**: how the exercise you just finished went, in stars and
   moves against par (or `done early`, `done`, `↷ skipped`). It shows until
   your next key.
-- **`TUTOR 2·3/9`**: lesson 2, exercise 3 of 9, then its title and par.
+- **`TUTOR 2·3/9`**: lesson 2, exercise 3 of 9, then its title and par. On a
+  section with nothing left to do it reads `TUTOR 2  <section>  │ <C-j> next
+  section` instead.
 - **`★ 5/21`**: stars so far, out of what the lesson can give.
 - **`SCORE`**: this run's score. **`HI`**: your best score for this lesson,
   kept between sessions.
@@ -106,13 +130,14 @@ par and the exercise's **hint** appears.
 
 When the last exercise ends, the headerline shows the **lesson card**:
 `*** LESSON 2 CLEAR ***`, your stars, how many you did, your score and high
-score, and `NEW RECORD!` when you beat it. Press `<CR>` to open the next
-lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR ***`.
+score, and `NEW RECORD!` when you beat it. Press `<CR>` (or `<C-s>`) to open
+the next lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR ***`.
 
 ## Notes
 
 - The lesson buffer is a real buffer: `:w` it elsewhere, split it, `:bn` away
-  and back. The session and headerline stay with it.
+  and back. The session and headerline stay with it, and with its section
+  view.
 - `:tutor N` always starts lesson N afresh, even if you have edited it.
 - High scores live in your config dir and are per-lesson, so chasing a better
   `HI` is a reason to replay.

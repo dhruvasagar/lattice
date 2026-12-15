@@ -903,9 +903,16 @@ pub enum AppEffect {
     /// `<C-j>` send it too) opens the next lesson. No-op without a tutor
     /// session.
     TutorAdvance,
-    /// `:tutor-prev` / `<C-k>` in tutor-mode: go back one exercise and
-    /// restore its practice text. No-op at the first exercise.
+    /// `:tutor-prev`: go back one exercise and restore its practice text.
+    /// No-op at the first exercise.
     TutorRetreat,
+    /// `:tutor-next-section` / `<C-j>` in tutor-mode: the next section of the
+    /// lesson, once the one on screen is finished. Host-internal: a builtin's
+    /// key, refused at the plugin boundary.
+    TutorNextSection,
+    /// `:tutor-prev-section` / `<C-k>` in tutor-mode: the previous section.
+    /// Host-internal, as [`Self::TutorNextSection`].
+    TutorPrevSection,
     /// M.5 (2026-06-01): `:multibuffer-expand [n]` /
     /// `:multibuffer-contract [n]` ex-commands. `delta` is the
     /// signed row count (positive expands, negative contracts).

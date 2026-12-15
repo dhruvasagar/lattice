@@ -1,64 +1,83 @@
-# Lesson 2 exercises — operators, text objects, counts, dot.
+# Lesson 2 exercises — the grammar: operators, text objects, counts, dot.
+# Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id          = "2.1"
-description = "Delete a word with  d i w"
-anchor      = "--->  The quick brown fox jumps over the lazy dog."
-success     = "text_changed"
-hint        = "Place cursor on any word and type:  d  i  w"
+id       = "2.1"
+title    = "Delete a word with  d i w"
+label    = "---> Delete \"quick\" with d i w:"
+solution = "wdiw"
+hint     = "Put the cursor on 'quick' and type:  d  i  w"
+[exercises.done]
+text = "The  brown fox jumps over the lazy dog."
 
 [[exercises]]
-id          = "2.2.1"
-description = "Yank and paste a line with  yy  /  p"
-anchor      = "--->  Duplicate me."
-success     = "manual_advance"
-hint        = "yy to yank, move down, p to paste -- then :tutor-next when done"
+id       = "2.2.1"
+title    = "Yank and paste a line with  yy  /  p"
+label    = "---> Duplicate this line:"
+solution = "yyp"
+hint     = "yy to yank, then p to paste it below"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "2.2.2"
-description = "Uppercase a word with  g U i w"
-anchor      = "--->  The wrong word stands out."
-success     = { text_not_contains = "wrong" }
-hint        = "Place cursor on 'wrong' and type:  g U i w"
+id       = "2.2.2"
+title    = "Uppercase a word with  g U i w"
+label    = "---> Uppercase \"wrong\":"
+solution = "wgUiw"
+hint     = "Place cursor on 'wrong' and type:  g U i w"
+[exercises.done]
+text = "The WRONG word stands out."
 
 [[exercises]]
-id          = "2.3.1"
-description = "Change text inside quotes with  c i \""
-anchor      = "--->  She said \"replace this entire phrase\" to nobody."
-success     = { text_not_contains = "replace this entire phrase" }
-hint        = "Place cursor anywhere inside the quotes and type:  c i \""
+id       = "2.3.1"
+title    = "Change text inside quotes with  c i \""
+label    = "---> Change the quoted phrase:"
+solution = "f\"ci\"hi<Esc>"
+hint     = "Place cursor anywhere inside the quotes and type:  c i \""
+[exercises.done]
+contains = ["She said \""]
+lacks    = ["replace this entire phrase"]
 
 [[exercises]]
-id          = "2.3.2"
-description = "Delete function args with  d a ("
-anchor      = "--->  result = compute(some, arguments, here) + offset;"
-success     = { text_not_contains = "some, arguments, here" }
-hint        = "Place cursor on or inside the parens and type:  d a ("
+id       = "2.3.2"
+title    = "Delete function args with  d a ("
+label    = "---> Delete the call's arguments:"
+solution = "f(da("
+hint     = "Place cursor on or inside the parens and type:  d a ("
+[exercises.done]
+contains = ["result = compute + offset;"]
 
 [[exercises]]
-id          = "2.3.3"
-description = "Yank a paragraph with  y i p"
-anchor      = "--->  This is a short paragraph."
-success     = "manual_advance"
-hint        = "Place cursor in the paragraph, type:  y i p  then  }  then  p"
+id       = "2.3.3"
+title    = "Yank a paragraph with  y i p"
+label    = "---> Copy this paragraph:"
+hint     = "Place cursor in the paragraph, type:  y i p  then  }  then  p"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "2.4"
-description = "Delete three words with  3 d w"
-anchor      = "--->  one two three four five six remaining."
-success     = { text_contains = "four five six remaining." }
-hint        = "Place cursor on 'one' and type:  3  d  w"
+id       = "2.4"
+title    = "Delete three words with  3 d w"
+label    = "---> Delete three words at once:"
+solution = "3dw"
+hint     = "Place cursor on 'one' and type:  3  d  w"
+[exercises.done]
+text = "four five six remaining."
 
 [[exercises]]
-id          = "2.5"
-description = "Dot-repeat: delete REMOVE, then  .  to repeat"
-anchor      = "--->  Please REMOVE this word and also REMOVE the other one."
-success     = { text_not_contains = "REMOVE" }
-hint        = "Delete first REMOVE with d i w, search /REMOVE, press . to repeat"
+id       = "2.5"
+title    = "Dot-repeat: delete REMOVE, then  .  to repeat"
+label    = "---> Delete both REMOVEs:"
+solution = "fRdiw/REMOVE<CR>."
+hint     = "Delete first REMOVE with d i w, search /REMOVE, press . to repeat"
+[exercises.done]
+contains = ["Please"]
+lacks    = ["REMOVE"]
 
 [[exercises]]
-id          = "2.6"
-description = "Re-indent a block with  = i {"
-anchor      = "--->  function hello() {"
-success     = "manual_advance"
-hint        = "Place cursor inside the braces and type:  = i {"
+id       = "2.6"
+title    = "Re-indent a block with  = i {"
+label    = "---> Re-indent this block:"
+hint     = "Place cursor inside the braces and type:  = i {"
+[exercises.done]
+manual = true

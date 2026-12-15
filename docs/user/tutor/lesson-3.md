@@ -39,22 +39,28 @@ moves the cursor to the other end of the selection.
 **Exercise 1:** Press `V` to enter Linewise Visual, press `j` to extend
 the selection to the next line, then `d` to delete both lines.
 
---->  Delete this line
---->  and this one too.
---->  But leave this line.
+---> Delete the first two lines:
+
+Delete this line
+and this one too.
+But leave this line.
 
 **Exercise 2:** Press `v`, move to the end of "world", then type `gU`
 to uppercase the selected text.
 
---->  hello world
+---> Uppercase "world":
+
+hello world
 
 **Exercise 3:** Press `<C-v>`, move right 4 characters and down 2 lines
 to select a column block. Then type `I` (capital I), type `## `, and press
 `<Esc>`. The prefix is inserted on all selected lines.
 
---->  item one
---->  item two
---->  item three
+---> Prefix each item with ##:
+
+item one
+item two
+item three
 
 ---
 
@@ -85,21 +91,29 @@ Special registers:
 Run `:registers` to show all current register contents.
 
 **Exercise 1:** Yank the first practice line into register `a` with
-`"ayy`, then move to the blank line below and paste with `"ap`.
+`"ayy`. Then, on the "(paste here)" line, paste it below with `"ap`.
 
---->  Register a holds this line.
+---> Yank this line into register a:
 
---->  (paste here)
+Register a holds this line.
+
+---> Paste register a below this line:
+
+(paste here)
 
 **Exercise 2:** Use `"+yy` to yank the line to the system clipboard
 so you can paste it in another application.
 
---->  This line will go to the system clipboard.
+---> Copy to the clipboard:
+
+This line will go to the system clipboard.
 
 **Exercise 3:** Delete the word "secret" below *without* placing it in
 the unnamed register. Use `"_diw` so it vanishes cleanly.
 
---->  There is a secret word here that should disappear silently.
+---> Delete "secret" into the black hole:
+
+There is a secret word here that should disappear silently.
 
 ---
 
@@ -128,12 +142,16 @@ Run `:nohlsearch` (or `:nohl`) to clear the search highlight.
 **Exercise 1:** Type `/lazy<Enter>` to jump to the word "lazy" below.
 Then press `n` to move to the next occurrence, `N` to go back.
 
---->  The lazy dog jumped over the lazy fox near the lazy river.
+---> Search for lazy:
+
+The lazy dog jumped over the lazy fox near the lazy river.
 
 **Exercise 2:** Place the cursor on the word "unique" and press `*` to
 search for all occurrences of that word.
 
---->  This unique word is unique in a unique way.
+---> Search for the word under the cursor:
+
+This unique word is unique in a unique way.
 
 ---
 
@@ -169,11 +187,15 @@ Examples:
 **Exercise 1:** Place the cursor on the line below and run `:s/cat/dog/`
 to replace the first occurrence of "cat".
 
---->  The cat sat on the cat mat.
+---> Replace the first cat:
+
+The cat sat on the cat mat.
 
 **Exercise 2:** Run `:s/cat/dog/g` to replace *all* occurrences on the line.
 
---->  The cat sat on the cat mat again.
+---> Replace every cat:
+
+The cat sat on the cat mat again.
 
 ---
 
@@ -210,9 +232,11 @@ j @ a apply to the next line; continue with j @@ for more
 (`0 g U w`), then replay it on each practice line below using `@a`
 and then `j @@` to step through them.
 
---->  first line to fix
---->  second line to fix
---->  third line to fix
+---> Uppercase each first word with a macro:
+
+first line to fix
+second line to fix
+third line to fix
 
 ---
 
@@ -246,7 +270,9 @@ position, and `v'a` extends a selection to it.
 Move to a different part of this document, then type `` `a `` to
 jump back to the exact character.
 
---->  Mark this position.
+---> Mark a position:
+
+Mark this position.
 
 ---
 

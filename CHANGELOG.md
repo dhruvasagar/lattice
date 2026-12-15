@@ -11,6 +11,7 @@
 
 ### Fixed
 - **`Editor::dispatch_chord` runs operators, counts and register prefixes.** A test or plugin harness driving keys through it got `diw` as `d`, then Insert, then a typed `w`, and `3dw` without its count, because the operator's pending prefix lives in the editor and the call resolved against the caller's copy. It now resolves against the editor's own prefix and counts, as both windows do, and mirrors the prefix back into the vector you pass.
+- **The tutor checks the text you practise on.** An exercise is found by its `--->` label and checks the practice text below it, so deleting or pasting lines no longer moves later exercises onto the wrong line. Lesson 1's "fix the zero" exercise can be passed now: it checked the instruction line, not `HELL0 WORLD`. Lesson 2's "delete three words" no longer counts as done before you start. In lessons 2 and 3 the practice text sits on its own line under the label. See [`tutor-mode`](help:tutor-mode).
 - **Changing a buffer's major mode switches off the minor modes the old one switched on.** A mode can switch other minor modes on (the magit buffers switch on `magit-core-mode`), and those stayed on after the major was swapped away. Now they go with it, unless you switched one on yourself or the new major uses it too, in which case it keeps running. Switching a minor mode off likewise leaves alone any mode you had switched on before it. See [`modes`](help:modes).
 
 ## 0.10.13 — 2026-12-13

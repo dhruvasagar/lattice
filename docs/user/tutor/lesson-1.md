@@ -14,8 +14,8 @@ Approximate reading time: 8–10 minutes. Practice time: as long as you need.
 
 ## How the Tutor Works
 
-Each lesson is a document you edit directly. Exercises are marked with `--->`
-on a practice line — put your cursor there and make the requested change.
+Each lesson is a document you edit directly. Each exercise has a `--->`
+label, and the practice text sits below it: make the requested change there.
 
 **HUD (headerline above the text)**
 

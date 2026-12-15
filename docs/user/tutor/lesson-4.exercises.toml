@@ -1,53 +1,59 @@
 # Lesson 4 exercises — two mode axes, help system, options, autocmds.
-# All manual_advance: exercises are observational (mode switching,
-# help introspection, options browsing) and not validatable via
-# buffer text state.
+# Manual for now: the checks these need (commands used, options, panes)
+# arrive with the tutor's command log. Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id          = "4.1"
-description = "Switch to a Rust buffer and observe Normal/Insert modal state"
-anchor      = "---> Open any Rust file to see the rust major mode activate."
-success     = "manual_advance"
-hint        = ":e src/main.rs  (or any file); mode indicator updates in the status line"
+id       = "4.1"
+title    = "Switch to a Rust buffer and observe Normal/Insert modal state"
+label    = "---> Open any Rust file to see the rust major mode activate."
+hint     = ":e src/main.rs  (or any file); mode indicator updates in the status line"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "4.2.1"
-description = "Describe the  J  key with  <C-h> k"
-anchor      = "---> Press <C-h> k J  to see what J does."
-success     = "manual_advance"
-hint        = "<C-h> k opens :describe-key; J shows 'join lines (normal mode)'"
+id       = "4.2.1"
+title    = "Describe the  J  key with  <C-h> k"
+label    = "---> Press <C-h> k J  to see what J does."
+hint     = "<C-h> k opens :describe-key; J shows 'join lines (normal mode)'"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "4.2.2"
-description = "Describe a key with a mode prefix:  :describe-key n_J"
-anchor      = "---> Run :describe-key n_J  to confirm the Normal-mode binding."
-success     = "manual_advance"
-hint        = "n_ prefix scopes the lookup to Normal mode specifically"
+id       = "4.2.2"
+title    = "Describe a key with a mode prefix:  :describe-key n_J"
+label    = "---> Run :describe-key n_J  to confirm the Normal-mode binding."
+hint     = "n_ prefix scopes the lookup to Normal mode specifically"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "4.2.3"
-description = "Search for motion-related commands:  :apropos motion"
-anchor      = "---> Run :apropos motion  and browse the results."
-success     = "manual_advance"
-hint        = ":apropos word opens a help buffer listing matching commands"
+id       = "4.2.3"
+title    = "Search for motion-related commands:  :apropos motion"
+label    = "---> Run :apropos motion  and browse the results."
+hint     = ":apropos word opens a help buffer listing matching commands"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "4.3"
-description = "Browse all options:  :options"
-anchor      = "---> Run :options  to see the typed option registry."
-success     = "manual_advance"
-hint        = ":options opens a customize-style buffer; q or <Esc> to close"
+id       = "4.3"
+title    = "Browse all options:  :options"
+label    = "---> Run :options  to see the typed option registry."
+hint     = ":options opens a customize-style buffer; q or <Esc> to close"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "4.4"
-description = "Describe the BufWrite event:  :describe-event BufWrite"
-anchor      = "---> Run :describe-event BufWrite  to see the event schema."
-success     = "manual_advance"
-hint        = ":describe-event shows the typed payload and subscriber count"
+id       = "4.4"
+title    = "Describe the BufWrite event:  :describe-event BufWrite"
+label    = "---> Run :describe-event BufWrite  to see the event schema."
+hint     = ":describe-event shows the typed payload and subscriber count"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "4.5"
-description = "Read about the init module in the help system:  :help init"
-anchor      = "---> Run :help init  to open the init-module documentation."
-success     = "manual_advance"
-hint        = ":help topic opens the matching help buffer; links are navigable"
+id       = "4.5"
+title    = "Read about the init module in the help system:  :help init"
+label    = "---> Run :help init  to open the init-module documentation."
+hint     = ":help topic opens the matching help buffer; links are navigable"
+[exercises.done]
+manual = true

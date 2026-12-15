@@ -44,8 +44,8 @@ The seven lessons:
 
 ## Playing an exercise
 
-Each exercise marks a **practice line** in the lesson with `--->` and shows its
-instruction in the HUD. There are two kinds:
+Each exercise has a `--->` label in the lesson, with its **practice text**
+below it, and shows its instruction in the HUD. There are two kinds:
 
 - **Edit exercises** — change the practice line to satisfy a condition (delete a
   word, replace some text, indent it). The tutor watches your edits and detects

@@ -28,8 +28,8 @@ Prefix: **TU**.
 | Slice | What | Status |
 |---|---|---|
 | TU.0 | Design fragment rewritten; this plan | ✅ |
-| TU.1 | Exercise model: labels, practice blocks, `done` text and cursor checks; every sidecar converted; the solver test | 📝 |
-| TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, double-press skip, back restores the block; lives and timer removed | 📝 |
+| TU.1 | Exercise model: labels, practice blocks, `done` text and cursor checks; every sidecar converted; the solver test | ✅ |
+| TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, `<C-s>` skips, `<C-k>` goes back and restores the block, `<CR>`/`<C-j>` stay motions; lives and timer removed | 📝 |
 | TU.3 | Scoring: the move counter, par, stars, the result flash, hint past 2 × par, lesson card, injectable scores path | 📝 |
 | TU.4 | More checks: `used` (command log), `options`, `panes` | 📝 |
 | TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
@@ -61,7 +61,9 @@ Prefix: **TU**.
   lesson replaces it, and closing that buffer clears it.
 - Advance only in Normal mode. On advance: heading to the top of the view, then
   the cursor to the practice block.
-- `<CR>`/`<C-j>`: skip on the second press. `<C-k>`: back, with the block
+- `<C-s>` (`:tutor-skip`) skips with one press. Decided 2026-12-15: not `<CR>`
+  or `<C-j>`, which people press by habit. Those keep their motion, except on
+  the lesson card, where they open the next lesson. `<C-k>`: back, with the block
   restored by one undoable edit.
 - Lives, `GameOver` and the speed timer go. The headerline shows the current
   exercise. Scoring arrives in TU.3.

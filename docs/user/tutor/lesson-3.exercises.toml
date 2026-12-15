@@ -1,92 +1,117 @@
-# Lesson 3 exercises — visual mode, registers, search, macros, marks.
+# Lesson 3 exercises — Visual mode, registers, search, substitution, macros, marks.
+# Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id          = "3.1.1"
-description = "Delete a line in Visual-Line mode:  V  d"
-anchor      = "--->  Delete this line"
-success     = "text_changed"
-hint        = "Press V to select the line, then d to delete it"
+id       = "3.1.1"
+title    = "Delete lines in Visual-Line mode:  V  j  d"
+label    = "---> Delete the first two lines:"
+solution = "Vjd"
+hint     = "Press V to select the line, j to extend, then d to delete"
+[exercises.done]
+contains = ["But leave this line."]
+lacks    = ["Delete this line", "and this one too."]
 
 [[exercises]]
-id          = "3.1.2"
-description = "Uppercase a selection:  v  gU"
-anchor      = "--->  hello world"
-success     = { text_not_contains = "world" }
-hint        = "v to enter visual, select 'world', then gU to uppercase it"
+id       = "3.1.2"
+title    = "Uppercase a selection:  v  gU"
+label    = "---> Uppercase \"world\":"
+solution = "wvegU"
+hint     = "v to enter visual, select 'world', then gU to uppercase it"
+[exercises.done]
+contains = ["hello WORLD"]
 
 [[exercises]]
-id          = "3.1.3"
-description = "Block-insert  ##  before each item:  <C-v>  I"
-anchor      = "--->  item one"
-success     = { text_contains = "##" }
-hint        = "<C-v> to block-select, I to insert, type '## ', <Esc>"
+id       = "3.1.3"
+title    = "Block-insert  ##  before each item:  <C-v>  I"
+label    = "---> Prefix each item with ##:"
+solution = "<C-v>jjI## <Esc>"
+hint     = "<C-v> to block-select, I to insert, type '## ', <Esc>"
+[exercises.done]
+text = "## item one\n## item two\n## item three"
 
 [[exercises]]
-id          = "3.2.1"
-description = "Yank to register a:  \"a y y"
-anchor      = "--->  Register a holds this line."
-success     = "manual_advance"
-hint        = "\"a then yy yanks the line into register a"
+id       = "3.2.1"
+title    = "Yank to register a:  \"a y y"
+label    = "---> Yank this line into register a:"
+solution = "\"ayy"
+hint     = "\"a then yy yanks the line into register a"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "3.2.2"
-description = "Paste from register a:  \"a p"
-anchor      = "--->  (paste here)"
-success     = { text_contains = "Register a holds this line." }
-hint        = "\"a then p pastes from register a below the cursor"
+id       = "3.2.2"
+title    = "Paste from register a:  \"a p"
+label    = "---> Paste register a below this line:"
+solution = "\"ap"
+hint     = "\"a then p pastes from register a below the cursor"
+[exercises.done]
+contains = ["(paste here)\nRegister a holds this line."]
 
 [[exercises]]
-id          = "3.2.3"
-description = "Copy to system clipboard:  \"+yy"
-anchor      = "--->  This line will go to the system clipboard."
-success     = "manual_advance"
-hint        = "\"+yy yanks to the system clipboard register"
+id       = "3.2.3"
+title    = "Copy to system clipboard:  \"+yy"
+label    = "---> Copy to the clipboard:"
+hint     = "\"+yy yanks to the system clipboard register"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "3.2.4"
-description = "Delete to black hole register:  \"_ d i w"
-anchor      = "--->  There is a secret word here that should disappear silently."
-success     = { text_not_contains = "secret" }
-hint        = "\"_ sends the deletion to the black hole — nothing is yanked"
+id       = "3.2.4"
+title    = "Delete to black hole register:  \"_ d i w"
+label    = "---> Delete \"secret\" into the black hole:"
+solution = "3w\"_diw"
+hint     = "\"_ sends the deletion to the black hole — nothing is yanked"
+[exercises.done]
+contains = ["There is a"]
+lacks    = ["secret"]
 
 [[exercises]]
-id          = "3.3.1"
-description = "Search for 'lazy' and navigate with  n  /  N"
-anchor      = "--->  The lazy dog jumped over the lazy fox near the lazy river."
-success     = "manual_advance"
-hint        = "/lazy <CR> to search; n jumps forward, N jumps back"
+id       = "3.3.1"
+title    = "Search for 'lazy' and navigate with  n  /  N"
+label    = "---> Search for lazy:"
+hint     = "/lazy <CR> to search; n jumps forward, N jumps back"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "3.3.2"
-description = "Search for the word under cursor with  *"
-anchor      = "--->  This unique word is unique in a unique way."
-success     = "manual_advance"
-hint        = "Place cursor on 'unique', press * to search for it"
+id       = "3.3.2"
+title    = "Search for the word under cursor with  *"
+label    = "---> Search for the word under the cursor:"
+hint     = "Place cursor on 'unique', press * to search for it"
+[exercises.done]
+manual = true
 
 [[exercises]]
-id          = "3.3.3"
-description = "Substitute first match per line:  :s/cat/dog/"
-anchor      = "--->  The cat sat on the cat mat."
-success     = { text_contains = "dog" }
-hint        = ":s/cat/dog/ replaces only the first 'cat' on this line"
+id       = "3.3.3"
+title    = "Substitute first match per line:  :s/cat/dog/"
+label    = "---> Replace the first cat:"
+solution = ":s/cat/dog/<CR>"
+hint     = ":s/cat/dog/ replaces only the first 'cat' on this line"
+[exercises.done]
+contains = ["The dog sat on the cat mat."]
 
 [[exercises]]
-id          = "3.3.4"
-description = "Substitute all matches:  :s/cat/dog/g"
-anchor      = "--->  The cat sat on the cat mat again."
-success     = { text_not_contains = "cat" }
-hint        = ":s/cat/dog/g replaces every 'cat' on the current line"
+id       = "3.3.4"
+title    = "Substitute all matches:  :s/cat/dog/g"
+label    = "---> Replace every cat:"
+solution = ":s/cat/dog/g<CR>"
+hint     = ":s/cat/dog/g replaces every 'cat' on the current line"
+[exercises.done]
+text = "The dog sat on the dog mat again."
 
 [[exercises]]
-id          = "3.4.1"
-description = "Record and play a macro:  qa ... q  then  @a"
-anchor      = "--->  first line to fix"
-success     = "text_changed"
-hint        = "qa starts recording into a; make your change; q stops; @a replays"
+id       = "3.4.1"
+title    = "Record and play a macro:  qa ... q  then  @a"
+label    = "---> Uppercase each first word with a macro:"
+solution = "qa0gUwqj@aj@@"
+hint     = "qa starts recording into a; make your change; q stops; @a replays"
+[exercises.done]
+text = "FIRST line to fix\nSECOND line to fix\nTHIRD line to fix"
 
 [[exercises]]
-id          = "3.5"
-description = "Set a mark and jump back:  ma  then  `a"
-anchor      = "--->  Mark this position."
-success     = "manual_advance"
-hint        = "ma sets mark a; move away; `a jumps back to the exact position"
+id       = "3.5"
+title    = "Set a mark and jump back:  ma  then  `a"
+label    = "---> Mark a position:"
+hint     = "ma sets mark a; move away; `a jumps back to the exact position"
+[exercises.done]
+manual = true

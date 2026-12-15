@@ -262,7 +262,7 @@ fn tutor_headerline_spans(session: &super::TutorSession) -> (Vec<(String, u32)>,
                 }
                 if let Some(ex) = session.current_exercise() {
                     s.push(sep.clone());
-                    s.push((ex.description.clone(), pal::DESC));
+                    s.push((ex.title.clone(), pal::DESC));
                     if session.attempt_count >= 2 && !ex.hint.is_empty() {
                         s.push(("  Hint: ".to_owned(), pal::HINT_LABEL));
                         s.push((ex.hint.clone(), pal::HINT_VAL));

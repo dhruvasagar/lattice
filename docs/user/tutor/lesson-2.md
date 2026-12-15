@@ -29,10 +29,12 @@ c  i  "   change text inside quotes    (operator + text object)
 The insight: you do not memorise combinations. You memorise operators and
 motions independently, then combine them freely.
 
-**Exercise:** Place the cursor *anywhere* on the practice line and type
-`d i w` to delete the word under the cursor. Then `u` to undo.
+**Exercise:** Put the cursor on the word "quick" and type `d i w` to
+delete it.
 
---->  The quick brown fox jumps over the lazy dog.
+---> Delete "quick" with d i w:
+
+The quick brown fox jumps over the lazy dog.
 
 ---
 
@@ -64,14 +66,18 @@ gUU  uppercase current line
 ```
 
 **Exercise 1:** Place cursor on the line below, type `yy` to yank it,
-then move down one line and `p` to paste it below.
+then `p` to paste it below.
 
---->  Duplicate me.
+---> Duplicate this line:
+
+Duplicate me.
 
 **Exercise 2:** Place cursor on the word "wrong" below and type `gUiw`
-to uppercase the inner word, then `guiw` to lowercase it again.
+to uppercase the inner word.
 
---->  The wrong word stands out.
+---> Uppercase "wrong":
+
+The wrong word stands out.
 
 ---
 
@@ -105,19 +111,25 @@ i t   inside <tag>...</tag>   a t   including the tags themselves
 **Exercise 1:** Place cursor *anywhere* inside the string below, type
 `c i "` to change the text inside the quotes. Type replacement text, then `<Esc>`.
 
---->  She said "replace this entire phrase" to nobody.
+---> Change the quoted phrase:
+
+She said "replace this entire phrase" to nobody.
 
 **Exercise 2:** Place cursor anywhere in the function call below, type
 `d a (` to delete the parentheses and everything inside them.
 
---->  result = compute(some, arguments, here) + offset;
+---> Delete the call's arguments:
+
+result = compute(some, arguments, here) + offset;
 
 **Exercise 3:** Place cursor anywhere in the paragraph below, type
 `y i p` to yank the inner paragraph. Then type `}` to jump past it
 and `p` to paste a copy.
 
---->  This is a short paragraph.
-      It has two lines.
+---> Copy this paragraph:
+
+This is a short paragraph.
+It has two lines.
 
 ---
 
@@ -143,7 +155,9 @@ they multiply together:
 **Exercise:** On the practice line below, move to the first word and
 type `3 d w` to delete three words at once.
 
---->  one two three four five six remaining.
+---> Delete three words at once:
+
+one two three four five six remaining.
 
 ---
 
@@ -168,7 +182,9 @@ n .     and the next one
 **Exercise:** Delete the word "REMOVE" below. Then use `/REMOVE<Enter>`
 to search for the next occurrence, and press `.` to repeat the delete.
 
---->  Please REMOVE this word and also REMOVE the other one.
+---> Delete both REMOVEs:
+
+Please REMOVE this word and also REMOVE the other one.
 
 ---
 
@@ -187,11 +203,13 @@ g g = G re-indent the entire file (gg moves to top; = G covers all)
 **Exercise:** The block below is deliberately mis-indented. Place the
 cursor anywhere inside the braces and type `= i {` to fix it.
 
---->  function hello() {
---->      const x = 1;
---->  const y = 2;
---->          return x + y;
---->  }
+---> Re-indent this block:
+
+function hello() {
+    const x = 1;
+const y = 2;
+        return x + y;
+}
 
 ---
 

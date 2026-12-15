@@ -1,8 +1,9 @@
-//! T.1 — Interactive tutor data types.
+//! Tutor lesson data: exercises, the practice blocks they check, and the
+//! per-buffer session.
 //!
-//! `TutorExercise` + `SuccessCondition` + `TutorSession` are pure data;
-//! no dependency on the mode infrastructure.  `TutorMode` (T.3) wraps
-//! `TutorSession` in a `BufferLocal` and drives the UI.
+//! Pure data with no dependency on the mode infrastructure. The engine
+//! (`engine.rs`) keeps a [`TutorSession`] as a buffer-local and evaluates the
+//! current exercise against the lesson buffer's text and cursor.
 
 use serde::Deserialize;
 
@@ -19,56 +20,185 @@ pub enum TutorGameState {
     AllComplete,
 }
 
-// ---- Success conditions -----------------------------------------------
+// ---- Practice blocks -------------------------------------------------
 
-/// How the tutor decides an exercise is complete.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SuccessCondition {
-    /// Any edit to the anchor line counts as success.
-    TextChanged,
-    /// The anchor line must now contain this substring.
-    TextContains(String),
-    /// The anchor line must no longer contain this substring.
-    TextNotContains(String),
-    /// The anchor line must equal this string exactly.
-    TextEquals(String),
-    /// Observational exercise: the user must run `:tutor-next` explicitly.
-    /// `is_met` always returns `false`; the action handler bypasses it.
-    ManualAdvance,
+/// Where an exercise sits in the lesson text, found by its label.
+///
+/// The block is every line after the label up to the next stop line, with
+/// blank lines trimmed from both ends. A stop line is a `---` rule or another
+/// label (`--->`, or `// --->` / `// ---` in a lesson written as code).
+/// Headings are deliberately not stop lines: practice text may start with
+/// `#`. Found by text rather than line number, so edits elsewhere in the
+/// lesson never move an exercise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PracticeBlock {
+    /// Line index of the label.
+    pub label_line: usize,
+    /// First line of the block (inclusive).
+    pub start: usize,
+    /// One past the last line of the block. `start == end` for an empty
+    /// block, which then sits just below the label.
+    pub end: usize,
 }
 
-impl SuccessCondition {
-    /// Pure evaluation: `initial` is the anchor line at load time,
-    /// `current` is its text after edits.
-    pub fn is_met(&self, initial: &str, current: &str) -> bool {
-        match self {
-            Self::TextChanged => current != initial,
-            Self::TextContains(pat) => current.contains(pat.as_str()),
-            Self::TextNotContains(pat) => !current.contains(pat.as_str()),
-            Self::TextEquals(expected) => current == expected.as_str(),
-            Self::ManualAdvance => false,
+impl PracticeBlock {
+    /// The block's lines.
+    pub fn lines<'a>(&self, lines: &[&'a str]) -> Vec<&'a str> {
+        lines[self.start..self.end].to_vec()
+    }
+
+    /// The block's lines joined with `\n`.
+    pub fn text(&self, lines: &[&str]) -> String {
+        lines[self.start..self.end].join("\n")
+    }
+}
+
+fn is_label(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with("--->") || t.starts_with("// --->")
+}
+
+fn is_stop(line: &str) -> bool {
+    let t = line.trim();
+    t == "---" || t == "// ---" || is_label(line)
+}
+
+/// Line index of `label`, matched with surrounding whitespace trimmed.
+pub fn find_label(lines: &[&str], label: &str) -> Option<usize> {
+    let label = label.trim();
+    lines.iter().position(|l| l.trim() == label)
+}
+
+/// The practice block under `label`, or `None` when the label is gone.
+pub fn practice_block(lines: &[&str], label: &str) -> Option<PracticeBlock> {
+    let label_line = find_label(lines, label)?;
+    let after = label_line + 1;
+    let stop = lines[after.min(lines.len())..]
+        .iter()
+        .position(|l| is_stop(l))
+        .map_or(lines.len(), |i| after + i);
+    let mut start = after.min(stop);
+    let mut end = stop;
+    while start < end && lines[start].trim().is_empty() {
+        start += 1;
+    }
+    while end > start && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    if start == end {
+        start = after.min(lines.len());
+        end = start;
+    }
+    Some(PracticeBlock {
+        label_line,
+        start,
+        end,
+    })
+}
+
+// ---- Done conditions --------------------------------------------------
+
+/// What must hold for an exercise to count as done. Every condition that is
+/// set must hold; `manual` stands alone and means nothing can be checked.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Done {
+    /// The practice block reads exactly this.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// The block contains every one of these.
+    #[serde(default)]
+    pub contains: Vec<String>,
+    /// The block contains none of these.
+    #[serde(default)]
+    pub lacks: Vec<String>,
+    /// The cursor sits inside the first occurrence of this in the block.
+    #[serde(default)]
+    pub cursor_on: Option<String>,
+    /// Nothing can be checked: the exercise is skip-only and scores nothing.
+    #[serde(default)]
+    pub manual: bool,
+}
+
+impl Done {
+    fn has_conditions(&self) -> bool {
+        self.text.is_some()
+            || !self.contains.is_empty()
+            || !self.lacks.is_empty()
+            || self.cursor_on.is_some()
+    }
+
+    /// Whether every condition holds. `cursor` is `(line, byte)` in the
+    /// lesson buffer, or `None` when that buffer is not the one focused, in
+    /// which case a cursor condition cannot hold. Always `false` for a
+    /// `manual` exercise.
+    pub fn holds(
+        &self,
+        lines: &[&str],
+        block: &PracticeBlock,
+        cursor: Option<(usize, usize)>,
+    ) -> bool {
+        if self.manual {
+            return false;
         }
+        let text = block.text(lines);
+        if let Some(expected) = &self.text
+            && text != *expected
+        {
+            return false;
+        }
+        if !self.contains.iter().all(|s| text.contains(s.as_str())) {
+            return false;
+        }
+        if self.lacks.iter().any(|s| text.contains(s.as_str())) {
+            return false;
+        }
+        if let Some(target) = &self.cursor_on {
+            let Some((line, byte)) = cursor else {
+                return false;
+            };
+            let found = (block.start..block.end)
+                .find_map(|i| lines[i].find(target.as_str()).map(|b| (i, b)));
+            match found {
+                Some((i, b)) if i == line && (b..b + target.len()).contains(&byte) => {}
+                _ => return false,
+            }
+        }
+        true
     }
 }
 
 // ---- Exercise descriptor ----------------------------------------------
 
-/// One practice exercise in a tutor lesson.
+/// One exercise in a tutor lesson, as the sidecar declares it.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TutorExercise {
-    /// Short identifier, e.g. `"2.3.1"`.
+    /// Short identifier, e.g. `"2.3"`.
     pub id: String,
-    /// One-line description shown in the TutorMode headerline.
-    pub description: String,
-    /// Exact text of the practice line in the lesson at load time.
-    /// `TutorSession::load` scans the lesson text to resolve this to a
-    /// line index.  The match is whitespace-trimmed on both sides.
-    pub anchor: String,
-    /// What counts as successful completion.
-    pub success: SuccessCondition,
-    /// Shown in the headerline after 3 unsuccessful edit attempts.
+    /// One-line title shown in the headerline.
+    pub title: String,
+    /// The `--->` line that marks the exercise. Unique in the lesson.
+    pub label: String,
+    /// Reference key sequence, replayed by the lesson test from the
+    /// exercise's start position.
+    #[serde(default)]
+    pub solution: String,
+    /// Moves the reference solution takes.
+    #[serde(default)]
+    pub par: u32,
+    /// Shown in the headerline when the exercise is going badly.
+    #[serde(default)]
     pub hint: String,
+    /// What counts as done.
+    pub done: Done,
+}
+
+impl TutorExercise {
+    /// `true` when nothing about the exercise can be checked.
+    pub fn is_manual(&self) -> bool {
+        self.done.manual
+    }
 }
 
 // ---- Sidecar TOML wire format -----------------------------------------
@@ -85,7 +215,7 @@ struct ExerciseSidecar {
 #[derive(Debug, Clone)]
 pub struct TutorSession {
     pub lesson: u32,
-    /// Total lesson count in this build (5 at launch).
+    /// Total lesson count in this build.
     pub total_lessons: u32,
     pub exercises: Vec<TutorExercise>,
     /// Index of the current exercise.
@@ -93,12 +223,6 @@ pub struct TutorSession {
     /// Failed-attempt count since the last advance/retreat.
     /// Used to gate hint display (shows after ≥ 2).
     pub attempt_count: usize,
-    /// Resolved line index in the buffer for each exercise's anchor.
-    /// Parallel to `exercises`.
-    pub anchor_lines: Vec<usize>,
-    /// Text snapshot of each anchor line as of session load.
-    /// Parallel to `exercises`.
-    pub initial_texts: Vec<String>,
     /// Last buffer version seen by the post-dispatch watcher.
     pub last_version: u64,
     /// Lives remaining for the current exercise.
@@ -115,12 +239,12 @@ pub struct TutorSession {
 }
 
 impl TutorSession {
-    /// Build a `TutorSession` by parsing the exercise sidecar and
-    /// scanning the lesson text for each anchor.
+    /// Build a `TutorSession` by parsing the exercise sidecar and checking
+    /// each exercise against the lesson text.
     ///
-    /// Returns `Err` (human-readable) if:
-    /// - the sidecar TOML is malformed, or
-    /// - any anchor text is not found in `lesson_text`.
+    /// Returns `Err` (human-readable) if the sidecar is malformed, a label is
+    /// missing or appears more than once, or an exercise has no `done`
+    /// condition and is not `manual` (or is `manual` and has one).
     pub fn load(
         lesson: u32,
         total_lessons: u32,
@@ -131,22 +255,43 @@ impl TutorSession {
             .map_err(|e| format!("tutor: lesson {lesson} exercises malformed: {e}"))?;
 
         let lines: Vec<&str> = lesson_text.lines().collect();
-
-        let mut anchor_lines = Vec::with_capacity(sidecar.exercises.len());
-        let mut initial_texts = Vec::with_capacity(sidecar.exercises.len());
-
         for ex in &sidecar.exercises {
-            let idx = lines
-                .iter()
-                .position(|l| l.trim() == ex.anchor.trim())
-                .ok_or_else(|| {
-                    format!(
-                        "tutor: lesson {lesson} exercise '{}': anchor not found: {:?}",
-                        ex.id, ex.anchor
-                    )
-                })?;
-            anchor_lines.push(idx);
-            initial_texts.push(lines[idx].to_owned());
+            let id = &ex.id;
+            let count = lines.iter().filter(|l| l.trim() == ex.label.trim()).count();
+            match count {
+                0 => {
+                    return Err(format!(
+                        "tutor: lesson {lesson} exercise '{id}': label not found: {:?}",
+                        ex.label
+                    ));
+                }
+                1 => {}
+                n => {
+                    return Err(format!(
+                        "tutor: lesson {lesson} exercise '{id}': label appears {n} times: {:?}",
+                        ex.label
+                    ));
+                }
+            }
+            if !is_label(&ex.label) {
+                return Err(format!(
+                    "tutor: lesson {lesson} exercise '{id}': a label starts with --->: {:?}",
+                    ex.label
+                ));
+            }
+            match (ex.done.manual, ex.done.has_conditions()) {
+                (false, false) => {
+                    return Err(format!(
+                        "tutor: lesson {lesson} exercise '{id}': `done` has no condition"
+                    ));
+                }
+                (true, true) => {
+                    return Err(format!(
+                        "tutor: lesson {lesson} exercise '{id}': a manual exercise has no other condition"
+                    ));
+                }
+                _ => {}
+            }
         }
 
         Ok(Self {
@@ -155,8 +300,6 @@ impl TutorSession {
             exercises: sidecar.exercises,
             current: 0,
             attempt_count: 0,
-            anchor_lines,
-            initial_texts,
             last_version: 0,
             lives: MAX_LIVES,
             score: 0,
@@ -176,6 +319,35 @@ impl TutorSession {
         self.exercises.get(self.current)
     }
 
+    /// Exercise `index`'s practice block in `lines`, or `None` when the
+    /// index is out of range or its label is gone.
+    pub fn block(&self, index: usize, lines: &[&str]) -> Option<PracticeBlock> {
+        practice_block(lines, &self.exercises.get(index)?.label)
+    }
+
+    /// Where the cursor goes when exercise `index` begins: column 0 of the
+    /// block's first line, or of the line below the label when the block is
+    /// empty.
+    pub fn start_position(&self, index: usize, lines: &[&str]) -> Option<(usize, usize)> {
+        self.block(index, lines).map(|b| (b.start, 0))
+    }
+
+    /// Whether exercise `index` is done in `lines` with the cursor at
+    /// `cursor`. `false` for a manual exercise, an index out of range, or a
+    /// label that is gone.
+    pub fn exercise_done(
+        &self,
+        index: usize,
+        lines: &[&str],
+        cursor: Option<(usize, usize)>,
+    ) -> bool {
+        let Some(ex) = self.exercises.get(index) else {
+            return false;
+        };
+        self.block(index, lines)
+            .is_some_and(|b| ex.done.holds(lines, &b, cursor))
+    }
+
     /// Auto-detect pass/fail against live buffer lines.  Awards score
     /// on pass (base + first-try bonus + speed bonus).  Increments
     /// `attempt_count` on failure.  Does NOT drain lives — that only
@@ -183,18 +355,11 @@ impl TutorSession {
     ///
     /// Returns `false` when the session is not `Active` or the lesson
     /// is already complete.
-    pub fn check(&mut self, lines: &[&str]) -> bool {
-        if self.state != TutorGameState::Active {
+    pub fn check(&mut self, lines: &[&str], cursor: Option<(usize, usize)>) -> bool {
+        if self.state != TutorGameState::Active || self.is_complete() {
             return false;
         }
-        let Some(ex) = self.exercises.get(self.current) else {
-            return false;
-        };
-        let anchor_idx = self.anchor_lines[self.current];
-        let current_text = lines.get(anchor_idx).copied().unwrap_or("");
-        let initial_text = self.initial_texts[self.current].as_str();
-
-        if ex.success.is_met(initial_text, current_text) {
+        if self.exercise_done(self.current, lines, cursor) {
             let base = 100u32;
             let first_try = if self.attempt_count == 0 { 50 } else { 0 };
             let speed = self
@@ -220,17 +385,11 @@ impl TutorSession {
         }
     }
 
-    /// Peek: is the success condition currently met?  Pure read — no
-    /// side effects.  Used by `do_tutor_advance` to decide whether an
-    /// explicit `<CR>` press is a valid advance or a penalised miss.
-    pub fn is_condition_met(&self, lines: &[&str]) -> bool {
-        let Some(ex) = self.exercises.get(self.current) else {
-            return false;
-        };
-        let anchor_idx = self.anchor_lines[self.current];
-        let current_text = lines.get(anchor_idx).copied().unwrap_or("");
-        let initial_text = self.initial_texts[self.current].as_str();
-        ex.success.is_met(initial_text, current_text)
+    /// Peek: is the current exercise done?  Pure read — no side effects.
+    /// Used by `do_tutor_advance` to decide whether an explicit `<CR>`
+    /// press is a valid advance or a penalised miss.
+    pub fn is_condition_met(&self, lines: &[&str], cursor: Option<(usize, usize)>) -> bool {
+        self.exercise_done(self.current, lines, cursor)
     }
 
     /// Drain one life on an explicit wrong attempt (`<CR>` press when
@@ -300,8 +459,7 @@ mod tests {
 
     const TOTAL: u32 = 7;
 
-    // T.2: verify that all shipped sidecar files parse correctly and
-    // that every anchor text is present in the matching lesson file.
+    // Every shipped sidecar parses and every label is in its lesson, once.
     macro_rules! sidecar_roundtrip {
         ($name:ident, $n:literal) => {
             #[test]
@@ -313,162 +471,211 @@ mod tests {
                     $n,
                     ".exercises.toml"
                 ));
-                TutorSession::load($n, TOTAL, lesson_text, exercises_toml).expect(concat!(
-                    "lesson-",
-                    $n,
-                    " sidecar should parse + all anchors found"
-                ));
+                if let Err(e) = TutorSession::load($n, TOTAL, lesson_text, exercises_toml) {
+                    panic!("lesson-{} sidecar: {e}", $n);
+                }
             }
         };
     }
 
-    sidecar_roundtrip!(all_anchors_found_lesson1, 1);
-    sidecar_roundtrip!(all_anchors_found_lesson2, 2);
-    sidecar_roundtrip!(all_anchors_found_lesson3, 3);
-    sidecar_roundtrip!(all_anchors_found_lesson4, 4);
-    sidecar_roundtrip!(all_anchors_found_lesson5, 5);
-    sidecar_roundtrip!(all_anchors_found_lesson6, 6);
-    sidecar_roundtrip!(all_anchors_found_lesson7, 7);
+    sidecar_roundtrip!(all_labels_found_lesson1, 1);
+    sidecar_roundtrip!(all_labels_found_lesson2, 2);
+    sidecar_roundtrip!(all_labels_found_lesson3, 3);
+    sidecar_roundtrip!(all_labels_found_lesson4, 4);
+    sidecar_roundtrip!(all_labels_found_lesson5, 5);
+    sidecar_roundtrip!(all_labels_found_lesson6, 6);
+    sidecar_roundtrip!(all_labels_found_lesson7, 7);
 
-    fn lesson_text() -> &'static str {
-        "Header line\n\
-         Some explanation text.\n\
-         --->  The quick brown fox jumps over the lazy dog.\n\
-         More explanation.\n\
-         --->  result = compute(some, arguments, here) + offset;\n"
-    }
+    const LESSON: &str = "\
+# Lesson
 
-    fn exercises_toml() -> &'static str {
-        r#"
+Some explanation.
+
+---> Fix it
+
+HELL0 WORLD
+
+---
+
+More prose.
+
+---> Delete args
+result = compute(some, args) + offset;
+---> Empty
+
+---
+";
+
+    const EXERCISES: &str = r#"
 [[exercises]]
-id          = "2.1"
-description = "Delete a word"
-anchor      = "--->  The quick brown fox jumps over the lazy dog."
-success     = "text_changed"
-hint        = "type d i w"
+id    = "1"
+title = "Fix it"
+label = "---> Fix it"
+[exercises.done]
+text = "HELLO WORLD"
 
 [[exercises]]
-id          = "2.2"
-description = "Delete function args"
-anchor      = "--->  result = compute(some, arguments, here) + offset;"
-success     = { text_not_contains = "some, arguments, here" }
-hint        = "type d a ("
-"#
+id    = "2"
+title = "Delete args"
+label = "---> Delete args"
+[exercises.done]
+lacks = ["some, args"]
+cursor_on = "result"
+
+[[exercises]]
+id    = "3"
+title = "Empty"
+label = "---> Empty"
+[exercises.done]
+manual = true
+"#;
+
+    fn lines(text: &str) -> Vec<&str> {
+        text.lines().collect()
     }
 
     #[test]
-    fn load_resolves_anchor_lines() {
-        let s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        assert_eq!(s.anchor_lines[0], 2);
-        assert_eq!(s.anchor_lines[1], 4);
+    fn a_block_runs_from_its_label_to_the_next_rule_trimmed() {
+        let l = lines(LESSON);
+        let b = practice_block(&l, "---> Fix it").unwrap();
+        assert_eq!(b.label_line, 4);
+        assert_eq!(b.text(&l), "HELL0 WORLD");
+    }
+
+    #[test]
+    fn a_label_ends_the_block_above_it() {
+        let l = lines(LESSON);
+        let b = practice_block(&l, "---> Delete args").unwrap();
+        assert_eq!(b.text(&l), "result = compute(some, args) + offset;");
+    }
+
+    #[test]
+    fn an_empty_block_sits_below_its_label() {
+        let l = lines(LESSON);
+        let b = practice_block(&l, "---> Empty").unwrap();
+        assert_eq!(b.start, b.label_line + 1);
+        assert_eq!(b.start, b.end);
+    }
+
+    #[test]
+    fn a_heading_does_not_end_a_block() {
+        let l = lines("---> Prefix\nitem\n## item\n---\n");
         assert_eq!(
-            s.initial_texts[0],
-            "--->  The quick brown fox jumps over the lazy dog."
+            practice_block(&l, "---> Prefix").unwrap().text(&l),
+            "item\n## item"
         );
     }
 
     #[test]
-    fn load_rejects_missing_anchor() {
-        let bad = r#"
+    fn a_code_lesson_uses_comment_labels_and_rules() {
+        let l = lines("// ---> One\nfn a() {}\n// ---> Two\nfn b() {}\n// ---\n");
+        assert_eq!(
+            practice_block(&l, "// ---> One").unwrap().text(&l),
+            "fn a() {}"
+        );
+        assert_eq!(
+            practice_block(&l, "// ---> Two").unwrap().text(&l),
+            "fn b() {}"
+        );
+    }
+
+    #[test]
+    fn a_missing_label_has_no_block() {
+        assert!(practice_block(&lines(LESSON), "---> Gone").is_none());
+    }
+
+    #[test]
+    fn edits_above_an_exercise_do_not_move_it() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        let edited = LESSON.replacen("Some explanation.\n", "", 1);
+        let edited = edited.replacen("HELL0", "HELLO", 1);
+        assert!(s.exercise_done(0, &lines(&edited), None));
+    }
+
+    #[test]
+    fn text_must_match_the_whole_block() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        assert!(!s.exercise_done(0, &lines(LESSON), None));
+        let close = LESSON.replacen("HELL0 WORLD", "HELLO WORLD!", 1);
+        assert!(!s.exercise_done(0, &lines(&close), None));
+    }
+
+    #[test]
+    fn every_condition_must_hold() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        let edited = LESSON.replacen("(some, args)", "", 1);
+        let l = lines(&edited);
+        let row = find_label(&l, "---> Delete args").unwrap() + 1;
+        assert!(
+            !s.exercise_done(1, &l, None),
+            "a cursor condition fails when the lesson is not focused"
+        );
+        assert!(
+            !s.exercise_done(1, &l, Some((row, 7))),
+            "cursor past the word"
+        );
+        assert!(s.exercise_done(1, &l, Some((row, 3))));
+        assert!(
+            !s.exercise_done(1, &lines(LESSON), Some((row, 3))),
+            "text still has the args"
+        );
+    }
+
+    #[test]
+    fn a_manual_exercise_is_never_done() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        assert!(s.exercises[2].is_manual());
+        assert!(!s.exercise_done(2, &lines(LESSON), Some((0, 0))));
+    }
+
+    #[test]
+    fn the_start_is_the_first_line_of_the_block() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        let l = lines(LESSON);
+        assert_eq!(s.start_position(0, &l), Some((6, 0)));
+        let empty = s.block(2, &l).unwrap();
+        assert_eq!(s.start_position(2, &l), Some((empty.label_line + 1, 0)));
+    }
+
+    #[test]
+    fn load_rejects_a_missing_or_repeated_label() {
+        let missing = EXERCISES.replacen("---> Fix it", "---> Not there", 1);
+        assert!(TutorSession::load(1, TOTAL, LESSON, &missing).is_err());
+        let twice = format!("{LESSON}---> Fix it\n");
+        let err = TutorSession::load(1, TOTAL, &twice, EXERCISES).unwrap_err();
+        assert!(err.contains("2 times"), "{err}");
+    }
+
+    #[test]
+    fn load_rejects_a_done_with_nothing_to_check() {
+        let bare = r#"
 [[exercises]]
-id = "x"
-description = "test"
-anchor = "THIS LINE DOES NOT EXIST IN THE LESSON"
-success = "text_changed"
-hint = "n/a"
+id = "1"
+title = "t"
+label = "---> Fix it"
+[exercises.done]
 "#;
-        assert!(TutorSession::load(2, TOTAL, lesson_text(), bad).is_err());
+        let err = TutorSession::load(1, TOTAL, LESSON, bare).unwrap_err();
+        assert!(err.contains("no condition"), "{err}");
     }
 
     #[test]
-    fn success_text_changed() {
-        let c = SuccessCondition::TextChanged;
-        assert!(!c.is_met("original", "original"));
-        assert!(c.is_met("original", "modified"));
+    fn load_rejects_a_manual_exercise_with_conditions() {
+        let both = EXERCISES.replacen("manual = true", "manual = true\nlacks = [\"x\"]", 1);
+        assert!(TutorSession::load(1, TOTAL, LESSON, &both).is_err());
     }
 
     #[test]
-    fn success_text_contains() {
-        let c = SuccessCondition::TextContains("dog".into());
-        assert!(c.is_met("", "the lazy dog"));
-        assert!(!c.is_met("", "the lazy cat"));
-    }
-
-    #[test]
-    fn success_text_not_contains() {
-        let c = SuccessCondition::TextNotContains("REMOVE".into());
-        assert!(c.is_met("has REMOVE", "gone"));
-        assert!(!c.is_met("has REMOVE", "still REMOVE here"));
-    }
-
-    #[test]
-    fn success_text_equals() {
-        let c = SuccessCondition::TextEquals("exact".into());
-        assert!(c.is_met("", "exact"));
-        assert!(!c.is_met("", "exact "));
-    }
-
-    #[test]
-    fn success_manual_advance_never_auto() {
-        let c = SuccessCondition::ManualAdvance;
-        assert!(!c.is_met("", ""));
-        assert!(!c.is_met("anything", "completely different"));
-    }
-
-    #[test]
-    fn check_increments_attempt_count_on_failure() {
-        let mut s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        let lines: Vec<&str> = lesson_text().lines().collect();
-        assert!(!s.check(&lines));
-        assert_eq!(s.attempt_count, 1);
-        assert!(!s.check(&lines));
-        assert_eq!(s.attempt_count, 2);
-    }
-
-    #[test]
-    fn check_succeeds_when_anchor_line_changed() {
-        let mut s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        let edited = "Header line\n\
-                      Some explanation text.\n\
-                      --->  The brown fox jumps over the lazy dog.\n\
-                      More explanation.\n\
-                      --->  result = compute(some, arguments, here) + offset;\n";
-        let lines: Vec<&str> = edited.lines().collect();
-        assert!(s.check(&lines));
-    }
-
-    #[test]
-    fn advance_increments_current_and_resets_count() {
-        let mut s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        let lines: Vec<&str> = lesson_text().lines().collect();
-        s.check(&lines); // bumps attempt_count to 1
-        s.advance();
-        assert_eq!(s.current, 1);
-        assert_eq!(s.attempt_count, 0);
-    }
-
-    #[test]
-    fn retreat_returns_to_previous() {
-        let mut s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        s.advance();
-        assert_eq!(s.current, 1);
+    fn advance_and_retreat_move_the_current_exercise() {
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
         s.retreat();
         assert_eq!(s.current, 0);
-    }
-
-    #[test]
-    fn retreat_noop_at_zero() {
-        let mut s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        s.retreat();
-        assert_eq!(s.current, 0);
-    }
-
-    #[test]
-    fn is_complete_after_all_advances() {
-        let mut s = TutorSession::load(2, TOTAL, lesson_text(), exercises_toml()).unwrap();
-        assert!(!s.is_complete());
         s.advance();
-        assert!(!s.is_complete());
+        s.advance();
+        assert_eq!(s.current, 2);
+        s.retreat();
+        assert_eq!(s.current, 1);
+        s.advance();
         s.advance();
         assert!(s.is_complete());
         assert!(s.current_exercise().is_none());

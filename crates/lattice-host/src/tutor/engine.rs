@@ -137,7 +137,7 @@ impl Editor {
     /// - **Condition NOT met**: drain one life. If lives hit 0 the
     ///   session transitions to `GameOver` and the headerline updates.
     pub fn do_tutor_advance(&mut self) -> Vec<RendererSignal> {
-        use crate::tutor::{SuccessCondition, TutorGameState};
+        use crate::tutor::TutorGameState;
 
         let buffer_id = self.document_buffer_id;
         let Some(mut session) = self
@@ -164,10 +164,7 @@ impl Editor {
             return self.tutor_open_next_or_complete(session);
         }
 
-        let is_manual = matches!(
-            session.current_exercise().map(|e| &e.success),
-            Some(SuccessCondition::ManualAdvance)
-        );
+        let is_manual = session.current_exercise().is_some_and(|e| e.is_manual());
 
         if is_manual {
             session.advance();
@@ -180,10 +177,10 @@ impl Editor {
 
         // Peek: is the condition currently met?
         let text = self.document.snapshot().buffer.as_string();
-        let owned: Vec<String> = text.lines().map(|l| l.to_owned()).collect();
-        let lines: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+        let lines: Vec<&str> = text.lines().collect();
+        let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
 
-        if session.is_condition_met(&lines) {
+        if session.is_condition_met(&lines, cursor) {
             session.advance();
             self.buffer_locals
                 .entry(buffer_id)
@@ -322,9 +319,9 @@ impl Editor {
         }
         session.last_version = current_version;
         let text = self.document.snapshot().buffer.as_string();
-        let owned: Vec<String> = text.lines().map(|l| l.to_owned()).collect();
-        let lines: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
-        let success = session.check(&lines);
+        let lines: Vec<&str> = text.lines().collect();
+        let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
+        let success = session.check(&lines, cursor);
         let kind = if success {
             crate::tutor::TutorHudKind::StageClear
         } else {

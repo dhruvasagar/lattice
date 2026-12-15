@@ -10,4 +10,7 @@ pub use mode::{
     register_tutor_modes, render_tutor_headerline,
 };
 pub use scores::TutorScores;
-pub use session::{MAX_LIVES, SuccessCondition, TutorExercise, TutorGameState, TutorSession};
+pub use session::{
+    Done, MAX_LIVES, PracticeBlock, TutorExercise, TutorGameState, TutorSession, find_label,
+    practice_block,
+};

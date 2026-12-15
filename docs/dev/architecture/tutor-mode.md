@@ -68,12 +68,15 @@ writes the lesson to a temp file and opens it, so the user edits a copy.
 An exercise is found by its **label**: a line starting with `--->` that is
 unique in the lesson. The user is never asked to edit a label. The **practice
 block** is every line after the label up to the next *stop line*, with blank
-lines trimmed from both ends. A stop line is a heading (`#`), a rule (`---`) or
-another label.
+lines trimmed from both ends. A stop line is a `---` rule or another label. In
+a lesson written as code, these are `// ---` and `// --->`. Headings are not
+stop lines, because practice text may start with `#` (block-inserting `## `
+does exactly that).
 
 Exercises are found by text, not by line number, so deleting or adding lines
-anywhere does not move them. A lesson must therefore end each section with its
-practice block. Prose after the block would be read as part of it.
+anywhere does not move them. A lesson should therefore end each section with
+its practice block. Prose after the block is read as part of it, so a check on
+such a block uses `contains` and `lacks` rather than `text`.
 
 If the label has been deleted, the exercise cannot be found. The headerline
 says so and suggests `:tutor N` to start the lesson again.
@@ -162,8 +165,15 @@ high score and "NEW RECORD" when beaten. `<CR>` then opens the next lesson.
 
 | Key | Action |
 |---|---|
-| `<CR>` / `<C-j>` / `:tutor-next` | Skip the exercise: no stars. Needs pressing twice: the first press arms it and the headerline says so. A habitual Enter must not cost stars. On the lesson card, opens the next lesson. |
+| `<C-s>` / `:tutor-skip` | Skip the exercise: no stars. |
 | `<C-k>` / `:tutor-prev` | Go back one exercise and restore its practice block to the lesson's text, so it can be done again. |
+| `<CR>` / `<C-j>` | Their usual motion, except on the lesson card, where they open the next lesson (`:tutor-next`). |
+
+Skipping is not on `<CR>` or `<C-j>`. People press those out of habit, and a
+habit must not cost an exercise. `<C-s>` is a deliberate chord, so one press
+skips (decided 2026-12-15). The TUI runs in raw mode, which turns terminal
+flow control off, so `<C-s>` reaches the editor. On the card nothing is left to
+lose, so Enter is safe there.
 
 ---
 
@@ -176,6 +186,10 @@ one per key pressed, plus one per follow-up action the key queues (`v` queues
 its Visual entry). Both renderers and `Editor::dispatch_chord` go through the
 same path, so the TUI, GPUI and tests count alike. Nested actions, a macro
 replay's for instance, are not counted. `@a` costs the moves it takes to type it.
+Renderer housekeeping is not counted either: `EnsureCursorVisible`,
+`SetViewportHeight` and the like, the same set that leaves the partial chord
+alone. GPUI dispatches `EnsureCursorVisible` on every painted frame, so counting
+it would charge you for idle frames.
 
 The counter is `Editor::moves`: one `u64`, incremented always. The tutor reads
 how much it changed. It is called moves, not keys, because follow-ups count. Par

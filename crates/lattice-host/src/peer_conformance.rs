@@ -476,11 +476,11 @@ pub fn a_tutor_exercise_costs_its_par<P: PeerUnderTest>() {
     let scores = temp_path("tutor-scores");
     peer.editor_mut().tutor_scores_path = Some(scores.clone());
     press(&mut peer, ":tutor 3<CR>");
-    play(&mut peer, "3.1.1");
-    while session(&peer).exercises[session(&peer).current].id != "3.4.1" {
+    play(&mut peer, "3.1");
+    while session(&peer).exercises[session(&peer).current].id != "3.10" {
         press(&mut peer, "<C-s>");
     }
-    play(&mut peer, "3.4.1");
+    play(&mut peer, "3.10");
     let _ = std::fs::remove_file(&scores);
 }
 

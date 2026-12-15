@@ -32,7 +32,7 @@ Prefix: **TU**.
 | TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, `<C-s>` skips, `<C-k>` goes back and restores the block, `<CR>`/`<C-j>` stay motions, result flash, lesson card, injectable scores path; lives and timer removed | ✅ |
 | TU.3 | Scoring: the move counter, par, stars, hint past 2 × par | ✅ |
 | TU.3b | One section at a time: a section view (one-excerpt multibuffer with `narrow-mode`) re-pointed per section; `<C-j>` next section once clear, `<C-k>` previous; `:tutor-prev` keeps the per-exercise redo | ✅ |
-| TU.4 | More checks: `used` (command log), `options`, `panes` | 📝 |
+| TU.4 | More checks: `used` (command log), `options`, `panes` | ✅ |
 | TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
 | TU.6 | Lessons 2 and 3 rewritten | 📝 |
 | TU.7 | Lessons 4 and 5 rewritten | 📝 |
@@ -150,6 +150,15 @@ section is clear and points at `<C-s>`; `<C-k>` is the previous section. Design
   renamed command fails the sidecar test.
 - `options` via the resolved option values for the tutor buffer; `panes` via
   the pane tree.
+- **As built:** the session reads the editor through a `World` trait
+  (`TextOnly` and a fixed world in unit tests). The check key became a
+  `CheckKey` struct: text version, cursor, command count, pane count and
+  resolved-options version, since `:set` and `<C-w>v` change no text and
+  `<C-w>v` is a window action that never reaches the command log. The log
+  restarts at each seat. Converted 4.3 (`used`), 5.1.1 (`panes`), 7.2.1 and
+  7.2.2 (`options` + `used`) to prove each condition in the play-through;
+  7.2.1/7.2.2 now ask for `:set nonumber` and `:set tabstop=8`, because
+  `number` and `tabstop=4` are the defaults.
 
 ## TU.5–TU.8 — lessons
 

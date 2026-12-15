@@ -675,6 +675,10 @@ pub struct Editor {
     /// The lesson's section view: where the lesson is played, one section at
     /// a time. The session stays on `tutor_buffer`.
     pub tutor_view: Option<BufferId>,
+    /// Commands run since the current tutor exercise began, recorded at
+    /// `dispatch_invocation` while a lesson is open; what a `used` check
+    /// reads.
+    pub tutor_log: Vec<lattice_grammar::CommandId>,
     /// Where tutor high scores are read and written. `None` uses the file
     /// under the config home; tests point it at a scratch file.
     pub tutor_scores_path: Option<std::path::PathBuf>,

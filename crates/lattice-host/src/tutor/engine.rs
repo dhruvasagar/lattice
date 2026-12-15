@@ -119,6 +119,14 @@ impl Editor {
                     return signals;
                 }
             };
+        let registry = self.registry.load_full();
+        if let Err(e) = session.resolve(
+            |name| registry.id_by_name(name),
+            |name| self.config.lookup(name).is_some(),
+        ) {
+            self.set_message(EchoLevel::Error, e);
+            return signals;
+        }
         session.high_score = self.tutor_scores_file().map_or(0, |p| {
             crate::tutor::TutorScores::load_or_default(&p).high_score(lesson_num)
         });
@@ -443,7 +451,9 @@ impl Editor {
                         == Some(session.section);
                 session.label_missing = session.block(session.current, &lines).is_none();
                 let at = Some((cursor.line as usize, cursor.byte as usize));
-                if on_screen && session.exercise_done(session.current, &lines, at) {
+                if on_screen
+                    && session.exercise_done(session.current, &lines, at, &self.tutor_world())
+                {
                     let outcome = session.done_now(self.moves);
                     session.finish_current(outcome);
                     self.tutor_seat_current(&mut session);
@@ -517,9 +527,11 @@ impl Editor {
     /// document its section heading goes to the top of the view as well.
     /// Only moves the cursor when the lesson is the focused pane.
     fn tutor_seat_current(&mut self, session: &mut TutorSession) {
-        // The new exercise's moves start from here, even off-screen.
+        // The new exercise's moves and commands start from here, even
+        // off-screen.
         session.started_at = self.moves;
         session.hint_shown = false;
+        self.tutor_log.clear();
         let Some(frame) = self.tutor_frame() else {
             return;
         };
@@ -531,7 +543,10 @@ impl Editor {
         };
         while !session.is_complete() && on_screen(session) {
             let start = session.start_position(session.current, &lines);
-            if start.is_some_and(|s| session.exercise_done(session.current, &lines, Some(s))) {
+            let world = self.tutor_world();
+            if start
+                .is_some_and(|s| session.exercise_done(session.current, &lines, Some(s), &world))
+            {
                 session.finish_current(Outcome::DoneEarly);
                 continue;
             }
@@ -661,6 +676,24 @@ impl Editor {
         )
     }
 
+    /// The editor state the tutor's checks read: what ran, options, panes.
+    pub fn tutor_world(&self) -> impl crate::tutor::World + '_ {
+        EditorWorld { editor: self }
+    }
+
+    /// Option `name` as `:set name?` shows it in the focused pane: the
+    /// buffer's own value when it has one, else the global one.
+    fn tutor_option(&self, name: &str) -> Option<String> {
+        let opt = self.config.lookup(name)?;
+        let key = self.config.key_for_name(name)?;
+        let local = self
+            .buffer_local_overrides
+            .get(&self.active_pane_buffer_id())
+            .and_then(|set| set.iter().filter(|ov| ov.key == key).last())
+            .and_then(|ov| opt.format_erased_value(&ov.value));
+        Some(local.unwrap_or_else(|| opt.get_formatted()))
+    }
+
     /// The live session and the buffer it is on.
     fn tutor_session(&self) -> Option<(BufferId, TutorSession)> {
         let buffer_id = self.tutor_buffer?;
@@ -745,6 +778,23 @@ impl Editor {
     }
 }
 
+/// The tutor's view of the editor, for `used`, `options` and `panes`.
+struct EditorWorld<'a> {
+    editor: &'a Editor,
+}
+
+impl crate::tutor::World for EditorWorld<'_> {
+    fn ran(&self, id: lattice_grammar::CommandId) -> bool {
+        self.editor.tutor_log.contains(&id)
+    }
+    fn option(&self, name: &str) -> Option<String> {
+        self.editor.tutor_option(name)
+    }
+    fn panes(&self) -> usize {
+        self.editor.pane_tree.leaves().len()
+    }
+}
+
 /// Where the lesson is played: the lesson buffer `source`, or its section
 /// `view`, whose first line is lesson line `offset`.
 #[derive(Debug, Clone, Copy)]
@@ -755,12 +805,16 @@ struct TutorFrame {
 }
 
 impl TutorFrame {
-    /// What a check is keyed on: the focused pane's text version and the
-    /// cursor in lesson coordinates. The pane's version moves with each
-    /// edit at once, where the lesson buffer's lags the section view.
-    fn stamp(self, editor: &Editor) -> (u64, u32, u32) {
+    /// What a check is keyed on now, in this frame.
+    fn stamp(self, editor: &Editor) -> crate::tutor::CheckKey {
         let c = self.to_source(editor.cursor);
-        (editor.document.text_version(), c.line, c.byte)
+        crate::tutor::CheckKey {
+            text: editor.document.text_version(),
+            cursor: (c.line, c.byte),
+            commands: editor.tutor_log.len(),
+            panes: editor.pane_tree.leaves().len(),
+            options: editor.resolved_options_version,
+        }
     }
 
     /// A position in the focused pane, as a position in the lesson.

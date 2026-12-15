@@ -66,13 +66,14 @@ Three forms, by type:
 Many options have vim-style short aliases: `nu` for `number`, `rnu`
 for `relativenumber`, `ts` for `tabstop`.
 
-**Exercise 1:** Turn on absolute line numbers.
+**Exercise 1:** Line numbers are on. Turn them off, and watch the gutter go.
+(`:set number` brings them back.)
 
----> Run :set number  to turn on line numbers.
+---> Run :set nonumber  to turn off line numbers.
 
-**Exercise 2:** Set the tab width to 4 columns.
+**Exercise 2:** The tab width is 4 columns. Make it 8.
 
----> Run :set tabstop=4  to set the tab width.
+---> Run :set tabstop=8  to set the tab width.
 
 ---
 

@@ -48852,6 +48852,11 @@ impl Editor {
         mut inv: lattice_grammar::CommandInvocation,
         out: &mut DispatchOutcome,
     ) {
+        // Every command reaches here, from a key, the `:` line or a macro,
+        // so this is where a tutor `used` check learns what ran.
+        if self.tutor_buffer.is_some() {
+            self.tutor_log.push(inv.command);
+        }
         // K.3.5 (2026-06-02): missing-required-arg short-circuit.
         //
         // Some keymap bindings (notably the K.3 help-prefix

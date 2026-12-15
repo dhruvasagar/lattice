@@ -70,14 +70,18 @@ Each exercise has a `--->` label in the lesson, and its **practice text** sits
 below it. When an exercise begins, the tutor puts the cursor on its practice
 text.
 
-Do what the lesson asks. The tutor checks after every key, and once the text
-is right, and you are back in Normal mode, it moves you on by itself. Nothing
+Do what the lesson asks. The tutor checks after every key, and once the work
+is right, and you are back in Normal mode, it moves you on by itself. It
+checks more than text: that you ran the command the lesson is about, that an
+option is set (`:set nonumber`), or that you have split the window. An
+exercise that sends you to a help page or a list is checked when you come
+back to the lesson. Nothing
 to confirm. A wrong edit costs nothing: undo it or fix it. You can also do an
 exercise further down while you are still reading. It counts as **done early**
 when you get to it.
 
-A few exercises cannot be checked from the text: copying to the system
-clipboard, or re-indenting where the result depends on your settings. The
+A few exercises cannot be checked: copying to the system clipboard, or
+re-indenting where the result depends on your settings. The
 headerline marks those `(<C-s> when done)`. Do them, then press `<C-s>`.
 
 - `<C-s>` skips the current exercise. It scores nothing. When that was the

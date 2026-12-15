@@ -7,8 +7,10 @@ id       = "5.1.1"
 title    = "Split vertically:  <C-w> v"
 label    = "---> Press <C-w> v to open a vertical split."
 hint     = "<C-w>v splits; <C-w>h/<C-w>l navigate left/right; <C-w>q closes"
+solution = "<C-w>v"
+par      = 3
 [exercises.done]
-manual = true
+panes = 2
 
 [[exercises]]
 id       = "5.1.2"

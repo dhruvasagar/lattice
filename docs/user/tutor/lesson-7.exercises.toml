@@ -20,19 +20,25 @@ manual = true
 
 [[exercises]]
 id       = "7.2.1"
-title    = "Turn on line numbers:  :set number"
-label    = "---> Run :set number  to turn on line numbers."
-hint     = ":set number turns the boolean on; :set nonumber turns it off (nu alias)"
+title    = "Turn off line numbers:  :set nonumber"
+label    = "---> Run :set nonumber  to turn off line numbers."
+hint     = "booleans take a no prefix to turn off: :set nonumber (nonu)"
+solution = ":set nonumber<CR>"
+par      = 16
 [exercises.done]
-manual = true
+used    = ["ex:set"]
+options = { number = "false" }
 
 [[exercises]]
 id       = "7.2.2"
-title    = "Set the tab width:  :set tabstop=4"
-label    = "---> Run :set tabstop=4  to set the tab width."
-hint     = "value options use =, no spaces; :set tabstop=4 (ts alias)"
+title    = "Set the tab width:  :set tabstop=8"
+label    = "---> Run :set tabstop=8  to set the tab width."
+hint     = "value options use =, no spaces: :set tabstop=8 (ts=8)"
+solution = ":set tabstop=8<CR>"
+par      = 17
 [exercises.done]
-manual = true
+used    = ["ex:set"]
+options = { tabstop = "8" }
 
 [[exercises]]
 id       = "7.3"

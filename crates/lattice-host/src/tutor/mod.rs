@@ -11,6 +11,6 @@ pub use mode::{
 };
 pub use scores::{TutorScores, default_scores_path};
 pub use session::{
-    Done, Flash, Outcome, PracticeBlock, Section, SectionMap, SectionNote, TutorExercise,
-    TutorSession, find_label, practice_block, section_of, section_title,
+    CheckKey, Done, Flash, Outcome, PracticeBlock, Section, SectionMap, SectionNote, TextOnly,
+    TutorExercise, TutorSession, World, find_label, practice_block, section_of, section_title,
 };

@@ -5,7 +5,10 @@
 //! (`engine.rs`) keeps a [`TutorSession`] as a buffer-local and evaluates the
 //! current exercise against the lesson buffer's text and cursor.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use lattice_grammar::CommandId;
 
 use serde::Deserialize;
 
@@ -104,6 +107,17 @@ pub struct Done {
     /// The cursor sits inside the first occurrence of this in the block.
     #[serde(default)]
     pub cursor_on: Option<String>,
+    /// Each of these commands, by registry name (`ex:set`), ran since the
+    /// exercise began. Names are checked when the lesson opens.
+    #[serde(default)]
+    pub used: Vec<String>,
+    /// Each option resolves to this value, written as `:set name?` shows
+    /// it (`true`, `4`). Names are checked when the lesson opens.
+    #[serde(default)]
+    pub options: BTreeMap<String, String>,
+    /// At least this many panes are open.
+    #[serde(default)]
+    pub panes: Option<usize>,
     /// Nothing can be checked: the exercise is skip-only and scores nothing.
     #[serde(default)]
     pub manual: bool,
@@ -115,19 +129,40 @@ impl Done {
             || !self.contains.is_empty()
             || !self.lacks.is_empty()
             || self.cursor_on.is_some()
+            || !self.used.is_empty()
+            || !self.options.is_empty()
+            || self.panes.is_some()
     }
 
     /// Whether every condition holds. `cursor` is `(line, byte)` in the
     /// lesson buffer, or `None` when that buffer is not the one focused, in
-    /// which case a cursor condition cannot hold. Always `false` for a
-    /// `manual` exercise.
+    /// which case a cursor condition cannot hold. `used` holds the
+    /// `CommandId`s the `used` names resolved to, in order; the editor's
+    /// state comes from `world`. Always `false` for a `manual` exercise.
     pub fn holds(
         &self,
         lines: &[&str],
         block: &PracticeBlock,
         cursor: Option<(usize, usize)>,
+        used: &[CommandId],
+        world: &dyn World,
     ) -> bool {
         if self.manual {
+            return false;
+        }
+        // Unresolved names never hold: a lesson that skipped `resolve`
+        // cannot pass an exercise it could not check.
+        if used.len() != self.used.len() || !used.iter().all(|id| world.ran(*id)) {
+            return false;
+        }
+        if !self
+            .options
+            .iter()
+            .all(|(name, value)| world.option(name).as_deref() == Some(value.as_str()))
+        {
+            return false;
+        }
+        if self.panes.is_some_and(|n| world.panes() < n) {
             return false;
         }
         let text = block.text(lines);
@@ -154,6 +189,51 @@ impl Done {
             }
         }
         true
+    }
+}
+
+/// What a check is keyed on: the exercise is checked again only when one of
+/// these has moved since the last check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckKey {
+    /// The focused pane's text version. It moves with each edit at once,
+    /// where the lesson buffer's lags the section view.
+    pub text: u64,
+    /// The cursor in lesson coordinates, `(line, byte)`.
+    pub cursor: (u32, u32),
+    /// Commands run since the exercise began: `:set` or `:help` can be the
+    /// whole of an answer and change no text.
+    pub commands: usize,
+    /// Panes open: `<C-w>v` is a window action, not a command.
+    pub panes: usize,
+    /// The editor's resolved-options version: options can change without a
+    /// command, from a picker say.
+    pub options: u64,
+}
+
+/// The editor state a check reads beyond the lesson's text.
+pub trait World {
+    /// Command `id` ran since the current exercise began.
+    fn ran(&self, id: CommandId) -> bool;
+    /// Option `name`'s value in the focused pane, as `:set name?` shows it.
+    fn option(&self, name: &str) -> Option<String>;
+    /// Panes open.
+    fn panes(&self) -> usize;
+}
+
+/// A world where nothing has run, no option is known and one pane is open:
+/// enough for checks that read only the text.
+pub struct TextOnly;
+
+impl World for TextOnly {
+    fn ran(&self, _id: CommandId) -> bool {
+        false
+    }
+    fn option(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn panes(&self) -> usize {
+        1
     }
 }
 
@@ -420,6 +500,9 @@ pub struct TutorSession {
     /// Each exercise's practice block as the lesson ships it, so going back
     /// to an exercise can restore it.
     pub originals: Arc<[String]>,
+    /// Each exercise's `used` names as `CommandId`s, set by
+    /// [`Self::resolve`]. Empty until then.
+    pub used_ids: Arc<[Vec<CommandId>]>,
     /// Index of the current exercise; `exercises.len()` once the lesson is
     /// complete.
     pub current: usize,
@@ -429,7 +512,7 @@ pub struct TutorSession {
     pub flash: Option<Flash>,
     /// `(text version, cursor line, cursor byte)` at the last check, so a move
     /// that changed neither is not checked again.
-    pub last_stamp: Option<(u64, u32, u32)>,
+    pub last_stamp: Option<CheckKey>,
     /// The current exercise's label could not be found in the buffer.
     pub label_missing: bool,
     /// All-time high score for this lesson, read when the lesson opens.
@@ -527,6 +610,7 @@ impl TutorSession {
             total_lessons,
             exercises: sidecar.exercises.into(),
             originals: originals.into(),
+            used_ids: Arc::from(Vec::new()),
             current: 0,
             results: vec![None; n],
             flash: None,
@@ -668,12 +752,49 @@ impl TutorSession {
         index: usize,
         lines: &[&str],
         cursor: Option<(usize, usize)>,
+        world: &dyn World,
     ) -> bool {
         let Some(ex) = self.exercises.get(index) else {
             return false;
         };
+        let used = self.used_ids.get(index).map_or(&[][..], Vec::as_slice);
         self.block(index, lines)
-            .is_some_and(|b| ex.done.holds(lines, &b, cursor))
+            .is_some_and(|b| ex.done.holds(lines, &b, cursor, used, world))
+    }
+
+    /// Check the names the sidecar uses against the editor: each `used`
+    /// command must be registered and each `options` name known. `command`
+    /// maps a registry name to its id; `option_known` says whether an
+    /// option exists. An unknown name is an error, as a missing label is,
+    /// so a renamed command fails the lesson test rather than leaving an
+    /// exercise that can never pass.
+    pub fn resolve(
+        &mut self,
+        command: impl Fn(&str) -> Option<CommandId>,
+        option_known: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let mut ids = Vec::with_capacity(self.exercises.len());
+        for ex in self.exercises.iter() {
+            let mut resolved = Vec::with_capacity(ex.done.used.len());
+            for name in &ex.done.used {
+                let id = command(name).ok_or_else(|| {
+                    format!(
+                        "tutor: lesson {} exercise '{}': no command named {name:?}",
+                        self.lesson, ex.id
+                    )
+                })?;
+                resolved.push(id);
+            }
+            if let Some(name) = ex.done.options.keys().find(|n| !option_known(n)) {
+                return Err(format!(
+                    "tutor: lesson {} exercise '{}': no option named {name:?}",
+                    self.lesson, ex.id
+                ));
+            }
+            ids.push(resolved);
+        }
+        self.used_ids = ids.into();
+        Ok(())
     }
 
     /// End the current exercise with `outcome`, flash it and make the next
@@ -869,15 +990,15 @@ manual = true
         let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
         let edited = LESSON.replacen("Some explanation.\n", "", 1);
         let edited = edited.replacen("HELL0", "HELLO", 1);
-        assert!(s.exercise_done(0, &lines(&edited), None));
+        assert!(s.exercise_done(0, &lines(&edited), None, &TextOnly));
     }
 
     #[test]
     fn text_must_match_the_whole_block() {
         let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
-        assert!(!s.exercise_done(0, &lines(LESSON), None));
+        assert!(!s.exercise_done(0, &lines(LESSON), None, &TextOnly));
         let close = LESSON.replacen("HELL0 WORLD", "HELLO WORLD!", 1);
-        assert!(!s.exercise_done(0, &lines(&close), None));
+        assert!(!s.exercise_done(0, &lines(&close), None, &TextOnly));
     }
 
     #[test]
@@ -887,16 +1008,16 @@ manual = true
         let l = lines(&edited);
         let row = find_label(&l, "---> Delete args").unwrap() + 1;
         assert!(
-            !s.exercise_done(1, &l, None),
+            !s.exercise_done(1, &l, None, &TextOnly),
             "a cursor condition fails when the lesson is not focused"
         );
         assert!(
-            !s.exercise_done(1, &l, Some((row, 7))),
+            !s.exercise_done(1, &l, Some((row, 7)), &TextOnly),
             "cursor past the word"
         );
-        assert!(s.exercise_done(1, &l, Some((row, 3))));
+        assert!(s.exercise_done(1, &l, Some((row, 3)), &TextOnly));
         assert!(
-            !s.exercise_done(1, &lines(LESSON), Some((row, 3))),
+            !s.exercise_done(1, &lines(LESSON), Some((row, 3)), &TextOnly),
             "text still has the args"
         );
     }
@@ -905,7 +1026,7 @@ manual = true
     fn a_manual_exercise_is_never_done() {
         let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
         assert!(s.exercises[2].is_manual());
-        assert!(!s.exercise_done(2, &lines(LESSON), Some((0, 0))));
+        assert!(!s.exercise_done(2, &lines(LESSON), Some((0, 0)), &TextOnly));
     }
 
     #[test]
@@ -1131,5 +1252,111 @@ label = "---> Fix it"
         assert!(secs[2].is_empty());
         assert_eq!(secs[3].start, 4);
         assert_eq!(section_of(&secs, 3), 1, "`b` now belongs to One");
+    }
+
+    /// A world with fixed answers, for the checks that read the editor.
+    struct Fixed {
+        ran: Vec<CommandId>,
+        options: Vec<(&'static str, &'static str)>,
+        panes: usize,
+    }
+
+    impl World for Fixed {
+        fn ran(&self, id: CommandId) -> bool {
+            self.ran.contains(&id)
+        }
+        fn option(&self, name: &str) -> Option<String> {
+            self.options
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| (*v).to_owned())
+        }
+        fn panes(&self) -> usize {
+            self.panes
+        }
+    }
+
+    const STATE_LESSON: &str = "# L\n\n---> Turn on numbers\n\n---> Split\n\n";
+    const STATE_EXERCISES: &str = r#"
+[[exercises]]
+id = "1"
+title = "numbers"
+label = "---> Turn on numbers"
+[exercises.done]
+used = ["ex:set"]
+options = { number = "true" }
+
+[[exercises]]
+id = "2"
+title = "split"
+label = "---> Split"
+[exercises.done]
+panes = 2
+"#;
+
+    fn state_session() -> TutorSession {
+        let mut s = TutorSession::load(1, 1, STATE_LESSON, STATE_EXERCISES).unwrap();
+        s.resolve(
+            |n| (n == "ex:set").then_some(CommandId::new(7)),
+            |n| n == "number",
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn used_and_options_must_both_hold() {
+        let s = state_session();
+        let l = lines(STATE_LESSON);
+        let world = |ran: Vec<CommandId>, number: &'static str| Fixed {
+            ran,
+            options: vec![("number", number)],
+            panes: 1,
+        };
+        assert!(
+            !s.exercise_done(0, &l, None, &world(vec![], "true")),
+            "not run"
+        );
+        assert!(
+            !s.exercise_done(0, &l, None, &world(vec![CommandId::new(7)], "false")),
+            "run, but the option is off"
+        );
+        assert!(s.exercise_done(0, &l, None, &world(vec![CommandId::new(7)], "true")));
+    }
+
+    #[test]
+    fn panes_counts_at_least() {
+        let s = state_session();
+        let l = lines(STATE_LESSON);
+        let panes = |n| Fixed {
+            ran: vec![],
+            options: vec![],
+            panes: n,
+        };
+        assert!(!s.exercise_done(1, &l, None, &panes(1)));
+        assert!(s.exercise_done(1, &l, None, &panes(2)));
+        assert!(s.exercise_done(1, &l, None, &panes(3)));
+    }
+
+    #[test]
+    fn unresolved_names_never_hold() {
+        let s = TutorSession::load(1, 1, STATE_LESSON, STATE_EXERCISES).unwrap();
+        let w = Fixed {
+            ran: vec![CommandId::new(7)],
+            options: vec![("number", "true")],
+            panes: 1,
+        };
+        assert!(!s.exercise_done(0, &lines(STATE_LESSON), None, &w));
+    }
+
+    #[test]
+    fn an_unknown_command_or_option_fails_the_lesson() {
+        let mut s = TutorSession::load(1, 1, STATE_LESSON, STATE_EXERCISES).unwrap();
+        let e = s.resolve(|_| None, |_| true).unwrap_err();
+        assert!(e.contains("no command named \"ex:set\""), "{e}");
+        let e = s
+            .resolve(|_| Some(CommandId::new(7)), |_| false)
+            .unwrap_err();
+        assert!(e.contains("no option named \"number\""), "{e}");
     }
 }

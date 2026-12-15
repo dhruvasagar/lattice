@@ -39,8 +39,10 @@ id       = "4.3"
 title    = "Browse all options:  :options"
 label    = "---> Run :options  to see the typed option registry."
 hint     = ":options opens a customize-style buffer; q or <Esc> to close"
+solution = ":options<CR><Esc>"
+par      = 11
 [exercises.done]
-manual = true
+used = ["ex:options"]
 
 [[exercises]]
 id       = "4.4"

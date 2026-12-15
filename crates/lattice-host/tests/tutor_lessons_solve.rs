@@ -153,7 +153,7 @@ fn solve(lesson: u32) {
             "exercise {id}: the cursor is put on its practice text"
         );
         assert!(
-            !session.exercise_done(i, &lines, cursor(&editor)),
+            !session.exercise_done(i, &lines, cursor(&editor), &editor.tutor_world()),
             "exercise {id} is done before its solution"
         );
 

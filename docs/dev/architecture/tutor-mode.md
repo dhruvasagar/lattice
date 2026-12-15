@@ -136,13 +136,29 @@ failing par instead of quietly breaking scores.
 
 `tutor_after_move` runs at the end of each top-level action
 (`handle_action`, depth 0). It reads the one live tutor session
-(`Editor::tutor_buffer`), and only when that buffer is the focused document,
-no popup has focus, the editor is in Normal mode and no chord is pending. The
-session keeps a stamp of the text version and the cursor at the last check;
-if neither has changed it returns at once, before cloning anything. GPUI
-dispatches `EnsureCursorVisible` on every frame, so this early return is what
-keeps the check off the frame path. Otherwise it evaluates the current
-exercise's `done`.
+(`Editor::tutor_buffer`), and only when that buffer or its section view is the
+focused pane, no popup has focus, the editor is in Normal mode and no chord is
+pending. The session keeps a `CheckKey` from the last check: the text version,
+the cursor, how many commands have run, how many panes are open, and the
+resolved-options version. If none has moved it returns at once, before cloning
+anything. GPUI dispatches `EnsureCursorVisible` on every frame, so this early
+return is what keeps the check off the frame path. Otherwise it evaluates the
+current exercise's `done`.
+
+Text alone is not enough of a key. `:set nonumber` changes no text and leaves
+the cursor where it was; the command count moves. `<C-w>v` is a window action,
+not a registry command, so it does not reach the command log; the pane count
+moves. An option changed from a picker runs no `:set`; the options version
+moves.
+
+`used`, `options` and `panes` read the editor through a `World` the engine
+supplies, so the session stays a pure model its unit tests drive with a fixed
+one. `used` names resolve to `CommandId`s when the lesson opens, and an
+unknown command or option name refuses to open the lesson, as a missing label
+does. The command log restarts when an exercise is seated, so an exercise with
+a `used` condition cannot be done early; the others can, if the editor already
+reads that way. `options` compares the value as `:set name?` shows it: the
+focused buffer's own value if it has one, else the global one.
 
 It does not run from `publish_render_state`. Async publishes cannot complete an
 exercise, and running the check before a publish meant moving the cursor in the

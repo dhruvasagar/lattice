@@ -600,11 +600,24 @@ impl ModeRegistry {
         mode: ModeId,
         caps: CapabilitySet,
     ) -> Result<(), ModeActivationError> {
-        // Asked for by name: whichever mode pulled it in earlier no longer
-        // owns it, so that mode going away leaves it on.
+        // Asked for by name while already on: whichever mode pulled it in no
+        // longer owns it, so that mode going away leaves it on. Switched back
+        // on while an active mode implies it (turned off and on again inside
+        // a diff, say) it is that mode's again, and goes with it.
+        let owner = if active.has_minor(mode) {
+            None
+        } else {
+            active
+                .ids()
+                .filter(|&m| m != mode)
+                .find(|&m| self.get(m).is_some_and(|e| e.implies().contains(&mode)))
+        };
         active.claim(mode);
         let mut plan: Vec<CascadeStep> = Vec::new();
         self.validate_and_record_minor(active, &mut plan, buffer, mode, caps, guards)?;
+        if let Some(by) = owner {
+            active.set_implied_by(mode, by);
+        }
         // `plan` is empty when the minor was already active (no
         // -op): skip the spawn entirely.
         if !plan.is_empty() {
@@ -2021,6 +2034,26 @@ mod tests {
         assert_eq!(a.implied_by(tbl), None, "asked for by name: claimed");
         major_on(&r, &mut a, &g, rs);
         assert!(a.has_minor(tbl));
+    }
+
+    /// Off and on again while the implying mode is still active: the minor
+    /// is that mode's again, as `:diffoff` expects of a diff's highlight
+    /// toggled inside the diff.
+    #[tokio::test]
+    async fn a_minor_switched_back_on_under_its_implier_goes_with_it() {
+        let mut r = ModeRegistry::new();
+        let tbl = r.register(MockMode::minor("table-mode")).unwrap();
+        let md = r
+            .register(MockMode::major("md-mode").implying(tbl))
+            .unwrap();
+        let rs = r.register(MockMode::major("rs-mode")).unwrap();
+        let (mut a, g) = (ActiveModes::new(), GuardStoreHandle::new());
+        major_on(&r, &mut a, &g, md);
+        r.deactivate_minor(&mut a, &g, &evts(), buf(), tbl).unwrap();
+        minor_on(&r, &mut a, &g, tbl);
+        assert_eq!(a.implied_by(tbl), Some(md));
+        major_on(&r, &mut a, &g, rs);
+        assert!(!a.has_minor(tbl));
     }
 
     #[tokio::test]

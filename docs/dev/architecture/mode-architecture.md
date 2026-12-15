@@ -1749,9 +1749,13 @@ teardown above safe to run:
 - A minor that was already active when the cascade reached it
   pushed no step and is not recorded: the user's (or a
   policy's) minor stays theirs.
-- `activate_minor` by name *claims* the minor — it clears the
-  record, so a minor the user asked for outlives the mode that
-  first pulled it in.
+- `activate_minor` by name on a minor that is already on
+  *claims* it — it clears the record, so a minor the user asked
+  for outlives the mode that first pulled it in. One switched
+  back on after being switched off, while an active mode still
+  implies it, is recorded as that mode's again: toggling a
+  diff's highlight off and on inside the diff must not keep it
+  past `:diffoff`.
 - Before a minor is torn down, the incoming major and every
   other active mode are asked whether they also pull it in
   (`implies()`, or a shared minor their declarations imply —

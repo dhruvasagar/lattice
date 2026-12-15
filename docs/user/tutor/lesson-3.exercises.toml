@@ -2,124 +2,111 @@
 # Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id       = "3.1.1"
+id       = "3.1"
 title    = "Delete lines in Visual-Line mode:  V  j  d"
 label    = "---> Delete the first two lines:"
 solution = "Vjd"
 par      = 4
-hint     = "Press V to select the line, j to extend, then d to delete"
+hint     = "V selects the line, j extends it, d deletes"
 [exercises.done]
-contains = ["But leave this line."]
-lacks    = ["Delete this line", "and this one too."]
+text = "But leave this line."
 
 [[exercises]]
-id       = "3.1.2"
+id       = "3.2"
 title    = "Uppercase a selection:  v  gU"
 label    = "---> Uppercase \"world\":"
 solution = "wvegU"
 par      = 6
-hint     = "v to enter visual, select 'world', then gU to uppercase it"
+hint     = "w to the word, v, e to its end, then gU"
 [exercises.done]
-contains = ["hello WORLD"]
+text = "hello WORLD"
 
 [[exercises]]
-id       = "3.1.3"
+id       = "3.3"
 title    = "Block-insert  ##  before each item:  <C-v>  I"
 label    = "---> Prefix each item with ##:"
 solution = "<C-v>jjI## <Esc>"
 par      = 10
-hint     = "<C-v> to block-select, I to insert, type '## ', <Esc>"
+hint     = "<C-v> jj selects the column, I inserts, type '## ', <Esc>"
 [exercises.done]
 text = "## item one\n## item two\n## item three"
 
 [[exercises]]
-id       = "3.2.1"
-title    = "Yank to register a:  \"a y y"
-label    = "---> Yank this line into register a:"
-solution = "\"ayy"
-hint     = "\"a then yy yanks the line into register a"
+id       = "3.4"
+title    = "Keep a line in register a:  \"a y y  …  \"a p"
+label    = "---> Keep a line in register a:"
+solution = "\"ayyjyy\"ap"
+par      = 13
+hint     = "\"ayy, j, yy, then \"ap pastes register a"
 [exercises.done]
-manual = true
+text = "keep me in register a\nyank me too\nkeep me in register a"
 
 [[exercises]]
-id       = "3.2.2"
-title    = "Paste from register a:  \"a p"
-label    = "---> Paste register a below this line:"
-solution = "\"ap"
-par      = 5
-hint     = "\"a then p pastes from register a below the cursor"
-[exercises.done]
-contains = ["(paste here)\nRegister a holds this line."]
-
-[[exercises]]
-id       = "3.2.3"
-title    = "Copy to system clipboard:  \"+yy"
-label    = "---> Copy to the clipboard:"
-hint     = "\"+yy yanks to the system clipboard register"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "3.2.4"
-title    = "Delete to black hole register:  \"_ d i w"
+id       = "3.5"
+title    = "Delete into the black hole:  \"_ d i w"
 label    = "---> Delete \"secret\" into the black hole:"
-solution = "3w\"_diw"
-par      = 8
-hint     = "\"_ sends the deletion to the black hole — nothing is yanked"
+solution = "yyj3w\"_diwp"
+par      = 13
+hint     = "yy, then \"_diw on secret, then p"
 [exercises.done]
-contains = ["There is a"]
-lacks    = ["secret"]
+text = "paste me back\nThere is a  word here.\npaste me back"
 
 [[exercises]]
-id       = "3.3.1"
-title    = "Search for 'lazy' and navigate with  n  /  N"
+id       = "3.6"
+title    = "Search with  /  and  n"
 label    = "---> Search for lazy:"
-hint     = "/lazy <CR> to search; n jumps forward, N jumps back"
+solution = "/lazy<CR>nn"
+par      = 10
+hint     = "/lazy <Enter> finds the first; n the next"
 [exercises.done]
-manual = true
+cursor_on = "lazy river"
 
 [[exercises]]
-id       = "3.3.2"
-title    = "Search for the word under cursor with  *"
+id       = "3.7"
+title    = "Search for the word under the cursor with  *"
 label    = "---> Search for the word under the cursor:"
-hint     = "Place cursor on 'unique', press * to search for it"
+solution = "w**"
+par      = 3
+hint     = "w onto 'unique', then * jumps to the next one"
 [exercises.done]
-manual = true
+cursor_on = "unique way"
 
 [[exercises]]
-id       = "3.3.3"
-title    = "Substitute first match per line:  :s/cat/dog/"
+id       = "3.8"
+title    = "Substitute the first match:  :s/cat/dog/"
 label    = "---> Replace the first cat:"
 solution = ":s/cat/dog/<CR>"
 par      = 14
-hint     = ":s/cat/dog/ replaces only the first 'cat' on this line"
+hint     = ":s/cat/dog/ replaces only the first 'cat' on the line"
 [exercises.done]
-contains = ["The dog sat on the cat mat."]
+text = "The dog sat on the cat mat."
 
 [[exercises]]
-id       = "3.3.4"
-title    = "Substitute all matches:  :s/cat/dog/g"
+id       = "3.9"
+title    = "Substitute every match:  :s/cat/dog/g"
 label    = "---> Replace every cat:"
 solution = ":s/cat/dog/g<CR>"
 par      = 15
-hint     = ":s/cat/dog/g replaces every 'cat' on the current line"
+hint     = "the g flag replaces every 'cat' on the line"
 [exercises.done]
 text = "The dog sat on the dog mat again."
 
 [[exercises]]
-id       = "3.4.1"
+id       = "3.10"
 title    = "Record and play a macro:  qa ... q  then  @a"
 label    = "---> Uppercase each first word with a macro:"
 solution = "qa0gUwqj@aj@@"
 par      = 16
-hint     = "qa starts recording into a; make your change; q stops; @a replays"
+hint     = "qa starts recording; 0gUw; q stops; j@a, then j@@"
 [exercises.done]
 text = "FIRST line to fix\nSECOND line to fix\nTHIRD line to fix"
 
 [[exercises]]
-id       = "3.5"
-title    = "Set a mark and jump back:  ma  then  `a"
-label    = "---> Mark a position:"
-hint     = "ma sets mark a; move away; `a jumps back to the exact position"
+id       = "3.11"
+title    = "Delete to a mark:  ma  …  d'a"
+label    = "---> Delete from the mark to here:"
+solution = "jmajjd'a"
+par      = 9
+hint     = "ma on the first remove line, jj down, then d'a"
 [exercises.done]
-manual = true
+text = "keep\nkeep"

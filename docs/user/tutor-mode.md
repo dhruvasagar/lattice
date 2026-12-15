@@ -77,12 +77,12 @@ option is set (`:set nonumber`), or that you have split the window. An
 exercise that sends you to a help page or a list is checked when you come
 back to the lesson. Nothing
 to confirm. A wrong edit costs nothing: undo it or fix it. You can also do an
-exercise further down while you are still reading. It counts as **done early**
-when you get to it.
+exercise further down while you are still reading (`:widen` shows the whole
+lesson). It counts as **done early** when you get to it.
 
-A few exercises cannot be checked: copying to the system clipboard, or
-re-indenting where the result depends on your settings. The
-headerline marks those `(<C-s> when done)`. Do them, then press `<C-s>`.
+One exercise cannot be checked here: lesson 5's language-server bonus, which
+needs a server for your own code. The headerline marks it `(<C-s> when done)`.
+Try it, then press `<C-s>`. It is outside the star count.
 
 - `<C-s>` skips the current exercise. It scores nothing. When that was the
   section's last exercise, the next section opens.

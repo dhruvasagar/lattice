@@ -33,10 +33,10 @@ Prefix: **TU**.
 | TU.3 | Scoring: the move counter, par, stars, hint past 2 × par | ✅ |
 | TU.3b | One section at a time: a section view (one-excerpt multibuffer with `narrow-mode`) re-pointed per section; `<C-j>` next section once clear, `<C-k>` previous; `:tutor-prev` keeps the per-exercise redo | ✅ |
 | TU.4 | More checks: `used` (command log), `options`, `panes` | ✅ |
-| TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
-| TU.6 | Lessons 2 and 3 rewritten | 📝 |
-| TU.7 | Lessons 4 and 5 rewritten | 📝 |
-| TU.8 | Lessons 6 (as `lesson-6.rs`) and 7 rewritten | 📝 |
+| TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | ✅ |
+| TU.6 | Lessons 2 and 3 rewritten | ✅ |
+| TU.7 | Lessons 4 and 5 rewritten | ✅ |
+| TU.8 | Lessons 6 (as `lesson-6.rs`) and 7 rewritten | ✅ |
 
 ## TU.1 — exercise model
 
@@ -166,3 +166,31 @@ Each lesson is rewritten to the "one section, one exercise, block last" shape,
 with every exercise checked except the LSP ones. The solver test covers each one
 as it lands. Lesson 6 moves to `lesson-6.rs` (design §7). `do_tutor` picks the
 extension per lesson.
+
+**As built** (one commit: the lesson table, the play-through test and the
+shared docs span all seven lessons, and each split point would have needed its
+own hour-long build on the dev box to prove it green):
+
+- `tutor::LESSONS` lists each lesson's text, sidecar and extension;
+  `Editor::do_tutor_lesson` opens any of them, or a test's own (the
+  two-exercises-in-a-section test, which no shipped lesson now has).
+- 55 checked exercises, one manual (lesson 5's LSP bonus). Pars are measured
+  moves, which count follow-up actions, so several are above the key count.
+- `cursor_on` reads a cursor one past the line's end (where `$` leaves it) on
+  the last character.
+- Taught without an exercise: narrowing (the section view is itself a narrow
+  view and `:widen` already means "the whole lesson"), folds (in a view they
+  fold excerpt headers), diff (needs two different files), the system
+  clipboard. The `:search` exercise runs in a split, since a search view has
+  no close key.
+- Content corrected: lesson 4 taught a nonexistent `:autocmd` and vim event
+  names; lesson 5 claimed `q` closes a search view and that the tutor ended
+  there; `cif` in Rust takes the braces (the query's `.inner` is the body node),
+  so lesson 6 teaches `cia`.
+- Found while playing them, fixed in their own commits: `cw` now stops at the
+  word's end (vim's rule), and `aC` / `iC` work in a single-language
+  multibuffer view.
+- ⛔ Lesson 3's register exercise avoids `dd` before `"ap`: there the paste is
+  lost in the section view after the tutor re-points it, which looks like the
+  multibuffer composed_doc desync. Restore the `dd` form as that fix's
+  regression test.

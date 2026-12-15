@@ -1,85 +1,50 @@
-# Lesson 5 exercises — splits, buffer list, project search, diff, LSP.
-# Manual for now: the checks these need (commands used, options, panes)
-# arrive with the tutor's command log. Schema: docs/dev/architecture/tutor-mode.md §3.2.
+# Lesson 5 exercises — splits, the buffer list, project search, LSP.
+# Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id       = "5.1.1"
-title    = "Split vertically:  <C-w> v"
+id       = "5.1"
+title    = "Split side by side:  <C-w> v"
 label    = "---> Press <C-w> v to open a vertical split."
-hint     = "<C-w>v splits; <C-w>h/<C-w>l navigate left/right; <C-w>q closes"
 solution = "<C-w>v"
 par      = 3
+hint     = "<C-w> then v"
 [exercises.done]
 panes = 2
 
 [[exercises]]
-id       = "5.1.2"
-title    = "Navigate between panes with  <C-w> w"
-label    = "---> Press <C-w> w to cycle between panes."
-hint     = "<C-w>w cycles; <C-w>hjkl moves directionally"
+id       = "5.2"
+title    = "Close the other panes:  :only"
+label    = "---> Run :only to close the other pane."
+solution = ":only<CR>"
+par      = 8
+hint     = ":only then <Enter>"
 [exercises.done]
-manual = true
-
-[[exercises]]
-id       = "5.2.1"
-title    = "List all open buffers:  :ls"
-label    = "---> Run :ls to see the buffer list."
-hint     = ":ls shows all listed buffers with their IDs and flags"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "5.2.2"
-title    = "Jump to a buffer by number:  :b N"
-label    = "---> Run :b 1 to jump to the first buffer."
-hint     = ":b 1 jumps to buffer #1; :bn / :bp cycle forward/back"
-[exercises.done]
-manual = true
+used = ["ex:only"]
 
 [[exercises]]
 id       = "5.3"
-title    = "Search the project:  :search <pattern>"
-label    = "---> Run :search fn main  to find all definitions."
-hint     = ":search opens a multibuffer; ]e / [e navigate between matches"
+title    = "List the buffers:  :ls"
+label    = "---> Run :ls to see the buffer list."
+solution = ":ls<CR><Esc>"
+par      = 6
+hint     = ":ls then <Enter>; <Esc> comes back"
 [exercises.done]
-manual = true
+used = ["ex:buffers"]
 
 [[exercises]]
-id       = "5.4.1"
-title    = "Diff two splits:  :diffthis  in each"
-label    = "---> Run :diffthis in one split, then in another, to diff the two."
-hint     = ":diffthis marks a buffer; the second one starts the diff"
+id       = "5.4"
+title    = "Search the project:  :search"
+label    = "---> Split, run :search fn main, then <C-w>w back here."
+solution = "<C-w>v:search fn main<CR><C-w>w"
+par      = 24
+hint     = "<C-w>v, :search fn main <Enter>, then <C-w>w"
 [exercises.done]
-manual = true
+used = ["search"]
 
 [[exercises]]
-id       = "5.4.2"
-title    = "Navigate diff hunks with  ]c  /  [c"
-label    = "---> Press ]c to jump to the next changed hunk."
-hint     = "]c next hunk, [c previous hunk; do/dp to obtain/put a hunk"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "5.5.1"
-title    = "Jump to definition:  g d"
-label    = "---> Place the cursor on a symbol and press g d."
-hint     = "gd jumps to the definition; <C-o> returns to the prior position"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "5.5.2"
-title    = "Show hover documentation:  K"
-label    = "---> Place the cursor on a symbol and press K."
-hint     = "K opens an LSP hover popup; press K again or <Esc> to dismiss"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "5.5.3"
-title    = "Rename a symbol:  :lsp-rename"
-label    = "---> Place the cursor on a symbol and run :lsp-rename."
-hint     = ":lsp-rename prompts for a new name and applies the workspace edit"
+id       = "5.6"
+title    = "Bonus: gd, K and :lsp-rename"
+label    = "---> Bonus: try gd, K and :lsp-rename in your own code."
+hint     = "these need a language server; <C-s> moves on"
 [exercises.done]
 manual = true

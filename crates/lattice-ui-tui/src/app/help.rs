@@ -231,13 +231,9 @@ impl App {
     /// and each invocation copies a fresh practice file to a
     /// temp path so the user can edit / practice motions on
     /// the file itself without losing the canonical lesson
-    /// source. Re-running `:tutor` starts over.
-    ///
-    /// v1 ships lesson 1 only. Subsequent lessons land as
-    /// additional `docs/user/tutor/lesson-N.md` files, each
-    /// added to this match.
+    /// source. Re-running `:tutor` starts over. The lessons are
+    /// listed in `lattice_host::tutor::LESSONS`.
     pub(super) fn do_tutor(&mut self, lesson: Option<u32>) {
-        // Slice 3c.final.E.3.
         let signals = self.mutate_editor_with(move |e| e.do_tutor(lesson));
         for s in signals {
             self.handle_renderer_signal(s);

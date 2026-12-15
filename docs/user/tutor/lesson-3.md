@@ -1,43 +1,29 @@
 # Lesson 3: Visual Mode, Registers, Search, Macros
 
-Lesson 2 taught the grammar: operators + motions + text objects + counts.
+Lesson 2 taught the grammar: operators, motions, text objects and counts.
 
-Lesson 3 covers the remaining editing power: Visual mode for selecting
-arbitrary regions, registers for managing multiple clipboards, search
-and substitution, and macros for recording and replaying sequences.
+This lesson covers the rest of everyday editing: Visual mode to select any
+region, registers to hold more than one thing at a time, search and
+substitution, and macros to record a change and replay it.
 
 ---
 
 ## 3.1 Visual Mode — select, then operate
 
-Visual mode lets you select a region first and apply an operator second.
-There are three kinds:
+Visual mode turns the grammar around: select first, then press the operator.
 
 ```
-v       Charwise visual (character-by-character selection)
-V       Linewise visual (whole lines)
-<C-v>   Blockwise visual (a rectangular column block)
+v       charwise: character by character
+V       linewise: whole lines
+<C-v>   blockwise: a rectangle of columns
 ```
 
-Once you have a selection, any operator applies to it:
+Every operator works on a selection: `d` `y` `c` `>` `<` `=` `gU` `gu` `~`.
+`o` jumps to the other end of the selection, and `<Esc>` leaves without doing
+anything.
 
-```
-d   delete the selection
-y   yank the selection
-c   change the selection (deletes it and enters Insert)
->   indent the selection
-<   unindent the selection
-=   re-indent the selection
-gU  uppercase the selection
-gu  lowercase the selection
-~   toggle case of the selection
-```
-
-Press the same visual key again to exit back to Normal. `o` in Visual mode
-moves the cursor to the other end of the selection.
-
-**Exercise 1:** Press `V` to enter Linewise Visual, press `j` to extend
-the selection to the next line, then `d` to delete both lines.
+**Exercise:** Delete the first two lines: `V` selects the line, `j` extends it
+down, `d` deletes.
 
 ---> Delete the first two lines:
 
@@ -45,16 +31,27 @@ Delete this line
 and this one too.
 But leave this line.
 
-**Exercise 2:** Press `v`, move to the end of "world", then type `gU`
-to uppercase the selected text.
+---
+
+## 3.2 Charwise Visual — v
+
+**Exercise:** Uppercase `world`. Get to it, press `v`, extend to the end of the
+word with `e`, and press `gU`.
 
 ---> Uppercase "world":
 
 hello world
 
-**Exercise 3:** Press `<C-v>`, move right 4 characters and down 2 lines
-to select a column block. Then type `I` (capital I), type `## `, and press
-`<Esc>`. The prefix is inserted on all selected lines.
+---
+
+## 3.3 Block Visual — <C-v>
+
+`<C-v>` selects a rectangle. `I` then inserts at its left edge on every line at
+once, and `A` appends at its right edge.
+
+**Exercise:** Put `## ` in front of all three items: `<C-v>`, `jj` down, `I`,
+type `## `, then `<Esc>`. The text appears on every line when you press
+`<Esc>`.
 
 ---> Prefix each item with ##:
 
@@ -64,90 +61,76 @@ item three
 
 ---
 
-## 3.2 Registers — multiple clipboards
+## 3.4 Registers — more than one clipboard
 
-Every yank and delete goes into a register. The unnamed register `"` holds
-the most recent change. Named registers `a`–`z` let you keep multiple values
-at once.
-
-```
-"a y y    yank current line into register a
-"a p      paste from register a below the cursor
-"A y y    APPEND current line to register a  (capital = append)
-```
-
-Special registers:
+Every yank and delete goes into a register. With no name it is the unnamed
+register, so the next delete replaces what you yanked. A named register `a` to
+`z` keeps its text until you put something else in it:
 
 ```
-"0   the last yank (not overwritten by deletes)
-"+   the system clipboard (works with your desktop copy-paste)
-"*   the primary selection (X11/Wayland middle-click buffer)
-"_   the black hole — sends text nowhere (a silent delete)
-".   the last inserted text (read-only)
-"%   the current file path (read-only)
-":   the last ex command run (read-only)
+"ayy     yank the line into register a
+"ap      paste register a
+"Ayy     APPEND the line to register a (capital = append)
+:registers   show them all
 ```
 
-Run `:registers` to show all current register contents.
+A few registers are special: `"0` holds the last yank, `"+` is the system
+clipboard (`"+yy` copies a line for other programs), and `"_` is the black
+hole.
 
-**Exercise 1:** Yank the first practice line into register `a` with
-`"ayy`. Then, on the "(paste here)" line, paste it below with `"ap`.
+**Exercise:** Yank the first line into register `a` with `"ayy`. Go down and
+yank the second line with plain `yy`, which fills the unnamed register. Then
+paste register `a` with `"ap`: you get the first line, where a plain `p` would
+paste the second.
 
----> Yank this line into register a:
+---> Keep a line in register a:
 
-Register a holds this line.
-
----> Paste register a below this line:
-
-(paste here)
-
-**Exercise 2:** Use `"+yy` to yank the line to the system clipboard
-so you can paste it in another application.
-
----> Copy to the clipboard:
-
-This line will go to the system clipboard.
-
-**Exercise 3:** Delete the word "secret" below *without* placing it in
-the unnamed register. Use `"_diw` so it vanishes cleanly.
-
----> Delete "secret" into the black hole:
-
-There is a secret word here that should disappear silently.
+keep me in register a
+yank me too
 
 ---
 
-## 3.3 Search — /, ?, n, N, *, #
+## 3.5 The Black Hole — "_
+
+`"_` throws away what you delete, so your last yank survives.
+
+**Exercise:** Yank the first line with `yy`. Move to `secret` and delete it with
+`"_diw`. Then `p`: the first line is pasted, not `secret`.
+
+---> Delete "secret" into the black hole:
+
+paste me back
+There is a secret word here.
+
+---
+
+## 3.6 Search — /, ?, n, N
 
 ```
-/ PATTERN <Enter>   search forward for PATTERN
-? PATTERN <Enter>   search backward for PATTERN
-n                   repeat the search in the same direction
-N                   repeat the search in the opposite direction
-*                   search forward for the word under the cursor
-#                   search backward for the word under the cursor
+/pattern <Enter>   search forward
+?pattern <Enter>   search backward
+n   N              next match, previous match
 ```
 
-Patterns are regular expressions. Common patterns:
+Patterns are regular expressions: `/foo\|bar`, `/^begin`, `/end$`.
+`:nohlsearch` clears the highlight.
 
-```
-/foo\|bar     match "foo" or "bar"
-/\bword\b     whole-word match
-/^begin       line starting with "begin"
-/end$         line ending with "end"
-```
-
-Run `:nohlsearch` (or `:nohl`) to clear the search highlight.
-
-**Exercise 1:** Type `/lazy<Enter>` to jump to the word "lazy" below.
-Then press `n` to move to the next occurrence, `N` to go back.
+**Exercise:** Land on the third `lazy`: search with `/lazy` and `<Enter>`, then
+press `n` until you get there.
 
 ---> Search for lazy:
 
 The lazy dog jumped over the lazy fox near the lazy river.
 
-**Exercise 2:** Place the cursor on the word "unique" and press `*` to
-search for all occurrences of that word.
+---
+
+## 3.7 The Word Under the Cursor — *, #
+
+`*` searches forward for the word under the cursor, whole word only, and `#`
+searches backward. No typing.
+
+**Exercise:** Get onto the first `unique` with `w`, then press `*` until you
+reach the last one.
 
 ---> Search for the word under the cursor:
 
@@ -155,43 +138,30 @@ This unique word is unique in a unique way.
 
 ---
 
-## 3.4 Substitution — :s
-
-The substitute command replaces text matching a pattern:
+## 3.8 Substitution — :s
 
 ```
-:s/old/new/        replace first match on current line
-:s/old/new/g       replace all matches on current line
-:%s/old/new/g      replace all matches in the entire file
-:%s/old/new/gc     replace all, confirm each one interactively
-:5,10s/old/new/g   replace on lines 5 through 10
+:s/old/new/       replace the first match on this line
+:s/old/new/g      replace every match on this line
+:%s/old/new/g     every match in the file
+:%s/old/new/gc    every match, asking about each one
 ```
 
-In the replacement string:
+In the replacement, `&` is the whole match and `\1` the first group.
 
-```
-&    inserts the entire match
-\1   inserts capture group 1
-\U   uppercase the text that follows
-\L   lowercase the text that follows
-```
-
-Examples:
-
-```
-:%s/colour/color/g           British to American spelling
-:%s/\bfoo\b/bar/g            whole-word replacement
-:%s/\(\w\+\)/[\1]/g          wrap every word in brackets
-```
-
-**Exercise 1:** Place the cursor on the line below and run `:s/cat/dog/`
-to replace the first occurrence of "cat".
+**Exercise:** Replace the first `cat` on the line with `dog`: `:s/cat/dog/`.
 
 ---> Replace the first cat:
 
 The cat sat on the cat mat.
 
-**Exercise 2:** Run `:s/cat/dog/g` to replace *all* occurrences on the line.
+---
+
+## 3.9 Substitution — every match
+
+The `g` flag means every match on the line, not just the first.
+
+**Exercise:** Replace every `cat` on the line with `dog`.
 
 ---> Replace every cat:
 
@@ -199,38 +169,21 @@ The cat sat on the cat mat again.
 
 ---
 
-## 3.5 Macros — record and replay sequences
-
-A macro records a sequence of Normal mode commands and lets you replay
-it on demand.
+## 3.10 Macros — record and replay
 
 ```
-q a       start recording into register a  (any letter a–z)
-... do editing ...
-q         stop recording
-@ a       replay the macro in register a
-@ @       replay the most recently run macro
-5 @ a     replay register a five times
+qa     start recording into register a
+q      stop recording
+@a     replay register a
+@@     replay the last macro again
+5@a    replay it five times
 ```
 
-In Lattice, macros record `CommandInvocation` sequences rather than raw
-keystrokes. This means recorded macros survive keymap remapping and are
-editable as data in a buffer-backed view.
+Lattice records what the keys did, not the keys themselves, so a macro still
+works after you remap a key.
 
-A practical pattern — add a semicolon to the end of each line:
-
-```
-q a   start recording into a
-$     jump to end of line
-a ;   append a semicolon (enters Insert, types ;)
-<Esc> back to Normal mode
-q     stop recording
-j @ a apply to the next line; continue with j @@ for more
-```
-
-**Exercise:** Record a macro that uppercases the first word of a line
-(`0 g U w`), then replay it on each practice line below using `@a`
-and then `j @@` to step through them.
+**Exercise:** Uppercase the first word of each line. Record it once: `qa`,
+`0gUw`, `q`. Then `j@a` for the next line, and `j@@` for the last.
 
 ---> Uppercase each first word with a macro:
 
@@ -240,39 +193,28 @@ third line to fix
 
 ---
 
-## 3.6 Marks — named positions
-
-Marks save positions for quick return.
+## 3.11 Marks — named places
 
 ```
-m a       set mark a at the current cursor position  (a–z = local)
-' a       jump to the beginning of the line with mark a
-` a       jump to the exact character position of mark a
-m A       set global mark A  (A–Z = cross-file; opens the file)
-' A       jump to global mark A, opening the file if needed
+ma     set mark a here
+'a     jump to mark a's line
+`a     jump to mark a's exact place
+:marks list them
 ```
 
-Special marks (read-only, set automatically):
+A jump to a mark is a motion, so operators take it: `d'a` deletes every line
+from here to the mark.
 
-```
-' '  or ` `   the position before the last jump
-' .  or ` .   the position of the last change
-' ^  or ` ^   the position of the last Insert exit
-```
+**Exercise:** Delete the three `remove` lines. Go to the first one and set a
+mark with `ma`, go down to the last one, and press `d'a`.
 
-Run `:marks` to list all current marks.
+---> Delete from the mark to here:
 
-Both jumps are motions, so they take an operator: `d'a` deletes every line
-from here to mark `a`, `` y`a `` yanks up to (not including) its exact
-position, and `v'a` extends a selection to it.
-
-**Exercise:** Type `ma` on the first practice line to set mark `a`.
-Move to a different part of this document, then type `` `a `` to
-jump back to the exact character.
-
----> Mark a position:
-
-Mark this position.
+keep
+remove 1
+remove 2
+remove 3
+keep
 
 ---
 
@@ -281,11 +223,11 @@ Mark this position.
 | Feature | Key commands |
 |---------|-------------|
 | **Visual** | `v` char · `V` line · `<C-v>` block; `o` swaps ends |
-| **Operators** | `d` `y` `c` `>` `<` `=` `gU` `gu` `~` apply to selection |
-| **Registers** | `"x y` / `"x p` — named `a`–`z`; `"+` clipboard; `"_` black hole |
-| **Search** | `/` pat · `?` pat · `n` · `N` · `*` · `#` |
-| **Substitute** | `:s/old/new/[flags]` · `:%s` whole file · `c` to confirm |
+| **Operators** | `d` `y` `c` `>` `<` `=` `gU` `gu` `~` apply to the selection |
+| **Registers** | `"ay` / `"ap` named `a`–`z`; `"+` clipboard; `"_` black hole |
+| **Search** | `/pat` · `?pat` · `n` · `N` · `*` · `#` |
+| **Substitute** | `:s/old/new/[g]` · `:%s` whole file · `c` to confirm |
 | **Macros** | `qa … q` record · `@a` replay · `@@` repeat |
-| **Marks** | `mx` set · `` `x `` or `'x` jump · `A`–`Z` cross-file |
+| **Marks** | `ma` set · `` `a `` or `'a` jump · `d'a` delete to it |
 
-Continue with Lesson 4: The mode system, emacs-style help, and customization.
+Press `<CR>` on the lesson card for lesson 4: modes, help and customizing.

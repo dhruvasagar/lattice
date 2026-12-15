@@ -43,37 +43,21 @@ The quick brown fox jumps over the lazy dog.
 The core operators:
 
 ```
-d   Delete (cut to default register)
-y   Yank (copy to default register)
-c   Change (delete + enter Insert mode)
->   Indent right
-<   Indent left
-=   Re-indent (language-aware via tree-sitter)
-g~  Toggle case
-gU  Uppercase
-gu  Lowercase
+d   delete (and keep it for pasting)
+y   yank (copy)
+c   change (delete, then Insert mode)
+>   indent right
+<   indent left
+=   re-indent by the language's rules
+g~  toggle case
+gU  uppercase
+gu  lowercase
 ```
 
-Every operator doubles as a line operator when you type it twice:
+Each one takes any motion or text object. Learn the operators once, the
+motions once, and every pairing works.
 
-```
-dd   delete current line
-yy   yank current line
-cc   change current line
->>   indent current line
-==   re-indent current line
-gUU  uppercase current line
-```
-
-**Exercise 1:** Place cursor on the line below, type `yy` to yank it,
-then `p` to paste it below.
-
----> Duplicate this line:
-
-Duplicate me.
-
-**Exercise 2:** Place cursor on the word "wrong" below and type `gUiw`
-to uppercase the inner word.
+**Exercise:** Uppercase the word `wrong`: get onto it, then `gUiw`.
 
 ---> Uppercase "wrong":
 
@@ -81,79 +65,96 @@ The wrong word stands out.
 
 ---
 
-## 2.3 Text Objects
+## 2.3 Doubled Operators — whole lines
 
-Text objects let you operate on semantic units regardless of where your
-cursor sits within them.
-
-```
-i DELIMITER   inner — excludes the delimiters
-a DELIMITER   around — includes the delimiters
-```
-
-Common text objects:
+An operator typed twice acts on the whole line:
 
 ```
-i w   inner word          a w   a word (includes trailing space)
-i W   inner WORD          a W   a WORD (whitespace-separated)
-i s   inner sentence      a s   a sentence
-i p   inner paragraph     a p   a paragraph
-i "   inside "..."        a "   "..." including the quotes
-i '   inside '...'        a '   '...' including the quotes
-i `   inside `...`        a `   `...` including the backticks
-i (   inside (...)        a (   (...) including parens
-i {   inside {...}        a {   {...} including braces
-i [   inside [...]        a [   [...] including brackets
-i <   inside <...>        a <   <...> including angle brackets
-i t   inside <tag>...</tag>   a t   including the tags themselves
+dd   delete the line
+yy   yank the line
+cc   change the line
+>>   indent the line
+gUU  uppercase the line
 ```
 
-**Exercise 1:** Place cursor *anywhere* inside the string below, type
-`c i "` to change the text inside the quotes. Type replacement text, then `<Esc>`.
+**Exercise:** Shout this line: uppercase all of it with `gUU`.
+
+---> Shout this line:
+
+nobody can hear me
+
+---
+
+## 2.4 Text Objects — inside quotes
+
+A text object is a thing to act on, wherever the cursor is inside it:
+
+```
+i DELIMITER   inner: without the delimiters
+a DELIMITER   around: with the delimiters
+```
+
+```
+iw  aw   a word          i"  a"   "..."
+iW  aW   a WORD          i'  a'   '...'
+is  as   a sentence      i(  a(   (...)
+ip  ap   a paragraph     i{  a{   {...}
+it  at   <tag>...</tag>  i[  a[   [...]
+```
+
+**Exercise:** Change the quoted phrase to anything you like. Get inside the
+quotes (`f"` jumps to the first one), press `ci"`, type, and `<Esc>`.
 
 ---> Change the quoted phrase:
 
 She said "replace this entire phrase" to nobody.
 
-**Exercise 2:** Place cursor anywhere in the function call below, type
-`d a (` to delete the parentheses and everything inside them.
+---
+
+## 2.5 Text Objects — around brackets
+
+`a` takes the delimiters too, so `da(` removes a whole call's arguments,
+parentheses and all.
+
+**Exercise:** Delete the arguments of `compute`, parentheses included.
 
 ---> Delete the call's arguments:
 
 result = compute(some, arguments, here) + offset;
 
-**Exercise 3:** Place cursor anywhere in the paragraph below, type
-`y i p` to yank the inner paragraph. Then type `}` to jump past it
-and `p` to paste a copy.
+---
 
----> Copy this paragraph:
+## 2.6 Text Objects — paragraphs
 
-This is a short paragraph.
-It has two lines.
+A paragraph is a run of lines between blank lines. `ip` is one, wherever the
+cursor is in it, and `ap` takes the blank line after it too. `}` and `{` jump
+to the next and previous blank line.
+
+**Exercise:** Delete the first paragraph, both lines of it, with `dip`.
+
+---> Delete the first paragraph:
+
+Delete this paragraph.
+All of it.
+
+Keep this one.
 
 ---
 
-## 2.4 Counts
+## 2.7 Counts
 
-A count before an operator or motion multiplies the action:
-
-```
-3 d w     delete 3 words
-5 j       move down 5 lines
-2 y y     yank 2 lines
-4 >>      indent 4 lines
-10 ==     re-indent 10 lines
-```
-
-Counts before the operator and counts before the motion both work;
-they multiply together:
+A count multiplies what follows it:
 
 ```
-2 d 3 w   delete 6 words (2 × 3)
+3dw    delete three words
+5j     move down five lines
+2yy    yank two lines
 ```
 
-**Exercise:** On the practice line below, move to the first word and
-type `3 d w` to delete three words at once.
+A count before the operator and one before the motion multiply together:
+`2d3w` deletes six words.
+
+**Exercise:** Delete the first three words at once.
 
 ---> Delete three words at once:
 
@@ -161,26 +162,19 @@ one two three four five six remaining.
 
 ---
 
-## 2.5 The Dot Operator — repeat the last change
+## 2.8 The Dot — repeat the last change
 
-`.` (dot) repeats the last change — the full `[reg][count]op[count]motion`
-unit, exactly as you typed it. This is one of vim's most powerful primitives.
-
-After `d i w` deletes a word, pressing `.` deletes the next word under the
-cursor. After `c i "` changes a string, pressing `.` changes the next string
-the cursor lands on.
-
-A typical workflow:
+`.` repeats your last change as one unit: operator, count and motion, exactly
+as you typed them. Make the change once, move, and press `.`:
 
 ```
-d i w   delete the first bad word
-n       jump to next search match (or use any motion)
-.       delete that word too
-n .     and the next one
+diw   delete a word
+n     jump to the next search match
+.     delete that one too
 ```
 
-**Exercise:** Delete the word "REMOVE" below. Then use `/REMOVE<Enter>`
-to search for the next occurrence, and press `.` to repeat the delete.
+**Exercise:** Delete the word `REMOVE`. Then search for the next one with
+`/REMOVE` and `<Enter>`, and press `.`.
 
 ---> Delete both REMOVEs:
 
@@ -188,27 +182,21 @@ Please REMOVE this word and also REMOVE the other one.
 
 ---
 
-## 2.6 The Format Operator — =
+## 2.9 Indenting — > and <
 
-`=` re-indents using the active language's rules (tree-sitter heuristics).
-It follows the same grammar as every other operator:
+`>` and `<` shift lines by one indent level, with the same grammar as any
+operator: `>>` for a line, `>i{` for everything inside braces, `<ap` for a
+paragraph. (`=` re-indents by the language's own rules instead, so in a code
+file `=i{` fixes indentation however broken it is.)
 
-```
-= i {   re-indent everything inside the nearest braces
-= i p   re-indent the current paragraph
-= =     re-indent the current line
-g g = G re-indent the entire file (gg moves to top; = G covers all)
-```
+**Exercise:** The body of `main` is not indented. Get inside the braces and
+press `>i{`.
 
-**Exercise:** The block below is deliberately mis-indented. Place the
-cursor anywhere inside the braces and type `= i {` to fix it.
+---> Indent the body of main:
 
----> Re-indent this block:
-
-function hello() {
-    const x = 1;
-const y = 2;
-        return x + y;
+fn main() {
+let x = 1;
+let y = 2;
 }
 
 ---
@@ -221,7 +209,7 @@ Grammar:    [register] [count] OPERATOR [count] MOTION/TEXT-OBJECT
 Operators:  d  y  c  >  <  =  g~  gU  gu
 Doubles:    dd  yy  cc  >>  ==  (operator typed twice)
 
-Text objs:  i/a  +  w W s p " ' ` ( { [ < t
+Text objs:  i/a  +  w W s p " ' ( { [ t
 
 Count:      prefix to operator or motion; they multiply
 Dot:        . repeats the last complete change

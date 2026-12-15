@@ -1,91 +1,65 @@
-# Lesson 6 exercises — text objects, narrowing, folding, soft-wrap.
-# Manual for now: the checks these need (commands used, options, panes)
-# arrive with the tutor's command log. Schema: docs/dev/architecture/tutor-mode.md §3.2.
+# Lesson 6 exercises — tree-sitter text objects and soft wrap. The lesson is
+# Rust, so the text objects resolve against a real syntax tree.
+# Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id       = "6.1.1"
+id       = "6.1"
 title    = "Delete a function:  d a f"
-label    = "---> Place the cursor inside a function and press d a f to delete it."
-hint     = "af = a function (signature + body); daf deletes the whole thing"
+label    = "// ---> Delete the function delete_me with daf:"
+solution = "jjdaf"
+par      = 5
+hint     = "jj into delete_me, then  d a f"
 [exercises.done]
-manual = true
+text = "fn keep_me() {}"
 
 [[exercises]]
-id       = "6.1.2"
+id       = "6.2"
+title    = "Change an argument:  c i a"
+label    = "// ---> Change the factor argument with cia:"
+solution = "f,wciafactor: f64<Esc>"
+par      = 19
+hint     = "f, then w onto factor, then  c i a  and type"
+[exercises.done]
+contains = ["fn scale(x: f64, factor: f64) -> f64 {"]
+
+[[exercises]]
+id       = "6.3"
 title    = "Delete an argument:  d a a"
-label    = "---> Place the cursor on an argument and press d a a to delete it."
-hint     = "aa = an argument; daa removes the parameter and its comma"
+label    = "// ---> Delete the unused argument with daa:"
+solution = "fudaa"
+par      = 5
+hint     = "fu onto unused, then  d a a"
 [exercises.done]
-manual = true
+text = "fn greet(name: &str, loud: bool) {}"
 
 [[exercises]]
-id       = "6.1.3"
-title    = "Select a class:  v a c"
-label    = "---> Place the cursor in a class and press v a c to select it."
-hint     = "ac = a class/struct/enum/trait/impl; vac selects it in Visual mode"
+id       = "6.4"
+title    = "Delete a comment:  d a C"
+label    = "// ---> Delete the comment with daC:"
+solution = "daC"
+par      = 3
+hint     = "d a C  (capital C) takes every line of the comment"
 [exercises.done]
-manual = true
+text = "fn tidy() {}"
 
 [[exercises]]
-id       = "6.2.1"
-title    = "Narrow to a function:  z n a f"
-label    = "---> Place the cursor in a function and press z n a f to narrow to it."
-hint     = "zn is the narrow operator; znaf = narrow to the af text object"
+id       = "6.7"
+title    = "Turn on soft wrap:  :set wrap"
+label    = "// ---> Run :set wrap  to wrap long lines."
+solution = ":set wrap<CR>"
+par      = 12
+hint     = ":set wrap then <Enter>"
 [exercises.done]
-manual = true
+used    = ["ex:set"]
+options = { wrap = "true" }
 
 [[exercises]]
-id       = "6.2.2"
-title    = "Restore the buffer:  :widen"
-label    = "---> Run :widen to restore the full buffer."
-hint     = ":widen closes the narrow view and restores the full source"
+id       = "6.8"
+title    = "Turn soft wrap off:  :set nowrap"
+label    = "// ---> Run :set nowrap  to turn soft wrap off."
+solution = ":set nowrap<CR>"
+par      = 14
+hint     = ":set nowrap then <Enter>"
 [exercises.done]
-manual = true
-
-[[exercises]]
-id       = "6.3.1"
-title    = "Toggle a fold:  z a"
-label    = "---> Press z a to toggle the fold under the cursor."
-hint     = "za toggles open/closed; zo opens, zc closes the fold under the cursor"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "6.3.2"
-title    = "Close all, then open all folds:  z M  /  z R"
-label    = "---> Press z M to close all folds, then z R to open them all."
-hint     = "zM closes every fold; zR opens every fold in the buffer"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "6.3.3"
-title    = "Navigate folds:  z j  /  z k"
-label    = "---> Press z j to jump to the next fold start."
-hint     = "zj jumps to the next fold start; zk jumps to the previous one"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "6.4.1"
-title    = "Enable soft-wrap:  :set wrap"
-label    = "---> Run :set wrap to wrap long lines visually."
-hint     = ":set wrap wraps long lines; :set nowrap turns it back off"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "6.4.2"
-title    = "Move by display line:  g j"
-label    = "---> Press g j to move down one display line."
-hint     = "gj/gk move by display line; j/k still move by buffer line"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "6.4.3"
-title    = "Disable soft-wrap:  :set nowrap"
-label    = "---> Run :set nowrap to turn soft-wrap off again."
-hint     = ":set nowrap restores horizontal scrolling for long lines"
-[exercises.done]
-manual = true
+used    = ["ex:set"]
+options = { wrap = "false" }

@@ -110,13 +110,20 @@ fn enter(editor: &mut Editor) {
 /// An editor with lesson `lesson` open in its section view, keeping high
 /// scores in a scratch file so the test never writes the user's.
 fn open_raw(lesson: u32) -> (Editor, tempfile::TempDir) {
+    let (mut editor, dir) = bare_editor();
+    editor.do_tutor(Some(lesson));
+    (editor, dir)
+}
+
+/// An editor for the tutor, keeping high scores in a scratch file so the test
+/// never writes the user's.
+fn bare_editor() -> (Editor, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut editor = Editor::boot(CoreDocument::from_text(""));
     editor.tutor_scores_path = Some(dir.path().join("tutor-scores.toml"));
     // Tall enough that a section's heading and its practice text share
     // the screen, as they do in a terminal.
     editor.viewport_height = 40;
-    editor.do_tutor(Some(lesson));
     (editor, dir)
 }
 
@@ -128,6 +135,9 @@ fn open(lesson: u32) -> (Editor, tempfile::TempDir) {
 }
 
 fn solve(lesson: u32) {
+    // `:search` spawns its scan on the ambient runtime, as it does in the
+    // editor.
+    let _runtime = lattice_runtime::shared_runtime().enter();
     let (mut editor, _scores) = open(lesson);
     let exercises = live(&editor).exercises;
     // Every par that does not match its solution, so one run reports them all.
@@ -408,13 +418,40 @@ fn the_answer_moves_on_and_flashes_the_result() {
     assert_eq!(live(&editor).flash, None);
 }
 
+/// A section holding two exercises, which no shipped lesson has.
+const TWO_IN_ONE: lattice_host::tutor::ShippedLesson = lattice_host::tutor::ShippedLesson {
+    text: "# Two\n\n## T.1 Both\n\n---> First\n\nfirst\n\n---> Second\n\nsecond\n\n---\n",
+    exercises: r#"
+[[exercises]]
+id       = "T.1.1"
+title    = "First"
+label    = "---> First"
+solution = "x"
+par      = 1
+[exercises.done]
+text = "irst"
+
+[[exercises]]
+id       = "T.1.2"
+title    = "Second"
+label    = "---> Second"
+solution = "x"
+par      = 1
+[exercises.done]
+text = "econd"
+"#,
+    extension: "md",
+};
+
 #[test]
 fn the_next_exercise_in_a_section_is_seated() {
-    let (mut editor, _scores) = open(2);
-    press(&mut editor, "wdiw<C-j><C-s>");
-    // 2.2.1 marked done; 2.2.2 is in the same section.
+    let (mut editor, _scores) = bare_editor();
+    editor.do_tutor_lesson(99, &TWO_IN_ONE);
+    enter(&mut editor);
+    press(&mut editor, "x");
+    // T.1.1 is done; T.1.2 is in the same section.
     let s = live(&editor);
-    assert_eq!(s.exercises[s.current].id, "2.2.2");
+    assert_eq!(s.exercises[s.current].id, "T.1.2");
     let now = text(&editor);
     let lines: Vec<&str> = now.lines().collect();
     assert_eq!(cursor(&editor), s.start_position(s.current, &lines));
@@ -457,24 +494,24 @@ fn tutor_prev_restore_is_one_undo() {
 #[test]
 fn an_exercise_done_while_reading_ahead_counts_as_done_early() {
     let (mut editor, _scores) = open(2);
-    press(&mut editor, "wdiw<C-j>");
-    // On 2.2.1 (manual), do 2.2.2 (uppercase "wrong") further down the
-    // same section, then mark 2.2.1 done.
+    // Widen to read ahead, and do 2.2 (uppercase "wrong") while 2.1 is
+    // still current.
+    press(&mut editor, ":widen<CR>");
     let now = text(&editor);
     let lines: Vec<&str> = now.lines().collect();
-    let (line, _) = live(&editor).start_position(2, &lines).unwrap();
+    let (line, _) = live(&editor).start_position(1, &lines).unwrap();
     put_cursor(&mut editor, line);
     press(&mut editor, "wgUiw");
-    assert_eq!(live(&editor).current, 1, "2.2.1 is still current");
-    press(&mut editor, "<C-s>");
+    assert_eq!(live(&editor).current, 0, "2.1 is still current");
+    // Then do 2.1: the tutor finds 2.2 done and goes past it.
+    let now = text(&editor);
+    let lines: Vec<&str> = now.lines().collect();
+    let (line, _) = live(&editor).start_position(0, &lines).unwrap();
+    put_cursor(&mut editor, line);
+    press(&mut editor, "wdiw");
     let s = live(&editor);
-    assert_eq!(s.results[2], Some(Outcome::DoneEarly));
-    assert_eq!(s.current, 3);
-    assert!(
-        pane_text(&editor).starts_with("## 2.3"),
-        "the skip cleared 2.2, so it went on: {}",
-        pane_text(&editor)
-    );
+    assert_eq!(s.results[1], Some(Outcome::DoneEarly));
+    assert_eq!(s.current, 2);
 }
 
 #[test]
@@ -582,12 +619,12 @@ fn headerline(editor: &Editor) -> String {
 #[test]
 fn a_slower_run_earns_fewer_stars() {
     let (mut editor, _scores) = open(2);
-    // 2.4 is `3dw`, par 3; `dwdwdw` gets there in twice that. Skips that
+    // 2.7 is `3dw`, par 3; `dwdwdw` gets there in twice that. Skips that
     // clear a section go on to the next, so six reach it.
     for _ in 0..6 {
         press(&mut editor, "<C-s>");
     }
-    assert_eq!(live(&editor).exercises[live(&editor).current].id, "2.4");
+    assert_eq!(live(&editor).exercises[live(&editor).current].id, "2.7");
     press(&mut editor, "dwdwdw");
     let s = live(&editor);
     assert_eq!(

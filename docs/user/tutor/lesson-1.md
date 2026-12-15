@@ -1,45 +1,47 @@
 # Lesson 1: Basic Motions
 
-Welcome to the Lattice Tutor. Lattice is a powerful editor with a vim-style
-modal grammar. This tutor teaches you the basics by having you practice on
-this very file.
+Welcome to the Lattice Tutor. You learn lattice by using it, on this very
+file: each section teaches one thing and ends in one exercise, and the tutor
+watches you do it.
 
-The tutor is editable — you can change anything you see. Don't worry about
-messing it up; this file is a fresh copy, and you can re-open the original
-by running `:tutor` again.
+This file is your own copy. Break whatever you like: `:tutor 1` brings back a
+fresh one.
 
-Approximate reading time: 8–10 minutes. Practice time: as long as you need.
+Press `<C-j>` to start.
 
 ---
 
 ## How the Tutor Works
 
-Each lesson is a document you edit directly. Each exercise has a `--->`
-label, and the practice text sits below it: make the requested change there.
+Each section ends in an exercise. Its `--->` label says what to do, and the
+practice text sits below it. The tutor puts the cursor there for you.
 
-The tutor puts the cursor there for you. Make the change, and press `<Esc>`
-if you were typing. The tutor checks your work after every key. When it is right, it moves you
-to the next exercise: that section's heading goes to the top of the window
-and the cursor lands on its practice text. Nothing to confirm.
+Do the exercise. The tutor checks after every key, and once it is right (and
+you are back in Normal mode, so press `<Esc>` if you were typing) it moves you
+on by itself. Nothing to confirm. A wrong edit costs nothing: undo it, or just
+try again.
 
 **The headerline**
 
 The bar above the text shows where you are:
 
 ```
- ✓ ★★★ 4/4 │ TUTOR 1·2/7  Move with h j k l  par 6 │ ★ 3/9  SCORE 300  HI 900
+ ✓ ★★★ 19/19 │ TUTOR 1·2/11  Move with l and delete with x  par 16 │ ★ 3/30  SCORE 300
 ```
 
-- `✓ ★★★ 4/4`: the exercise you just finished, in stars and moves against
-  its par, until your next key
-- `TUTOR 1·2/7`: lesson 1, exercise 2 of 7, its title and its **par**: the
+- `✓ ★★★ 4/4`: how the exercise you just finished went, in stars and moves
+  against its par, until your next key
+- `TUTOR 1·2/11`: lesson 1, exercise 2 of 11, its title and its **par**: the
   moves the reference answer takes
-- `★ 3/9`: stars so far, out of what the lesson can give
-- `SCORE` and `HI`: this run's score and your best for this lesson
+- `★ 3/30`: stars so far, out of what the lesson can give
+- `SCORE`: this run's score; once you have finished the lesson, `HI` shows your
+  best
 
-Within par earns three stars and 300 points, fewer moves than par 350. Within
-twice par earns two stars, more than that one. Take more than twice par and
-a hint appears in the headerline.
+Each key is a move, and a few count as two because they set off a second step
+(`v` starts Visual mode, then extends the selection). At par you earn three stars and 300 points; beat par
+and you earn 350. Within twice par is two stars, more than that one. Take more
+than twice par and a hint appears in the headerline. Par is a target, not a
+rule: some exercises have a shorter way than the one this lesson teaches.
 
 **Keys**
 
@@ -50,39 +52,26 @@ a hint appears in the headerline.
 | `<C-s>` | skip this exercise (it scores nothing) |
 | `<CR>` | on the lesson card at the end, open the next lesson |
 
-The tutor shows one section of the lesson at a time. Press `<C-j>` now to
-start section 1.1. `:widen` shows the whole lesson, and `:tutor-prev` redoes
-the last exercise.
-
-A wrong edit costs nothing: undo it or try again. Some exercises cannot be
-checked from the text. The headerline marks those `(<C-s> when done)`: do
-them, then press `<C-s>`.
+`:widen` shows the whole lesson, and `:tutor-prev` redoes the last exercise.
+Press `<C-j>` now to start section 1.1.
 
 ---
 
 ## 1.1 Modes — Normal vs Insert
 
-When you opened this file, you landed in **Normal mode**. In Normal mode,
-your keys *don't* go into the buffer — they're commands that move the cursor
-and edit the text.
+You are in **Normal mode**. In Normal mode your keys are commands: they move
+the cursor and change text, and none of them is typed into the buffer.
 
-To type text, switch to **Insert mode** by pressing `i`. Press `<Esc>` to
-return to Normal mode when you're done.
+To type, switch to **Insert mode** with `i`. Everything you type now goes in,
+until `<Esc>` takes you back to Normal mode. The modeline at the bottom says
+which mode you are in: `NORMAL` or `INSERT`.
 
-**Try it:**
+**Exercise:** The cursor is on the empty line below. Press `i`, type
+`Hello, lattice!`, then press `<Esc>`.
 
-1. Move the cursor to the empty line below this paragraph.
-2. Press `i` to enter Insert mode.
-3. Type "Hello, lattice!"
-4. Press `<Esc>` to return to Normal mode.
-
----> Practice on the empty line:
+---> Type Hello, lattice! on the empty line:
 
 
-
-
-Notice the bottom of the screen: in Normal mode you see `-- NORMAL --`; in
-Insert mode, `-- INSERT --`. Always check there if you're not sure where you are.
 
 ---
 
@@ -92,257 +81,192 @@ In Normal mode, `h` `j` `k` `l` move the cursor:
 
 ```
      k             ↑
-     |
- h ──+── l       ← →
-     |
+ h       l       ←   →
      j             ↓
 ```
 
-Why `h`/`j`/`k`/`l`? They're under your right hand — no reaching for arrow keys.
+They sit under your right hand, so you never reach for the arrow keys. `x`
+deletes the character under the cursor.
 
-**Practice:**
+**Exercise:** Someone spilled `X`s over this line. Move onto each one with `l`
+and press `x` to delete it, until the line reads `lattice is fast`.
 
-1. Make sure you're in Normal mode (press `<Esc>` if not).
-2. Use `h` `j` `k` `l` to move the cursor around this line.
-3. Move down to each "X" and remove it — press `x` on top of an X to delete
-   the character under the cursor.
+---> Clean up the line with l and x:
 
----> Move to each X and press x to delete:
-
-XXXX hello XXXX world XXXX foo XXXX bar XXXX baz XXXX
-
-The arrow keys also work in both Normal and Insert mode. But `h` `j` `k` `l`
-are faster once you're used to them.
+laXttiXce iXs fXast
 
 ---
 
 ## 1.3 Word Motions — w, b, e
 
-Moving one character at a time gets tedious. Word motions are faster:
+One character at a time gets slow. Word motions are faster:
 
 ```
-w   jump to the next word's start
-b   jump to the previous word's start
-e   jump to the next word's end
+w   jump to the start of the next word
+b   jump back to the start of a word
+e   jump to the end of a word
 ```
 
-**Practice:**
+**Exercise:** Put the cursor on the word `over` using `w`.
 
-1. On the line below, press `w` repeatedly — watch the cursor jump word to word.
-2. Press `b` to jump backward.
-3. Press `e` to jump to word-ends.
+(Golfers: a number before a motion repeats it. Can you beat par?)
 
----> Practice line:
+---> Jump to the word over:
 
 the quick brown fox jumps over the lazy dog
 
 ---
 
-## 1.4 Line Motions — 0, ^, $, gg, G
+## 1.4 Line Motions — 0, ^, $
 
 ```
-0    jump to column 0 (start of line)
-^    jump to first non-blank of line
-$    jump to end of line
-gg   jump to first line of file
-G    jump to last line of file
-42G  jump to line 42 (replace 42 with any number)
+0    jump to the first column of the line
+^    jump to the first non-blank character
+$    jump to the end of the line
+gg   jump to the first line,  G  to the last
 ```
 
-**Practice:**
+**Exercise:** Jump to `finish` at the end of the line, in one move.
 
-1. Press `$` to jump to the end of this line.
-2. Press `0` to jump to column 0.
-3. Press `^` to jump to first non-blank.
-4. Press `gg` to jump to the top of this file.
-5. Press `G` to jump to the bottom.
-6. Press `6G` (six, then capital G) to jump to line 6.
+---> Jump to the end of the line:
+
+start ------------------------------------------------ finish
 
 ---
 
-## 1.5 Deleting — x, dd
+## 1.5 Deleting Lines — dd
 
-```
-x    delete the character under the cursor
-dd   delete the entire line
-D    delete from cursor to end of line
-```
+`dd` deletes the whole line the cursor is on. `D` deletes from the cursor to
+the end of the line. Deleted text is not lost: it is kept for pasting, and `u`
+undoes the delete.
 
-These are **operators** — they remove text and copy it to the "yank" buffer.
-(We'll cover yanks next.)
+**Exercise:** Delete the two junk lines, and keep the other two.
 
-**Practice:**
+---> Delete the JUNK lines:
 
-1. Move to a line below.
-2. Press `dd` to delete the whole line.
-3. Press `u` to undo the deletion.
-
----> Practice lines (delete with dd, undo with u):
-
-delete me with dd
-delete me too
-and me as well
+keep this line
+JUNK JUNK JUNK
+JUNK JUNK JUNK
+keep this one too
 
 ---
 
-## 1.6 Copy/Paste — yy, p, P
+## 1.6 Copy and Paste — yy, p
 
 ```
 yy   yank (copy) the current line
-p    paste after the cursor
-P    paste before the cursor
+p    paste below the cursor
+P    paste above the cursor
 ```
 
-**Practice:**
+**Exercise:** Copy the line and paste it below, so it reads twice.
 
-1. Move to the line below this paragraph.
-2. Press `yy` to yank it.
-3. Move down a few lines.
-4. Press `p` to paste below the cursor.
-5. Press `u` to undo.
+---> Duplicate this line:
 
----> Yank this line:
-
-
+Ready, set, go!
 
 ---
 
-## 1.7 Changing — c
+## 1.7 Changing — cw
 
-The `c` operator deletes text and immediately enters Insert mode so you can
-replace it.
+`c` deletes and puts you straight into Insert mode to type the replacement:
 
 ```
-cw   change a word (delete + Insert)
-cc   change a whole line
-C    change from cursor to end of line
+cw   change to the end of the word
+cc   change the whole line
+C    change to the end of the line
 ```
 
-**Practice:**
+**Exercise:** Change `placeholder` to `practice`. Move to the word, press
+`cw`, type `practice`, and `<Esc>`.
 
-1. Move to the line below.
-2. Press `cw` to change a word.
-3. Type a replacement.
-4. Press `<Esc>`.
+---> Change placeholder to practice:
 
----> Replace some words:
-
-this is a placeholder line for practice
+this is a placeholder line
 
 ---
 
-## 1.8 Replacing Characters — r, R
+## 1.8 Replacing Characters — r
 
-Sometimes you just want to overwrite a character without deleting and
-retyping. `r` replaces the character under the cursor with the *next* key
-you press — and leaves you in Normal mode. It's the fastest fix for a
-single-character typo.
+`r` replaces the character under the cursor with the next key you press, and
+leaves you in Normal mode. It is the fastest fix for a one-letter typo. `R`
+keeps replacing as you type, until `<Esc>`.
 
-```
-r{char}    replace the character under the cursor with {char}
-3r{char}   replace the next 3 characters with {char}
-R          Replace mode: every key overwrites; <BS> restores; <Esc> exits
-```
-
-In **Visual mode**, `r{char}` replaces every selected character at once —
-handy for blanking out a selection with `-` or `*`.
-
-**Practice:**
-
-1. Move the cursor onto the `0` (zero) in the line below.
-2. Press `r` then `O` (capital letter O) to fix it.
+**Exercise:** The `0` (zero) should be a letter `O`. Get onto it (`f0` jumps
+straight there: `f` finds a character), then press `r` and `O`.
 
 ---> Fix the zero: put the cursor on the 0 and press r O
 
 HELL0 WORLD
 
-After that, try `R`: press `R`, type a few characters to overwrite in
-place, then press `<Esc>` to return to Normal.
-
 ---
 
-## 1.9 Undo/Redo — u, `<C-r>`
+## 1.9 Repeating — the dot
+
+`.` repeats your last change. Do it once, then let `.` do it again, as many
+times as you need:
 
 ```
 u       undo the last change
-<C-r>   redo  (Control + r)
+<C-r>   redo it  (Control + r)
 .       repeat the last change
 ```
 
-**Practice:**
+**Exercise:** Delete the first three words. Delete one with `dw`, then press
+`.` twice.
 
-1. Make a small edit (e.g. delete a character with `x`).
-2. Press `u` to undo.
-3. Press `<C-r>` to redo.
-4. Press `.` to repeat the last change.
+---> Delete a b c with dw and the dot:
+
+a b c d e f
 
 ---
 
-## 1.10 Saving and Quitting
+## 1.10 Saving — :w
+
+`:` opens the command line at the bottom. Type a command and press `<Enter>`:
 
 ```
-:w     write (save) the buffer
+:w     write (save) the file
 :q     quit
 :wq    write and quit
-:q!    quit, discarding changes
+:q!    quit, throwing your changes away
 ```
 
-The `:` starts an ex-command (also called the "command line"). Everything
-after the colon is parsed as a command.
+**Exercise:** Save this lesson. Press `:`, type `w`, press `<Enter>`.
 
-In Lattice, **`:tutor`** runs this tutor — try it after you finish to start
-a new copy.
-
-**Practice:**
-
-1. Press `:` to enter Command mode.
-2. Type `w` and press `<Enter>` to save this file.
-3. Press `:` again, type `e!` and press `<Enter>` to reload (discarding changes).
+---> Save the lesson with :w
 
 ---
 
-## 1.11 Help Is Always Available
+## 1.11 Help Is Always There
 
-Lattice has built-in help for everything:
+Every command, key and option is documented inside lattice:
 
 ```
-:help                       index of every help topic
-:help modal-editing         deep dive into the vim grammar
-:help ex-commands           every : command
-:help modes                 major + minor mode system
-:help options               :set + :customize
-:help lsp                   LSP integration
-:describe-key gd            what does the chord `gd` do?
-:describe-command write     metadata for a command
-:options                    every customizable option
-:list-modes                 every registered mode
+:help                    the index of every topic
+:help modal-editing      the vim grammar in full
+:describe-key dd         what does dd do?
+:options                 every option you can set
 ```
 
-Try one now: press `:` then type `help` and press `<Enter>`.
+**Exercise:** Open the help on the grammar, `:help modal-editing`. Read as much
+as you like, then press `<Esc>` to come back here.
+
+---> Open :help modal-editing, then come back
 
 ---
 
 ## End of Lesson 1
 
-You've learned:
+You have learned:
 
-- **Modes:** Normal and Insert; `<Esc>` to return to Normal.
+- **Modes:** Normal and Insert; `i` to type, `<Esc>` to stop.
 - **Motions:** `h` `j` `k` `l`, `w` `b` `e`, `0` `^` `$`, `gg` `G`.
-- **Deleting:** `x` `dd` `D`.
-- **Copy/paste:** `yy` `p` `P`.
-- **Changing:** `cw` `cc` `C`.
-- **Replacing:** `r{char}`, `R` (Replace mode), Visual `r{char}`.
-- **Undo/redo:** `u` `<C-r>`; repeat with `.`.
-- **Saving:** `:w` `:q` `:wq` `:q!`.
-- **Help:** `:help [topic]`.
+- **Deleting:** `x`, `dd`, `D`.
+- **Copy and paste:** `yy`, `p`, `P`.
+- **Changing:** `cw`, `cc`, `C`; replacing with `r`.
+- **Undo and repeat:** `u`, `<C-r>`, `.`.
+- **Commands:** `:w`, `:q`, `:help`.
 
-Next steps:
-
-1. Read `:help modal-editing` — the grammar in full (operators + motions + text objects + counts).
-2. Read `:help modes` — the major/minor mode system.
-3. Try `:customize` — the interactive options form.
-
-When you're ready, run `:tutor` again for a fresh copy, or move on to your
-real work.
-
-*Happy editing.*
+Press `<CR>` on the lesson card to go on to lesson 2: the grammar, where
+operators and motions combine.

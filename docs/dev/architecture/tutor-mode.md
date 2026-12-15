@@ -60,8 +60,17 @@ the keys you spend on the exercise.
 ## 3. Lessons and exercises
 
 A lesson is `docs/user/tutor/lesson-N.md` plus a sidecar,
-`lesson-N.exercises.toml`. Both are compiled in with `include_str!`. `:tutor N`
-writes the lesson to a temp file and opens it, so the user edits a copy.
+`lesson-N.exercises.toml`, or `lesson-N.rs` for a lesson written as code (§7).
+Both are compiled in with `include_str!`, listed once in `tutor::LESSONS` with
+the extension each is opened with. `:tutor N` writes the lesson to a temp file
+of that extension and opens it, so the user edits a copy in the lesson's major
+mode. `Editor::do_tutor_lesson` opens any lesson the same way, which is how a
+test plays a lesson of its own.
+
+Each section teaches one thing and ends in one exercise, whose practice block
+is the last thing in it. Then a `text` check can name the whole block, and the
+section view shows the exercise without scrolling. The engine still handles a
+section with several exercises; no shipped lesson has one.
 
 ### 3.1 The practice block
 
@@ -385,8 +394,21 @@ live: keymap, `:` line and macro replay alike, since all of them pass through
 ## 7. Lessons that need more than markdown
 
 Lesson 6 teaches tree-sitter text objects, narrowing and folds. Those need code,
-so lesson 6 ships as `lesson-6.rs`: the prose sits in `//` comments, and real
-functions are there to operate on. The rest of the machinery is the same.
+so lesson 6 ships as `lesson-6.rs`: the prose sits in `//` comments, headings
+are `// ## `, and real functions are there to operate on. The copy opens in
+rust-mode, so its section view resolves `af`, `ia` and `aa` against the
+source's syntax tree. (`if` is skipped: in Rust it takes the body's braces, so
+`cif` would teach writing invalid code.) `aC` needs the comment leader, which a view takes from its
+excerpts' language when they share one.
+
+Narrowing and folds are taught without an exercise. The section view is itself
+a narrow view, and `:widen` already means "the whole lesson" there, so an
+exercise in narrowing would fight the tutor. Folds in a multibuffer view fold
+its excerpt headers, not the code, so a fold exercise there would teach the
+wrong thing. Both sections send the reader to their own code instead.
+
+Lesson 5's diff needs two files that differ, so it too is taught without an
+exercise.
 
 LSP exercises (`gd`, `K`, `:lsp-rename`) need a running server, so they are
 `manual`: skip-only bonus exercises, outside the star count.

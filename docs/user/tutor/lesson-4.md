@@ -1,192 +1,92 @@
-# Lesson 4: The Mode System and Emacs-Style Help
+# Lesson 4: Modes and Help
 
 Lessons 1–3 covered vim's editing model.
 
-Lesson 4 is about what makes Lattice different from a plain vim clone.
-Lattice borrows Emacs's self-documentation and extensibility model on top
-of vim's modal editing. This lesson covers the mode system, the emacs-style
-help map, and the option customization buffer.
+This lesson covers what lattice adds on top: a mode system borrowed from Emacs,
+and help for everything, built in. Each exercise opens a help page. Read it,
+press `<Esc>` (or `q`) to come back, and the tutor counts it.
 
 ---
 
-## 4.1 The Mode System — two orthogonal axes
+## 4.1 Two Kinds of Mode
 
-Lattice has two orthogonal mode axes:
+Lattice has two kinds of mode, and they never mix.
 
-**Vim modal state** — how you interact with the buffer:
+**The vim state** is how your keys behave: Normal, Insert, Visual, Replace,
+the `:` line and the `/` prompt. Lessons 1–3 were about it.
 
-```
-Normal    navigate, run commands
-Insert    type text
-Visual    select text
-Replace   overtype
-Command   the : command line
-Search    the / and ? prompt
-```
+**Content modes** say what the buffer is and what it can do:
 
-This is what Lessons 1–3 covered. The vim modal state is a per-buffer
-state machine. Every buffer has one.
+- the **major mode** is the buffer's identity, one per buffer: `rust-mode`,
+  `markdown-mode`, `help-mode`. The file type decides it.
+- **minor modes** are features layered on top, as many as you like:
+  `lsp-mode`, `narrow-mode`, and `tutor-mode`, which is running this lesson.
 
-**Content mode** — what the buffer contains:
+Modes bring their own keys, completions, decorations and options. A key that
+only makes sense in one kind of buffer lives in that buffer's mode, so it
+never fires anywhere else.
 
-- **Major mode** — the "identity" of the buffer: `rust-mode`, `markdown-mode`,
-  `help-mode`, `terminal-mode`, etc. One per buffer; derived from the file type.
-- **Minor mode** — optional feature layers that stack on top of the major
-  mode: `lsp-mode`, `spell-mode`, `diff-mode`, etc.
-  A buffer can have many active minor modes at once.
+**Exercise:** See the modes live in this buffer: press `<C-h>` then `m`. Look
+for `tutor-mode`, then press `<Esc>` to come back.
 
-Major and minor modes contribute:
-
-- Keybindings (additions to Normal/Insert/Visual — not replacements)
-- Completion sources
-- Decorations (gutter signs, inlay hints, syntax highlighting)
-- Status line items
-- Autocmd subscriptions
-
-To see the active mode stack for the current buffer:
-
-```
-:describe-active-modes    (or <C-h> m)
-```
-
-That lists the major mode and every active minor mode, each with the
-chords it contributes. It shows minors as well as the major on
-purpose: behaviour shared by several major modes lives in a minor
-mode rather than being copied into each one, so a major-only view
-would hide those shared chords.
-
-To read about one *named* mode instead — active or not:
-
-```
-:describe-mode rust-mode  (or <C-h> M, which prompts for the name)
-```
-
-**Exercise:** Open a Rust file with `:e src/main.rs` (or any file) and
-watch the major mode indicator update in the status line.
-
----> Open any Rust file to see the rust major mode activate.
+---> Press <C-h> m  to see this buffer's modes.
 
 ---
 
-## 4.2 The `<C-h>` Help Map — emacs-style self-documentation
+## 4.2 The Help Map — <C-h>
 
-Emacs has been self-documenting since 1985. `C-h` (control-h) opens a
-"help for help" dispatcher where you press one more key to get the
-documentation you need. Lattice adopts the same convention.
-
-The `<C-h>` prefix is available in Normal mode:
+Emacs has documented itself since 1985: `C-h` and one more key asks it about
+anything. Lattice keeps the convention, in Normal mode:
 
 ```
-<C-h> k   :describe-key          — what does this chord do?
-<C-h> c   :describe-command      — documentation for a command
-<C-h> o   :describe-option       — option description + current value
-<C-h> e   :describe-event        — event payload + who subscribes
-<C-h> m   :describe-active-modes — the mode stack live here, with chords
-<C-h> M   :describe-mode         — prompt for one mode by name
-<C-h> b   :describe-buffer       — buffer metadata and flags
-<C-h> a   :apropos               — search across all of the above
-<C-h> K   :describe-bindings     — chords that fire on this buffer
-<C-h> ?   :help-for-help         — this reference
+<C-h> k   :describe-key        what does this key do?
+<C-h> c   :describe-command    a command's documentation
+<C-h> o   :describe-option     an option and its current value
+<C-h> e   :describe-event      an event and what it carries
+<C-h> m   :describe-active-modes   the modes live here
+<C-h> M   :describe-mode       one mode, by name
+<C-h> K   :describe-bindings   every key that works in this buffer
+<C-h> a   :apropos             search all of the above
+<C-h> ?   :help-for-help       this list
 ```
 
-Note the lowercase/uppercase pairs. Lowercase is the common case:
-`<C-h> m` answers "what is this buffer" without asking you anything,
-and `<C-h> K` shows only the chords that actually apply here. The
-exhaustive chord table for every mode is still `:keymap`.
-
-**Exercise 1:** Press `<C-h> k J` to see what `J` does.
+**Exercise:** What does `J` do? Press `<C-h>`, `k`, then `J`. Then `<Esc>`.
 
 ---> Press <C-h> k J  to see what J does.
 
-**Exercise 1b:** Press `<C-h> m` to see what modes are live in this
-buffer, then `<C-h> K` to see what you can press in it.
+---
 
----> Press <C-h> m  to see this buffer's active modes.
+## 4.3 What Works Here — <C-h> K
 
-**Exercise 2:** Run `:describe-key n_J` to confirm the Normal-mode binding
-(the `n_` prefix scopes the lookup to Normal mode specifically).
+`<C-h> k` answers for one key. `<C-h> K` lists every key that fires in the
+buffer you are in, the vim grammar and every mode's keys together, so it is
+the quickest way to learn a new kind of buffer.
 
----> Run :describe-key n_J  to confirm the Normal-mode binding.
+To ask about a key in one vim state only, prefix it: `:describe-key n_J` for
+Normal, `i_<C-n>` for Insert, `v_>` for Visual.
 
-**Exercise 3:** Run `:apropos motion` to find all motion-related commands.
+**Exercise:** List the keys that work in this lesson: `<C-h> K`. Look for
+`<C-j>`, then `<Esc>`.
 
----> Run :apropos motion  and browse the results.
+---> Press <C-h> K  to list this buffer's keys.
 
 ---
 
-## 4.3 `:describe-key` — the mode-prefix syntax
+## 4.4 Apropos — when you don't know the name
 
-`:describe-key CHORD` shows what a key does in all modes at once.
-To narrow to one mode, prefix the chord with the mode tag and `_`:
+`:apropos WORD` searches the names and descriptions of every command, option,
+event, mode and help topic at once. The results link to their pages.
 
-```
-n_CHORD    Normal mode only
-i_CHORD    Insert mode only
-v_CHORD    Visual mode only
-r_CHORD    Replace mode only
-c_CHORD    Command mode only
-s_CHORD    Search mode only
-```
+**Exercise:** Find everything about folding: `:apropos fold`.
 
-Examples:
-
-```
-:describe-key j         — j in all modes
-:describe-key n_j       — j in Normal only
-:describe-key i_<C-n>   — <C-n> in Insert (completion trigger)
-:describe-key v_>       — > in Visual (indent selection)
-:describe-key c_<Tab>   — <Tab> in Command (completion)
-```
-
-This prefix convention mirrors Neovim's `nnoremap`/`inoremap` naming,
-so the mental model transfers.
+---> Run :apropos fold  and browse the results.
 
 ---
 
-## 4.4 `:apropos` — find what you don't know the name of
+## 4.5 Options — :options
 
-`:apropos PATTERN` searches command names, option names, event names,
-mode names, and help topic summaries in one sweep.
-
-```
-:apropos lsp         — everything LSP-related
-:apropos search      — search commands, options, and events
-:apropos completion  — completion surface
-:apropos fold        — fold-related commands and options
-:apropos indent      — indentation options and commands
-```
-
-Results open in a help buffer with live cross-links.
-
----
-
-## 4.5 `:options` — the customize buffer
-
-Lattice has a typed option system. Every option has a name, type
-(bool, integer, string, enum, colour, ...), description, default value,
-and the current value with the layer that set it.
-
-Options can be set three ways:
-
-**1. Temporarily at runtime:**
-
-```
-:set wrap on
-:set tabstop 4
-:set colorscheme gruvbox
-```
-
-**2. Interactively via the customize buffer** (Emacs's `M-x customize` equivalent):
-
-```
-:options          — opens the full option list
-:options search   — filters by name or description
-```
-
-Inside the `:options` buffer, navigate with `j`/`k`, press `<Enter>` on
-any option to edit it inline, and `:w` to save back to your TOML.
-
-**3. Statically in your TOML config file:**
+Every option is typed (a boolean, a number, a choice) and documented. Set one
+for this session with `:set` (lesson 7), or for good in your config file:
 
 ```toml
 [editor]
@@ -194,118 +94,66 @@ wrap = true
 tabstop = 4
 ```
 
-**Exercise:** Run `:options` to explore the full option tree.
+Or browse them all in a form: `:options` lists every option with its value.
+Edit one in place, and `:w` writes it to your config file.
 
----> Run :options  to see the typed option registry.
+**Exercise:** Open `:options` and look around. `<Esc>` comes back.
 
----
-
-## 4.6 Autocmds — hooks as typed event subscriptions
-
-Autocmds in Lattice are typed event subscriptions. The event bus carries
-structured payloads; autocmds subscribe with an optional filter.
-Vim's `:autocmd` and Emacs's `add-hook` desugar to the same mechanism.
-
-From the command line:
-
-```
-:autocmd BufEnter *.rs  lsp-start
-```
-
-This says: when a `BufEnter` event fires for any buffer whose path
-matches `*.rs`, run the `lsp-start` command.
-
-Useful events:
-
-```
-BufEnter      buffer becomes active in a pane
-BufLeave      buffer leaves the active pane
-BufWritePre   before a buffer is written to disk
-BufWritePost  after a buffer is written to disk
-InsertEnter   entering Insert mode
-InsertLeave   leaving Insert mode
-ModeChanged   vim modal state changed
-LspAttach     LSP server attached to a buffer
-FileType      buffer's major mode was detected
-```
-
-**Exercise:** Run `:describe-event BufWrite` to see the event schema.
-
----> Run :describe-event BufWrite  to see the event schema.
+---> Run :options  to see every option.
 
 ---
 
-## 4.7 The Init Module — programmable config in Rust/WASM
+## 4.6 Events
 
-Static settings live in your TOML file. Anything programmable —
-custom keymaps, autocmds, custom commands, hooks — lives in your
-init module: a Rust file compiled to WebAssembly and loaded at startup.
+Lattice announces what happens as typed events: a document opened or saved,
+the vim state changed, an option was set, a plugin loaded. Plugins and your
+own config subscribe to them, which is how lattice does what vim calls
+autocommands and Emacs calls hooks.
 
-Your init module has access to the full plugin API:
+**Exercise:** List the events and what each one carries: `:describe-events`.
+
+---> Run :describe-events  to list the events.
+
+---
+
+## 4.7 Your Config Is Code — init.rs
+
+Settings go in `lattice.toml`. Anything programmable (a key binding, a
+command, an event handler) goes in `init.rs`, Rust compiled to WebAssembly and
+loaded at startup, sandboxed like any plugin:
 
 ```rust
-fn init(ctx: &mut InitContext) {
-    // bind a key in Normal mode
-    ctx.keymap.bind_normal("<leader>f", "file-picker");
-
-    // register an autocmd
-    ctx.autocmd.on(Event::BufWritePre, |e| {
-        if e.path.ends_with(".rs") {
-            ctx.cmd.exec("lsp-format");
-        }
-    });
-
-    // define a custom command
-    ctx.cmd.register("my-command", |args| {
-        // ...
-    });
+impl Guest for Component {
+    fn register_keymap() {
+        // <C-s> in Normal mode saves.
+        keymap::register_binding(BindingMode::Normal, "<C-s>", "ex:write");
+    }
 }
 ```
 
-Because the init module is WASM, it is sandboxed (capability-gated and
-fuel-limited) like any other plugin. You get first-class extensibility
-with the same safety guarantees the plugin host enforces for third-party
-plugins. TOML covers static option overrides; everything programmable is
-code. One toolchain, one substrate.
+There is no separate config language to learn. If you can write a plugin, you
+can configure lattice, and the other way round.
 
-**Exercise:** Read about the init module in the help system.
+**Exercise:** Open the init guide: `:help init`. `<Esc>` comes back.
 
----> Run :help init  to open the init-module documentation.
+---> Run :help init  to open the init.rs guide.
 
 ---
 
 ## Summary
 
-**Two mode axes:**
-
 ```
-Vim modal state:  Normal / Insert / Visual / Replace / Command / Search
-Content mode:     Major mode (file-type identity) + Minor modes (features)
-```
+Two kinds of mode:  the vim state (Normal, Insert, Visual, …)
+                    major mode (what the buffer is) + minor modes (features)
 
-**`<C-h>` help map (Normal mode):**
+<C-h> k  key     <C-h> c  command   <C-h> o  option   <C-h> e  event
+<C-h> m  modes here                 <C-h> K  keys here
+<C-h> a  apropos                    <C-h> ?  this list
 
-```
-<C-h> k   :describe-key     (n_/i_/v_/r_/c_/s_ prefix to narrow mode)
-<C-h> c   :describe-command
-<C-h> o   :describe-option
-<C-h> e   :describe-event
-<C-h> m   :describe-active-modes   (this buffer's mode stack)
-<C-h> M   :describe-mode           (one mode by name)
-<C-h> b   :describe-buffer
-<C-h> a   :apropos
-<C-h> K   :describe-bindings       (chords that fire here)
-<C-h> ?   :help-for-help
+:options          every option, in a form
+:describe-events  every event
+:help init        programmable config
 ```
 
-`:keymap` remains the exhaustive chord table for every mode.
-
-```
-:options        interactive option customize buffer  (like emacs M-x customize)
-:set NAME VAL   runtime option change
-:autocmd        typed event subscription (hook) — same as add-hook
-```
-
-**Init module:** Rust compiled to WASM; keymaps, autocmds, custom commands.
-
-Continue with Lesson 5: Splits, buffers, multibuffer search, diff, and LSP.
+Press `<CR>` on the lesson card for lesson 5: windows, buffers and the
+multibuffer.

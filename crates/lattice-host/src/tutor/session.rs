@@ -181,6 +181,11 @@ impl Done {
             let Some((line, byte)) = cursor else {
                 return false;
             };
+            // `$` leaves the cursor one past the line's end, where Normal
+            // mode draws it on the last character.
+            let byte = lines
+                .get(line)
+                .map_or(byte, |l| byte.min(l.len().saturating_sub(1)));
             let found = (block.start..block.end)
                 .find_map(|i| lines[i].find(target.as_str()).map(|b| (i, b)));
             match found {
@@ -859,31 +864,15 @@ pub(crate) mod tests {
     const TOTAL: u32 = 7;
 
     // Every shipped sidecar parses and every label is in its lesson, once.
-    macro_rules! sidecar_roundtrip {
-        ($name:ident, $n:literal) => {
-            #[test]
-            fn $name() {
-                let lesson_text =
-                    include_str!(concat!("../../../../docs/user/tutor/lesson-", $n, ".md"));
-                let exercises_toml = include_str!(concat!(
-                    "../../../../docs/user/tutor/lesson-",
-                    $n,
-                    ".exercises.toml"
-                ));
-                if let Err(e) = TutorSession::load($n, TOTAL, lesson_text, exercises_toml) {
-                    panic!("lesson-{} sidecar: {e}", $n);
-                }
+    #[test]
+    fn every_shipped_sidecar_loads() {
+        for (k, lesson) in crate::tutor::LESSONS.iter().enumerate() {
+            let n = k as u32 + 1;
+            if let Err(e) = TutorSession::load(n, TOTAL, lesson.text, lesson.exercises) {
+                panic!("lesson-{n} sidecar: {e}");
             }
-        };
+        }
     }
-
-    sidecar_roundtrip!(all_labels_found_lesson1, 1);
-    sidecar_roundtrip!(all_labels_found_lesson2, 2);
-    sidecar_roundtrip!(all_labels_found_lesson3, 3);
-    sidecar_roundtrip!(all_labels_found_lesson4, 4);
-    sidecar_roundtrip!(all_labels_found_lesson5, 5);
-    sidecar_roundtrip!(all_labels_found_lesson6, 6);
-    sidecar_roundtrip!(all_labels_found_lesson7, 7);
 
     pub(crate) const LESSON: &str = "\
 # Lesson
@@ -1020,6 +1009,27 @@ manual = true
             !s.exercise_done(1, &lines(LESSON), Some((row, 3)), &TextOnly),
             "text still has the args"
         );
+    }
+
+    /// `$` leaves the cursor one past the end; the check reads it where it
+    /// is drawn, on the last character.
+    #[test]
+    fn a_cursor_past_the_line_end_is_on_its_last_character() {
+        const ENDS: &str = r#"
+[[exercises]]
+id    = "1"
+title = "End"
+label = "---> End"
+[exercises.done]
+cursor_on = "finish"
+"#;
+        let text = "# L\n\n---> End\n\nstart -- finish\n\n---\n";
+        let s = TutorSession::load(1, TOTAL, text, ENDS).unwrap();
+        let l = lines(text);
+        let row = find_label(&l, "---> End").unwrap() + 2;
+        let len = l[row].len();
+        assert!(s.exercise_done(0, &l, Some((row, len)), &TextOnly));
+        assert!(!s.exercise_done(0, &l, Some((row, 0)), &TextOnly));
     }
 
     #[test]
@@ -1183,28 +1193,8 @@ label = "---> Fix it"
     /// order, and every exercise is in one that is not empty.
     #[test]
     fn every_lesson_divides_into_sections_holding_its_exercises() {
-        macro_rules! lesson {
-            ($n:literal) => {
-                (
-                    $n,
-                    include_str!(concat!("../../../../docs/user/tutor/lesson-", $n, ".md")),
-                    include_str!(concat!(
-                        "../../../../docs/user/tutor/lesson-",
-                        $n,
-                        ".exercises.toml"
-                    )),
-                )
-            };
-        }
-        for (n, text, toml) in [
-            lesson!("1"),
-            lesson!("2"),
-            lesson!("3"),
-            lesson!("4"),
-            lesson!("5"),
-            lesson!("6"),
-            lesson!("7"),
-        ] {
+        for (k, lesson) in crate::tutor::LESSONS.iter().enumerate() {
+            let (n, text, toml) = (k + 1, lesson.text, lesson.exercises);
             let s = TutorSession::load(1, 7, text, toml).unwrap();
             let lines: Vec<&str> = text.lines().collect();
             let secs = s.sections(&lines);

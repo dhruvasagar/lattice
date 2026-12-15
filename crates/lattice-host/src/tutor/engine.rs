@@ -15,53 +15,38 @@ use crate::tutor::{Outcome, TutorSession};
 
 impl Editor {
     /// `:tutor [N]` -- open the interactive Lattice tutor lesson
-    /// `N`. Embeds the lesson via `include_str!`; copies to a temp
-    /// path so the user can edit. Phase 5.8.AD.5: returns
-    /// `Vec<RendererSignal>` because `do_edit` may emit signals.
+    /// `N`. The lesson is compiled in; it is written to a temp file
+    /// with its own extension, so the user edits a copy in the lesson's
+    /// major mode. Returns `do_edit`'s signals.
     pub fn do_tutor(&mut self, lesson: Option<u32>) -> Vec<RendererSignal> {
         let lesson_num = lesson.unwrap_or(1);
-        let (lesson_text, exercises_toml): (&'static str, &'static str) = match lesson_num {
-            1 => (
-                include_str!("../../../../docs/user/tutor/lesson-1.md"),
-                include_str!("../../../../docs/user/tutor/lesson-1.exercises.toml"),
-            ),
-            2 => (
-                include_str!("../../../../docs/user/tutor/lesson-2.md"),
-                include_str!("../../../../docs/user/tutor/lesson-2.exercises.toml"),
-            ),
-            3 => (
-                include_str!("../../../../docs/user/tutor/lesson-3.md"),
-                include_str!("../../../../docs/user/tutor/lesson-3.exercises.toml"),
-            ),
-            4 => (
-                include_str!("../../../../docs/user/tutor/lesson-4.md"),
-                include_str!("../../../../docs/user/tutor/lesson-4.exercises.toml"),
-            ),
-            5 => (
-                include_str!("../../../../docs/user/tutor/lesson-5.md"),
-                include_str!("../../../../docs/user/tutor/lesson-5.exercises.toml"),
-            ),
-            6 => (
-                include_str!("../../../../docs/user/tutor/lesson-6.md"),
-                include_str!("../../../../docs/user/tutor/lesson-6.exercises.toml"),
-            ),
-            7 => (
-                include_str!("../../../../docs/user/tutor/lesson-7.md"),
-                include_str!("../../../../docs/user/tutor/lesson-7.exercises.toml"),
-            ),
-            n => {
-                self.set_message(
-                    EchoLevel::Error,
-                    format!(
-                        "lesson {n} doesn't exist (lessons 1-7 available); \
-                         contributions welcome"
-                    ),
-                );
-                return Vec::new();
-            }
+        let Some(shipped) = crate::tutor::shipped_lesson(lesson_num) else {
+            self.set_message(
+                EchoLevel::Error,
+                format!(
+                    "lesson {lesson_num} doesn't exist (lessons 1-{} available); \
+                     contributions welcome",
+                    crate::tutor::LESSONS.len()
+                ),
+            );
+            return Vec::new();
         };
+        self.do_tutor_lesson(lesson_num, shipped)
+    }
+
+    /// Open `shipped` as lesson `lesson_num`: the body of `:tutor N`, apart
+    /// so a test can play a lesson of its own.
+    pub fn do_tutor_lesson(
+        &mut self,
+        lesson_num: u32,
+        shipped: &crate::tutor::ShippedLesson,
+    ) -> Vec<RendererSignal> {
+        let (lesson_text, exercises_toml) = (shipped.text, shipped.exercises);
         let mut path = std::env::temp_dir();
-        path.push(format!("lattice-tutor-lesson-{lesson_num}.md"));
+        path.push(format!(
+            "lattice-tutor-lesson-{lesson_num}.{}",
+            shipped.extension
+        ));
         if let Err(e) = std::fs::write(&path, lesson_text) {
             self.set_message(
                 EchoLevel::Error,
@@ -829,4 +814,4 @@ impl TutorFrame {
 }
 
 /// Lessons in this build.
-const LESSON_COUNT: u32 = 7;
+const LESSON_COUNT: u32 = crate::tutor::LESSONS.len() as u32;

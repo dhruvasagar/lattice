@@ -3,59 +3,110 @@
 
 [[exercises]]
 id       = "1.1"
-title    = "Enter Normal mode with  <Esc>"
-label    = "---> Practice on the empty line:"
-hint     = "Press <Esc> to return to Normal mode, then :tutor-next to continue"
+title    = "Type with  i  and stop with  <Esc>"
+label    = "---> Type Hello, lattice! on the empty line:"
+solution = "iHello, lattice!<Esc>"
+par      = 19
+hint     = "i starts Insert mode; type the words; <Esc> goes back to Normal"
 [exercises.done]
-manual = true
+text = "Hello, lattice!"
 
 [[exercises]]
 id       = "1.2"
-title    = "Move with  h j k l"
-label    = "---> Move to each X and press x to delete:"
-hint     = "h=left  j=down  k=up  l=right; use x to delete each X"
+title    = "Move with  l  and delete with  x"
+label    = "---> Clean up the line with l and x:"
+solution = "llxlllxllllxlllx"
+par      = 16
+hint     = "l moves right one character; x deletes the one under the cursor"
 [exercises.done]
-manual = true
+text = "lattice is fast"
 
 [[exercises]]
 id       = "1.3"
-title    = "Insert text with  i  and  A"
-label    = "---> Practice line:"
-hint     = "i inserts before cursor; A appends at end of line; <Esc> to exit Insert"
+title    = "Jump by words with  w"
+label    = "---> Jump to the word over:"
+solution = "wwwww"
+par      = 5
+hint     = "w jumps to the next word; 5w jumps five"
 [exercises.done]
-manual = true
+cursor_on = "over"
 
 [[exercises]]
 id       = "1.4"
-title    = "Delete a line with  dd  and undo with  u"
-label    = "---> Practice lines (delete with dd, undo with u):"
-hint     = "dd deletes the current line; u undoes the last change"
+title    = "Jump to the end of the line with  $"
+label    = "---> Jump to the end of the line:"
+solution = "$"
+par      = 1
+hint     = "$ goes to the end of the line"
 [exercises.done]
-manual = true
+cursor_on = "finish"
 
 [[exercises]]
 id       = "1.5"
-title    = "Yank and paste with  yy  and  p"
-label    = "---> Yank this line:"
-hint     = "yy yanks the current line; p pastes it below; P pastes above"
+title    = "Delete lines with  dd"
+label    = "---> Delete the JUNK lines:"
+solution = "jdddd"
+par      = 5
+hint     = "j moves down a line; dd deletes it; do it twice"
 [exercises.done]
-manual = true
+text = "keep this line\nkeep this one too"
 
 [[exercises]]
 id       = "1.6"
-title    = "Change with  cw"
-label    = "---> Replace some words:"
-hint     = "cw deletes to end of word and enters Insert mode"
+title    = "Copy and paste with  yy  and  p"
+label    = "---> Duplicate this line:"
+solution = "yyp"
+par      = 4
+hint     = "yy copies the line; p pastes it below"
 [exercises.done]
-manual = true
+text = "Ready, set, go!\nReady, set, go!"
 
 [[exercises]]
 id       = "1.7"
-title    = "Replace one char with  r"
+title    = "Change a word with  cw"
+label    = "---> Change placeholder to practice:"
+solution = "wwwcwpractice<Esc>"
+par      = 15
+hint     = "w to reach the word, cw, type practice, <Esc>"
+[exercises.done]
+text = "this is a practice line"
+
+[[exercises]]
+id       = "1.8"
+title    = "Replace one character with  r"
 label    = "---> Fix the zero: put the cursor on the 0 and press r O"
 solution = "f0rO"
 par      = 4
-hint     = "Put the cursor on the 0, then press r followed by capital O"
+hint     = "f0 jumps onto the 0; r then capital O replaces it"
 [exercises.done]
-contains = ["HELLO WORLD"]
-lacks    = ["HELL0"]
+text = "HELLO WORLD"
+
+[[exercises]]
+id       = "1.9"
+title    = "Repeat a change with  ."
+label    = "---> Delete a b c with dw and the dot:"
+solution = "dw.."
+par      = 6
+hint     = "dw deletes a word; . does it again"
+[exercises.done]
+text = "d e f"
+
+[[exercises]]
+id       = "1.10"
+title    = "Save with  :w"
+label    = "---> Save the lesson with :w"
+solution = ":w<CR>"
+par      = 5
+hint     = "press : then w then <Enter>"
+[exercises.done]
+used = ["ex:write"]
+
+[[exercises]]
+id       = "1.11"
+title    = "Open the help with  :help"
+label    = "---> Open :help modal-editing, then come back"
+solution = ":help modal-editing<CR><Esc>"
+par      = 22
+hint     = ":help modal-editing then <Enter>; <Esc> closes the help"
+[exercises.done]
+used = ["ex:help"]

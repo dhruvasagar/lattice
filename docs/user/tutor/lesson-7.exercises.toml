@@ -1,81 +1,76 @@
 # Lesson 7 exercises — themes, options, customize, modeline.
-# Manual for now: the checks these need (commands used, options, panes)
-# arrive with the tutor's command log. Schema: docs/dev/architecture/tutor-mode.md §3.2.
+# Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
-id       = "7.1.1"
-title    = "Open the live-preview theme picker:  :colorscheme"
-label    = "---> Run :colorscheme  with no argument to open the live-preview picker."
-hint     = ":colorscheme with no arg opens a picker; j/k preview, <Enter> keeps"
+id       = "7.1"
+title    = "Open the theme picker:  :colorscheme"
+label    = "---> Run :colorscheme  with no argument to open the picker."
+solution = ":colorscheme<CR><Esc>"
+par      = 15
+hint     = ":colorscheme then <Enter>; j/k preview, <Esc> cancels"
 [exercises.done]
-manual = true
+used = ["ex:colorscheme"]
 
 [[exercises]]
-id       = "7.1.2"
+id       = "7.2"
 title    = "Switch to a named theme:  :colorscheme gruvbox"
 label    = "---> Run :colorscheme gruvbox  to switch themes directly."
-hint     = ":colorscheme NAME switches instantly; :colo is the short alias"
+solution = ":colo gruvbox<CR>"
+par      = 16
+hint     = ":colorscheme NAME switches at once; :colo is the short form"
 [exercises.done]
-manual = true
+used = ["ex:colorscheme"]
 
 [[exercises]]
-id       = "7.2.1"
+id       = "7.3"
 title    = "Turn off line numbers:  :set nonumber"
 label    = "---> Run :set nonumber  to turn off line numbers."
-hint     = "booleans take a no prefix to turn off: :set nonumber (nonu)"
 solution = ":set nonumber<CR>"
 par      = 16
+hint     = "booleans take a no prefix to turn off: :set nonumber (nonu)"
 [exercises.done]
 used    = ["ex:set"]
 options = { number = "false" }
 
 [[exercises]]
-id       = "7.2.2"
+id       = "7.4"
 title    = "Set the tab width:  :set tabstop=8"
 label    = "---> Run :set tabstop=8  to set the tab width."
-hint     = "value options use =, no spaces: :set tabstop=8 (ts=8)"
 solution = ":set tabstop=8<CR>"
 par      = 17
+hint     = "value options use =, no spaces: :set tabstop=8 (ts=8)"
 [exercises.done]
 used    = ["ex:set"]
 options = { tabstop = "8" }
 
 [[exercises]]
-id       = "7.3"
-title    = "Browse the option registry:  :options"
-label    = "---> Run :options  to browse the typed option registry."
-hint     = ":options opens every option as a buffer; navigate with j/k, search with /"
+id       = "7.5"
+title    = "Pick a group of options:  :customize"
+label    = "---> Run :customize  to pick a group of options."
+solution = ":customize<CR><Esc>"
+par      = 13
+hint     = ":customize then <Enter>; <Esc> closes the picker"
 [exercises.done]
-manual = true
+used = ["customize"]
 
 [[exercises]]
-id       = "7.4.1"
-title    = "Open the customize browser:  :customize"
-label    = "---> Run :customize  to open the customize browser."
-hint     = ":customize is the type-aware option editor (emacs M-x customize)"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "7.4.2"
-title    = "Filter customize to the modeline group:  :customize modeline"
-label    = "---> Run :customize modeline  to see the modeline options."
-hint     = ":customize GROUP filters to one area, e.g. modeline / editor / lsp"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "7.5.1"
-title    = "Lay out the modeline right zone:  :set ui.modeline.right=…"
+id       = "7.6"
+title    = "Lay out the modeline's right zone"
 label    = "---> Run :set ui.modeline.right=core.position,core.lang  to lay out the right zone."
-hint     = "zones take a comma-separated list of element ids: core.mode/path/position/lang"
+solution = ":set ui.modeline.right=core.position,core.lang<CR>"
+par      = 49
+hint     = "zones take element ids separated by commas"
 [exercises.done]
-manual = true
+used    = ["ex:set"]
+options = { "ui.modeline.right" = "core.position,core.lang" }
 
 [[exercises]]
-id       = "7.5.2"
+id       = "7.7"
 title    = "Set the modeline separator:  :set ui.modeline.separator=|"
 label    = "---> Run :set ui.modeline.separator=|  to separate modeline elements."
-hint     = ":set ui.modeline.separator=GLYPH draws GLYPH between zone elements"
+solution = ":set ui.modeline.separator=|<CR>"
+par      = 31
+hint     = ":set ui.modeline.separator=| draws | between a zone's elements"
 [exercises.done]
-manual = true
+used    = ["ex:set"]
+options = { "ui.modeline.separator" = "|" }

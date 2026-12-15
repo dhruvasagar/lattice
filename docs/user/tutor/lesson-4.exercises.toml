@@ -1,61 +1,73 @@
-# Lesson 4 exercises — two mode axes, help system, options, autocmds.
-# Manual for now: the checks these need (commands used, options, panes)
-# arrive with the tutor's command log. Schema: docs/dev/architecture/tutor-mode.md §3.2.
+# Lesson 4 exercises — the two kinds of mode, the help map, options, events.
+# Each opens a help page; the check runs once the lesson has focus again.
+# Schema: docs/dev/architecture/tutor-mode.md §3.2.
 
 [[exercises]]
 id       = "4.1"
-title    = "Switch to a Rust buffer and observe Normal/Insert modal state"
-label    = "---> Open any Rust file to see the rust major mode activate."
-hint     = ":e src/main.rs  (or any file); mode indicator updates in the status line"
+title    = "See this buffer's modes:  <C-h> m"
+label    = "---> Press <C-h> m  to see this buffer's modes."
+solution = "<C-h>m<Esc>"
+par      = 2
+hint     = "<C-h> then m; <Esc> comes back"
 [exercises.done]
-manual = true
+used = ["ex:describe-active-modes"]
 
 [[exercises]]
-id       = "4.2.1"
-title    = "Describe the  J  key with  <C-h> k"
+id       = "4.2"
+title    = "Ask what a key does:  <C-h> k"
 label    = "---> Press <C-h> k J  to see what J does."
-hint     = "<C-h> k opens :describe-key; J shows 'join lines (normal mode)'"
+solution = "<C-h>kJ<Esc>"
+par      = 3
+hint     = "<C-h>, k, then the key you are asking about: J"
 [exercises.done]
-manual = true
-
-[[exercises]]
-id       = "4.2.2"
-title    = "Describe a key with a mode prefix:  :describe-key n_J"
-label    = "---> Run :describe-key n_J  to confirm the Normal-mode binding."
-hint     = "n_ prefix scopes the lookup to Normal mode specifically"
-[exercises.done]
-manual = true
-
-[[exercises]]
-id       = "4.2.3"
-title    = "Search for motion-related commands:  :apropos motion"
-label    = "---> Run :apropos motion  and browse the results."
-hint     = ":apropos word opens a help buffer listing matching commands"
-[exercises.done]
-manual = true
+used = ["ex:describe-key"]
 
 [[exercises]]
 id       = "4.3"
-title    = "Browse all options:  :options"
-label    = "---> Run :options  to see the typed option registry."
-hint     = ":options opens a customize-style buffer; q or <Esc> to close"
+title    = "List the keys that work here:  <C-h> K"
+label    = "---> Press <C-h> K  to list this buffer's keys."
+solution = "<C-h>K<Esc>"
+par      = 2
+hint     = "<C-h> then capital K"
+[exercises.done]
+used = ["ex:describe-bindings"]
+
+[[exercises]]
+id       = "4.4"
+title    = "Search everything:  :apropos"
+label    = "---> Run :apropos fold  and browse the results."
+solution = ":apropos fold<CR><Esc>"
+par      = 16
+hint     = ":apropos fold then <Enter>"
+[exercises.done]
+used = ["ex:apropos"]
+
+[[exercises]]
+id       = "4.5"
+title    = "Browse every option:  :options"
+label    = "---> Run :options  to see every option."
 solution = ":options<CR><Esc>"
 par      = 11
+hint     = ":options opens the option form; <Esc> comes back"
 [exercises.done]
 used = ["ex:options"]
 
 [[exercises]]
-id       = "4.4"
-title    = "Describe the BufWrite event:  :describe-event BufWrite"
-label    = "---> Run :describe-event BufWrite  to see the event schema."
-hint     = ":describe-event shows the typed payload and subscriber count"
+id       = "4.6"
+title    = "List the events:  :describe-events"
+label    = "---> Run :describe-events  to list the events."
+solution = ":describe-events<CR><Esc>"
+par      = 19
+hint     = ":describe-events then <Enter>"
 [exercises.done]
-manual = true
+used = ["ex:describe-events"]
 
 [[exercises]]
-id       = "4.5"
-title    = "Read about the init module in the help system:  :help init"
-label    = "---> Run :help init  to open the init-module documentation."
-hint     = ":help topic opens the matching help buffer; links are navigable"
+id       = "4.7"
+title    = "Read the init.rs guide:  :help init"
+label    = "---> Run :help init  to open the init.rs guide."
+solution = ":help init<CR><Esc>"
+par      = 13
+hint     = ":help init then <Enter>"
 [exercises.done]
-manual = true
+used = ["ex:help"]

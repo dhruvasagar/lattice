@@ -101,8 +101,56 @@ pub(super) fn press(app: &mut App, event: crossterm::event::KeyEvent) {
             .map(|am| am.keymap_gated_ids())
             .unwrap_or_default(),
     };
+    let modal_before = ad.modal;
+    let prefix_before = app.editor.partial_chord.clone();
+    let layers_before = ctx.active_minor_modes.to_vec();
     let action = crate::input::translate(ctx, event);
-    app.apply(action);
+    if !app.apply(action) {
+        return;
+    }
+    // The binding declined: fall through one layer at a time, as
+    // `App::press_chord` does for the input loop. Without this a chord a
+    // minor declines (table-mode's Insert `<CR>` outside a table) never
+    // reaches the major below it, here though it does in the editor.
+    let Some(chord) = crate::chord::from_event(&event) else {
+        return;
+    };
+    let mut peel =
+        lattice_host::decline::DeclinePeel::new(modal_before, prefix_before, chord, layers_before);
+    loop {
+        let Some(layers) = peel
+            .peel(&app.editor.keymap)
+            .map(<[lattice_mode::ModeId]>::to_vec)
+        else {
+            break;
+        };
+        let ad = app.ad();
+        let ctx = crate::input::TranslateContext {
+            modal: ad.modal,
+            builtins: &app.editor.builtins,
+            pending_count: ad.pending_count,
+            op_count: ad.op_count,
+            recording_macro: ad.macro_recording,
+            active_buffer: ad.buffer_kind,
+            completion_open: ad.completion_open,
+            chord_capture: app.chord_capture_active(),
+            picker_open: ad.picker_open,
+            insert_completion_open: app.completion_popup_active(),
+            snippet_active: ad.snippet_active,
+            terminal_insert_active: ad.terminal_insert_active,
+            terminal_esc_exits: ad.terminal_esc_exits,
+            terminal_app_cursor_keys: ad.terminal_app_cursor_keys,
+            terminal_insert_exit_pending: ad.terminal_insert_exit_pending,
+            terminal_visual_active: ad.terminal_visual_active,
+            keymap: &app.editor.keymap,
+            partial_chord: peel.prefix(),
+            active_minor_modes: &layers,
+        };
+        let action = lattice_host::input::translate(ctx, chord);
+        if !app.apply(action) || peel.exhausted() {
+            break;
+        }
+    }
 }
 
 /// Construct an `Action::Invoke` carrying a bare motion

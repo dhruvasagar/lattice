@@ -153,15 +153,30 @@ impl IdleGateRegistry {
     ///
     /// Disarm-then-run is deliberate: a gate that re-arms itself from
     /// inside its own handler must be able to, and it cannot if firing
-    /// clears the deadline afterwards.
+    /// clears the deadline afterwards. The handlers run with the registry
+    /// unlocked for the same reason: arming takes the lock, so a handler
+    /// that re-arms while firing held it would deadlock. Each due handler
+    /// is taken out, run, and put back, unless its gate was removed
+    /// meanwhile.
     pub fn fire_elapsed(&self, now: Instant) -> Vec<Effect> {
-        let mut g = self.lock();
+        let due: Vec<(u64, &'static str, IdleGateHandler)> = {
+            let mut g = self.lock();
+            g.gates
+                .iter_mut()
+                .filter(|gate| gate.deadline.is_some_and(|d| d <= now))
+                .map(|gate| {
+                    gate.deadline = None;
+                    let handler = std::mem::replace(&mut gate.handler, Box::new(Vec::new));
+                    (gate.id, gate.name, handler)
+                })
+                .collect()
+        };
         let mut effects = Vec::new();
-        for gate in g.gates.iter_mut() {
-            if gate.deadline.is_some_and(|d| d <= now) {
-                gate.deadline = None;
-                tracing::debug!(gate = gate.name, "idle gate fired");
-                effects.extend((gate.handler)());
+        for (id, name, mut handler) in due {
+            tracing::debug!(gate = name, "idle gate fired");
+            effects.extend(handler());
+            if let Some(gate) = self.lock().gates.iter_mut().find(|g| g.id == id) {
+                gate.handler = handler;
             }
         }
         effects
@@ -230,6 +245,42 @@ impl IdleGateHandle {
     /// Cancel a pending fire. Idempotent.
     pub fn disarm(&self) {
         self.registry.disarm(self.id);
+    }
+
+    /// A handle that arms this gate without owning it, for the gate's own
+    /// handler: a gate that runs a sequence (an animation's frames) re-arms
+    /// itself from inside its handler. Owning the handle there would keep
+    /// the gate alive forever, since the registry holds the handler; this
+    /// one does nothing once the gate is gone.
+    pub fn rearmer(&self) -> IdleGateRearmer {
+        IdleGateRearmer {
+            registry: Arc::downgrade(&self.registry),
+            id: self.id,
+        }
+    }
+}
+
+/// Arms a gate it does not own. See [`IdleGateHandle::rearmer`].
+#[derive(Clone)]
+pub struct IdleGateRearmer {
+    registry: std::sync::Weak<IdleGateRegistry>,
+    id: u64,
+}
+
+impl IdleGateRearmer {
+    /// Arm the gate to fire at `at`, if it is still registered.
+    pub fn arm(&self, at: Instant) {
+        if let Some(registry) = self.registry.upgrade() {
+            registry.arm(self.id, at);
+        }
+    }
+}
+
+impl std::fmt::Debug for IdleGateRearmer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdleGateRearmer")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -334,6 +385,42 @@ mod tests {
             0,
             "the chord resolved before the delay elapsed — no popup"
         );
+    }
+
+    #[tokio::test]
+    async fn a_gate_can_re_arm_itself_from_its_handler() {
+        let r = Arc::new(IdleGateRegistry::new());
+        let count = Arc::new(AtomicUsize::new(0));
+        let slot: Arc<std::sync::OnceLock<IdleGateRearmer>> = Arc::default();
+        let now = Instant::now();
+        let h = r.register("frames", {
+            let (count, slot) = (Arc::clone(&count), Arc::clone(&slot));
+            Box::new(move || {
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                if n < 3
+                    && let Some(rearm) = slot.get()
+                {
+                    rearm.arm(now + Duration::from_millis(10 * n as u64));
+                }
+                Vec::new()
+            })
+        });
+        let _ = slot.set(h.rearmer());
+        h.arm(now);
+        for step in 0..5u64 {
+            r.fire_elapsed(now + Duration::from_millis(10 * step));
+        }
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            3,
+            "the handler re-armed twice, then stopped"
+        );
+        assert!(r.earliest().is_none());
+        drop(h);
+        assert_eq!(r.registered_count(), 0, "a rearmer does not keep the gate");
+        if let Some(rearm) = slot.get() {
+            rearm.arm(now); // a no-op once the gate is gone, not a panic
+        }
     }
 
     #[tokio::test]

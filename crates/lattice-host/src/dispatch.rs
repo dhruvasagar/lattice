@@ -13552,6 +13552,14 @@ impl Editor {
             .map(|m| m.keymap_gated_ids())
             .unwrap_or_default();
 
+        // The editor's own partial chord is the prefix, as it is for both
+        // renderers (they read it from the published translator). The
+        // caller's vector only mirrors it. Resolving against the caller's
+        // copy left every operator dead here: `d` arms operator-pending by
+        // extending `self.partial_chord`, which the caller never sees, so
+        // `diw` ran as `d`, then `i` (Insert), then a typed `w`.
+        partial_chord.clone_from(&self.partial_chord);
+
         // AP.0.2: the prefix the chord resolves against, captured BEFORE
         // `translate` runs and before the match below clears it. The
         // fall-through needs it: re-resolving `<leader>oJ` without the prefix
@@ -13562,8 +13570,10 @@ impl Editor {
         let ctx = crate::input::TranslateContext {
             modal: self.modal,
             builtins: &self.builtins,
-            pending_count: 0,
-            op_count: 0,
+            // The counts typed so far, as the renderers pass them: `3dw`
+            // attaches its 3 at translate time.
+            pending_count: self.pending_count,
+            op_count: self.op_count,
             recording_macro: self.macro_recording.is_some(),
             active_buffer: self.active_buffer,
             completion_open: false,
@@ -13736,9 +13746,11 @@ impl Editor {
                 }
             }
             out.declined = false;
+            partial_chord.clone_from(&self.partial_chord);
             return (last, out);
         }
 
+        partial_chord.clone_from(&self.partial_chord);
         (action, out)
     }
 

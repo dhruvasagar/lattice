@@ -10,6 +10,7 @@
 - **Plugin API 0.11.0: a plugin mode can switch other minor modes on.** `mode-declaration` gains `implies: list<string>`, the minors that switch on with the mode and off when it goes, as a native mode's do. A name must be a registered minor or one of the plugin's own; anything else is dropped with a warning and the mode still loads. This is a new generation: every plugin is rebuilt against 0.11, and passes `implies: vec![]` where it registers a mode. Your `init.rs` needs the same if it registers modes; its `wit/` files update themselves the next time lattice builds it.
 
 ### Fixed
+- **`Editor::dispatch_chord` runs operators, counts and register prefixes.** A test or plugin harness driving keys through it got `diw` as `d`, then Insert, then a typed `w`, and `3dw` without its count, because the operator's pending prefix lives in the editor and the call resolved against the caller's copy. It now resolves against the editor's own prefix and counts, as both windows do, and mirrors the prefix back into the vector you pass.
 - **Changing a buffer's major mode switches off the minor modes the old one switched on.** A mode can switch other minor modes on (the magit buffers switch on `magit-core-mode`), and those stayed on after the major was swapped away. Now they go with it, unless you switched one on yourself or the new major uses it too, in which case it keeps running. Switching a minor mode off likewise leaves alone any mode you had switched on before it. See [`modes`](help:modes).
 
 ## 0.10.13 — 2026-12-13

@@ -373,6 +373,53 @@ fn visual_mode_enter_works() {
     );
 }
 
+/// A Visual-mode operator in a view edits the selected lines of the source,
+/// as it does in a file, blank lines included. The grammar runs on a scratch
+/// copy of the view, and that copy once lacked the view's selection, so
+/// `Vjd` deleted one character at the top of the view instead of the lines
+/// selected. Entering Visual mode also once republished the view from its
+/// sources without their blank lines, so the selection covered other text.
+#[test]
+fn a_visual_operator_edits_the_selected_source_lines() {
+    let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
+    let source: Arc<dyn lattice_runtime::Document> = Arc::new(spawn_document(
+        BufferId(101),
+        CoreDocument::from_text("head\nkeep-0\n\ndrop-1\n\ndrop-2\nkeep-3\n"),
+        editor.registry.clone(),
+    ));
+    let mut sources = HashMap::new();
+    sources.insert(BufferId(101), source.clone());
+    let registry = editor.registry.clone();
+    let view_id = create_multibuffer_view(
+        &mut editor,
+        sources,
+        vec![Excerpt::new(BufferId(101), 1, 6)],
+        lattice_multibuffer::MultibufferViewConfig {
+            name: Some("*test:visual*".into()),
+            flags: BufferFlags::default(),
+            fold_grouping: lattice_multibuffer::FoldGrouping::HeaderRuns,
+        },
+        registry,
+        None,
+    );
+    activate_pane(&mut editor, view_id);
+    let mut partial = Vec::new();
+    for c in ['j', 'j', 'V', 'j', 'j', 'd'] {
+        dispatch_chord(&mut editor, KeyChord::char(c), &mut partial);
+    }
+    let handle = editor
+        .services
+        .get::<lattice_multibuffer::MultibufferRegistryHandle>()
+        .and_then(|reg| reg.handle(view_id))
+        .expect("the view is registered");
+    lattice_runtime::block_on(handle.sources_settled()).expect("the sources settle");
+    assert_eq!(
+        source.snapshot().buffer.as_string(),
+        "head\nkeep-0\n\nkeep-3\n",
+        "`Vjjd` on `drop-1` deletes it, the blank line and `drop-2`"
+    );
+}
+
 #[test]
 fn partial_chord_resets_on_unbound_follow_up() {
     // First `g` absorbs into partial. `Z` has no `[g, Z]`

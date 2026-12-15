@@ -999,6 +999,30 @@ impl MultibufferDocumentHandle {
         Some(Pending::from_channel(rx))
     }
 
+    /// Resolves once every edit made in the view so far has been applied
+    /// to its source. Edits reach the sources through a FIFO, so a caller
+    /// that reads a source right after editing the view waits on this
+    /// first, as `save` does. Resolves at once when the forwarder is gone:
+    /// the sources are then as current as they will get.
+    pub fn sources_settled(&self) -> Pending<()> {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        if self
+            .inner
+            .source_forward_tx
+            .send(SourceForwardMsg::Flush { done: done_tx })
+            .is_err()
+        {
+            let _ = reply.send(Ok(()));
+            return Pending::from_channel(rx);
+        }
+        lattice_runtime::shared_runtime().spawn(async move {
+            let _ = done_rx.await;
+            let _ = reply.send(Ok(()));
+        });
+        Pending::from_channel(rx)
+    }
+
     /// M.10.2 (2026-06-03): translate a composed-coordinate
     /// cursor to its source-coordinate equivalent. Walks excerpts
     /// in display order to find the one containing
@@ -2223,17 +2247,25 @@ impl Document for MultibufferDocumentHandle {
         // Document impl to honour the call, not for callers
         // to special-case multibuffer).
         //
-        // Store the new selection set in `state.selections`
-        // and rebuild the snapshot so the next snapshot read
-        // sees the updated selections. Synchronous (Mutex-
-        // routed write + ArcSwap publish) so
-        // `set_selections_blocking` callers see the change
-        // immediately. See [[feedback_buffers_no_special_case]].
+        // Store the new selection set in `state.selections` and
+        // republish the composed doc with it, so the next snapshot read
+        // sees the updated selections. Synchronous (Mutex-routed write +
+        // ArcSwap publish) so `set_selections_blocking` callers see the
+        // change immediately. See [[feedback_buffers_no_special_case]].
+        //
+        // The text comes from the composed doc, which edits apply to, not
+        // from the sources: they lag the view by the forwarder queue, so
+        // re-reading them here could publish text from before the last
+        // edit the moment Visual mode starts.
         let selections = Arc::new(selections);
+        self.lock_state().selections = Arc::clone(&selections);
         let snapshot = {
-            let mut state = self.lock_state();
-            state.selections = Arc::clone(&selections);
-            compose_snapshot(self.inner.id, &state.sources, &state.excerpts, selections)
+            let doc = self
+                .inner
+                .composed_doc
+                .lock()
+                .expect("composed_doc mutex poisoned");
+            snapshot_from_composed_doc(&doc, self.inner.id, selections)
         };
         self.inner.snapshot_cell.store(snapshot);
         Pending::ready(Ok(()))
@@ -2502,6 +2534,10 @@ impl MultibufferDocumentHandle {
         // path is one Arc bump per keystroke.
         let snapshot = self.snapshot();
         let mut scratch = lattice_core::Document::from_buffer(snapshot.buffer.clone());
+        // A Visual-mode operator acts on the selection the host set on this
+        // view (`set_selections`, composed coordinates). The scratch must
+        // carry it, or `d` in Visual mode deletes from the origin instead.
+        scratch.set_selections((*snapshot.selections).clone());
         let buffer_id = self.inner.buffer_id;
         // B3b: owned snapshot for this dispatch (was `Arc::clone`); a
         // runtime plugin registration is live on the next keystroke.

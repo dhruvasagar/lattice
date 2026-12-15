@@ -2954,7 +2954,7 @@ mod tests {
         );
         a.apply(Action::Invoke(inv));
         assert_eq!(a.editor.modal, ModalState::Insert);
-        a.apply(Action::Insert("HEY ".into()));
+        a.apply(Action::Insert("HEY".into()));
         assert_eq!(a.editor.document.text(), "HEY world");
     }
 

@@ -2707,16 +2707,14 @@ mod tests {
         a.apply(Action::Invoke(inv));
         a.apply(Action::Insert("X".into()));
         a.apply(Action::EnterMode(ModalState::Normal));
-        assert_eq!(a.editor.document.text(), "Xbeta gamma");
-        // Move to "beta" (cursor is now on 'X' / position 0; let's go to 'b'
-        // at byte 1).
-        a.editor.cursor = Position::new(0, 1);
+        assert_eq!(a.editor.document.text(), "X beta gamma");
+        // Move to "beta", at byte 2.
+        a.editor.cursor = Position::new(0, 2);
         // Repeat.
         a.apply(Action::RepeatLastChange);
-        // cw replays: deletes "beta " and inserts "X" -> "XXgamma".
-        // (Note: our cw includes the trailing space; vim's cw is implicitly
-        // ce, a deferred refinement.)
-        assert_eq!(a.editor.document.text(), "XXgamma");
+        // cw replays: changes "beta" to its end, keeping the space, and
+        // inserts "X".
+        assert_eq!(a.editor.document.text(), "X X gamma");
         assert_eq!(a.editor.modal, ModalState::Normal);
     }
 

@@ -1374,6 +1374,35 @@ fn big_word_class(b: u8) -> WordClass {
     }
 }
 
+/// Vim's `cw` rule (`:help cw`): with the cursor on a non-blank, `cw` and
+/// `cW` change to the end of the word instead of up to the next one. Returns
+/// how many `e` (or `E`, when `big`) moves reach that end: one fewer than
+/// `count` when the cursor already sits on a word's last character, so `cw`
+/// there changes that character alone. `None` when the cursor is on a blank,
+/// where `cw` keeps the reach of `dw`.
+pub(crate) fn change_word_end_moves(
+    buffer: &lattice_core::Buffer,
+    at: Position,
+    big: bool,
+    count: u32,
+) -> Option<u32> {
+    let line = buffer.line(at.line)?;
+    let bytes = line.as_bytes();
+    let here = *bytes.get(at.byte as usize)?;
+    let class = if big { big_word_class } else { word_class };
+    if class(here) == WordClass::Blank {
+        return None;
+    }
+    let at_end = bytes
+        .get(at.byte as usize + 1)
+        .is_none_or(|&next| class(next) != class(here));
+    Some(if at_end {
+        count.saturating_sub(1)
+    } else {
+        count
+    })
+}
+
 // ---- Motion: word-backward (vim's `b`) ----
 
 fn motion_word_backward(ctx: &MotionContext) -> Result<MotionResult, CommandError> {

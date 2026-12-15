@@ -450,9 +450,35 @@ fn execute_operator(
             };
             (range, false, None, origin)
         }
-        (None, Some(target)) => {
-            resolve_target(registry, document, site, target, motion_count, cancel, env)?
-        }
+        (None, Some(target)) => match change_word_end(
+            registry,
+            invocation.command,
+            target,
+            document.buffer(),
+            cursor,
+            motion_count.get(),
+        ) {
+            // On a word's last character: change that character alone.
+            Some((_, 0)) => {
+                let width = document
+                    .buffer()
+                    .line(cursor.line)
+                    .and_then(|l| l.get(cursor.byte as usize..)?.chars().next())
+                    .map_or(1, char::len_utf8) as u32;
+                let end = Position::new(cursor.line, cursor.byte + width);
+                (ProtoRange::new(cursor, end), false, None, cursor)
+            }
+            Some((word_end, moves)) => resolve_target(
+                registry,
+                document,
+                site,
+                &Target::Motion(word_end, crate::args::Args::None),
+                crate::command::Count(moves),
+                cancel,
+                env,
+            )?,
+            None => resolve_target(registry, document, site, target, motion_count, cancel, env)?,
+        },
         (None, None) => return Err(CommandError::MissingTarget),
     };
 
@@ -785,6 +811,37 @@ fn flatten_effect(e: Effect, out: &mut Vec<Effect>) {
         Effect::None => {}
         other => out.push(other),
     }
+}
+
+/// Vim's `cw` rule: `c` with `w` (or `W`) on a non-blank becomes a change to
+/// the end of the word, `e` (or `E`) -- vim's `nv_wordcmd`. Returns the
+/// word-end motion and how many times to apply it (0: the cursor is already on
+/// the word's last character). `None` for any other operator or motion, or a
+/// cursor on a blank.
+fn change_word_end(
+    registry: &CommandRegistry,
+    operator: lattice_protocol::ids::CommandId,
+    target: &Target,
+    buffer: &Buffer,
+    cursor: Position,
+    count: u32,
+) -> Option<(crate::registry::MotionId, u32)> {
+    let Target::Motion(motion, _) = target else {
+        return None;
+    };
+    if registry.id_by_name("operator:change") != Some(operator) {
+        return None;
+    }
+    let (big, end_name) = if registry.id_by_name("motion:word-forward") == Some(motion.0) {
+        (false, "motion:word-end")
+    } else if registry.id_by_name("motion:big-word-forward") == Some(motion.0) {
+        (true, "motion:big-word-end")
+    } else {
+        return None;
+    };
+    let word_end = crate::registry::MotionId(registry.id_by_name(end_name)?);
+    let moves = crate::builtins::change_word_end_moves(buffer, cursor, big, count)?;
+    Some((word_end, moves))
 }
 
 fn resolve_target(
@@ -1245,6 +1302,51 @@ mod tests {
             ),
             "unexpected error: {err:?}"
         );
+    }
+
+    /// `cw` follows vim's rule (`:help cw`): in a word it changes to the
+    /// word's end and keeps the space after it; on a word's last character it
+    /// changes that character; a count reaches the end of the Nth word; on a
+    /// blank it reaches the next word, as `dw` does. `cW` takes WORDs.
+    #[test]
+    fn change_word_stops_at_the_end_of_the_word() {
+        let mut registry = CommandRegistry::new();
+        let b = crate::builtins::populate(&mut registry);
+        let cases = [
+            ("hello world", 0, 1, false, " world"),
+            ("hello world", 2, 1, false, "he world"),
+            ("hello world", 4, 1, false, "hell world"),
+            ("one two three", 0, 2, false, " three"),
+            ("a  b", 1, 1, false, "ab"),
+            ("foo.bar baz", 0, 1, false, ".bar baz"),
+            ("foo.bar baz", 0, 1, true, " baz"),
+        ];
+        for (text, byte, count, big, want) in cases {
+            let mut doc = lattice_core::Document::from_text(text);
+            let motion = if big {
+                b.big_word_forward
+            } else {
+                b.word_forward
+            };
+            let inv = CommandInvocation::of(b.change.0)
+                .with_count(crate::command::Count(count))
+                .with_target(Target::Motion(motion, crate::args::Args::None));
+            execute(
+                &registry,
+                &mut doc,
+                lattice_core::BufferId(0),
+                Position::new(0, byte),
+                inv,
+                &CancellationToken::never(),
+            )
+            .unwrap();
+            assert_eq!(
+                doc.text(),
+                want,
+                "c{count}{} at byte {byte} of {text:?}",
+                if big { "W" } else { "w" }
+            );
+        }
     }
 
     /// Visual-foundation slice: a *bare* text object (no operator)

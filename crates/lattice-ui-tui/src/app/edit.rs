@@ -900,7 +900,8 @@ mod tests {
             ),
         );
         a.apply(Action::Invoke(inv));
-        assert_eq!(a.editor.document.text(), "world");
+        // `cw` in a word changes to its end and keeps the space (`:help cw`).
+        assert_eq!(a.editor.document.text(), " world");
         assert_eq!(a.editor.modal, ModalState::Insert);
         assert_eq!(a.editor.cursor, Position::ZERO);
     }

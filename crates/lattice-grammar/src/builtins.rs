@@ -7627,7 +7627,8 @@ mod tests {
             }
             other => panic!("expected Effect::Many, got {other:?}"),
         }
-        assert_eq!(doc.text(), "world");
+        // vim's `cw` stops at the word's end and keeps the blank after it.
+        assert_eq!(doc.text(), " world");
     }
 
     #[test]

@@ -3793,11 +3793,12 @@ fn compose_text_from_sources(
         };
         let snap = source.snapshot();
         for row in excerpt.start_line..=excerpt.end_line {
+            // `line` returns the content without its newline, so a blank
+            // line is `""`: every row gets its own `\n`, or blank lines
+            // vanish and composed row N stops being source row start + N.
             if let Some(line) = snap.buffer.line(row) {
                 composed_text.push_str(&line);
-                if !composed_text.ends_with('\n') {
-                    composed_text.push('\n');
-                }
+                composed_text.push('\n');
             }
         }
     }
@@ -3837,10 +3838,8 @@ fn compose_snapshot(
     excerpts: &[Excerpt],
     selections: Arc<SelectionSet>,
 ) -> DocumentSnapshot {
-    let mut composed_text = String::new();
     let mut composed_version: u64 = 0;
     let mut composed_text_version: u64 = 0;
-
     for excerpt in excerpts {
         let Some(source) = sources.get(&excerpt.source) else {
             continue;
@@ -3848,15 +3847,8 @@ fn compose_snapshot(
         let snap = source.snapshot();
         composed_version = composed_version.saturating_add(snap.version);
         composed_text_version = composed_text_version.saturating_add(snap.text_version);
-        for row in excerpt.start_line..=excerpt.end_line {
-            if let Some(line) = snap.buffer.line(row) {
-                composed_text.push_str(&line);
-                if !composed_text.ends_with('\n') {
-                    composed_text.push('\n');
-                }
-            }
-        }
     }
+    let composed_text = compose_text_from_sources(sources, excerpts);
 
     DocumentSnapshot {
         id,
@@ -5526,6 +5518,24 @@ mod tests {
     // two — this proves incremental append == full build, both for
     // the rope (insert-at-end == from_text(old + batch)) and for
     // the translation (concatenation == build-from-all).
+    /// Blank lines inside an excerpt are composed rows like any other, so
+    /// composed row N is source row `start + N` and translation stays right.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_excerpt_keeps_its_blank_lines() {
+        let (sources, ids) = make_sources(&["head\n\none\n\n\ntwo\ntail\n"]);
+        let view = MultibufferDocumentHandle::new(
+            sources,
+            vec![Excerpt::new(ids[0], 1, 5)],
+            empty_registry(),
+        )
+        .unwrap();
+        assert_eq!(view.snapshot().buffer.as_string(), "\none\n\n\ntwo\n");
+        assert_eq!(
+            view.translate_composed_to_source(Position::new(4, 1)),
+            Some((ids[0], Position::new(5, 1))),
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn incremental_append_matches_full_build() {
         // Six sources, each multi-line, so each batch contributes

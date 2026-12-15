@@ -2490,6 +2490,20 @@ impl MultibufferDocumentHandle {
         }
     }
 
+    /// The language every excerpt's source is in, when there is one and
+    /// only one. Sources without a grammar are left out: they carry no
+    /// language to disagree with.
+    fn single_language(&self) -> Option<lattice_syntax::Lang> {
+        let state = self.lock_state();
+        let mut langs = state
+            .excerpts
+            .iter()
+            .filter_map(|ex| state.source_syntax.get(&ex.source))
+            .map(|handle| handle.lang());
+        let first = langs.next()?;
+        langs.all(|lang| lang == first).then_some(first)
+    }
+
     /// Body shared by [`Document::dispatch_with_cancel`] and
     /// [`Document::dispatch_with_env`].
     fn dispatch_composed(
@@ -2569,11 +2583,21 @@ impl MultibufferDocumentHandle {
         // built for Operator / TextObject invocations -- motions
         // (j/k/w/...) never read it, so navigation in a big search view
         // stays O(1) per keystroke (paramount #1).
-        let composed_resolver = if matches!(
+        let structural = matches!(
             registry.lookup(invocation.command).map(|s| s.kind),
             Some(CommandKind::Operator | CommandKind::TextObject)
-        ) {
+        );
+        let composed_resolver = if structural {
             ComposedScopeResolver::build(&self.lock_state())
+        } else {
+            None
+        };
+        // `aC` / `iC` find a comment by its leader, which is text and needs no
+        // composed↔source mapping. A view whose excerpts are all in one
+        // language uses that language's leader; a view that mixes languages
+        // has no single leader to use, and comment objects find nothing there.
+        let comment_syntax = if structural {
+            self.single_language().map(|lang| lang.comment_syntax())
         } else {
             None
         };
@@ -2588,10 +2612,7 @@ impl MultibufferDocumentHandle {
                 scope_resolver: composed_resolver
                     .as_ref()
                     .map(|r| r as &dyn lattice_grammar::ScopeResolver),
-                // Comment objects inside multibuffer views would resolve
-                // the per-excerpt source's comment leader -- deferred (a
-                // follow-up, like N.1.5's scope resolver was). v1: None.
-                comment_syntax: None,
+                comment_syntax: comment_syntax.as_ref(),
                 // A composed view has no tree of its own, and there is no ONE
                 // source snapshot to hand over — an excerpt list spans several
                 // files. `ComposedScopeResolver` above exists precisely because

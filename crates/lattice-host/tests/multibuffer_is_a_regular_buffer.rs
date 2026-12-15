@@ -952,3 +952,53 @@ fn a_block_insert_in_a_view_types_once_per_row() {
         "head\n## item one\n## item two\n## item three\ntail\n"
     );
 }
+
+/// A named register keeps its text through a view: `"ayy`, then a `dd` that
+/// fills the unnamed register, then `"ap` pastes register `a`, not the line
+/// just deleted.
+#[test]
+fn a_named_register_survives_a_delete_in_a_view() {
+    let (mut editor, source, view_id) = focused_view("head\nkeep\ndrop\ntail\n", 1, 2);
+    press_in(&mut editor, "\"ayyjdd\"ap");
+    assert_eq!(
+        settled_source(&editor, view_id, &source),
+        "head\nkeep\nkeep\ntail\n"
+    );
+}
+
+/// `daC` in a view over one language's source deletes the whole comment run,
+/// using that language's comment leader. `aC` is charwise from the first
+/// line's start to the last line's end, as in a file, so one empty line stays.
+#[test]
+fn a_comment_object_works_in_a_single_language_view() {
+    use lattice_core::DocumentBuilder;
+    let text = "fn a() {}\n// one\n// two\nfn b() {}\n";
+    let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
+    let doc = DocumentBuilder::default()
+        .with_text(text)
+        .with_path("src/comments.rs")
+        .build();
+    let source: Arc<dyn lattice_runtime::Document> =
+        Arc::new(spawn_document(BufferId(301), doc, editor.registry.clone()));
+    let mut sources = HashMap::new();
+    sources.insert(BufferId(301), source.clone());
+    let registry = editor.registry.clone();
+    let view_id = create_multibuffer_view(
+        &mut editor,
+        sources,
+        vec![Excerpt::new(BufferId(301), 0, 3)],
+        lattice_multibuffer::MultibufferViewConfig {
+            name: Some("*test:comments*".into()),
+            flags: BufferFlags::default(),
+            fold_grouping: lattice_multibuffer::FoldGrouping::HeaderRuns,
+        },
+        registry,
+        Some(lattice_syntax::LangRegistry::standard().expect("standard lang registry")),
+    );
+    activate_pane(&mut editor, view_id);
+    press_in(&mut editor, "jdaC");
+    assert_eq!(
+        settled_source(&editor, view_id, &source),
+        "fn a() {}\n\nfn b() {}\n"
+    );
+}

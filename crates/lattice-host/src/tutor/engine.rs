@@ -1,9 +1,17 @@
-//! TM.1 (tutor-mode-ownership): the tutor's gameplay engine — lesson open/seed, advance/retreat, score/lives gamification, the per-keystroke success check, and the HUD update — relocated here from dispatch.rs so the tutor module owns it. These stay `impl Editor` methods: a host-native builtin keeps its &mut Editor seam (BC.final).
+//! The tutor's engine: opening a lesson, checking the current exercise after
+//! each move, advancing, skipping, going back, and keeping the headerline in
+//! step. These are `impl Editor` methods because the tutor is a host-native
+//! builtin: it opens buffers, moves the cursor and edits the lesson, all host
+//! state. Design: `docs/dev/architecture/tutor-mode.md`.
+
+use lattice_grammar::ModalState;
+use lattice_protocol::position::{Position, Range};
 
 use crate::action::EchoLevel;
-use crate::buffers::BufferId;
+use crate::buffers::{BufferId, BufferKind};
 use crate::dispatch::{DoEditOutcome, RendererSignal};
 use crate::editor::Editor;
+use crate::tutor::{Outcome, TutorSession};
 
 impl Editor {
     /// `:tutor [N]` -- open the interactive Lattice tutor lesson
@@ -61,7 +69,10 @@ impl Editor {
             );
             return Vec::new();
         }
-        let outcome = self.do_edit(Some(path), false);
+        // `:tutor N` always starts the lesson afresh: forced, so a lesson you
+        // have edited reloads instead of refusing with "no write since last
+        // change".
+        let outcome = self.do_edit(Some(path), true);
         let signals = match outcome {
             DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) | DoEditOutcome::Reloaded(s) => {
                 s
@@ -71,11 +82,34 @@ impl Editor {
                 return Vec::new();
             }
         };
-        // T.4: seed TutorSession, TutorHeaderlineProvider, and tutor-mode
-        // on the buffer that was just opened (now self.document_buffer_id).
+        // A lesson already open in another buffer is switched to with its
+        // edits; put its text back the way the lesson ships it.
+        if self.document.text() != lesson_text {
+            let lines = self.document.snapshot().buffer.content_line_count();
+            let last = lines.saturating_sub(1);
+            let last_len = self
+                .document
+                .snapshot()
+                .buffer
+                .line(last)
+                .map_or(0, |l| l.trim_end_matches('\n').len());
+            let edit = lattice_protocol::edit::Edit::replace(
+                Range::new(Position::new(0, 0), Position::new(last, last_len as u32)),
+                lesson_text,
+            );
+            if let Err(e) = self.apply_edit_batch_blocking(vec![edit]) {
+                self.set_message(
+                    EchoLevel::Error,
+                    format!("tutor: could not reset the lesson text: {e:?}"),
+                );
+                return signals;
+            }
+        }
+        // Seed the session, the headerline and tutor-mode on the buffer that
+        // was just opened (now `self.document_buffer_id`).
         let buffer_id = self.document_buffer_id;
         let mut session =
-            match crate::tutor::TutorSession::load(lesson_num, 7, lesson_text, exercises_toml) {
+            match TutorSession::load(lesson_num, LESSON_COUNT, lesson_text, exercises_toml) {
                 Ok(s) => s,
                 Err(e) => {
                     self.set_message(
@@ -85,9 +119,10 @@ impl Editor {
                     return signals;
                 }
             };
-        // T.B: seed the HUD's HI: field from persisted scores.
-        session.high_score = crate::tutor::TutorScores::load_or_default().high_score(lesson_num);
-        // Provider — unregister any stale one (re-open path) then register fresh.
+        session.high_score = self.tutor_scores_file().map_or(0, |p| {
+            crate::tutor::TutorScores::load_or_default(&p).high_score(lesson_num)
+        });
+        // Provider: unregister any stale one (re-open path), then register fresh.
         let provider_id = buffer_id.0 as u64 ^ crate::tutor::TUTOR_PROVIDER_TAG;
         self.virtual_row_providers
             .unregister(buffer_id, provider_id);
@@ -95,18 +130,12 @@ impl Editor {
             crate::tutor::TutorViewState::default(),
             crate::tutor::render_tutor_headerline,
         );
-        handle.update(|s| s.update_for_display(&session, crate::tutor::TutorHudKind::Normal));
         self.virtual_row_providers
             .register(buffer_id, std::sync::Arc::new(handle.provider(provider_id)));
-        // Store the state handle and session as buffer-locals.
         self.buffer_locals
             .entry(buffer_id)
             .or_default()
             .insert(crate::tutor::TutorHeaderlineState(handle));
-        self.buffer_locals
-            .entry(buffer_id)
-            .or_default()
-            .insert(session);
         // Activate tutor-mode on this buffer.
         let proto_id = lattice_protocol::ids::BufferId::new(buffer_id.0 as u64);
         let mut active = self.active_modes.remove(&buffer_id).unwrap_or_default();
@@ -123,214 +152,245 @@ impl Editor {
             self.note_activation_failure(buffer_id, crate::tutor::TutorMode::mode_id(), &e);
         }
         self.active_modes.insert(buffer_id, active);
+        self.tutor_buffer = Some(buffer_id);
+        self.tutor_seat_current(&mut session);
+        self.tutor_store(buffer_id, session);
+        self.publish_render_state();
         signals
     }
 
-    /// `<CR>` / `<C-j>` in tutor-mode.
-    ///
-    /// - **GameOver**: skip past the current exercise (lose this one;
-    ///   advance without scoring).
-    /// - **Lesson complete**: open the next lesson, or show AllComplete
-    ///   if on the final lesson.
-    /// - **ManualAdvance exercise**: always advance (no penalty).
-    /// - **Condition met** (auto-detected by tick): advance.
-    /// - **Condition NOT met**: drain one life. If lives hit 0 the
-    ///   session transitions to `GameOver` and the headerline updates.
+    /// `:tutor-next` / `<C-s>`: move on. Skips the current exercise; on a
+    /// finished lesson's card (where `<CR>` and `<C-j>` send it too) opens
+    /// the next lesson, or says there is none.
     pub fn do_tutor_advance(&mut self) -> Vec<RendererSignal> {
-        use crate::tutor::TutorGameState;
-
-        let buffer_id = self.document_buffer_id;
-        let Some(mut session) = self
-            .buffer_locals
-            .get(&buffer_id)
-            .and_then(|l| l.get::<crate::tutor::TutorSession>())
-            .cloned()
-        else {
+        let Some((buffer_id, session)) = self.tutor_session() else {
             return Vec::new();
         };
-
-        // GameOver: <CR> skips — advance without scoring.
-        if session.state == TutorGameState::GameOver {
-            session.advance();
-            self.buffer_locals
-                .entry(buffer_id)
-                .or_default()
-                .insert(session.clone());
-            return self.tutor_after_advance(buffer_id, session);
+        if !session.is_complete() {
+            return self.do_tutor_skip();
         }
+        if session.lesson >= session.total_lessons {
+            self.set_message(EchoLevel::Info, "tutor: that was the last lesson");
+            self.tutor_store(buffer_id, session);
+            return Vec::new();
+        }
+        self.do_tutor(Some(session.lesson + 1))
+    }
 
-        // Lesson already complete: open the next lesson.
+    /// End the current exercise without scoring it and move to the next.
+    fn do_tutor_skip(&mut self) -> Vec<RendererSignal> {
+        let Some((buffer_id, mut session)) = self.tutor_session() else {
+            return Vec::new();
+        };
         if session.is_complete() {
-            return self.tutor_open_next_or_complete(session);
+            return Vec::new();
         }
-
-        let is_manual = session.current_exercise().is_some_and(|e| e.is_manual());
-
-        if is_manual {
-            session.advance();
-            self.buffer_locals
-                .entry(buffer_id)
-                .or_default()
-                .insert(session.clone());
-            return self.tutor_after_advance(buffer_id, session);
-        }
-
-        // Peek: is the condition currently met?
-        let text = self.document.snapshot().buffer.as_string();
-        let lines: Vec<&str> = text.lines().collect();
-        let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
-
-        if session.is_condition_met(&lines, cursor) {
-            session.advance();
-            self.buffer_locals
-                .entry(buffer_id)
-                .or_default()
-                .insert(session.clone());
-            return self.tutor_after_advance(buffer_id, session);
-        }
-
-        // Wrong answer: drain a life.
-        session.drain_life();
-        self.tutor_update_headerline(buffer_id, &session, crate::tutor::TutorHudKind::Normal);
-        self.buffer_locals
-            .entry(buffer_id)
-            .or_default()
-            .insert(session);
+        session.finish_current(Outcome::Skipped);
+        self.tutor_seat_current(&mut session);
+        self.tutor_store(buffer_id, session);
         Vec::new()
     }
 
-    /// `<C-k>` in tutor-mode.
-    ///
-    /// - **GameOver**: reload the current lesson from scratch (retry).
-    /// - **Active**: retreat to the previous exercise.
+    /// `<C-k>` / `:tutor-prev`: go back one exercise and restore its practice
+    /// block to the lesson's text, so it can be done again. The restore is one
+    /// edit, so `u` brings back what you had.
     pub fn do_tutor_retreat(&mut self) -> Vec<RendererSignal> {
-        use crate::tutor::TutorGameState;
+        let Some((buffer_id, mut session)) = self.tutor_session() else {
+            return Vec::new();
+        };
+        if session.current == 0 {
+            return Vec::new();
+        }
+        session.retreat();
+        if self.document_buffer_id == buffer_id {
+            self.tutor_restore_block(&session, session.current);
+        }
+        self.tutor_seat_current(&mut session);
+        self.tutor_store(buffer_id, session);
+        Vec::new()
+    }
 
-        let buffer_id = self.document_buffer_id;
+    /// Check the current exercise after a move. Runs at the end of every
+    /// top-level action; returns at once unless the lesson buffer is the
+    /// focused document, the editor is in Normal mode with no chord pending,
+    /// and the text or cursor changed since the last check.
+    pub(crate) fn tutor_after_move(&mut self) {
+        let Some(buffer_id) = self.tutor_buffer else {
+            return;
+        };
+        if self.document_buffer_id != buffer_id
+            || self.active_buffer != BufferKind::Document
+            || self.popup_focused
+            || self.modal != ModalState::Normal
+            || !self.partial_chord.is_empty()
+        {
+            return;
+        }
+        let stamp = (self.document.version(), self.cursor.line, self.cursor.byte);
         let Some(session) = self
             .buffer_locals
             .get(&buffer_id)
-            .and_then(|l| l.get::<crate::tutor::TutorSession>())
-            .cloned()
+            .and_then(|l| l.get::<TutorSession>())
         else {
-            return Vec::new();
+            self.tutor_buffer = None;
+            return;
         };
-
-        if session.state == TutorGameState::GameOver {
-            // Full lesson reload: resets buffer text + spawns a fresh session.
-            return self.do_tutor(Some(session.lesson));
+        // Housekeeping actions (GPUI's per-frame EnsureCursorVisible) and
+        // moves that change nothing stop here, before the session is cloned.
+        if session.last_stamp == Some(stamp) {
+            return;
         }
-
-        let mut session = session;
-        session.retreat();
-        self.tutor_update_headerline(buffer_id, &session, crate::tutor::TutorHudKind::Normal);
-        self.buffer_locals
-            .entry(buffer_id)
-            .or_default()
-            .insert(session);
-        Vec::new()
+        let mut session = session.clone();
+        session.last_stamp = Some(stamp);
+        // The result of the previous exercise shows until this move.
+        session.flash = None;
+        if !session.is_complete() {
+            let text = self.document.snapshot().buffer.as_string();
+            let lines: Vec<&str> = text.lines().collect();
+            let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
+            session.label_missing = session.block(session.current, &lines).is_none();
+            if session.exercise_done(session.current, &lines, cursor) {
+                session.finish_current(Outcome::Done);
+                self.tutor_seat_current(&mut session);
+            }
+        }
+        self.tutor_store(buffer_id, session);
     }
 
-    /// After a successful `session.advance()`, either open the next lesson
-    /// (lesson complete) or update the headerline for the new exercise.
-    fn tutor_after_advance(
-        &mut self,
-        buffer_id: BufferId,
-        session: crate::tutor::TutorSession,
-    ) -> Vec<RendererSignal> {
-        if session.is_complete() {
-            return self.tutor_open_next_or_complete(session);
+    /// Make the current exercise ready to play: pass any exercise that is
+    /// already done (you did it while reading ahead), then put its section
+    /// heading at the top of the view and the cursor on its practice text.
+    /// Only moves the cursor when the lesson buffer is the focused document.
+    fn tutor_seat_current(&mut self, session: &mut TutorSession) {
+        let Some(buffer_id) = self.tutor_buffer else {
+            return;
+        };
+        if self.document_buffer_id != buffer_id {
+            return;
         }
-        self.tutor_update_headerline(buffer_id, &session, crate::tutor::TutorHudKind::Normal);
-        self.buffer_locals
-            .entry(buffer_id)
-            .or_default()
-            .insert(session);
-        Vec::new()
+        let text = self.document.snapshot().buffer.as_string();
+        let lines: Vec<&str> = text.lines().collect();
+        while !session.is_complete() {
+            let start = session.start_position(session.current, &lines);
+            if start.is_some_and(|s| session.exercise_done(session.current, &lines, Some(s))) {
+                session.finish_current(Outcome::DoneEarly);
+                continue;
+            }
+            break;
+        }
+        let Some((line, col)) = session.start_position(session.current, &lines) else {
+            session.label_missing = !session.is_complete();
+            session.last_stamp =
+                Some((self.document.version(), self.cursor.line, self.cursor.byte));
+            return;
+        };
+        if let Some(heading) = session.section_line(session.current, &lines) {
+            self.cursor = Position::new(heading as u32, 0);
+            self.do_scroll_cursor_to(lattice_grammar::ScrollPos::Top);
+        }
+        self.cursor = Position::new(line as u32, col as u32);
+        self.ensure_cursor_visible();
+        // The jump is not a move: the next check starts from here.
+        session.last_stamp = Some((self.document.version(), self.cursor.line, self.cursor.byte));
     }
 
-    /// Open the next lesson, or mark AllComplete on the final lesson.
-    /// Saves the lesson's score to disk on every completion.
-    fn tutor_open_next_or_complete(
-        &mut self,
-        mut session: crate::tutor::TutorSession,
-    ) -> Vec<RendererSignal> {
-        use crate::tutor::TutorGameState;
-        // T.B: persist high score whenever a lesson is cleared.
-        let mut scores = crate::tutor::TutorScores::load_or_default();
-        let new_record = scores.record(session.lesson, session.score);
-        scores.save();
-        if new_record {
-            session.high_score = session.score;
+    /// Put exercise `index`'s practice block back the way the lesson ships it.
+    fn tutor_restore_block(&mut self, session: &TutorSession, index: usize) {
+        let text = self.document.snapshot().buffer.as_string();
+        let lines: Vec<&str> = text.lines().collect();
+        let Some(block) = session.block(index, &lines) else {
+            return;
+        };
+        let original = &session.originals[index];
+        let current = block.text(&lines);
+        if current == **original {
+            return;
         }
-        let next = session.lesson + 1;
-        if next <= session.total_lessons {
-            return self.do_tutor(Some(next));
+        let edit = if block.end < lines.len() {
+            let replacement = if block.start == block.end {
+                format!("{original}\n")
+            } else if original.is_empty() {
+                String::new()
+            } else {
+                format!("{original}\n")
+            };
+            lattice_protocol::edit::Edit::replace(
+                Range::new(
+                    Position::new(block.start as u32, 0),
+                    Position::new(block.end as u32, 0),
+                ),
+                replacement,
+            )
+        } else {
+            let last = lines.len().saturating_sub(1);
+            lattice_protocol::edit::Edit::replace(
+                Range::new(
+                    Position::new(block.start as u32, 0),
+                    Position::new(last as u32, lines.get(last).map_or(0, |l| l.len()) as u32),
+                ),
+                original.to_string(),
+            )
+        };
+        if let Err(e) = self.apply_edit_batch_blocking(vec![edit]) {
+            tracing::debug!(error = ?e, "tutor: could not restore the practice block");
         }
-        // Final lesson complete.
-        let buffer_id = self.document_buffer_id;
-        session.state = TutorGameState::AllComplete;
-        self.tutor_update_headerline(buffer_id, &session, crate::tutor::TutorHudKind::Normal);
-        self.buffer_locals
-            .entry(buffer_id)
-            .or_default()
-            .insert(session);
-        Vec::new()
     }
 
-    /// Ask the tutor headerline provider for `buffer_id` to recompute
-    /// its HUD from `session`. All formatting stays in `TutorViewState`.
-    fn tutor_update_headerline(
-        &self,
-        buffer_id: BufferId,
-        session: &crate::tutor::TutorSession,
-        kind: crate::tutor::TutorHudKind,
-    ) {
+    /// The live session and the buffer it is on.
+    fn tutor_session(&self) -> Option<(BufferId, TutorSession)> {
+        let buffer_id = self.tutor_buffer?;
+        let session = self
+            .buffer_locals
+            .get(&buffer_id)
+            .and_then(|l| l.get::<TutorSession>())
+            .cloned()?;
+        Some((buffer_id, session))
+    }
+
+    /// Store `session` and redraw the headerline from it. Saves the score
+    /// when the lesson has just completed.
+    fn tutor_store(&mut self, buffer_id: BufferId, session: TutorSession) {
         if let Some(state) = self
             .buffer_locals
             .get(&buffer_id)
             .and_then(|l| l.get::<crate::tutor::TutorHeaderlineState>())
         {
-            state.0.update(|s| s.update_for_display(session, kind));
+            state.0.update(|s| s.update_for_display(&session));
         }
-    }
-
-    /// Auto-detect success per tick. Awards score when the condition
-    /// is first met; updates the headerline to a "STAGE CLEAR" prompt.
-    /// Does NOT drain lives — that only happens on explicit `<CR>` via
-    /// `do_tutor_advance`. Called from `publish_render_state`.
-    pub(crate) fn check_tutor_session(&mut self) {
-        let buffer_id = self.document_buffer_id;
-        let Some(mut session) = self
-            .buffer_locals
-            .get(&buffer_id)
-            .and_then(|l| l.get::<crate::tutor::TutorSession>())
-            .cloned()
-        else {
-            return;
-        };
-        use crate::tutor::TutorGameState;
-        if session.state == TutorGameState::GameOver || session.is_complete() {
-            return;
+        let just_completed = session.is_complete()
+            && self
+                .buffer_locals
+                .get(&buffer_id)
+                .and_then(|l| l.get::<TutorSession>())
+                .is_some_and(|old| !old.is_complete());
+        if just_completed {
+            self.tutor_save_score(&session);
         }
-        let current_version = self.document.version();
-        if current_version == session.last_version {
-            return;
-        }
-        session.last_version = current_version;
-        let text = self.document.snapshot().buffer.as_string();
-        let lines: Vec<&str> = text.lines().collect();
-        let cursor = Some((self.cursor.line as usize, self.cursor.byte as usize));
-        let success = session.check(&lines, cursor);
-        let kind = if success {
-            crate::tutor::TutorHudKind::StageClear
-        } else {
-            crate::tutor::TutorHudKind::Normal
-        };
-        self.tutor_update_headerline(buffer_id, &session, kind);
         self.buffer_locals
             .entry(buffer_id)
             .or_default()
             .insert(session);
     }
+
+    /// Record the lesson's score if it beats the saved high score.
+    fn tutor_save_score(&self, session: &TutorSession) {
+        let Some(path) = self.tutor_scores_file() else {
+            return;
+        };
+        let mut scores = crate::tutor::TutorScores::load_or_default(&path);
+        if scores.record(session.lesson, session.score()) {
+            scores.save(&path);
+        }
+    }
+
+    /// Where high scores are kept: `tutor_scores_path` when set, else the
+    /// config home.
+    fn tutor_scores_file(&self) -> Option<std::path::PathBuf> {
+        self.tutor_scores_path
+            .clone()
+            .or_else(crate::tutor::default_scores_path)
+    }
 }
+
+/// Lessons in this build.
+const LESSON_COUNT: u32 = 7;

@@ -1,24 +1,26 @@
 ---
-summary: "The interactive tutor: a gamified lesson sequence (lives, score, high score) that teaches lattice from inside lattice."
+summary: "The interactive tutor: lessons that check your work, move you on when it is right, and keep a score and a high score."
 related: [modal-editing, modes, help]
 ---
 
 # tutor-mode
 
-The **tutor** is an interactive, gamified lesson sequence — vim's `vimtutor`
-crossed with an arcade scoreboard. You learn lattice *inside* lattice: each
-lesson opens as a real editable buffer, you do the exercise on a live practice
-line, and a sticky HUD row at the top tracks lives, score, and your high score.
+The **tutor** is an interactive lesson sequence, vim's `vimtutor` with a
+scoreboard. You learn lattice *inside* lattice: each lesson opens as a real
+editable buffer, you do each exercise on the practice text under its `--->`
+label, and the tutor checks your work. When it is right, the tutor moves you
+to the next exercise. A headerline above the text shows where you are and your
+score.
 
 ## Quick reference
 
 | You want…                        | Do this                                            |
 |----------------------------------|----------------------------------------------------|
 | Start the tutor (lesson 1)       | `:tutor`                                            |
-| Start a specific lesson          | `:tutor 5`                                          |
-| Advance to the next exercise     | `<CR>` (or `<C-j>`, or `:tutor-next`)              |
+| Start (or restart) a lesson      | `:tutor 5`                                          |
+| Skip an exercise                 | `<C-s>` (or `:tutor-next`)                          |
 | Go back one exercise             | `<C-k>` (or `:tutor-prev`)                          |
-| Retry after a GAME OVER          | `<C-k>` (reloads the lesson)                        |
+| Open the next lesson             | `<CR>` on the lesson card (or `<C-j>`, `:tutor-next`) |
 
 ## Starting
 
@@ -28,7 +30,7 @@ line, and a sticky HUD row at the top tracks lives, score, and your high score.
 ```
 
 `:Tutor` is an alias. The lesson opens in a normal buffer (you can edit, move,
-undo like any file) with the tutor HUD pinned above the first line.
+undo like any file) with the tutor headerline above the first line.
 
 The seven lessons:
 
@@ -44,49 +46,51 @@ The seven lessons:
 
 ## Playing an exercise
 
-Each exercise has a `--->` label in the lesson, with its **practice text**
-below it, and shows its instruction in the HUD. There are two kinds:
+Each exercise has a `--->` label in the lesson, and its **practice text** sits
+below it. When an exercise begins, the tutor puts its section heading at the
+top of the window and the cursor on the practice text.
 
-- **Edit exercises** — change the practice line to satisfy a condition (delete a
-  word, replace some text, indent it). The tutor watches your edits and detects
-  success automatically: the HUD flashes **`STAGE CLEAR!`** the moment the line
-  is right. Press `<CR>` to bank it and move on.
-- **Observational exercises** — for things that aren't a single-line edit (run a
-  command, open a split, jump to a definition). These just say "do X, then press
-  `<CR>`": there's nothing to auto-detect, so `<CR>` always advances.
+Do what the lesson asks. The tutor checks after every key, and once the text
+is right, and you are back in Normal mode, it moves you on by itself. Nothing
+to confirm. A wrong edit costs nothing: undo it or fix it. You can also do an
+exercise further down while you are still reading. It counts as **done early**
+when you get to it.
 
-`<C-k>` steps back to the previous exercise if you want to practice it again.
+A few exercises cannot be checked from the text: copying to the system
+clipboard, or re-indenting where the result depends on your settings. The
+headerline marks those `(<C-s> when done)`. Do them, then press `<C-s>`.
 
-**Hints** appear in the HUD automatically after a couple of unsuccessful edit
-attempts on the same exercise — so you're never stuck, but you get a beat to
-work it out first.
+- `<C-s>` skips the current exercise. It scores nothing.
+- `<C-k>` goes back one exercise and puts its practice text back the way the
+  lesson has it, so you can do it again. `u` brings back what you had.
+- `<CR>` and `<C-j>` are not tutor keys while an exercise is open: they do what
+  they do in any buffer, so pressing them out of habit never skips anything.
 
-## The HUD (lives, score, high score)
+If you delete an exercise's `--->` label, the tutor cannot find the exercise.
+The headerline says so: `:tutor N` restarts the lesson.
 
-The pinned top row is the scoreboard:
+## The headerline
 
 ```
- ♥♥♥ | LV.2-3 | SCORE:   140 | HI:   320 | Delete the word under the cursor
+ ✓ 2.1 done │ TUTOR 2·2/9  Duplicate this line │ SCORE 100  HI 400
 ```
 
-- **`♥♥♥`** — your **lives** (3 to start). Pressing `<CR>` while an edit
-  exercise's condition is *not* met costs one life. (Observational / already-met
-  exercises never cost a life.)
-- **`LV.<lesson>-<exercise>`** — where you are.
-- **`SCORE`** — points banked this run; **`HI`** — your best score for this
-  lesson, **persisted across restarts**.
+- **`✓ 2.1 done`**: how the exercise you just finished ended (`done`, `done
+  early`, or `↷ skipped`). It shows until your next key.
+- **`TUTOR 2·2/9`**: lesson 2, exercise 2 of 9, then its title.
+- **`SCORE`**: this run's score, 100 for each exercise done. A skip scores 0.
+- **`HI`**: your best score for this lesson, kept between sessions.
 
-When you clear the last exercise the HUD shows **`LESSON CLEAR!`** (with
-`NEW RECORD!` if you beat your high score) — press `<CR>` to roll into the next
-lesson. Finish all seven and you get **`YOU WIN!`**.
-
-Run out of lives and it's **`GAME OVER`** for that exercise: `<C-k>` reloads the
-lesson to try again, or `<CR>` skips the exercise (no points) and moves on.
+When the last exercise ends, the headerline shows the **lesson card**:
+`*** LESSON 2 CLEAR ***`, how many you did, your score and high score. Press
+`<CR>` to open the next lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR
+***`.
 
 ## Notes
 
-- The lesson buffer is a real buffer — `:w` it elsewhere, split it, `:bn` away
-  and back; the session and HUD ride along with it.
+- The lesson buffer is a real buffer: `:w` it elsewhere, split it, `:bn` away
+  and back. The session and headerline stay with it.
+- `:tutor N` always starts lesson N afresh, even if you have edited it.
 - High scores live in your config dir and are per-lesson, so chasing a better
   `HI` is a reason to replay.
 

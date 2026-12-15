@@ -184,7 +184,7 @@ pub struct ExBuiltins {
     pub describe_option_resolution: ExCommandId,
     /// `ex:tutor`: `:tutor [N]` — open the interactive tutor at lesson `N` (default 1).
     pub tutor: ExCommandId,
-    /// `ex:tutor-next`: `:tutor-next` — next tutor exercise (as `<CR>` in tutor-mode).
+    /// `ex:tutor-next`: `:tutor-next` — skip the tutor exercise, or open the next lesson from its card (`<C-s>`).
     pub tutor_next: ExCommandId,
     /// `ex:tutor-prev`: `:tutor-prev` — previous tutor exercise.
     pub tutor_prev: ExCommandId,
@@ -1698,8 +1698,9 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
     );
     let tutor_next = registry.register_ex_command(
         "ex:tutor-next",
-        "Advance to the next tutor exercise (or lesson). \
-         Equivalent to pressing `<CR>` in tutor-mode.",
+        "Move on in the tutor: skip the current exercise (it scores \
+         nothing), or, on a finished lesson's card, open the next lesson. \
+         `<C-s>` in a lesson; `<CR>` and `<C-j>` on the card.",
         ExCommandSpec {
             latency_class: LatencyClass::Display,
             accepts_bang: false,
@@ -1712,7 +1713,8 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
     );
     let tutor_prev = registry.register_ex_command(
         "ex:tutor-prev",
-        "Retreat to the previous tutor exercise.",
+        "Go back to the previous tutor exercise and restore its practice \
+         text, so it can be done again. `<C-k>` in a lesson.",
         ExCommandSpec {
             latency_class: LatencyClass::Display,
             accepts_bang: false,

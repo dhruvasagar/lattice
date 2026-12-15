@@ -5,20 +5,9 @@
 //! (`engine.rs`) keeps a [`TutorSession`] as a buffer-local and evaluates the
 //! current exercise against the lesson buffer's text and cursor.
 
+use std::sync::Arc;
+
 use serde::Deserialize;
-
-pub const MAX_LIVES: u8 = 3;
-
-/// High-level game state for the tutor session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TutorGameState {
-    /// Normal play: lives > 0, exercises remaining.
-    Active,
-    /// Player ran out of lives on the current exercise.
-    GameOver,
-    /// All lessons in the build are complete.
-    AllComplete,
-}
 
 // ---- Practice blocks -------------------------------------------------
 
@@ -211,30 +200,65 @@ struct ExerciseSidecar {
 
 // ---- Session ----------------------------------------------------------
 
-/// Per-tutor-buffer state.  Stored as a `BufferLocal` by `TutorMode`.
+/// How an exercise ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Done while it was the current exercise.
+    Done,
+    /// Already done when it became current: you did it while reading ahead.
+    DoneEarly,
+    /// Skipped with `<C-s>`.
+    Skipped,
+}
+
+impl Outcome {
+    /// Points the outcome scores.
+    pub fn points(self) -> u32 {
+        match self {
+            Self::Done | Self::DoneEarly => 100,
+            Self::Skipped => 0,
+        }
+    }
+}
+
+/// The exercise that just ended, shown at the front of the headerline until
+/// the next move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flash {
+    /// Index of the exercise that ended.
+    pub index: usize,
+    /// How it ended.
+    pub outcome: Outcome,
+}
+
+/// Per-tutor-buffer state, kept as a buffer-local on the lesson buffer.
+///
+/// Cloned on every move that changes the lesson, so the exercises and their
+/// original blocks are shared rather than copied.
 #[derive(Debug, Clone)]
 pub struct TutorSession {
+    /// Lesson number, from 1.
     pub lesson: u32,
-    /// Total lesson count in this build.
+    /// Lessons in this build.
     pub total_lessons: u32,
-    pub exercises: Vec<TutorExercise>,
-    /// Index of the current exercise.
+    /// The lesson's exercises, in order.
+    pub exercises: Arc<[TutorExercise]>,
+    /// Each exercise's practice block as the lesson ships it, so going back
+    /// to an exercise can restore it.
+    pub originals: Arc<[String]>,
+    /// Index of the current exercise; `exercises.len()` once the lesson is
+    /// complete.
     pub current: usize,
-    /// Failed-attempt count since the last advance/retreat.
-    /// Used to gate hint display (shows after ≥ 2).
-    pub attempt_count: usize,
-    /// Last buffer version seen by the post-dispatch watcher.
-    pub last_version: u64,
-    /// Lives remaining for the current exercise.
-    pub lives: u8,
-    /// Cumulative score across all passed exercises this session.
-    pub score: u32,
-    /// Wall-clock start time for the current exercise; used for speed bonuses.
-    pub exercise_started_at: Option<std::time::Instant>,
-    /// High-level game state.
-    pub state: TutorGameState,
-    /// All-time high score for this lesson loaded from disk at session
-    /// start.  Shown in the HUD as `HI:`.
+    /// How each exercise ended, `None` while it has not.
+    pub results: Vec<Option<Outcome>>,
+    /// The result to show until the next move.
+    pub flash: Option<Flash>,
+    /// `(text version, cursor line, cursor byte)` at the last check, so a move
+    /// that changed neither is not checked again.
+    pub last_stamp: Option<(u64, u32, u32)>,
+    /// The current exercise's label could not be found in the buffer.
+    pub label_missing: bool,
+    /// All-time high score for this lesson, read when the lesson opens.
     pub high_score: u32,
 }
 
@@ -255,6 +279,7 @@ impl TutorSession {
             .map_err(|e| format!("tutor: lesson {lesson} exercises malformed: {e}"))?;
 
         let lines: Vec<&str> = lesson_text.lines().collect();
+        let mut originals = Vec::with_capacity(sidecar.exercises.len());
         for ex in &sidecar.exercises {
             let id = &ex.id;
             let count = lines.iter().filter(|l| l.trim() == ex.label.trim()).count();
@@ -292,31 +317,54 @@ impl TutorSession {
                 }
                 _ => {}
             }
+            originals.push(
+                practice_block(&lines, &ex.label)
+                    .map(|b| b.text(&lines))
+                    .unwrap_or_default(),
+            );
         }
 
+        let n = sidecar.exercises.len();
         Ok(Self {
             lesson,
             total_lessons,
-            exercises: sidecar.exercises,
+            exercises: sidecar.exercises.into(),
+            originals: originals.into(),
             current: 0,
-            attempt_count: 0,
-            last_version: 0,
-            lives: MAX_LIVES,
-            score: 0,
-            exercise_started_at: Some(std::time::Instant::now()),
-            state: TutorGameState::Active,
+            results: vec![None; n],
+            flash: None,
+            last_stamp: None,
+            label_missing: false,
             high_score: 0,
         })
     }
 
-    /// `true` when all exercises in this lesson have been advanced past.
+    /// `true` when every exercise in this lesson has ended.
     pub fn is_complete(&self) -> bool {
         self.current >= self.exercises.len()
+    }
+
+    /// `true` when this is the last lesson and it is complete.
+    pub fn is_all_complete(&self) -> bool {
+        self.is_complete() && self.lesson >= self.total_lessons
     }
 
     /// The current exercise, or `None` if the lesson is complete.
     pub fn current_exercise(&self) -> Option<&TutorExercise> {
         self.exercises.get(self.current)
+    }
+
+    /// The lesson's score so far.
+    pub fn score(&self) -> u32 {
+        self.results.iter().flatten().map(|o| o.points()).sum()
+    }
+
+    /// Exercises done so far, early or not; skipped ones do not count.
+    pub fn done_count(&self) -> usize {
+        self.results
+            .iter()
+            .filter(|r| matches!(r, Some(Outcome::Done | Outcome::DoneEarly)))
+            .count()
     }
 
     /// Exercise `index`'s practice block in `lines`, or `None` when the
@@ -330,6 +378,22 @@ impl TutorSession {
     /// empty.
     pub fn start_position(&self, index: usize, lines: &[&str]) -> Option<(usize, usize)> {
         self.block(index, lines).map(|b| (b.start, 0))
+    }
+
+    /// The heading of exercise `index`'s section: the nearest line above its
+    /// label that starts with `#` (or `// #` in a lesson written as code).
+    /// Falls back to the label when there is none.
+    pub fn section_line(&self, index: usize, lines: &[&str]) -> Option<usize> {
+        let label = self.block(index, lines)?.label_line;
+        Some(
+            (0..label)
+                .rev()
+                .find(|&i| {
+                    let t = lines[i].trim_start();
+                    t.starts_with('#') || t.starts_with("// #")
+                })
+                .unwrap_or(label),
+        )
     }
 
     /// Whether exercise `index` is done in `lines` with the cursor at
@@ -348,83 +412,31 @@ impl TutorSession {
             .is_some_and(|b| ex.done.holds(lines, &b, cursor))
     }
 
-    /// Auto-detect pass/fail against live buffer lines.  Awards score
-    /// on pass (base + first-try bonus + speed bonus).  Increments
-    /// `attempt_count` on failure.  Does NOT drain lives — that only
-    /// happens on explicit `<CR>` presses via `drain_life`.
-    ///
-    /// Returns `false` when the session is not `Active` or the lesson
-    /// is already complete.
-    pub fn check(&mut self, lines: &[&str], cursor: Option<(usize, usize)>) -> bool {
-        if self.state != TutorGameState::Active || self.is_complete() {
-            return false;
+    /// End the current exercise with `outcome`, flash it and make the next
+    /// one current. Does nothing once the lesson is complete.
+    pub fn finish_current(&mut self, outcome: Outcome) {
+        if self.is_complete() {
+            return;
         }
-        if self.exercise_done(self.current, lines, cursor) {
-            let base = 100u32;
-            let first_try = if self.attempt_count == 0 { 50 } else { 0 };
-            let speed = self
-                .exercise_started_at
-                .map(|t| {
-                    let s = t.elapsed().as_secs();
-                    if s < 10 {
-                        100
-                    } else if s < 30 {
-                        50
-                    } else if s < 60 {
-                        25
-                    } else {
-                        0
-                    }
-                })
-                .unwrap_or(0);
-            self.score = self.score.saturating_add(base + first_try + speed);
-            true
-        } else {
-            self.attempt_count += 1;
-            false
-        }
-    }
-
-    /// Peek: is the current exercise done?  Pure read — no side effects.
-    /// Used by `do_tutor_advance` to decide whether an explicit `<CR>`
-    /// press is a valid advance or a penalised miss.
-    pub fn is_condition_met(&self, lines: &[&str], cursor: Option<(usize, usize)>) -> bool {
-        self.exercise_done(self.current, lines, cursor)
-    }
-
-    /// Drain one life on an explicit wrong attempt (`<CR>` press when
-    /// the condition is not met).  Increments `attempt_count` and
-    /// transitions to `GameOver` when lives reach zero.
-    pub fn drain_life(&mut self) {
-        self.attempt_count += 1;
-        self.lives = self.lives.saturating_sub(1);
-        if self.lives == 0 {
-            self.state = TutorGameState::GameOver;
-        }
-    }
-
-    /// Advance to the next exercise; resets lives, attempt_count, and
-    /// restarts the exercise timer.  Returns the new current exercise,
-    /// or `None` if the lesson is now complete.
-    pub fn advance(&mut self) -> Option<&TutorExercise> {
+        self.results[self.current] = Some(outcome);
+        self.flash = Some(Flash {
+            index: self.current,
+            outcome,
+        });
         self.current += 1;
-        self.attempt_count = 0;
-        self.lives = MAX_LIVES;
-        self.state = TutorGameState::Active;
-        self.exercise_started_at = Some(std::time::Instant::now());
-        self.exercises.get(self.current)
+        self.label_missing = false;
     }
 
-    /// Return to the previous exercise; resets lives, attempt_count,
-    /// and clears any GameOver state.
+    /// Go back one exercise and forget how it ended, so it can be done
+    /// again. Does nothing at the first exercise.
     pub fn retreat(&mut self) {
-        if self.current > 0 {
-            self.current -= 1;
+        if self.current == 0 {
+            return;
         }
-        self.attempt_count = 0;
-        self.lives = MAX_LIVES;
-        self.state = TutorGameState::Active;
-        self.exercise_started_at = Some(std::time::Instant::now());
+        self.current -= 1;
+        self.results[self.current] = None;
+        self.flash = None;
+        self.label_missing = false;
     }
 }
 
@@ -454,7 +466,7 @@ impl lattice_mode::BufferLocal for TutorSession {
 // ---- Tests ------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const TOTAL: u32 = 7;
@@ -486,7 +498,7 @@ mod tests {
     sidecar_roundtrip!(all_labels_found_lesson6, 6);
     sidecar_roundtrip!(all_labels_found_lesson7, 7);
 
-    const LESSON: &str = "\
+    pub(crate) const LESSON: &str = "\
 # Lesson
 
 Some explanation.
@@ -506,7 +518,7 @@ result = compute(some, args) + offset;
 ---
 ";
 
-    const EXERCISES: &str = r#"
+    pub(crate) const EXERCISES: &str = r#"
 [[exercises]]
 id    = "1"
 title = "Fix it"
@@ -666,18 +678,64 @@ label = "---> Fix it"
     }
 
     #[test]
-    fn advance_and_retreat_move_the_current_exercise() {
+    fn finishing_moves_on_and_going_back_forgets_the_result() {
         let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
         s.retreat();
-        assert_eq!(s.current, 0);
-        s.advance();
-        s.advance();
-        assert_eq!(s.current, 2);
+        assert_eq!(s.current, 0, "nothing before the first exercise");
+        s.finish_current(Outcome::Done);
+        assert_eq!(s.current, 1);
+        assert_eq!(
+            s.flash,
+            Some(Flash {
+                index: 0,
+                outcome: Outcome::Done
+            })
+        );
+        s.finish_current(Outcome::Skipped);
         s.retreat();
         assert_eq!(s.current, 1);
-        s.advance();
-        s.advance();
+        assert_eq!(s.results[1], None, "the exercise can be done again");
+        assert_eq!(s.flash, None);
+        s.finish_current(Outcome::DoneEarly);
+        s.finish_current(Outcome::Skipped);
         assert!(s.is_complete());
         assert!(s.current_exercise().is_none());
+        s.finish_current(Outcome::Done);
+        assert_eq!(s.results.len(), 3, "finishing past the end does nothing");
+    }
+
+    #[test]
+    fn a_skip_scores_nothing() {
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        s.finish_current(Outcome::Done);
+        s.finish_current(Outcome::Skipped);
+        s.finish_current(Outcome::DoneEarly);
+        assert_eq!(s.score(), 200);
+        assert_eq!(s.done_count(), 2);
+    }
+
+    #[test]
+    fn only_the_last_lesson_completes_them_all() {
+        let mut s = TutorSession::load(1, 2, LESSON, EXERCISES).unwrap();
+        for _ in 0..3 {
+            s.finish_current(Outcome::Done);
+        }
+        assert!(s.is_complete() && !s.is_all_complete());
+        s.lesson = 2;
+        assert!(s.is_all_complete());
+    }
+
+    #[test]
+    fn the_section_is_the_heading_above_the_label() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        let l = lines(LESSON);
+        assert_eq!(s.section_line(0, &l), Some(0), "# Lesson");
+    }
+
+    #[test]
+    fn the_original_block_is_kept_for_going_back() {
+        let s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        assert_eq!(&*s.originals[0], "HELL0 WORLD");
+        assert_eq!(&*s.originals[2], "");
     }
 }

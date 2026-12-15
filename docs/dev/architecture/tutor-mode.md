@@ -136,9 +136,13 @@ failing par instead of quietly breaking scores.
 
 `tutor_after_move` runs at the end of each top-level action
 (`handle_action`, depth 0). It reads the one live tutor session
-(`Editor::tutor_buffer`). If neither the move counter nor the tutor buffer's
-version has changed since the last check, it returns at once. Otherwise it
-evaluates the current exercise's `done`.
+(`Editor::tutor_buffer`), and only when that buffer is the focused document,
+no popup has focus, the editor is in Normal mode and no chord is pending. The
+session keeps a stamp of the text version and the cursor at the last check;
+if neither has changed it returns at once, before cloning anything. GPUI
+dispatches `EnsureCursorVisible` on every frame, so this early return is what
+keeps the check off the frame path. Otherwise it evaluates the current
+exercise's `done`.
 
 It does not run from `publish_render_state`. Async publishes cannot complete an
 exercise, and running the check before a publish meant moving the cursor in the
@@ -161,13 +165,29 @@ early". The solver test asserts that no exercise starts out done.
 After the last exercise the headerline shows the lesson card: stars, score,
 high score and "NEW RECORD" when beaten. `<CR>` then opens the next lesson.
 
+`:tutor N` always starts lesson N afresh. If the lesson is on screen and
+edited it reloads (forced, so unsaved practice does not block it). If it is
+open in another buffer, that buffer's text is put back to the lesson's.
+
 ### 4.3 Keys
 
 | Key | Action |
 |---|---|
-| `<C-s>` / `:tutor-skip` | Skip the exercise: no stars. |
-| `<C-k>` / `:tutor-prev` | Go back one exercise and restore its practice block to the lesson's text, so it can be done again. |
-| `<CR>` / `<C-j>` | Their usual motion, except on the lesson card, where they open the next lesson (`:tutor-next`). |
+| `<C-s>` / `:tutor-next` | Skip the exercise: no stars. On the lesson card, open the next lesson. |
+| `<C-k>` / `:tutor-prev` | Go back one exercise and restore its practice block to the lesson's text, so it can be done again. The restore is one edit, so `u` brings back what you had. |
+| `<CR>` / `<C-j>` | Their usual motion, except on the lesson card, where they open the next lesson. |
+
+Skip and next lesson are one command, `:tutor-next` ("move on"), because they
+never apply at the same time: mid-lesson there is an exercise to move past, on
+the card there is a lesson. One command keeps the tutor on the existing
+`AppEffect::TutorAdvance`, which crosses the plugin boundary; a separate skip
+effect would have been a WIT change for a builtin's private key.
+
+`<CR>` and `<C-j>` are bound in `tutor-mode` to a mode-owned action whose
+handler declines unless the lesson card is showing. A declined chord
+re-resolves one keymap layer down, so off the card the key does exactly what
+it does in any other buffer. A mode action handler's `Effect::Declined` takes
+the same path as a grammar action's.
 
 Skipping is not on `<CR>` or `<C-j>`. People press those out of habit, and a
 habit must not cost an exercise. `<C-s>` is a deliberate chord, so one press

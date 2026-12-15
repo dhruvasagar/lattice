@@ -659,6 +659,14 @@ pub struct Editor {
     /// to give the final count the operator dispatches with
     /// (`6`). 0 means "no operator count".
     pub op_count: u32,
+    /// How deeply `handle_action` is nested right now; 0 between actions.
+    /// A top-level action is one entered at depth 0.
+    pub action_depth: u32,
+    /// The buffer holding the live tutor session, if a lesson is open.
+    pub tutor_buffer: Option<BufferId>,
+    /// Where tutor high scores are read and written. `None` uses the file
+    /// under the config home; tests point it at a scratch file.
+    pub tutor_scores_path: Option<std::path::PathBuf>,
     /// Anchor position when Visual mode was entered. `None`
     /// outside Visual; restored on Esc. The `head` of the
     /// selection follows the cursor; the anchor stays put so

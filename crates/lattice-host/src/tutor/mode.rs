@@ -1,32 +1,31 @@
-//! T.3 — TutorMode minor mode + headerline provider.
+//! `tutor-mode`: the minor mode on a tutor lesson, and its headerline.
 //!
-//! `TutorMode` is a marker minor mode activated on the tutor buffer
-//! by `do_tutor`. It owns:
-//!   - the `<CR>` / `:tutor-next` / `:tutor-prev` keymap layer
-//!   - `TutorHeaderlineProvider` — emits a single virtual row above
-//!     line 0 showing lesson/exercise progress and the current hint.
-//!
-//! T.4 wires `TutorSession` as a `BufferLocal` and populates the
-//! headerline's `TutorViewState` from the live session.
+//! The mode owns the lesson's keys. `<C-s>` skips, `<C-k>` goes back, and
+//! `<CR>` / `<C-j>` open the next lesson from the lesson card, declining
+//! everywhere else so they keep their vim motion. The headerline is drawn from
+//! the [`TutorSession`](super::TutorSession) by [`TutorViewState`].
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use lattice_cells::{Cell, HeaderlineRow, SimpleHeaderlineHandle};
+use lattice_grammar::{AppEffect, Effect};
 use lattice_mode::registry::ModeRegistry;
-use lattice_mode::{Keymap, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind};
+use lattice_mode::{
+    ActionContext, ActionHandlerContribution, Keymap, KeymapEntry, LifecycleFuture, Mode,
+    ModeContext, ModeId, ModeKind, keymap_entry,
+};
+
+use super::{Outcome, TutorSession};
+
+/// `<CR>` / `<C-j>` in a lesson: the next lesson from the lesson card,
+/// declined everywhere else.
+pub const ACTION_CARD_NEXT: &str = "action:tutor-card-next";
 
 // ──────────────────────────────────────────────────────────────
 // TutorMode — the minor mode
 // ──────────────────────────────────────────────────────────────
 
-/// `tutor-mode` minor mode. Marker bit: activated on the tutor
-/// buffer by `do_tutor`; the keymap layer (keyed by this mode's
-/// `ModeId`) gates the `<CR>`/`:tutor-next`/`:tutor-prev` chords
-/// so they are invisible on non-tutor buffers.
-///
-/// Bindings are pushed via `tutor_mode_layer_bindings` at boot
-/// (same explicit `push_layer` path as `diff-mode`; migrating to
-/// the `Mode::keymap()` translate pass is tracked separately).
+/// `tutor-mode` minor mode, activated on the lesson buffer by `do_tutor`.
 pub struct TutorMode;
 
 impl TutorMode {
@@ -46,32 +45,25 @@ impl Mode for TutorMode {
         ModeKind::Minor
     }
 
-    /// K.2.4 path: bindings contributed by the mode itself, picked up
-    /// by `translate_mode_keymaps` at boot. Resolves `"ex:tutor-next"`
-    /// and `"ex:tutor-prev"` against the `CommandRegistry` (registered
-    /// in `lattice_grammar::ex_commands::populate`).
     fn keymap(&self) -> Keymap {
-        use std::sync::OnceLock;
-        static ENTRIES: OnceLock<Vec<lattice_mode::KeymapEntry>> = OnceLock::new();
-        Keymap::from_entries(ENTRIES.get_or_init(|| {
-            vec![
-                lattice_mode::keymap_entry! {
-                    mode: Normal, chord: "<CR>",
-                    doc: "Advance to the next tutor exercise (or lesson)",
-                    cmd: "ex:tutor-next"
-                },
-                lattice_mode::keymap_entry! {
-                    mode: Normal, chord: "<C-j>",
-                    doc: "Advance to the next tutor exercise (or lesson)",
-                    cmd: "ex:tutor-next"
-                },
-                lattice_mode::keymap_entry! {
-                    mode: Normal, chord: "<C-k>",
-                    doc: "Retreat to the previous tutor exercise",
-                    cmd: "ex:tutor-prev"
-                },
-            ]
-        }))
+        Keymap::from_entries(keymap_entries())
+    }
+
+    fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
+        vec![ActionHandlerContribution {
+            action_name: ACTION_CARD_NEXT,
+            handler: Arc::new(|ctx: &ActionContext<'_>| {
+                let on_card = ctx
+                    .buffer_locals
+                    .and_then(|l| l.get::<TutorSession>())
+                    .is_some_and(TutorSession::is_complete);
+                Some(if on_card {
+                    Effect::AppAction(AppEffect::TutorAdvance)
+                } else {
+                    Effect::Declined
+                })
+            }),
+        }]
     }
 
     fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
@@ -79,21 +71,59 @@ impl Mode for TutorMode {
     }
 }
 
-/// Register `tutor-mode` against `registry`. Called from the
-/// editor boot path before `translate_mode_keymaps` runs the
-/// K.2.4 pass that picks up `TutorMode::keymap()`.
+fn keymap_entries() -> &'static [KeymapEntry] {
+    static ENTRIES: OnceLock<Vec<KeymapEntry>> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        vec![
+            keymap_entry! {
+                mode: Normal, chord: "<C-s>",
+                doc: "Skip the tutor exercise (no score)",
+                cmd: "ex:tutor-next"
+            },
+            keymap_entry! {
+                mode: Normal, chord: "<C-k>",
+                doc: "Go back one tutor exercise and restore its practice text",
+                cmd: "ex:tutor-prev"
+            },
+            keymap_entry! {
+                mode: Normal, chord: "<CR>",
+                doc: "On the lesson card, open the next lesson; otherwise the usual motion",
+                cmd: Some(ACTION_CARD_NEXT)
+            },
+            keymap_entry! {
+                mode: Normal, chord: "<C-j>",
+                doc: "On the lesson card, open the next lesson; otherwise the usual motion",
+                cmd: Some(ACTION_CARD_NEXT)
+            },
+        ]
+    })
+}
+
+/// Register `tutor-mode` against `registry`.
 pub fn register_tutor_modes(registry: &mut ModeRegistry) {
     registry
         .register(TutorMode)
         .expect("tutor-mode must register without conflict");
 }
 
+/// Register the actions tutor-mode's keymap names, so its chords resolve at
+/// boot. The mode's handler runs in their place.
+pub fn register_tutor_actions(registry: &mut lattice_grammar::CommandRegistry) {
+    registry.register_action(
+        ACTION_CARD_NEXT,
+        "tutor: on the lesson card, open the next lesson (mode-owned).",
+        lattice_grammar::registry::ActionSpec {
+            apply: Arc::new(|_| Ok(Effect::Declined)),
+            args_schema: vec![],
+        },
+    );
+}
+
 // ──────────────────────────────────────────────────────────────
-// TutorViewState — shared between mode and provider
+// TutorViewState — what the headerline shows
 // ──────────────────────────────────────────────────────────────
 
-/// Display state for the tutor headerline. Updated by T.4 when
-/// the session advances or a hint becomes active.
+/// Display state for the tutor headerline.
 #[derive(Debug, Default)]
 pub struct TutorViewState {
     /// Colored spans: `(text, 0xRRGGBB fg)`. Empty → provider emits nothing.
@@ -103,30 +133,16 @@ pub struct TutorViewState {
 }
 
 impl TutorViewState {
-    /// Recompute spans from `session` using the retro HUD palette.
-    /// `kind` selects the display variant (normal vs. stage-clear flash).
-    /// Version tracking is handled by [`SimpleHeaderlineHandle::update`].
-    pub fn update_for_display(&mut self, session: &super::TutorSession, kind: TutorHudKind) {
-        let (spans, row_bg) = match kind {
-            TutorHudKind::Normal => tutor_headerline_spans(session),
-            TutorHudKind::StageClear => tutor_stage_clear_spans(session),
-        };
-        self.spans = spans;
-        self.row_bg = row_bg;
+    /// Recompute the spans from `session`.
+    pub fn update_for_display(&mut self, session: &TutorSession) {
+        self.spans = tutor_headerline_spans(session);
+        self.row_bg = pal::BG;
     }
-}
 
-/// Selects which HUD variant to render.
-///
-/// `dispatch.rs` passes this to `TutorViewState::update_for_display`
-/// so that all formatting stays inside `tutor_mode`.
-#[derive(Copy, Clone, Debug)]
-pub enum TutorHudKind {
-    /// Normal display — derives presentation from `session.state`.
-    Normal,
-    /// Stage-clear flash — shown immediately when the auto-detector
-    /// confirms the condition is met, before the user presses `<CR>`.
-    StageClear,
+    /// The headerline as plain text, for tests and `:describe-buffer`.
+    pub fn text(&self) -> String {
+        self.spans.iter().map(|(t, _)| t.as_str()).collect()
+    }
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -165,8 +181,6 @@ impl lattice_mode::BufferLocal for TutorHeaderlineState {
 
 mod pal {
     pub const BG: u32 = 0x0a0a1a;
-    pub const HEART_ON: u32 = 0xff2a2a;
-    pub const HEART_OFF: u32 = 0x4a2020;
     pub const SEP: u32 = 0x333355;
     pub const LV_LABEL: u32 = 0x00ccaa;
     pub const LV_NUM: u32 = 0xe0e0e0;
@@ -175,130 +189,86 @@ mod pal {
     pub const HI_LABEL: u32 = 0xff8c00;
     pub const HI_VAL: u32 = 0xffd700;
     pub const DESC: u32 = 0x88ccff;
-    pub const HINT_LABEL: u32 = 0xff8c00;
-    pub const HINT_VAL: u32 = 0xffcc44;
     pub const CLEAR: u32 = 0x00ff88;
-    pub const GAME_OVER: u32 = 0xff4444;
+    pub const SKIP: u32 = 0xaaaaaa;
+    pub const WARN: u32 = 0xff4444;
     pub const WIN: u32 = 0xff00ff;
-    pub const DONE: u32 = 0xffd700;
     pub const KEY_HINT: u32 = 0x666699;
 }
 
-/// Build colored HUD spans for the normal session display.
-///
-/// Returns `(spans, row_bg)` where each span is `(text, 0xRRGGBB fg)`.
-fn tutor_headerline_spans(session: &super::TutorSession) -> (Vec<(String, u32)>, u32) {
-    use super::TutorGameState;
-
+/// Build the headerline spans for `session`.
+fn tutor_headerline_spans(session: &TutorSession) -> Vec<(String, u32)> {
     let mut s: Vec<(String, u32)> = Vec::new();
-    let sep = (" | ".to_owned(), pal::SEP);
+    let sep = || (" │ ".to_owned(), pal::SEP);
+    let total = session.exercises.len();
 
-    match &session.state {
-        TutorGameState::AllComplete => {
-            s.push((" *** YOU WIN! *** ".to_owned(), pal::WIN));
-            s.push(sep.clone());
-            s.push(("ALL LESSONS DONE".to_owned(), pal::DONE));
-            s.push(sep.clone());
-            s.push(("FINAL SCORE: ".to_owned(), pal::SCORE_LABEL));
-            s.push((format!("{}", session.score), pal::SCORE_VAL));
-            s.push((" ".to_owned(), pal::SCORE_VAL));
-        }
-        TutorGameState::GameOver => {
-            s.push((" === GAME OVER === ".to_owned(), pal::GAME_OVER));
-            s.push(sep.clone());
-            s.push(("LV.".to_owned(), pal::LV_LABEL));
-            s.push((
-                format!("{}-{}", session.lesson, session.current + 1),
-                pal::LV_NUM,
-            ));
-            s.push(sep.clone());
-            s.push(("SCORE: ".to_owned(), pal::SCORE_LABEL));
-            s.push((format!("{:>5}", session.score), pal::SCORE_VAL));
-            s.push(sep.clone());
-            s.push(("<CR>=skip  <C-k>=retry ".to_owned(), pal::KEY_HINT));
-        }
-        TutorGameState::Active => {
-            if session.is_complete() {
-                let new_record = session.score > session.high_score && session.high_score > 0;
-                s.push((" *** LESSON CLEAR! *** ".to_owned(), pal::CLEAR));
-                s.push(sep.clone());
-                s.push(("LV.".to_owned(), pal::LV_LABEL));
-                s.push((format!("{}", session.lesson), pal::LV_NUM));
-                s.push(sep.clone());
-                s.push(("SCORE: ".to_owned(), pal::SCORE_LABEL));
-                s.push((format!("{:>5}", session.score), pal::SCORE_VAL));
-                if session.high_score > 0 {
-                    s.push(sep.clone());
-                    s.push(("HI: ".to_owned(), pal::HI_LABEL));
-                    s.push((format!("{:>5}", session.high_score), pal::HI_VAL));
-                }
-                if new_record {
-                    s.push(("  NEW RECORD!".to_owned(), pal::WIN));
-                }
-                s.push(sep.clone());
-                s.push(("<CR>=next lesson ".to_owned(), pal::KEY_HINT));
-            } else {
-                s.push((" ".to_owned(), pal::SEP));
-                for i in 0..super::MAX_LIVES {
-                    if i < session.lives {
-                        s.push(("♥".to_owned(), pal::HEART_ON));
-                    } else {
-                        s.push(("♡".to_owned(), pal::HEART_OFF));
-                    }
-                }
-                s.push(sep.clone());
-                s.push(("LV.".to_owned(), pal::LV_LABEL));
-                s.push((
-                    format!("{}-{}", session.lesson, session.current + 1),
-                    pal::LV_NUM,
-                ));
-                s.push(sep.clone());
-                s.push(("SCORE: ".to_owned(), pal::SCORE_LABEL));
-                s.push((format!("{:>5}", session.score), pal::SCORE_VAL));
-                if session.high_score > 0 {
-                    s.push(sep.clone());
-                    s.push(("HI: ".to_owned(), pal::HI_LABEL));
-                    s.push((format!("{:>5}", session.high_score), pal::HI_VAL));
-                }
-                if let Some(ex) = session.current_exercise() {
-                    s.push(sep.clone());
-                    s.push((ex.title.clone(), pal::DESC));
-                    if session.attempt_count >= 2 && !ex.hint.is_empty() {
-                        s.push(("  Hint: ".to_owned(), pal::HINT_LABEL));
-                        s.push((ex.hint.clone(), pal::HINT_VAL));
-                    }
-                }
-                s.push((" ".to_owned(), pal::SEP));
-            }
-        }
+    if let Some(flash) = session.flash
+        && let Some(ex) = session.exercises.get(flash.index)
+    {
+        let (text, colour) = match flash.outcome {
+            Outcome::Done => (format!(" ✓ {} done", ex.id), pal::CLEAR),
+            Outcome::DoneEarly => (format!(" ✓ {} done early", ex.id), pal::CLEAR),
+            Outcome::Skipped => (format!(" ↷ {} skipped", ex.id), pal::SKIP),
+        };
+        s.push((text, colour));
+        s.push(sep());
     }
 
-    (s, pal::BG)
+    if session.is_complete() {
+        if session.is_all_complete() {
+            s.push((" *** ALL LESSONS CLEAR *** ".to_owned(), pal::WIN));
+        } else {
+            s.push((
+                format!(" *** LESSON {} CLEAR *** ", session.lesson),
+                pal::CLEAR,
+            ));
+        }
+        s.push(sep());
+        s.push((
+            format!("{}/{total} done", session.done_count()),
+            pal::LV_NUM,
+        ));
+        push_score(&mut s, session);
+        s.push(sep());
+        if session.is_all_complete() {
+            s.push(("that was the last lesson ".to_owned(), pal::KEY_HINT));
+        } else {
+            s.push(("<CR> next lesson ".to_owned(), pal::KEY_HINT));
+        }
+        return s;
+    }
+
+    s.push((" TUTOR ".to_owned(), pal::LV_LABEL));
+    s.push((
+        format!("{}·{}/{total}", session.lesson, session.current + 1),
+        pal::LV_NUM,
+    ));
+    if let Some(ex) = session.current_exercise() {
+        s.push(("  ".to_owned(), pal::SEP));
+        s.push((ex.title.clone(), pal::DESC));
+        if session.label_missing {
+            s.push(sep());
+            s.push((
+                format!("exercise text is gone: :tutor {} restarts", session.lesson),
+                pal::WARN,
+            ));
+        } else if ex.is_manual() {
+            s.push(("  (<C-s> when done)".to_owned(), pal::KEY_HINT));
+        }
+    }
+    push_score(&mut s, session);
+    s.push((" ".to_owned(), pal::SEP));
+    s
 }
 
-/// STAGE CLEAR flash — shown when auto-detect fires, before `<CR>`.
-fn tutor_stage_clear_spans(session: &super::TutorSession) -> (Vec<(String, u32)>, u32) {
-    let ex_id = session
-        .current_exercise()
-        .map(|e| e.id.clone())
-        .unwrap_or_default();
-    let sep = (" | ".to_owned(), pal::SEP);
-    let s = vec![
-        (" *** STAGE CLEAR! *** ".to_owned(), pal::CLEAR),
-        sep.clone(),
-        ("LV.".to_owned(), pal::LV_LABEL),
-        (
-            format!("{}-{}", session.lesson, session.current + 1),
-            pal::LV_NUM,
-        ),
-        sep.clone(),
-        ("SCORE: ".to_owned(), pal::SCORE_LABEL),
-        (format!("{:>5}", session.score), pal::SCORE_VAL),
-        sep.clone(),
-        (format!("Ex {} done", ex_id), pal::DESC),
-        ("  <CR>=next ".to_owned(), pal::KEY_HINT),
-    ];
-    (s, pal::BG)
+fn push_score(s: &mut Vec<(String, u32)>, session: &TutorSession) {
+    s.push((" │ ".to_owned(), pal::SEP));
+    s.push(("SCORE ".to_owned(), pal::SCORE_LABEL));
+    s.push((session.score().to_string(), pal::SCORE_VAL));
+    if session.high_score > 0 {
+        s.push(("  HI ".to_owned(), pal::HI_LABEL));
+        s.push((session.high_score.to_string(), pal::HI_VAL));
+    }
 }
 
 /// Render function for [`SimpleHeaderlineHandle<TutorViewState>`].
@@ -323,4 +293,78 @@ pub fn render_tutor_headerline(s: &TutorViewState) -> Option<HeaderlineRow> {
         cells,
         bg: Some(s.row_bg),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::tutor::session::tests::{EXERCISES, LESSON};
+
+    fn headerline(session: &TutorSession) -> String {
+        let mut view = TutorViewState::default();
+        view.update_for_display(session);
+        view.text()
+    }
+
+    fn session() -> TutorSession {
+        TutorSession::load(2, 7, LESSON, EXERCISES).unwrap()
+    }
+
+    #[test]
+    fn shows_the_lesson_exercise_and_score() {
+        let text = headerline(&session());
+        assert!(text.contains("TUTOR 2·1/3"), "{text}");
+        assert!(text.contains("Fix it"), "{text}");
+        assert!(text.contains("SCORE 0"), "{text}");
+        assert!(!text.contains("HI"), "no high score yet: {text}");
+    }
+
+    #[test]
+    fn flashes_the_exercise_that_just_ended() {
+        let mut s = session();
+        s.finish_current(Outcome::Done);
+        assert!(
+            headerline(&s).starts_with(" ✓ 1 done"),
+            "{}",
+            headerline(&s)
+        );
+        s.finish_current(Outcome::Skipped);
+        assert!(
+            headerline(&s).starts_with(" ↷ 2 skipped"),
+            "{}",
+            headerline(&s)
+        );
+        s.flash = None;
+        assert!(headerline(&s).starts_with(" TUTOR"), "{}", headerline(&s));
+    }
+
+    #[test]
+    fn says_when_the_exercise_text_is_gone() {
+        let mut s = session();
+        s.label_missing = true;
+        assert!(
+            headerline(&s).contains(":tutor 2 restarts"),
+            "{}",
+            headerline(&s)
+        );
+    }
+
+    #[test]
+    fn the_lesson_card_offers_the_next_lesson() {
+        let mut s = session();
+        s.high_score = 250;
+        for _ in 0..3 {
+            s.finish_current(Outcome::Done);
+        }
+        let text = headerline(&s);
+        assert!(text.contains("LESSON 2 CLEAR"), "{text}");
+        assert!(text.contains("3/3 done"), "{text}");
+        assert!(text.contains("HI 250"), "{text}");
+        assert!(text.contains("<CR> next lesson"), "{text}");
+        s.lesson = 7;
+        let text = headerline(&s);
+        assert!(text.contains("ALL LESSONS CLEAR"), "{text}");
+        assert!(!text.contains("<CR> next lesson"), "{text}");
+    }
 }

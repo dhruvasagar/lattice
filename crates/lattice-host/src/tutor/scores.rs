@@ -1,4 +1,4 @@
-//! T.B — Tutor high-score persistence.
+//! Tutor high-score persistence.
 //!
 //! `TutorScores` is a thin wrapper around a per-lesson high-score map
 //! written to `~/.config/lattice/tutor-scores.toml` — the config home on
@@ -6,14 +6,15 @@
 //! on Windows. Everything lattice keeps lives under one root; scores used
 //! to sit in `dirs::data_local_dir()`, outside it.
 //!
-//! The file is read at `do_tutor` time so the HUD can show the current
-//! high score, and written whenever a lesson is completed or the final
-//! lesson is beaten.  All I/O errors are logged at `debug!` and
+//! The file is read when a lesson opens, so the headerline can show the
+//! high score, and written when a lesson completes with a better one. The
+//! editor can point it elsewhere (`Editor::tutor_scores_path`), which is how
+//! tests keep from writing the user's file. All I/O errors are logged at `debug!` and
 //! silently swallowed — the game continues without persistence rather
 //! than surfacing a confusing error to the user.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,21 +22,22 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TutorScores {
-    /// lesson number (1-based) → all-time high score for that lesson.
+    /// Lesson number (from 1, as a string) → all-time high score. TOML
+    /// table keys are strings; an integer-keyed map does not serialise.
     #[serde(default)]
-    pub lessons: HashMap<u32, u32>,
+    lessons: BTreeMap<String, u32>,
 }
 
 impl TutorScores {
     /// High score for `lesson`, or 0 if never completed.
     pub fn high_score(&self, lesson: u32) -> u32 {
-        self.lessons.get(&lesson).copied().unwrap_or(0)
+        self.lessons.get(&lesson.to_string()).copied().unwrap_or(0)
     }
 
     /// Update the high score for `lesson` if `score` beats the current
     /// record.  Returns `true` when the record was broken.
     pub fn record(&mut self, lesson: u32, score: u32) -> bool {
-        let entry = self.lessons.entry(lesson).or_insert(0);
+        let entry = self.lessons.entry(lesson.to_string()).or_insert(0);
         if score > *entry {
             *entry = score;
             true
@@ -46,13 +48,10 @@ impl TutorScores {
 
     // ---- I/O -----------------------------------------------------------
 
-    /// Load from the XDG data dir, returning a default (empty) instance
-    /// on any I/O or parse error.
-    pub fn load_or_default() -> Self {
-        let Some(path) = scores_path() else {
-            return Self::default();
-        };
-        let Ok(bytes) = std::fs::read_to_string(&path) else {
+    /// Load from `path`, returning a default (empty) instance on any I/O or
+    /// parse error.
+    pub fn load_or_default(path: &Path) -> Self {
+        let Ok(bytes) = std::fs::read_to_string(path) else {
             return Self::default();
         };
         match toml::from_str::<Self>(&bytes) {
@@ -69,9 +68,8 @@ impl TutorScores {
         }
     }
 
-    /// Persist to the XDG data dir.  Logs and swallows any I/O errors.
-    pub fn save(&self) {
-        let Some(path) = scores_path() else { return };
+    /// Persist to `path`. Logs and swallows any I/O errors.
+    pub fn save(&self, path: &Path) {
         if let Some(parent) = path.parent()
             && let Err(e) = std::fs::create_dir_all(parent)
         {
@@ -85,7 +83,7 @@ impl TutorScores {
         }
         match toml::to_string_pretty(self) {
             Ok(text) => {
-                if let Err(e) = std::fs::write(&path, text) {
+                if let Err(e) = std::fs::write(path, text) {
                     tracing::debug!(
                         target: "lattice_host::tutor_scores",
                         path = %path.display(),
@@ -105,7 +103,9 @@ impl TutorScores {
     }
 }
 
-fn scores_path() -> Option<PathBuf> {
+/// The scores file under the config home, moving it there from the old
+/// location the first time. `None` when there is no config home.
+pub fn default_scores_path() -> Option<PathBuf> {
     let path = lattice_config::config_home().map(|d| d.join("lattice").join(SCORES_FILE))?;
     if !path.exists()
         && let Some(legacy) = dirs::data_local_dir().map(|d| d.join("lattice").join(SCORES_FILE))
@@ -134,3 +134,33 @@ fn scores_path() -> Option<PathBuf> {
 }
 
 const SCORES_FILE: &str = "tutor-scores.toml";
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn scores_round_trip_through_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("tutor-scores.toml");
+        let mut scores = TutorScores::default();
+        assert!(scores.record(2, 300));
+        assert!(!scores.record(2, 200), "a lower score is not a record");
+        assert!(scores.record(10, 50));
+        scores.save(&path);
+        let back = TutorScores::load_or_default(&path);
+        assert_eq!(back.high_score(2), 300);
+        assert_eq!(back.high_score(10), 50);
+        assert_eq!(back.high_score(3), 0);
+    }
+
+    #[test]
+    fn a_missing_or_broken_file_starts_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tutor-scores.toml");
+        assert_eq!(TutorScores::load_or_default(&path).high_score(1), 0);
+        std::fs::write(&path, "not = [toml").unwrap();
+        assert_eq!(TutorScores::load_or_default(&path).high_score(1), 0);
+    }
+}

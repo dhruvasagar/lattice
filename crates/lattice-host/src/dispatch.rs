@@ -2415,10 +2415,6 @@ impl Editor {
         // keystroke filter all consume the same state).
         // Idempotent and cheap when the queue is empty.
         self.apply_pending_diff_mode_changes();
-        // T.4: poll the active buffer's tutor session for success.
-        // Cheap: version-compare early-return when no session or no
-        // buffer change since the last tick.
-        self.check_tutor_session();
         // D.4.a (2026-05-29): propagate scroll bindings before
         // the render state snapshot so the snapshot reflects the
         // bound panes' updated stashed scrolls. Idempotent —
@@ -2849,7 +2845,19 @@ pub fn action_escapes_focused_popup(action: &Action) -> bool {
 ///
 /// The signature stays stable as sub-slices fill the body: per-arm
 /// moves mutate `editor` directly and push into `out.renderer_signals`.
-pub(crate) fn handle_action(editor: &mut Editor, action: Action, _out: &mut DispatchOutcome) {
+/// Every action runs through here. When a top-level one finishes (a key, or
+/// a follow-up a key queued) the tutor checks its exercise; nested actions,
+/// a macro replay's for instance, do not trigger the check.
+pub(crate) fn handle_action(editor: &mut Editor, action: Action, out: &mut DispatchOutcome) {
+    editor.action_depth += 1;
+    handle_action_inner(editor, action, out);
+    editor.action_depth -= 1;
+    if editor.action_depth == 0 {
+        editor.tutor_after_move();
+    }
+}
+
+fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchOutcome) {
     // 5.5.B: macro-recording capture. While a macro recording is in
     // flight, capture every Action EXCEPT the recording-management
     // ones themselves (otherwise the recording would include "stop
@@ -48977,6 +48985,15 @@ impl Editor {
                     buffer_locals: self.buffer_locals.get(&buf_id),
                 };
                 if let Some(effect) = handler(&ctx) {
+                    // A mode handler can decline the chord, as a grammar
+                    // action can: it did nothing, and `dispatch_chord`
+                    // re-resolves the chord at the next keymap layer.
+                    // tutor-mode's `<CR>` does this everywhere but on a
+                    // lesson card, so it keeps its vim motion.
+                    if matches!(effect, lattice_grammar::Effect::Declined) {
+                        out.declined = true;
+                        return;
+                    }
                     // M.10.x bug fix (2026-06-03): route through
                     // `apply_effect_host`, NOT `handle_effect`.
                     // `apply_effect_host` flattens `Effect::Many`

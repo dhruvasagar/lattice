@@ -29,8 +29,8 @@ Prefix: **TU**.
 |---|---|---|
 | TU.0 | Design fragment rewritten; this plan | ✅ |
 | TU.1 | Exercise model: labels, practice blocks, `done` text and cursor checks; every sidecar converted; the solver test | ✅ |
-| TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, `<C-s>` skips, `<C-k>` goes back and restores the block, `<CR>`/`<C-j>` stay motions; lives and timer removed | 📝 |
-| TU.3 | Scoring: the move counter, par, stars, the result flash, hint past 2 × par, lesson card, injectable scores path | 📝 |
+| TU.2 | Progression: check per move, auto-advance in Normal, cursor and view follow, `<C-s>` skips, `<C-k>` goes back and restores the block, `<CR>`/`<C-j>` stay motions, result flash, lesson card, injectable scores path; lives and timer removed | ✅ |
+| TU.3 | Scoring: the move counter, par, stars, hint past 2 × par | 📝 |
 | TU.4 | More checks: `used` (command log), `options`, `panes` | 📝 |
 | TU.5 | Lesson 1 rewritten: one exercise per section, every exercise checked | 📝 |
 | TU.6 | Lessons 2 and 3 rewritten | 📝 |
@@ -58,15 +58,30 @@ Prefix: **TU**.
   exit of depth-0 `handle_action`, gated by the move counter and the tutor
   buffer's version.
 - `Editor::tutor_buffer: Option<BufferId>` names the live session. Opening a
-  lesson replaces it, and closing that buffer clears it.
+  lesson replaces it. A closed lesson leaves it naming a buffer that is never
+  focused again, so the check skips it; the next `:tutor` replaces it.
 - Advance only in Normal mode. On advance: heading to the top of the view, then
   the cursor to the practice block.
-- `<C-s>` (`:tutor-skip`) skips with one press. Decided 2026-12-15: not `<CR>`
+- `<C-s>` skips with one press. Built as `:tutor-next` rather than a new
+  `:tutor-skip`: the two never apply at once, and one command keeps the
+  existing `AppEffect::TutorAdvance`, where a new effect would have been a WIT
+  change (design §4.3). Decided 2026-12-15: not `<CR>`
   or `<C-j>`, which people press by habit. Those keep their motion, except on
   the lesson card, where they open the next lesson. `<C-k>`: back, with the block
   restored by one undoable edit.
 - Lives, `GameOver` and the speed timer go. The headerline shows the current
-  exercise. Scoring arrives in TU.3.
+  exercise, the result of the one that just ended until the next move, and the
+  lesson card. Each done exercise scores 100 until TU.3.
+- Absorbed from TU.3: `Editor::tutor_scores_path`, so the play-through tests
+  never write the user's file. Writing that test found the scores file had
+  never saved: TOML rejects the integer-keyed map (`KeyNotString`), and the
+  error was logged at `debug!`. The map is keyed by string now.
+- Found on the way: `:tutor N` on an edited lesson refused with "no write since
+  last change", and a lesson left open in another buffer came back with its old
+  text under a fresh session. `:tutor N` now always restarts (design §4.2).
+- Found on the way: Normal mode has no `<CR>` / `+` motion at all (nor `-`,
+  `<C-j>`, `<C-n>`, `<C-p>`), so off the card `<CR>` declines onto nothing,
+  exactly as in any other buffer. A vim-grammar gap, not the tutor's.
 - User docs (`tutor-mode.md`, lesson 1's "How the Tutor Works") updated in the
   same commit.
 
@@ -78,8 +93,6 @@ Prefix: **TU**.
 - Stars and points as in design §5.2. The result flash lasts until the next
   move. The hint shows past 2 × par.
 - The solver test asserts `par` for every checked exercise.
-- `Editor::tutor_scores_path`, resolved at boot. Tests use a temp dir and never
-  write the user's config.
 
 ## TU.4 — more checks
 

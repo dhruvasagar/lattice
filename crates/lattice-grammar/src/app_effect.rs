@@ -898,13 +898,13 @@ pub enum AppEffect {
     /// CR.1: mirror of [`Self::DiffGet`] — mode-owned now; retained as
     /// the emptied `action:diff-put` fallback shell.
     DiffPut,
-    /// T.3: tutor-mode `<CR>` / `:tutor-next`. Advance to the
-    /// next exercise; advance to the next lesson when the
-    /// current one is complete. No-op when tutor-mode is not
-    /// active on the current buffer.
+    /// `:tutor-next` / `<C-s>` in tutor-mode: move on. Skips the current
+    /// exercise, unscored; on a finished lesson's card (where `<CR>` and
+    /// `<C-j>` send it too) opens the next lesson. No-op without a tutor
+    /// session.
     TutorAdvance,
-    /// T.3: tutor-mode `:tutor-prev`. Retreat to the previous
-    /// exercise. No-op at exercise 0.
+    /// `:tutor-prev` / `<C-k>` in tutor-mode: go back one exercise and
+    /// restore its practice text. No-op at the first exercise.
     TutorRetreat,
     /// M.5 (2026-06-01): `:multibuffer-expand [n]` /
     /// `:multibuffer-contract [n]` ex-commands. `delta` is the

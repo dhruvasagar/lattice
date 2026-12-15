@@ -17,56 +17,35 @@ Approximate reading time: 8–10 minutes. Practice time: as long as you need.
 Each lesson is a document you edit directly. Each exercise has a `--->`
 label, and the practice text sits below it: make the requested change there.
 
-**HUD (headerline above the text)**
+The tutor puts the cursor there for you. Make the change, and press `<Esc>`
+if you were typing. The tutor checks your work after every key. When it is right, it moves you
+to the next exercise: that section's heading goes to the top of the window
+and the cursor lands on its practice text. Nothing to confirm.
 
-The colored bar at the very top of the buffer shows your current state:
+**The headerline**
+
+The bar above the text shows where you are:
 
 ```
-♥♥♥ | LV.1-1 | SCORE:     0 | HI: 250 | Delete a word   Hint: type d w
+ ✓ 1.1 done │ TUTOR 1·2/7  Move with h j k l │ SCORE 100  HI 250
 ```
 
-- `♥♥♥` — lives remaining for the current exercise (3 per exercise)
-- `LV.1-1` — lesson number - exercise number
-- `SCORE` — cumulative score for this session
-- `HI` — your all-time high score for this lesson (saved between sessions)
-- Description and, after two failed attempts, a hint
+- `✓ 1.1 done`: the exercise you just finished, until your next key
+- `TUTOR 1·2/7`: lesson 1, exercise 2 of 7, and its title
+- `SCORE`: 100 for each exercise done this run
+- `HI`: your best score for this lesson, saved between sessions
 
-**Scoring**
-
-Each exercise awards points automatically when you satisfy the condition:
-
-| Points | Condition |
-|--------|-----------|
-| 100 | base award for completing the exercise |
-| +50 | first-try bonus (no wrong `<CR>` presses before succeeding) |
-| +100 | speed bonus: done in under 10 seconds |
-| +50 | speed bonus: done in under 30 seconds |
-| +25 | speed bonus: done in under 60 seconds |
-
-Maximum per exercise: **250 points.** High score is saved to disk.
-
-**Navigation**
+**Keys**
 
 | Key | Action |
 |-----|--------|
-| `<CR>` or `<C-j>` | advance to the next exercise once the condition is met |
-| `<C-k>` | retreat to the previous exercise |
-| `:tutor-next` | same as `<CR>` (for observational exercises that require it) |
+| `<C-s>` | skip this exercise (it scores nothing) |
+| `<C-k>` | go back one exercise and put its practice text back |
+| `<CR>` | on the lesson card at the end, open the next lesson |
 
-When the tutor detects that you've satisfied an exercise, the HUD flashes
-**STAGE CLEAR** — press `<CR>` to confirm and move on.
-
-**Lives and failure**
-
-If you press `<CR>` when the exercise condition is *not* yet met, you lose a
-life (♥ → ♡). Three misses on one exercise triggers **GAME OVER** for that
-exercise:
-
-- `<CR>` — skip past it and continue with the next exercise (no score awarded)
-- `<C-k>` — retry the same exercise with lives restored
-
-**Observational exercises** have no auto-detectable condition. Read them,
-follow the instruction, then run `:tutor-next` (or press `<CR>`) when you're done.
+A wrong edit costs nothing: undo it or try again. Some exercises cannot be
+checked from the text. The headerline marks those `(<C-s> when done)`: do
+them, then press `<C-s>`.
 
 ---
 

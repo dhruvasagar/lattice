@@ -573,6 +573,7 @@ impl Editor {
         // with the foundation set by `register_foundation_modes` above, not
         // here. The host keeps only its keymap-layer push (keymap block below).
         crate::tutor::register_tutor_modes(boot.modes_mut());
+        crate::tutor::register_tutor_actions(boot.commands_mut());
 
         // ── BC.3b: Phase-B subsystem install list ──────────────────────────
         // One line per subsystem; each `install(boot)` does ALL of its own

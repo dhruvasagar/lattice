@@ -868,3 +868,87 @@ fn cycling_a_source_pane_to_a_multibuffer_pane_keeps_the_source_syntax() {
 
     let _ = std::fs::remove_file(&rs_path);
 }
+
+/// Build a one-excerpt view over `text`'s lines `start..=end`, focused.
+fn focused_view(
+    text: &str,
+    start: u32,
+    end: u32,
+) -> (Editor, Arc<dyn lattice_runtime::Document>, BufferId) {
+    let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
+    let source: Arc<dyn lattice_runtime::Document> = Arc::new(spawn_document(
+        BufferId(101),
+        CoreDocument::from_text(text),
+        editor.registry.clone(),
+    ));
+    let mut sources = HashMap::new();
+    sources.insert(BufferId(101), source.clone());
+    let registry = editor.registry.clone();
+    let view_id = create_multibuffer_view(
+        &mut editor,
+        sources,
+        vec![Excerpt::new(BufferId(101), start, end)],
+        lattice_multibuffer::MultibufferViewConfig {
+            name: Some("*test:view*".into()),
+            flags: BufferFlags::default(),
+            fold_grouping: lattice_multibuffer::FoldGrouping::HeaderRuns,
+        },
+        registry,
+        None,
+    );
+    activate_pane(&mut editor, view_id);
+    (editor, source, view_id)
+}
+
+fn press_in(editor: &mut Editor, keys: &str) {
+    let mut partial = Vec::new();
+    for c in lattice_protocol::parse_chord_sequence(keys).unwrap() {
+        dispatch_chord(editor, c, &mut partial);
+    }
+}
+
+/// The source's text once every edit made in the view has reached it.
+fn settled_source(
+    editor: &Editor,
+    view_id: BufferId,
+    source: &Arc<dyn lattice_runtime::Document>,
+) -> String {
+    let handle = editor
+        .services
+        .get::<lattice_multibuffer::MultibufferRegistryHandle>()
+        .and_then(|reg| reg.handle(view_id))
+        .expect("the view is registered");
+    lattice_runtime::block_on(handle.sources_settled()).expect("the sources settle");
+    source.snapshot().buffer.as_string()
+}
+
+/// An insert session in a view is one undo unit, as in a file: `u` takes
+/// back everything typed, not its last character.
+#[test]
+fn undo_takes_back_a_whole_insert_in_a_view() {
+    let (mut editor, source, view_id) = focused_view("head\nitem one\ntail\n", 1, 1);
+    press_in(&mut editor, "ihello <Esc>");
+    assert_eq!(
+        settled_source(&editor, view_id, &source),
+        "head\nhello item one\ntail\n"
+    );
+    press_in(&mut editor, "u");
+    assert_eq!(
+        settled_source(&editor, view_id, &source),
+        "head\nitem one\ntail\n"
+    );
+}
+
+/// Blockwise `I` in a view puts the typed text on every row of the block,
+/// once. It rewinds the top row's typing with one undo before replicating,
+/// which took back a single character while a view had no insert group.
+#[test]
+fn a_block_insert_in_a_view_types_once_per_row() {
+    let (mut editor, source, view_id) =
+        focused_view("head\nitem one\nitem two\nitem three\ntail\n", 1, 3);
+    press_in(&mut editor, "<C-v>jjI## <Esc>");
+    assert_eq!(
+        settled_source(&editor, view_id, &source),
+        "head\n## item one\n## item two\n## item three\ntail\n"
+    );
+}

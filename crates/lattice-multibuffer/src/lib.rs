@@ -2234,6 +2234,25 @@ impl Document for MultibufferDocumentHandle {
         Pending::ready(Err(RuntimeError::ReadOnly))
     }
 
+    /// An insert session in a view is one undo unit, as in a file: the
+    /// group opens on the composed doc, which edits apply to and `undo`
+    /// rewinds (and carries to the sources).
+    fn begin_undo_group(&self) {
+        self.inner
+            .composed_doc
+            .lock()
+            .expect("composed_doc mutex poisoned")
+            .begin_undo_group();
+    }
+
+    fn end_undo_group(&self) {
+        self.inner
+            .composed_doc
+            .lock()
+            .expect("composed_doc mutex poisoned")
+            .end_undo_group();
+    }
+
     fn set_selections(&self, selections: SelectionSet) -> Pending<()> {
         // K.4.5 (2026-06-02): selections ARE view-owned in the
         // composed coordinate space (M.3 design — they don't

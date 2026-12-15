@@ -329,12 +329,12 @@ pub trait Document: Send + Sync + 'static + std::fmt::Debug {
     /// ordering against the following edits is the impl's responsibility
     /// (the actor mailbox is FIFO), so there is nothing to await.
     ///
-    /// Default no-op. Buffer kinds without a first-class undo stack --
-    /// the `MultibufferDocumentHandle` and the default placeholder
-    /// handle -- ignore grouping; `RopeDocumentHandle` overrides both to
-    /// signal its actor. A no-op default keeps grouping non-regressive
-    /// for those kinds (their edits remain individually undoable, as
-    /// today) without every impl having to opt in.
+    /// Default no-op, for handles without an undo stack of their own
+    /// (the default placeholder handle). `RopeDocumentHandle` overrides
+    /// both to signal its actor; `MultibufferDocumentHandle` opens the
+    /// group on its composed document. A handle that has an undo stack
+    /// must override both, or an insert session undoes a character at a
+    /// time there.
     fn begin_undo_group(&self) {}
 
     /// Close the group opened by [`Self::begin_undo_group`]. Default

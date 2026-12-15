@@ -191,10 +191,11 @@ own hour-long build on the dev box to prove it green):
 - Found while playing them, fixed in their own commits: `cw` now stops at the
   word's end (vim's rule), and `aC` / `iC` work in a single-language
   multibuffer view.
-- ⛔ Lesson 3's register exercise avoids `dd` before `"ap`: there the paste is
-  lost in the section view after the tutor re-points it, which looks like the
-  multibuffer composed_doc desync. Restore the `dd` form as that fix's
-  regression test.
+- ✅ Lesson 3's register exercise uses `yy`, not `dd`, before `"ap`. The `dd`
+  form lost its paste, and it looked like the multibuffer composed_doc
+  desync, but it was not: `dd` on the block's last line leaves the cursor on
+  the blank line below, as in vim, so `"ap` pastes outside the block. The
+  desync was real and is fixed separately; this exercise was never its test.
 
 ## TU.9 — celebration
 

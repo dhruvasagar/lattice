@@ -77,8 +77,8 @@ use lattice_cells::headerline::{Headerline, HeaderlineProvider, HeaderlineRow};
 use lattice_cells::virtual_rows::{
     AnchorPosition, ProviderId, VirtualRow, VirtualRowKind, VirtualRowProvider,
 };
+use lattice_core::BufferId;
 use lattice_core::buffer::AppliedEdit;
-use lattice_core::{Buffer, BufferId};
 use lattice_grammar::{
     CancellationToken, CommandInvocation, CommandKind, CommandRegistryHandle, Effect,
     execute_with_env,
@@ -291,7 +291,7 @@ struct MultibufferInner {
     /// source forwarder task and excerpt-mutation paths
     /// (append_excerpts / replace_excerpts) read it from other
     /// contexts. Lock-free reads go through `snapshot_cell`.
-    composed_doc: std::sync::Mutex<lattice_core::Document>,
+    composed_doc: std::sync::Mutex<Composed>,
     /// M.11 (2026-06-02): mpsc sender into the source-forwarder
     /// task. Each `apply_edit` queues a (composed_edit,
     /// row_translation_snapshot) pair; the forwarder task
@@ -352,13 +352,6 @@ struct MultibufferInner {
     // XOR to 0 for even N, colliding with the initial-zero and
     // producing a false cache hit that freezes highlighting.
     excerpt_syntax_gen: std::sync::atomic::AtomicU64,
-    // K.4.7 (2026-06-08): monotonic publish counter. Stamped as the
-    // `text_version` on every DocumentSnapshot emitted by
-    // `append_excerpts` / `replace_excerpts`. Document::from_text()
-    // always returns text_version=0, so without this counter the
-    // MatrixVersion.text axis is permanently 0 and the cells worker
-    // always returns CacheHit — the "empty until keypress" bug.
-    publish_seq: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Default)]
@@ -796,7 +789,7 @@ impl MultibufferDocumentHandle {
                     selections: Arc::new(SelectionSet::default()),
                     filter: None,
                 }),
-                composed_doc: std::sync::Mutex::new(composed_doc),
+                composed_doc: std::sync::Mutex::new(Composed::new(composed_doc)),
                 source_forward_tx,
                 snapshot_cell,
                 row_translation: ArcSwap::from_pointee(row_translation),
@@ -808,7 +801,6 @@ impl MultibufferDocumentHandle {
                 lang_registry: std::sync::OnceLock::new(),
                 excerpt_syntax_gen: std::sync::atomic::AtomicU64::new(0),
                 fold_grouping: std::sync::atomic::AtomicU8::new(FoldGrouping::SourceFile as u8),
-                publish_seq: std::sync::atomic::AtomicU64::new(0),
             }),
         })
     }
@@ -1151,17 +1143,7 @@ impl MultibufferDocumentHandle {
             ex.start_line = start;
             ex.end_line = end;
         }
-
-        let snapshot = compose_snapshot(
-            self.inner.id,
-            &state.sources,
-            &state.excerpts,
-            state.selections.clone(),
-        );
-        let translation = RowTranslation::build(&state.excerpts);
-        drop(state);
-        self.inner.snapshot_cell.store(snapshot);
-        self.inner.row_translation.store(Arc::new(translation));
+        republish_from_sources(&self.inner, state);
     }
 
     /// M.2.b.2 (2026-06-01): append excerpts to the end of the
@@ -1226,13 +1208,6 @@ impl MultibufferDocumentHandle {
         // instead of O(total). Pinned by
         // `incremental_append_matches_full_build`.
         let batch_text = compose_text_from_sources(&state.sources, &added);
-        // K.4.7: stamp with monotonic seq — `Document::apply_edit`
-        // bumps text_version, but starting from a `from_text`-built
-        // rope (which begins at text_version=0) means an empty view
-        // streaming its first batch would land at text_version=1
-        // regardless; we use the inner monotonic publish_seq so the
-        // MatrixVersion advances on every publish.
-        let seq = self.inner.publish_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let selections = state.selections.clone();
         // MH.B1: extend (not rebuild) the row translation by the
         // batch's entries. Pure concatenation == byte-identical to
@@ -1265,7 +1240,7 @@ impl MultibufferDocumentHandle {
                     .expect("end-of-rope position is always in bounds");
                 // Best-effort: a failed append leaves the rope as-is
                 // (recoverable — we still publish the extended
-                // translation + bumped seq). Never panic on this path.
+                // translation). Never panic on this path.
                 if let Err(err) = doc.apply_edit(Edit::insert(at, batch_text)) {
                     tracing::debug!(
                         ?err,
@@ -1273,9 +1248,7 @@ impl MultibufferDocumentHandle {
                     );
                 }
             }
-            let mut snapshot = snapshot_from_composed_doc(&doc, self.inner.id, selections);
-            snapshot.text_version = seq;
-            snapshot
+            doc.snapshot(self.inner.id, selections)
         };
         self.inner.snapshot_cell.store(snapshot);
         self.inner.row_translation.store(Arc::new(translation));
@@ -1326,28 +1299,7 @@ impl MultibufferDocumentHandle {
     /// `replace_excerpts`, and a filter change (MF.1), which alters
     /// which excerpts are shown without touching a source.
     pub(crate) fn republish_whole(&self, state: std::sync::MutexGuard<'_, MultibufferState>) {
-        // M.11 (2026-06-02): same rebuild as `append_excerpts` —
-        // keep composed_doc in sync with the new excerpt set so
-        // user edits land on a rope reflecting current content.
-        let composed_text = compose_text_from_sources(&state.sources, &state.excerpts);
-        let new_composed_doc = lattice_core::Document::from_text(composed_text);
-        // K.4.7: same monotonic seq stamp as append_excerpts.
-        let seq = self.inner.publish_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut snapshot =
-            snapshot_from_composed_doc(&new_composed_doc, self.inner.id, state.selections.clone());
-        snapshot.text_version = seq;
-        let translation = RowTranslation::build(&state.excerpts);
-        drop(state);
-        {
-            let mut doc = self
-                .inner
-                .composed_doc
-                .lock()
-                .expect("composed_doc mutex poisoned");
-            *doc = new_composed_doc;
-        }
-        self.inner.snapshot_cell.store(snapshot);
-        self.inner.row_translation.store(Arc::new(translation));
+        republish_from_sources(&self.inner, state);
     }
 
     /// M.2.b.2 (2026-06-01): add a source buffer to the view's
@@ -1630,17 +1582,7 @@ impl MultibufferDocumentHandle {
     /// kept the public surface stable but rerouted reads through
     /// the Mutex.
     pub fn recompose(&self) {
-        let state = self.lock_state();
-        let new_snapshot = compose_snapshot(
-            self.inner.id,
-            &state.sources,
-            &state.excerpts,
-            state.selections.clone(),
-        );
-        let new_translation = RowTranslation::build(&state.excerpts);
-        drop(state);
-        self.inner.snapshot_cell.store(new_snapshot);
-        self.inner.row_translation.store(Arc::new(new_translation));
+        republish_from_sources(&self.inner, self.lock_state());
     }
 
     fn lock_state(&self) -> std::sync::MutexGuard<'_, MultibufferState> {
@@ -1756,6 +1698,10 @@ impl MultibufferDocumentHandle {
                             // recompose picks up the new
                             // content for in-excerpt edits.
                             if !echo {
+                                // Edits made in the view and still queued for
+                                // the sources are not in text composed now; the
+                                // rebuild would take them off the screen.
+                                settle_forwarded(&inner).await;
                                 slide_anchors_for_source(&inner, source_id, &edits);
                                 recompose_inner(&inner);
                             }
@@ -1799,6 +1745,19 @@ impl MultibufferDocumentHandle {
                 }
             }
         });
+    }
+}
+
+/// Wait until every edit made in the view so far has reached its source.
+/// Returns at once when the forwarder is gone.
+async fn settle_forwarded(inner: &MultibufferInner) {
+    let (done, rx) = tokio::sync::oneshot::channel();
+    if inner
+        .source_forward_tx
+        .send(SourceForwardMsg::Flush { done })
+        .is_ok()
+    {
+        let _ = rx.await;
     }
 }
 
@@ -1940,16 +1899,40 @@ fn recompose_inner(inner: &Arc<MultibufferInner>) {
     let Ok(state) = inner.state.lock() else {
         return;
     };
-    let new_snapshot = compose_snapshot(
-        inner.id,
-        &state.sources,
-        &state.excerpts,
-        state.selections.clone(),
-    );
-    let new_translation = RowTranslation::build(&state.excerpts);
+    republish_from_sources(inner, state);
+}
+
+/// Rebuild the view from its sources: compose the text `state`'s excerpts
+/// cover, make it the composed document's text, and publish it with the row
+/// translation.
+///
+/// Every path that changes what the view shows without an edit made in it
+/// comes here: a new excerpt set, an excerpt grown or shrunk, a source
+/// changed by someone else. Building a snapshot from the sources and leaving
+/// the composed document as it was is the desync this exists to prevent:
+/// the screen showed the sources while the next edit landed on the old
+/// composed text, numbered as if nothing had happened in between.
+///
+/// The composed document is locked after `state` is released, the order
+/// `apply_edit` uses.
+fn republish_from_sources(
+    inner: &MultibufferInner,
+    state: std::sync::MutexGuard<'_, MultibufferState>,
+) {
+    let text = compose_text_from_sources(&state.sources, &state.excerpts);
+    let selections = state.selections.clone();
+    let translation = RowTranslation::build(&state.excerpts);
     drop(state);
-    inner.snapshot_cell.store(new_snapshot);
-    inner.row_translation.store(Arc::new(new_translation));
+    let snapshot = {
+        let mut doc = inner
+            .composed_doc
+            .lock()
+            .expect("composed_doc mutex poisoned");
+        doc.reset(text);
+        doc.snapshot(inner.id, selections)
+    };
+    inner.snapshot_cell.store(snapshot);
+    inner.row_translation.store(Arc::new(translation));
 }
 
 impl Document for MultibufferDocumentHandle {
@@ -2021,7 +2004,7 @@ impl Document for MultibufferDocumentHandle {
                     // releasing the lock so consumers see a
                     // consistent (rope, version) pair.
                     let selections = self.lock_state().selections.clone();
-                    let snap = snapshot_from_composed_doc(&doc, self.inner.id, selections);
+                    let snap = doc.snapshot(self.inner.id, selections);
                     self.inner.snapshot_cell.store(snap);
                     applied
                 }
@@ -2095,7 +2078,7 @@ impl Document for MultibufferDocumentHandle {
             match doc.undo() {
                 Ok(applied) => {
                     let selections = self.lock_state().selections.clone();
-                    let snap = snapshot_from_composed_doc(&doc, self.inner.id, selections);
+                    let snap = doc.snapshot(self.inner.id, selections);
                     self.inner.snapshot_cell.store(snap);
                     applied
                 }
@@ -2119,7 +2102,7 @@ impl Document for MultibufferDocumentHandle {
             match doc.redo() {
                 Ok(applied) => {
                     let selections = self.lock_state().selections.clone();
-                    let snap = snapshot_from_composed_doc(&doc, self.inner.id, selections);
+                    let snap = doc.snapshot(self.inner.id, selections);
                     self.inner.snapshot_cell.store(snap);
                     applied
                 }
@@ -2284,7 +2267,7 @@ impl Document for MultibufferDocumentHandle {
                 .composed_doc
                 .lock()
                 .expect("composed_doc mutex poisoned");
-            snapshot_from_composed_doc(&doc, self.inner.id, selections)
+            doc.snapshot(self.inner.id, selections)
         };
         self.inner.snapshot_cell.store(snapshot);
         Pending::ready(Ok(()))
@@ -2422,7 +2405,7 @@ impl MultibufferDocumentHandle {
             match doc.apply_edit(edit) {
                 Ok(applied) => {
                     let selections = self.lock_state().selections.clone();
-                    let snap = snapshot_from_composed_doc(&doc, self.inner.id, selections);
+                    let snap = doc.snapshot(self.inner.id, selections);
                     self.inner.snapshot_cell.store(snap);
                     applied_results.push(applied);
                     if let Some(msg) = source_forward {
@@ -3881,6 +3864,70 @@ fn compose_text_from_sources(
     composed_text
 }
 
+/// The view's own text: the document edits in the view apply to, and the
+/// offsets that keep its published versions rising across a rebuild.
+///
+/// A rebuild from the sources starts a fresh document, whose counters start
+/// at 0. Published as they are, the view's versions would go backwards, and
+/// the first edit after a rebuild would carry a version an earlier snapshot
+/// already had, so a reader that skips work for a version it has seen (the
+/// cells worker, a checker stamping the text) keeps showing the old text.
+/// The offsets put each fresh document's numbers past every one published.
+struct Composed {
+    doc: lattice_core::Document,
+    version_base: u64,
+    text_base: u64,
+}
+
+impl Composed {
+    fn new(doc: lattice_core::Document) -> Self {
+        Self {
+            doc,
+            version_base: 0,
+            text_base: 0,
+        }
+    }
+
+    /// The snapshot to publish, with versions offset past any rebuild.
+    fn snapshot(&self, id: DocumentId, selections: Arc<SelectionSet>) -> DocumentSnapshot {
+        let mut snap = snapshot_from_composed_doc(&self.doc, id, selections);
+        snap.version += self.version_base;
+        snap.text_version += self.text_base;
+        snap
+    }
+
+    /// Make `text` the view's text.
+    ///
+    /// The same text keeps the document, undo history included: re-pointing
+    /// a view at the lines it already shows (the tutor fitting its section
+    /// view after an edit) must not cost the user their `u`. Different text
+    /// starts a new document, since the old history describes text that is
+    /// gone, numbered after the last versions published.
+    fn reset(&mut self, text: String) {
+        if self.doc.buffer().as_string() == text {
+            return;
+        }
+        let version = self.version_base + self.doc.version();
+        let text_version = self.text_base + self.doc.text_version();
+        self.doc = lattice_core::Document::from_text(text);
+        self.version_base = version + 1;
+        self.text_base = text_version + 1;
+    }
+}
+
+impl std::ops::Deref for Composed {
+    type Target = lattice_core::Document;
+    fn deref(&self) -> &lattice_core::Document {
+        &self.doc
+    }
+}
+
+impl std::ops::DerefMut for Composed {
+    fn deref_mut(&mut self) -> &mut lattice_core::Document {
+        &mut self.doc
+    }
+}
+
 /// M.11 (2026-06-02): build a `DocumentSnapshot` from the
 /// composed_doc plus identity metadata. The composed_doc IS the
 /// source of truth — this just wraps its current state in the
@@ -3897,47 +3944,6 @@ fn snapshot_from_composed_doc(
         buffer: doc.buffer().clone(),
         path: None,
         dirty: doc.dirty(),
-        selections,
-        tracked_ranges: Default::default(),
-        append_version: 0,
-        pre_append_version: 0,
-        linked_edits: None,
-        // A composed view is edited through its sources; `g;` walks the
-        // change list of the source buffer, not of the composition.
-        change_list: Default::default(),
-    }
-}
-
-fn compose_snapshot(
-    id: DocumentId,
-    sources: &HashMap<BufferId, Arc<dyn Document>>,
-    excerpts: &[Excerpt],
-    selections: Arc<SelectionSet>,
-) -> DocumentSnapshot {
-    let mut composed_version: u64 = 0;
-    let mut composed_text_version: u64 = 0;
-    for excerpt in excerpts {
-        let Some(source) = sources.get(&excerpt.source) else {
-            continue;
-        };
-        let snap = source.snapshot();
-        composed_version = composed_version.saturating_add(snap.version);
-        composed_text_version = composed_text_version.saturating_add(snap.text_version);
-    }
-    let composed_text = compose_text_from_sources(sources, excerpts);
-
-    DocumentSnapshot {
-        id,
-        version: composed_version,
-        text_version: composed_text_version,
-        buffer: Buffer::from_text(&composed_text),
-        path: None,
-        dirty: false,
-        // K.4.5 (2026-06-02): selections come from
-        // `MultibufferState`, preserved across recomposes so
-        // excerpt mutations (append / replace / clip) don't
-        // clobber the user's Visual selection. Updated via
-        // `set_selections` (Document trait).
         selections,
         tracked_ranges: Default::default(),
         append_version: 0,
@@ -4091,7 +4097,7 @@ mod tests {
         );
 
         // Recompose preserves the selection (excerpt-mutation
-        // paths read state.selections through compose_snapshot).
+        // paths publish state.selections with the rebuilt text).
         mb.recompose();
         let recomposed = mb.snapshot();
         assert_eq!(
@@ -5343,6 +5349,108 @@ mod tests {
         let excerpts_after = mb.excerpts();
         assert_eq!(excerpts_after[0].start_line, 0);
         assert_eq!(excerpts_after[0].end_line, 1);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // The composed document stays the view's text across rebuilds
+    // ─────────────────────────────────────────────────────────────
+
+    /// Re-pointing a view starts a fresh composed document, and its versions
+    /// must still rise: published under a version an earlier snapshot had,
+    /// the first edit after it is skipped by a reader that has seen that
+    /// version, and the screen keeps the text from before the edit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_never_lowers_the_text_version() {
+        let (sources, ids) = make_sources(&["aa\nbb\ncc\n"]);
+        let excerpts = vec![Excerpt::new(ids[0], 0, 2)];
+        let mb =
+            MultibufferDocumentHandle::new(sources.clone(), excerpts, empty_registry()).unwrap();
+        let mut last = mb.snapshot().text_version;
+        let mut rises = |mb: &MultibufferDocumentHandle, what: &str| {
+            let now = mb.snapshot().text_version;
+            assert!(now > last, "{what}: text_version went from {last} to {now}");
+            last = now;
+        };
+
+        mb.apply_edit(Edit::insert(Position::new(0, 0), "X"))
+            .await
+            .unwrap();
+        rises(&mb, "an edit");
+        mb.sources_settled().await.unwrap();
+        mb.replace_excerpts(sources.clone(), vec![Excerpt::new(ids[0], 1, 2)]);
+        rises(&mb, "a re-point to other lines");
+        mb.apply_edit(Edit::insert(Position::new(0, 0), "Y"))
+            .await
+            .unwrap();
+        rises(&mb, "the first edit after it");
+        assert_eq!(mb.snapshot().buffer.as_string(), "Ybb\ncc\n");
+    }
+
+    /// A re-point to the text the view already shows keeps its undo history.
+    /// The tutor fits its section view to the lesson after every edit, and
+    /// `u` must still undo the `dd` that made it refit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_to_the_same_text_keeps_undo() {
+        use lattice_protocol::position::Range;
+        let (sources, ids) = make_sources(&["aa\nbb\ncc\ndd\n"]);
+        let source = sources.get(&ids[0]).unwrap().clone();
+        let excerpts = vec![Excerpt::new(ids[0], 0, 2)];
+        let mb =
+            MultibufferDocumentHandle::new(sources.clone(), excerpts, empty_registry()).unwrap();
+
+        mb.apply_edit(Edit::delete(Range::new(
+            Position::new(1, 0),
+            Position::new(2, 0),
+        )))
+        .await
+        .unwrap();
+        mb.sources_settled().await.unwrap();
+        // The section is a line shorter now: fit the view to it.
+        mb.replace_excerpts(sources.clone(), vec![Excerpt::new(ids[0], 0, 1)]);
+        assert_eq!(mb.snapshot().buffer.as_string(), "aa\ncc\n");
+
+        mb.undo().await.unwrap();
+        mb.sources_settled().await.unwrap();
+        assert_eq!(mb.snapshot().buffer.as_string(), "aa\nbb\ncc\n");
+        assert_eq!(source.text(), "aa\nbb\ncc\ndd\n");
+    }
+
+    /// A source changed outside the view: the rebuild makes the change the
+    /// composed text, so an edit made in the view next lands on it instead
+    /// of on the text from before, which the screen no longer showed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_outside_change_becomes_the_text_the_view_edits() {
+        let bus = Arc::new(lattice_runtime::EventBus::new());
+        let (sources, ids) = make_sources(&["aa\nbb\n"]);
+        let source = sources.get(&ids[0]).unwrap().clone();
+        let excerpts = vec![Excerpt::new(ids[0], 0, 1)];
+        let mb = MultibufferDocumentHandle::new(sources, excerpts, empty_registry()).unwrap();
+        mb.attach_event_subscriptions(&bus);
+
+        source
+            .apply_edit(Edit::insert(Position::new(0, 0), "Z"))
+            .await
+            .unwrap();
+        bus.publish(lattice_protocol::Event::DocumentChanged {
+            id: source.id(),
+            path: None,
+            version: source.snapshot().version,
+            edits: vec![applied_edit((0, 0), (0, 0), (0, 1), "", "Z")],
+        });
+        for _ in 0..200 {
+            if mb.snapshot().buffer.as_string() == "Zaa\nbb\n" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(mb.snapshot().buffer.as_string(), "Zaa\nbb\n");
+
+        mb.apply_edit(Edit::insert(Position::new(1, 0), "Q"))
+            .await
+            .unwrap();
+        assert_eq!(mb.snapshot().buffer.as_string(), "Zaa\nQbb\n");
+        mb.sources_settled().await.unwrap();
+        assert_eq!(source.text(), "Zaa\nQbb\n");
     }
 
     // ─────────────────────────────────────────────────────────────

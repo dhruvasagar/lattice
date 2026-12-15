@@ -1,7 +1,7 @@
 # Tutor Mode — Architecture
 
 **Design fragment.** For the sequencing see
-[`../operations/slice-plans/tutor.md`](../operations/slice-plans/tutor.md).
+[`../operations/slice-plans/archive/tutor.md`](../operations/slice-plans/archive/tutor.md).
 
 ---
 

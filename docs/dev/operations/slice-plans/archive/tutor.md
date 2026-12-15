@@ -1,9 +1,9 @@
 # Tutor — slice plan
 
-> **Status: 🚧 in progress (2026-12-15).** Sequencing companion to the design
-> fragment [`../../architecture/tutor-mode.md`](../../architecture/tutor-mode.md).
+> **Status: ✅ complete, archived (2026-12-15).** Sequencing companion to the design
+> fragment [`../../../architecture/tutor-mode.md`](../../../architecture/tutor-mode.md).
 > The earlier refactor that moved the engine into `tutor/` is archived at
-> [`archive/tutor-mode-ownership.md`](archive/tutor-mode-ownership.md).
+> [`tutor-mode-ownership.md`](tutor-mode-ownership.md).
 
 Came out of a review on 2026-12-14. Pressing `<CR>` moved the headerline to the
 next exercise while the cursor and the lesson text stayed put. Scoring did not

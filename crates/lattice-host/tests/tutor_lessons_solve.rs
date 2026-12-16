@@ -867,3 +867,19 @@ fn tutor_fireworks_plays_over_any_window_then_comes_down() {
     assert!(frames > 30, "it plays, holds, then stops: {frames}");
     assert_eq!(rows(), 0, "and leaves nothing behind");
 }
+
+/// `:tutor N` on a lesson you have edited puts back its text exactly. The
+/// reset stopped one line short of the end, keeping the old final newline
+/// beside the lesson's own, so each restart grew the lesson by a blank line.
+#[test]
+fn restarting_an_edited_lesson_puts_its_text_back_exactly() {
+    let (mut editor, _dir) = open(2);
+    press(&mut editor, "Oan edit<Esc>");
+    assert!(text(&editor).contains("an edit"));
+    editor.do_tutor(Some(2));
+    editor.do_tutor(Some(2));
+    assert_eq!(
+        text(&editor),
+        lattice_host::tutor::shipped_lesson(2).unwrap().text
+    );
+}

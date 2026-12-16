@@ -70,7 +70,11 @@ impl Editor {
         // A lesson already open in another buffer is switched to with its
         // edits; put its text back the way the lesson ships it.
         if self.document.text() != lesson_text {
-            let lines = self.document.snapshot().buffer.content_line_count();
+            // To the true end: the rope's count includes the empty line
+            // after a final newline, which `content_line_count` leaves out.
+            // Stopping short kept the old final newline beside the lesson's
+            // own, and each restart grew the lesson by a blank line.
+            let lines = self.document.snapshot().buffer.rope_line_count();
             let last = lines.saturating_sub(1);
             let last_len = self
                 .document

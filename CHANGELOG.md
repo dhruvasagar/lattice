@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **`:tutor N` on a lesson you have edited puts back its text exactly.** Each restart left a blank line at the end of the lesson, one more every time.
+
 ## 0.10.14 — 2026-12-16
 
 ### Added

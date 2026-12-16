@@ -119,12 +119,19 @@ fn open_raw(lesson: u32) -> (Editor, tempfile::TempDir) {
 /// never writes the user's.
 fn bare_editor() -> (Editor, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
+    let editor = editor_in(dir.path());
+    (editor, dir)
+}
+
+/// An editor keeping the tutor's scores and progress in `dir`: a second one
+/// on the same `dir` is the editor started again.
+fn editor_in(dir: &std::path::Path) -> Editor {
     let mut editor = Editor::boot(CoreDocument::from_text(""));
-    editor.tutor_scores_path = Some(dir.path().join("tutor-scores.toml"));
+    editor.tutor_scores_path = Some(dir.join("tutor-scores.toml"));
     // Tall enough that a section's heading and its practice text share
     // the screen, as they do in a terminal.
     editor.viewport_height = 40;
-    (editor, dir)
+    editor
 }
 
 /// As [`open_raw`], on the first exercise.
@@ -882,4 +889,185 @@ fn restarting_an_edited_lesson_puts_its_text_back_exactly() {
         text(&editor),
         lattice_host::tutor::shipped_lesson(2).unwrap().text
     );
+}
+
+// ---- Resuming ---------------------------------------------------------
+
+/// Play the current exercise with its reference solution, as `solve` does.
+fn play_current(editor: &mut Editor) {
+    enter(editor);
+    let session = live(editor);
+    let ex = session
+        .current_exercise()
+        .expect("an exercise to play")
+        .clone();
+    press(editor, &ex.solution);
+    if ex.is_manual() {
+        press(editor, "<C-s>");
+    }
+    assert_eq!(
+        live(editor).current,
+        session.current + 1,
+        "exercise {} is played",
+        ex.id
+    );
+}
+
+fn progress(dir: &tempfile::TempDir) -> Option<lattice_host::tutor::TutorProgress> {
+    lattice_host::tutor::TutorProgress::load(&lattice_host::tutor::progress_path(
+        &dir.path().join("tutor-scores.toml"),
+    ))
+}
+
+fn message(editor: &Editor) -> String {
+    editor
+        .last_message
+        .as_ref()
+        .map(|m| m.text.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_first_bare_tutor_opens_lesson_1() {
+    let (mut editor, _dir) = bare_editor();
+    editor.do_tutor(None);
+    let s = live(&editor);
+    assert_eq!((s.lesson, s.current), (1, 0));
+}
+
+/// The trap: a lesson that resumes at the right exercise on the lesson as
+/// shipped would pass a test that checks only the exercise. The text the
+/// player left must come back too, and the cursor must be on the exercise.
+#[test]
+fn bare_tutor_carries_on_where_the_last_editor_left_off() {
+    let (mut first, dir) = open(2);
+    play_current(&mut first);
+    play_current(&mut first);
+    let left = live(&first);
+    let left_text = text(&first);
+    assert_ne!(
+        left_text,
+        lattice_host::tutor::shipped_lesson(2).unwrap().text,
+        "playing changed the lesson"
+    );
+    drop(first);
+
+    let mut editor = editor_in(dir.path());
+    editor.do_tutor(None);
+    let s = live(&editor);
+    assert_eq!((s.lesson, s.current, s.section), (2, 2, left.section));
+    assert_eq!(s.results, left.results, "the results so far come back");
+    assert_eq!(s.score(), left.score());
+    assert_eq!(text(&editor), left_text, "and the lesson as it was played");
+    let id = &s.exercises[2].id;
+    assert!(
+        message(&editor).contains(&format!("back at lesson 2, exercise {id}")),
+        "{}",
+        message(&editor)
+    );
+    enter(&mut editor);
+    let now = text(&editor);
+    let lines: Vec<&str> = now.lines().collect();
+    assert_eq!(
+        cursor(&editor),
+        live(&editor).start_position(2, &lines),
+        "the cursor is on the exercise's practice text"
+    );
+    play_current(&mut editor);
+}
+
+#[test]
+fn bare_tutor_while_playing_keeps_the_unfinished_edit() {
+    let (mut editor, _dir) = open(2);
+    play_current(&mut editor);
+    enter(&mut editor);
+    // An edit that is not the answer: a line opened above the practice text.
+    press(&mut editor, "Onote to self<Esc>");
+    let current = live(&editor).current;
+    let edited = text(&editor);
+    assert!(edited.contains("note to self"));
+
+    // What `:tutor` runs; the effect is the renderer's to route.
+    editor.do_tutor(None);
+    assert_eq!(live(&editor).current, current);
+    assert_eq!(text(&editor), edited, "the edit is still there");
+}
+
+#[test]
+fn a_finished_lesson_resumes_at_the_next() {
+    let (mut first, dir) = open(1);
+    skip_to_card(&mut first);
+    drop(first);
+    let mut editor = editor_in(dir.path());
+    editor.do_tutor(None);
+    let s = live(&editor);
+    assert_eq!((s.lesson, s.current), (2, 0));
+}
+
+#[test]
+fn finishing_the_last_lesson_starts_the_tutor_over() {
+    let (mut first, dir) = open(7);
+    skip_to_card(&mut first);
+    assert_eq!(progress(&dir), None, "the record is cleared");
+    drop(first);
+    let mut editor = editor_in(dir.path());
+    editor.do_tutor(None);
+    assert_eq!(live(&editor).lesson, 1);
+}
+
+/// A release that changed the lesson: the saved text no longer fits it, so
+/// the lesson resumes at the same exercise on its fresh text.
+#[test]
+fn a_changed_lesson_resumes_its_exercise_on_fresh_text() {
+    let (mut first, dir) = open(2);
+    play_current(&mut first);
+    play_current(&mut first);
+    drop(first);
+    let mut record = progress(&dir).expect("a record");
+    record.shipped = "0000000000000000".into();
+    record.text = "a lesson from another release\n".into();
+    record.save(&lattice_host::tutor::progress_path(
+        &dir.path().join("tutor-scores.toml"),
+    ));
+
+    let mut editor = editor_in(dir.path());
+    editor.do_tutor(None);
+    assert_eq!(live(&editor).current, 2);
+    assert_eq!(
+        text(&editor),
+        lattice_host::tutor::shipped_lesson(2).unwrap().text
+    );
+    assert!(message(&editor).contains("changed"), "{}", message(&editor));
+}
+
+#[test]
+fn tutor_n_starts_afresh_and_the_record_follows() {
+    let (mut editor, dir) = open(2);
+    play_current(&mut editor);
+    assert_eq!(
+        progress(&dir).and_then(|p| p.exercise),
+        Some(live(&editor).exercises[1].id.clone())
+    );
+    editor.do_tutor(Some(2));
+    let s = live(&editor);
+    assert_eq!((s.current, s.score()), (0, 0));
+    assert_eq!(
+        text(&editor),
+        lattice_host::tutor::shipped_lesson(2).unwrap().text
+    );
+    let record = progress(&dir).unwrap();
+    assert_eq!(record.exercise, Some(s.exercises[0].id.clone()));
+    assert!(record.results.is_empty());
+}
+
+/// Each editor plays its lessons in a file of its own: two editors on the
+/// shared temp file would each open on the text the other wrote last.
+#[test]
+fn a_lesson_is_played_in_a_file_beside_the_scores() {
+    let (editor, dir) = open_raw(3);
+    let path = editor
+        .buffers
+        .document_path(editor.tutor_buffer.unwrap())
+        .expect("the lesson has a file");
+    assert!(path.starts_with(dir.path()), "{}", path.display());
 }

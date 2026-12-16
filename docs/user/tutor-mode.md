@@ -16,7 +16,7 @@ above the text shows where you are and your score.
 
 | You want…                        | Do this                                            |
 |----------------------------------|----------------------------------------------------|
-| Start the tutor (lesson 1)       | `:tutor`                                            |
+| Carry on where you left off      | `:tutor` (lesson 1 the first time)                  |
 | Start (or restart) a lesson      | `:tutor 5`                                          |
 | Next section, once this one is done | `<C-j>` (or `:tutor-next-section`)            |
 | Previous section                 | `<C-k>` (or `:tutor-prev-section`)                  |
@@ -28,9 +28,11 @@ above the text shows where you are and your score.
 ## Starting
 
 ```
-:tutor          " lesson 1
-:tutor 6        " jump straight to lesson 6
+:tutor          " carry on where you left off; lesson 1 the first time
+:tutor 6        " jump straight to lesson 6, afresh
 ```
+
+`lattice --tutor` and `lattice --tutor 6` do the same from the shell.
 
 `:Tutor` is an alias. The lesson opens on its introduction, with the tutor
 headerline above the first line. You can edit, move and undo as in any file.
@@ -148,6 +150,27 @@ To see the fireworks without earning them, run `:tutor-fireworks`. They play at
 the top of the window you are in, in any buffer, and go away after a couple of
 seconds.
 
+## Carrying on
+
+`:tutor` picks up where you left off, in this session or a later one: the
+same lesson, the section you were reading, the exercise you were on, the
+stars and score so far, and the lesson's text with your edits. It says where
+it put you: `tutor: back at lesson 3, exercise 3.4`. If you had finished a
+lesson, it opens the next one. Once you finish lesson 7 it starts over at
+lesson 1.
+
+The tutor notes where you are each time an exercise ends or you turn a
+section, so an edit you had not finished when you closed the editor may not
+come back. Run `:tutor` while a lesson is open and it keeps everything,
+unfinished edits included.
+
+If an update to lattice changed the lesson, its old text no longer fits the
+new exercises: the lesson opens at the same exercise on its new text, and the
+message says so.
+
+`:tutor N` always starts afresh, and from then on `:tutor` carries on from
+there.
+
 ## Notes
 
 - The lesson buffer is a real buffer: `:w` it elsewhere, split it, `:bn` away
@@ -156,6 +179,10 @@ seconds.
 - `:tutor N` always starts lesson N afresh, even if you have edited it.
 - High scores live in your config dir and are per-lesson, so chasing a better
   `HI` is a reason to replay.
+- The tutor keeps its files in your config dir (`~/.config/lattice/` on
+  Linux and macOS): `tutor-scores.toml`, `tutor-progress.toml` for where you
+  left off, and `tutor/lesson-N.*`, the lessons you play in. Deleting
+  `tutor-progress.toml` makes the next `:tutor` start at lesson 1.
 
 ## See also
 

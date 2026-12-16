@@ -8,10 +8,15 @@
 //!
 //! The file is read when a lesson opens, so the headerline can show the
 //! high score, and written when a lesson completes with a better one. The
-//! editor can point it elsewhere (`Editor::tutor_scores_path`), which is how
-//! tests keep from writing the user's file. All I/O errors are logged at `debug!` and
-//! silently swallowed — the game continues without persistence rather
-//! than surfacing a confusing error to the user.
+//! editor can point it elsewhere (`Editor::tutor_scores_path`). With no path
+//! set, the file under the config home is used only once the binary has
+//! called [`enable_persistence`]: the test suites boot the same `Editor` and
+//! must not write the user's scores, and an opt-in they cannot forget is
+//! safer than an opt-out each one must remember.
+//!
+//! All I/O errors are logged at `debug!` and silently swallowed — the game
+//! continues without persistence rather than surfacing a confusing error to
+//! the user.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -118,6 +123,20 @@ impl TutorScores {
         }
     }
 }
+
+/// Let the tutor keep its scores and progress under the config home. Called
+/// once by the `lattice` binary; until then an editor with no
+/// `Editor::tutor_scores_path` keeps nothing.
+pub fn enable_persistence() {
+    PERSIST.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether [`enable_persistence`] has been called.
+pub fn persistence_enabled() -> bool {
+    PERSIST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static PERSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The scores file under the config home, moving it there from the old
 /// location the first time. `None` when there is no config home.

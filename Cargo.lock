@@ -5690,6 +5690,7 @@ dependencies = [
  "lattice-ai",
  "lattice-config",
  "lattice-core",
+ "lattice-host",
  "lattice-mode",
  "lattice-plugin-loader",
  "lattice-runtime",

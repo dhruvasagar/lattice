@@ -1487,7 +1487,7 @@ pub(crate) struct EditorView {
 impl EditorView {
     fn new(
         document: Document,
-        startup_lesson: Option<u32>,
+        startup_lesson: Option<Option<u32>>,
         open_requests: std::sync::Arc<OpenRequests>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -6380,7 +6380,7 @@ impl Render for EditorView {
 /// binary, lifted into the lib so `lattice-cli` can route
 /// `lattice --gpu <file>` through this single entry. The
 /// `lattice-gpui` binary keeps a thin shim that calls this.
-pub fn run(document: Document, startup_lesson: Option<u32>) -> Result<()> {
+pub fn run(document: Document, startup_lesson: Option<Option<u32>>) -> Result<()> {
     let open_requests = std::sync::Arc::new(OpenRequests::default());
     let application = Application::new();
     // Must be registered before `run`: macOS delivers the file a launch was

@@ -261,11 +261,11 @@ impl App {
         self.mutate_editor(|e| e.load_snippets_at_startup());
     }
 
-    /// T.5: open the tutor at lesson `lesson`. Called from
-    /// `lattice-cli` when `--tutor [N]` is passed; fires after
+    /// Open the tutor at `lesson`, or with `None` where it was left. Called
+    /// from `lattice-cli` when `--tutor [N]` is passed; fires after
     /// `load_persistent_config` so user config lands first.
-    pub fn open_tutor(&mut self, lesson: u32) {
-        let signals = self.mutate_editor_with(move |e| e.do_tutor(Some(lesson)));
+    pub fn open_tutor(&mut self, lesson: Option<u32>) {
+        let signals = self.mutate_editor_with(move |e| e.do_tutor(lesson));
         for s in signals {
             self.handle_renderer_signal(s);
         }

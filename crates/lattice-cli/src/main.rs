@@ -111,16 +111,16 @@ struct Cli {
     #[arg(long = "stderr-logs")]
     stderr_logs: bool,
 
-    /// Open the interactive Lattice tutor at lesson N (1–5).
-    /// Omitting N defaults to lesson 1. Mutually exclusive with FILE.
+    /// Open the interactive Lattice tutor at lesson N, afresh. Without N,
+    /// carry on where you left off, or start at lesson 1. Mutually
+    /// exclusive with FILE.
     #[arg(
         long = "tutor",
         value_name = "N",
-        default_missing_value = "1",
         num_args = 0..=1,
         conflicts_with = "file"
     )]
-    tutor: Option<u32>,
+    tutor: Option<Option<u32>>,
 
     /// Scaffold a starter `init.rs` config into `~/.config/lattice/init/` and
     /// exit (does not open the editor). Writes a buildable WASM-component config
@@ -347,6 +347,10 @@ async fn main() -> Result<()> {
     // Before both branches, so the TUI and GPUI peers cannot disagree about
     // whether the user's plugins load.
     lattice_plugin_loader::enable_autoload();
+    // The tutor's scores and progress live under the config home, for the
+    // same reason and on the same terms: a user's editor keeps them, a test
+    // booting the same `Editor` does not.
+    lattice_host::tutor::enable_persistence();
 
     let result = if use_gui {
         run_gui(document, cli.tutor)
@@ -368,12 +372,12 @@ async fn main() -> Result<()> {
 /// exposes the real entry. Without the feature, `--gui` produces a
 /// helpful error so users know to rebuild with `--features gui`.
 #[cfg(feature = "gui")]
-fn run_gui(document: Document, startup_lesson: Option<u32>) -> Result<()> {
+fn run_gui(document: Document, startup_lesson: Option<Option<u32>>) -> Result<()> {
     lattice_ui_gpui::run(document, startup_lesson)
 }
 
 #[cfg(not(feature = "gui"))]
-fn run_gui(_document: Document, _startup_lesson: Option<u32>) -> Result<()> {
+fn run_gui(_document: Document, _startup_lesson: Option<Option<u32>>) -> Result<()> {
     anyhow::bail!(
         "this build has no window renderer, so `--gui` cannot be honoured. \
          Run `lattice` or `lattice --tui` for the terminal, install the GUI \

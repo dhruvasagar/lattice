@@ -182,7 +182,7 @@ pub struct ExBuiltins {
     pub describe_mode: ExCommandId,
     /// `ex:describe-option-resolution`: `:describe-option-resolution <name>` — which resolver layer supplies an option's value on the active buffer.
     pub describe_option_resolution: ExCommandId,
-    /// `ex:tutor`: `:tutor [N]` — open the interactive tutor at lesson `N` (default 1).
+    /// `ex:tutor`: `:tutor [N]` — open the interactive tutor at lesson `N`, or where you left off.
     pub tutor: ExCommandId,
     /// `ex:tutor-next`: `:tutor-next` — skip the tutor exercise, or open the next lesson from its card (`<C-s>`).
     pub tutor_next: ExCommandId,

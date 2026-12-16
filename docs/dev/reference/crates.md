@@ -118,7 +118,7 @@ Why a crate exists at all is a design rule, not an accident of history: a new cr
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
-| [`lattice-host`](https://dhruvasagar.github.io/lattice/api/lattice_host/) | `lattice-host` -- the renderer-agnostic editor substrate. | `lattice-ai`, `lattice-cells`, `lattice-compilation`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-dashboard`, `lattice-diff`, `lattice-format`, `lattice-grammar`, `lattice-help`, `lattice-keymap`, `lattice-listing`, `lattice-lsp`, `lattice-magit`, `lattice-media`, `lattice-mode`, `lattice-multibuffer`, `lattice-notify`, `lattice-picker`, `lattice-plugin-api`, `lattice-plugin-loader`, `lattice-plugin-manager`, `lattice-plugin-trace`, `lattice-protocol`, `lattice-runtime`, `lattice-snippet`, `lattice-syntax`, `lattice-terminal`, `lattice-theme`, `lattice-vcs` | `lattice-ui-gpui`, `lattice-ui-tui` |
+| [`lattice-host`](https://dhruvasagar.github.io/lattice/api/lattice_host/) | `lattice-host` -- the renderer-agnostic editor substrate. | `lattice-ai`, `lattice-cells`, `lattice-compilation`, `lattice-completion`, `lattice-config`, `lattice-core`, `lattice-dashboard`, `lattice-diff`, `lattice-format`, `lattice-grammar`, `lattice-help`, `lattice-keymap`, `lattice-listing`, `lattice-lsp`, `lattice-magit`, `lattice-media`, `lattice-mode`, `lattice-multibuffer`, `lattice-notify`, `lattice-picker`, `lattice-plugin-api`, `lattice-plugin-loader`, `lattice-plugin-manager`, `lattice-plugin-trace`, `lattice-protocol`, `lattice-runtime`, `lattice-snippet`, `lattice-syntax`, `lattice-terminal`, `lattice-theme`, `lattice-vcs` | `lattice-cli`, `lattice-ui-gpui`, `lattice-ui-tui` |
 
 ## Layer 15
 
@@ -131,4 +131,4 @@ Why a crate exists at all is a design rule, not an accident of history: a new cr
 
 | Crate | What it is | Depends on | Used by |
 |---|---|---|---|
-| [`lattice-cli`](https://dhruvasagar.github.io/lattice/api/lattice/) | `lattice` -- the editor binary. | `lattice-ai`, `lattice-config`, `lattice-core`, `lattice-mode`, `lattice-plugin-loader`, `lattice-runtime`, `lattice-ui-gpui`, `lattice-ui-tui`, `lattice-wit` | — |
+| [`lattice-cli`](https://dhruvasagar.github.io/lattice/api/lattice/) | `lattice` -- the editor binary. | `lattice-ai`, `lattice-config`, `lattice-core`, `lattice-host`, `lattice-mode`, `lattice-plugin-loader`, `lattice-runtime`, `lattice-ui-gpui`, `lattice-ui-tui`, `lattice-wit` | — |

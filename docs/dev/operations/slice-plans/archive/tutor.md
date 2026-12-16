@@ -38,6 +38,7 @@ Prefix: **TU**.
 | TU.7 | Lessons 4 and 5 rewritten | ✅ |
 | TU.8 | Lessons 6 (as `lesson-6.rs`) and 7 rewritten | ✅ |
 | TU.9 | Celebration: a finished lesson's banner twinkles, finishing the tutor sets off fireworks over the view; `tutor.animations` | ✅ |
+| TU.10 | Resuming: bare `:tutor` carries on where the tutor was left, text and all; the tutor keeps its files only when the binary opts in | ✅ |
 
 ## TU.1 — exercise model
 
@@ -220,3 +221,32 @@ lesson, and a bigger one for the end of the tutor.
   fireworks existed. It goes through `AppEffect::TutorFireworks`, as the
   tutor's other commands do, and is refused at the plugin boundary like
   `tutor-next-section`.
+
+## TU.10 — resuming
+
+Design §4.5. Asked for once the lessons were long enough that starting over
+at lesson 1 each time cost something: bare `:tutor` should carry on where
+you left off. Of three depths offered (the lesson only; the exercise on fresh
+text; the exercise with your text), Dhruva chose the last.
+
+**As built:**
+
+- `tutor/progress.rs`: `TutorProgress` (lesson, exercise id, section, results
+  by id, text, the shipped lesson's fingerprint), saved through a temporary
+  file renamed into place.
+- `tutor_store` writes it when the session moves on; bare `:tutor` saves a
+  live session first, then reopens from the record. `TutorSession::restore`
+  takes results back by id.
+- The lesson's working copy moved from the shared temp dir to
+  `tutor/lesson-N.<ext>` beside the scores.
+- `tutor::enable_persistence`, called by `lattice-cli` beside
+  `enable_autoload`: with no `tutor_scores_path`, an editor keeps nothing
+  until the binary opts in, so test suites never write the user's files.
+- `lattice --tutor` with no `N` resumes too; both peers pass the optional
+  lesson through.
+- Tests: the record's round trip and fingerprint (unit), `restore` (unit),
+  and in the play-through a restart that brings back the exercise, section,
+  results, text and cursor, a live session keeping an unfinished edit, a
+  finished lesson resuming at the next, the last lesson clearing the record,
+  a changed lesson resuming on fresh text, `:tutor N` replacing the record,
+  and the lesson file sitting beside the scores.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **`:tutor` carries on where you left off.** In this session or a later one it reopens the lesson you were on at the section you were reading and the exercise you were on, with your stars, score and edits to the lesson; after a finished lesson it opens the next. `:tutor N` still starts lesson N afresh, and `lattice --tutor` with no lesson resumes too. If an update changed the lesson, it resumes at the same exercise on the new text and says so. Where you are is kept in `tutor-progress.toml` in your config dir, noted each time an exercise ends or you turn a section. See [`tutor-mode`](help:tutor-mode).
+
 ### Fixed
 - **`:tutor N` on a lesson you have edited puts back its text exactly.** Each restart left a blank line at the end of the lesson, one more every time.
 

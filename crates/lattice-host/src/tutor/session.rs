@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use lattice_grammar::CommandId;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 // ---- Practice blocks -------------------------------------------------
 
@@ -432,8 +432,9 @@ pub fn section_of(sections: &[Section], line: usize) -> usize {
 
 // ---- Session ----------------------------------------------------------
 
-/// How an exercise ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How an exercise ended. Serialisable, so the progress record can keep
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     /// Done while it was the current exercise, in `moves` against `par`.
     /// `par` 0 means the exercise has none, which scores as at par.
@@ -534,6 +535,10 @@ pub struct TutorSession {
     /// What the headerline says about the section on screen; `None` when the
     /// lesson is played on the whole document.
     pub section_note: Option<SectionNote>,
+    /// [`crate::tutor::fingerprint`] of the lesson text the session opened
+    /// on, so the progress record can tell whether its saved text still fits
+    /// the lesson. Empty until the engine sets it.
+    pub shipped: String,
 }
 
 /// The section on screen, as the headerline shows it.
@@ -627,6 +632,7 @@ impl TutorSession {
             section_map: SectionMap::read(&lines),
             section: 0,
             section_note: None,
+            shipped: String::new(),
         })
     }
 
@@ -826,6 +832,40 @@ impl TutorSession {
         }
         self.current -= 1;
         self.results[self.current] = None;
+        self.flash = None;
+        self.label_missing = false;
+        self.hint_shown = false;
+    }
+
+    /// How each exercise that has ended ended, by id: what the progress
+    /// record keeps.
+    pub fn results_by_id(&self) -> BTreeMap<String, Outcome> {
+        self.exercises
+            .iter()
+            .zip(&self.results)
+            .filter_map(|(ex, r)| r.map(|o| (ex.id.clone(), o)))
+            .collect()
+    }
+
+    /// Take back a lesson as it was left: each exercise's result, by id, and
+    /// `exercise` as the current one. Results are matched by id rather than
+    /// by position, so a release that adds or removes an exercise keeps the
+    /// rest. When `exercise` is not in the lesson (a release renamed it), the
+    /// first exercise with no result is current. The current exercise and
+    /// every one after it have no result, whatever the record says: they are
+    /// still to be played.
+    pub fn restore(&mut self, results: &BTreeMap<String, Outcome>, exercise: Option<&str>) {
+        for (ex, r) in self.exercises.iter().zip(self.results.iter_mut()) {
+            *r = results.get(&ex.id).copied();
+        }
+        let current = exercise
+            .and_then(|id| self.exercises.iter().position(|e| e.id == id))
+            .or_else(|| self.results.iter().position(Option::is_none))
+            .unwrap_or(0);
+        for r in &mut self.results[current..] {
+            *r = None;
+        }
+        self.current = current;
         self.flash = None;
         self.label_missing = false;
         self.hint_shown = false;
@@ -1111,6 +1151,46 @@ label = "---> Fix it"
         s.finish_current(Outcome::DoneEarly);
         assert_eq!(s.score(), 400);
         assert_eq!(s.done_count(), 2);
+    }
+
+    #[test]
+    fn restore_takes_back_the_results_and_the_current_exercise() {
+        let mut played = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        played.finish_current(Outcome::Done { moves: 5, par: 4 });
+        played.finish_current(Outcome::Skipped);
+        let saved = played.results_by_id();
+        assert_eq!(saved.len(), 2);
+
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        s.restore(&saved, Some("3"));
+        assert_eq!(s.current, 2);
+        assert_eq!(s.results, played.results);
+        assert_eq!(s.score(), played.score());
+    }
+
+    #[test]
+    fn restore_leaves_the_exercises_still_to_play_without_a_result() {
+        let saved = BTreeMap::from([
+            ("1".to_owned(), Outcome::DoneEarly),
+            ("2".to_owned(), Outcome::Skipped),
+            ("3".to_owned(), Outcome::Marked),
+        ]);
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        s.restore(&saved, Some("2"));
+        assert_eq!(s.current, 1);
+        assert_eq!(s.results, vec![Some(Outcome::DoneEarly), None, None]);
+    }
+
+    #[test]
+    fn restore_at_an_exercise_the_lesson_lost_starts_at_the_first_unplayed() {
+        let saved = BTreeMap::from([
+            ("1".to_owned(), Outcome::DoneEarly),
+            ("gone".to_owned(), Outcome::Skipped),
+        ]);
+        let mut s = TutorSession::load(1, TOTAL, LESSON, EXERCISES).unwrap();
+        s.restore(&saved, Some("renamed"));
+        assert_eq!(s.current, 1);
+        assert_eq!(s.results, vec![Some(Outcome::DoneEarly), None, None]);
     }
 
     #[test]

@@ -14,12 +14,15 @@ use crate::editor::Editor;
 use crate::tutor::{Outcome, TutorSession};
 
 impl Editor {
-    /// `:tutor [N]` -- open the interactive Lattice tutor lesson
-    /// `N`. The lesson is compiled in; it is written to a temp file
-    /// with its own extension, so the user edits a copy in the lesson's
-    /// major mode. Returns `do_edit`'s signals.
+    /// `:tutor [N]` -- open the interactive Lattice tutor at lesson `N`,
+    /// afresh, or with no `N` where it was left (`Self::do_tutor_resume`).
+    /// The lesson is compiled in; it is written to a temp file with its own
+    /// extension, so the user edits a copy in the lesson's major mode.
+    /// Returns `do_edit`'s signals.
     pub fn do_tutor(&mut self, lesson: Option<u32>) -> Vec<RendererSignal> {
-        let lesson_num = lesson.unwrap_or(1);
+        let Some(lesson_num) = lesson else {
+            return self.do_tutor_resume();
+        };
         let Some(shipped) = crate::tutor::shipped_lesson(lesson_num) else {
             self.set_message(
                 EchoLevel::Error,
@@ -34,6 +37,40 @@ impl Editor {
         self.do_tutor_lesson(lesson_num, shipped)
     }
 
+    /// Bare `:tutor`: carry on where the tutor was left, from the progress
+    /// record. The lesson, the exercise, the section on screen, the results
+    /// so far and the lesson's text all come back; a finished lesson resumes
+    /// at the next one. With no record, lesson 1.
+    ///
+    /// A lesson open in this editor is saved first, so resuming it brings
+    /// back the text as it is now, an exercise's unfinished edits included,
+    /// rather than as it was when its last exercise ended.
+    fn do_tutor_resume(&mut self) -> Vec<RendererSignal> {
+        if let Some((buffer_id, session)) = self.tutor_session()
+            && self.buffers.document_handle(buffer_id).is_some()
+        {
+            self.tutor_save_progress(buffer_id, &session);
+        }
+        let record = self
+            .tutor_progress_file()
+            .and_then(|p| crate::tutor::TutorProgress::load(&p));
+        let Some(record) = record else {
+            return self.do_tutor(Some(1));
+        };
+        let Some(shipped) = crate::tutor::shipped_lesson(record.lesson) else {
+            return self.do_tutor(Some(1));
+        };
+        if record.exercise.is_none() {
+            let next = if record.lesson < LESSON_COUNT {
+                record.lesson + 1
+            } else {
+                1
+            };
+            return self.do_tutor(Some(next));
+        }
+        self.tutor_open_lesson(record.lesson, shipped, Some(&record))
+    }
+
     /// Open `shipped` as lesson `lesson_num`: the body of `:tutor N`, apart
     /// so a test can play a lesson of its own.
     pub fn do_tutor_lesson(
@@ -41,12 +78,32 @@ impl Editor {
         lesson_num: u32,
         shipped: &crate::tutor::ShippedLesson,
     ) -> Vec<RendererSignal> {
-        let (lesson_text, exercises_toml) = (shipped.text, shipped.exercises);
-        let mut path = std::env::temp_dir();
-        path.push(format!(
-            "lattice-tutor-lesson-{lesson_num}.{}",
-            shipped.extension
-        ));
+        self.tutor_open_lesson(lesson_num, shipped, None)
+    }
+
+    /// Open `shipped` as lesson `lesson_num`, afresh, or as `resume` left it.
+    ///
+    /// Resuming puts back `resume`'s text only when it was played on this
+    /// very lesson text (`shipped` matches): a release that changed the
+    /// lesson moved its labels and blocks, and the old text would no longer
+    /// fit its exercises. The lesson then resumes at the same exercise on its
+    /// fresh text, and says so.
+    fn tutor_open_lesson(
+        &mut self,
+        lesson_num: u32,
+        shipped: &crate::tutor::ShippedLesson,
+        resume: Option<&crate::tutor::TutorProgress>,
+    ) -> Vec<RendererSignal> {
+        let fingerprint = crate::tutor::fingerprint(shipped.text);
+        let saved_text = resume
+            .filter(|r| r.shipped == fingerprint && !r.text.is_empty())
+            .map(|r| r.text.as_str());
+        // What the lesson opens on: the saved text when there is one, else
+        // the lesson as shipped. Written to the lesson's file, so the buffer
+        // loads it clean, with no edit to undo back past.
+        let lesson_text = saved_text.unwrap_or(shipped.text);
+        let exercises_toml = shipped.exercises;
+        let path = self.tutor_lesson_file(lesson_num, shipped.extension);
         if let Err(e) = std::fs::write(&path, lesson_text) {
             self.set_message(
                 EchoLevel::Error,
@@ -54,9 +111,9 @@ impl Editor {
             );
             return Vec::new();
         }
-        // `:tutor N` always starts the lesson afresh: forced, so a lesson you
-        // have edited reloads instead of refusing with "no write since last
-        // change".
+        // Forced, so a lesson you have edited reloads from the file instead
+        // of refusing with "no write since last change": `:tutor N` always
+        // starts afresh, and a resume opens on the text it saved.
         let outcome = self.do_edit(Some(path), true);
         let signals = match outcome {
             DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) | DoEditOutcome::Reloaded(s) => {
@@ -68,7 +125,7 @@ impl Editor {
             }
         };
         // A lesson already open in another buffer is switched to with its
-        // edits; put its text back the way the lesson ships it.
+        // edits; put its text back to what it opens on.
         if self.document.text() != lesson_text {
             // To the true end: the rope's count includes the empty line
             // after a final newline, which `content_line_count` leaves out.
@@ -98,7 +155,7 @@ impl Editor {
         // `self.document_buffer_id`), then open its section view.
         let buffer_id = self.document_buffer_id;
         let mut session =
-            match TutorSession::load(lesson_num, LESSON_COUNT, lesson_text, exercises_toml) {
+            match TutorSession::load(lesson_num, LESSON_COUNT, shipped.text, exercises_toml) {
                 Ok(s) => s,
                 Err(e) => {
                     self.set_message(
@@ -119,6 +176,10 @@ impl Editor {
         session.high_score = self.tutor_scores_file().map_or(0, |p| {
             crate::tutor::TutorScores::load_or_default(&p).high_score(lesson_num)
         });
+        session.shipped = fingerprint;
+        if let Some(record) = resume {
+            session.restore(&record.results, record.exercise.as_deref());
+        }
         let handle = lattice_cells::SimpleHeaderlineHandle::new(
             crate::tutor::TutorViewState::default(),
             crate::tutor::render_tutor_headerline,
@@ -131,9 +192,29 @@ impl Editor {
         match self.tutor_open_view(buffer_id, lesson_num, &handle) {
             Some(view) => {
                 self.tutor_view = Some(view);
-                self.tutor_show_section(&mut session, 0);
+                let section = resume.map_or(0, |r| {
+                    let (text, _) = self.tutor_source_text(buffer_id);
+                    let lines: Vec<&str> = text.lines().collect();
+                    r.section
+                        .min(session.sections(&lines).len().saturating_sub(1))
+                });
+                self.tutor_show_section(&mut session, section);
             }
             None => self.tutor_seat_current(&mut session),
+        }
+        if let Some(record) = resume {
+            let at = session
+                .current_exercise()
+                .map_or_else(String::new, |e| format!(", exercise {}", e.id));
+            let changed = if saved_text.is_none() {
+                "; the lesson has changed since, so its text starts afresh"
+            } else {
+                ""
+            };
+            self.set_message(
+                EchoLevel::Info,
+                format!("tutor: back at lesson {}{at}{changed}", record.lesson),
+            );
         }
         self.tutor_store(buffer_id, session);
         self.publish_render_state();
@@ -695,9 +776,10 @@ impl Editor {
         Some((buffer_id, session))
     }
 
-    /// Store `session` and redraw the headerline from it. Saves the score
-    /// when the lesson has just completed, and tells the section view's
-    /// `<CR>` whether the lesson card is showing.
+    /// Store `session` and redraw the headerline from it. Saves the progress
+    /// record when the session moved on, the score when the lesson has just
+    /// completed, and tells the section view's `<CR>` whether the lesson card
+    /// is showing.
     fn tutor_store(&mut self, buffer_id: BufferId, mut session: TutorSession) {
         session.section_note = self.tutor_section_note(&session);
         if let Some(state) = self
@@ -707,12 +789,22 @@ impl Editor {
         {
             state.0.update(|s| s.update_for_display(&session));
         }
-        let just_completed = session.is_complete()
-            && self
-                .buffer_locals
-                .get(&buffer_id)
-                .and_then(|l| l.get::<TutorSession>())
-                .is_some_and(|old| !old.is_complete());
+        let old = self
+            .buffer_locals
+            .get(&buffer_id)
+            .and_then(|l| l.get::<TutorSession>());
+        let just_completed = session.is_complete() && old.is_some_and(|o| !o.is_complete());
+        // Where the tutor stands moved: the record follows. Not on a key that
+        // only flashed a result or showed a hint, which changes none of it.
+        let moved_on = old.is_none_or(|o| {
+            o.lesson != session.lesson
+                || o.current != session.current
+                || o.section != session.section
+                || o.results != session.results
+        });
+        if moved_on {
+            self.tutor_save_progress(buffer_id, &session);
+        }
         if just_completed {
             let finished_tutor = self.tutor_save_score(&session);
             self.tutor_celebrate(buffer_id, finished_tutor);
@@ -919,11 +1011,77 @@ impl Editor {
     }
 
     /// Where high scores are kept: `tutor_scores_path` when set, else the
-    /// config home.
+    /// config home once the binary has enabled persistence; `None` keeps
+    /// nothing.
     fn tutor_scores_file(&self) -> Option<std::path::PathBuf> {
-        self.tutor_scores_path
-            .clone()
-            .or_else(crate::tutor::default_scores_path)
+        self.tutor_scores_path.clone().or_else(|| {
+            crate::tutor::persistence_enabled()
+                .then(crate::tutor::default_scores_path)
+                .flatten()
+        })
+    }
+
+    /// The file lesson `lesson` is played in: `tutor/lesson-N.<ext>` beside
+    /// the scores, so it is this editor's own, or in the temp dir when the
+    /// tutor keeps nothing. A file in the shared temp dir is shared by every
+    /// editor on the machine: two windows, or two users, would each open on
+    /// the text the other last wrote.
+    fn tutor_lesson_file(&self, lesson: u32, extension: &str) -> std::path::PathBuf {
+        let name = format!("lesson-{lesson}.{extension}");
+        let own = self
+            .tutor_scores_file()
+            .and_then(|p| p.parent().map(|d| d.join("tutor")))
+            .filter(|dir| match std::fs::create_dir_all(dir) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::debug!(
+                        path = %dir.display(),
+                        error = %e,
+                        "tutor: could not create the lesson dir, using the temp dir"
+                    );
+                    false
+                }
+            });
+        match own {
+            Some(dir) => dir.join(name),
+            None => std::env::temp_dir().join(format!("lattice-tutor-{name}")),
+        }
+    }
+
+    /// Where the progress record is kept: beside the scores.
+    fn tutor_progress_file(&self) -> Option<std::path::PathBuf> {
+        self.tutor_scores_file()
+            .map(|p| crate::tutor::progress_path(&p))
+    }
+
+    /// Write where the tutor stands to the progress record. A finished
+    /// lesson keeps only its number, which resumes at the next lesson; the
+    /// last lesson finished clears the record, so `:tutor` starts over.
+    fn tutor_save_progress(&self, buffer_id: BufferId, session: &TutorSession) {
+        let Some(path) = self.tutor_progress_file() else {
+            return;
+        };
+        if session.is_all_complete() {
+            crate::tutor::TutorProgress::clear(&path);
+            return;
+        }
+        let record = if session.is_complete() {
+            crate::tutor::TutorProgress {
+                lesson: session.lesson,
+                ..Default::default()
+            }
+        } else {
+            let (text, _) = self.tutor_source_text(buffer_id);
+            crate::tutor::TutorProgress {
+                lesson: session.lesson,
+                exercise: session.current_exercise().map(|e| e.id.clone()),
+                section: session.section,
+                results: session.results_by_id(),
+                shipped: session.shipped.clone(),
+                text,
+            }
+        };
+        record.save(&path);
     }
 }
 

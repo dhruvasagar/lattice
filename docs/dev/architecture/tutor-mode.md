@@ -62,9 +62,12 @@ the keys you spend on the exercise.
 A lesson is `docs/user/tutor/lesson-N.md` plus a sidecar,
 `lesson-N.exercises.toml`, or `lesson-N.rs` for a lesson written as code (§7).
 Both are compiled in with `include_str!`, listed once in `tutor::LESSONS` with
-the extension each is opened with. `:tutor N` writes the lesson to a temp file
-of that extension and opens it, so the user edits a copy in the lesson's major
-mode. `Editor::do_tutor_lesson` opens any lesson the same way, which is how a
+the extension each is opened with. `:tutor N` writes the lesson to a file of
+that extension and opens it, so the user edits a copy in the lesson's major
+mode. The file is `tutor/lesson-N.<ext>` beside the scores file (§5.2), so it
+belongs to one editor, or in the temp dir when the tutor keeps nothing. A file
+in the shared temp dir is shared by every editor on the machine, and a
+resumed lesson (§4.5) would open on whichever text was written there last. `Editor::do_tutor_lesson` opens any lesson the same way, which is how a
 test plays a lesson of its own.
 
 Each section teaches one thing and ends in one exercise, whose practice block
@@ -296,6 +299,43 @@ skips (decided 2026-12-15). The TUI runs in raw mode, which turns terminal
 flow control off, so `<C-s>` reaches the editor. On the card nothing is left to
 lose, so Enter is safe there.
 
+### 4.5 Resuming
+
+Bare `:tutor` (and `lattice --tutor`) carries on where the tutor was left;
+`:tutor N` starts lesson N afresh. Where it was left is a `TutorProgress`
+record in `tutor-progress.toml`, beside the scores: the lesson, the current
+exercise's id, the section on screen, each ended exercise's `Outcome` by id,
+the lesson's text, and a fingerprint (FNV-1a) of the lesson as shipped.
+
+**Written when the session moves on.** `tutor_store` is the one place every
+change to the session passes through, and it writes the record when the
+lesson, the current exercise, the section or a result differs from the
+stored session. A key that only flashed a result, showed a hint or changed
+nothing writes nothing, so the record costs one small file per exercise, not
+one per key. The write goes through a temporary file renamed into place, so
+a crash leaves the old record whole. A finished lesson records only its
+number, which resumes at the next lesson; finishing the last lesson removes
+the record, and `:tutor` starts at lesson 1.
+
+**What comes back.** The record's text is written to the lesson's file before
+it opens, so the buffer loads it clean, with no edit to undo back past. The
+session takes back its results by id (`TutorSession::restore`): ids rather
+than positions, so a release that adds an exercise keeps the rest, and the
+current exercise and those after it have none, because they are still to
+play. The view opens on the recorded section, and the cursor is seated as on
+any section change. A message says where the tutor put you.
+
+**A changed lesson.** The text is kept only while the shipped lesson's
+fingerprint matches. A release that edits a lesson moves its labels and
+blocks, and the old text would no longer fit its exercises, so the lesson
+resumes at the same exercise on its fresh text and says so.
+
+**A lesson open now.** Bare `:tutor` with a lesson open saves the record
+first, so resuming brings back the text as it is, unfinished edits included,
+not as it was when the last exercise ended. Unfinished edits are lost only
+when the editor closes in the middle of an exercise, which is the trade the
+write-on-move-on rule makes (§8).
+
 ---
 
 ## 5. Scoring
@@ -349,7 +389,12 @@ The lesson score is the sum. The high score per lesson is kept in
 `<config-home>/lattice/tutor-scores.toml` (`TutorScores`), keyed by the
 lesson number as a string, because TOML table keys are strings.
 `Editor::tutor_scores_path` overrides the file, so tests point it at a temp
-dir.
+dir. With no override the tutor uses the config home only once the binary
+has called `tutor::enable_persistence`, as `lattice-cli` does beside
+`enable_autoload`. Test suites boot the same `Editor`, and an opt-in they
+cannot forget keeps them from writing the user's scores and progress; an
+opt-out each must remember is the bug the plugin loader's autoload already
+had once.
 
 The hint appears in the headerline once the move count passes 2 × par. The
 tutor refreshes the headerline on every move, not only on a change to the
@@ -503,3 +548,18 @@ not one section by itself.
 
 **A dedicated `TutorBuffer` kind.** It would branch the renderer on buffer kind.
 The tutor overlays a plain document.
+
+**Resuming by saving the lesson buffer.** Saving the buffer itself at each
+exercise end would keep the text without a copy in the record, but a buffer
+save runs the full save chain (`BeforeSave`, language-server notifications,
+the autoread stamp) on the key that finished the exercise, and marks the
+lesson saved when the user did not save it. The record's own small write
+keeps the save chain the user's.
+
+**Writing the record on every key.** It would keep an unfinished edit across
+a crash, at the cost of a file write per key, on the keystroke path
+(paramount goal #1). Writing when the session moves on loses at most the
+exercise in hand, and `:tutor` in a live session keeps even that.
+
+**Resuming the lesson only.** It reopens the lesson at its first section; in
+a long lesson the player replays every section before the one they left.

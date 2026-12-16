@@ -65,7 +65,7 @@ impl<W: std::io::Write> std::io::Write for CountingWriter<W> {
 /// The concrete terminal backend type, now wrapped in the byte counter.
 type TermBackend = CrosstermBackend<CountingWriter<Stdout>>;
 
-pub fn run(document: Document, startup_lesson: Option<u32>) -> Result<()> {
+pub fn run(document: Document, startup_lesson: Option<Option<u32>>) -> Result<()> {
     let mut terminal = setup().context("setup terminal")?;
     let mut app = App::new(document);
     // Load persistent config (TOML) before LSP attach work so
@@ -99,9 +99,10 @@ pub fn run(document: Document, startup_lesson: Option<u32>) -> Result<()> {
     // at startup (after config so `snippet_dirs` overrides apply).
     // Quiet — logs, no echo.
     app.load_snippets_at_startup();
-    // T.5: `--tutor [N]` opens the tutor buffer before the first draw.
-    if let Some(n) = startup_lesson {
-        app.open_tutor(n);
+    // `--tutor [N]` opens the tutor buffer before the first draw: lesson N,
+    // or with no N where it was left.
+    if let Some(lesson) = startup_lesson {
+        app.open_tutor(lesson);
     }
     // LSP attach is event-driven: `App::new` already
     // published `Event::DocumentOpened` for the initial

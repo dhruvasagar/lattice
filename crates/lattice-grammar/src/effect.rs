@@ -2102,15 +2102,16 @@ pub enum Effect {
         /// Group or `*-mode` name; `None` = the picker.
         name: Option<String>,
     },
-    /// `:tutor [N]` -- open the interactive tutor lesson `N`
-    /// (default: 1) in a fresh editable buffer. The lesson
-    /// content is embedded in the binary and copied to a
-    /// temp file each time so the user starts fresh and can
-    /// practice motions / operators on the file itself
+    /// `:tutor [N]` -- open the interactive tutor at lesson `N`,
+    /// afresh, in an editable buffer, or with no `N` where the
+    /// tutor was left. The lesson content is embedded in the
+    /// binary and copied to a file of its own, so the user can
+    /// practise motions / operators on the file itself
     /// (vim-tutor pattern). Lessons are the
     /// `docs/user/tutor/lesson-N.md` files embedded by the host.
     Tutor {
-        /// 1-based lesson number; `None` = lesson 1.
+        /// 1-based lesson number; `None` resumes where the tutor was
+        /// left, or lesson 1 the first time.
         lesson: Option<u32>,
     },
     /// `:<mode-name>` -- toggle a registered mode on the active

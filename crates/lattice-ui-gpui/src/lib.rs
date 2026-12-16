@@ -812,11 +812,11 @@ impl GpuiApp {
         self.apply_open_buffer(Some(path), false);
     }
 
-    /// Open the tutor at `lesson` (`lattice --tutor [N]`). Called by the
-    /// window after [`Self::load_user_environment`], so the user's config
-    /// lands first.
-    pub fn open_tutor(&mut self, lesson: u32) {
-        let signals = self.mutate_editor_with(move |e| e.do_tutor(Some(lesson)));
+    /// Open the tutor at `lesson`, or with `None` where it was left
+    /// (`lattice --tutor [N]`). Called by the window after
+    /// [`Self::load_user_environment`], so the user's config lands first.
+    pub fn open_tutor(&mut self, lesson: Option<u32>) {
+        let signals = self.mutate_editor_with(move |e| e.do_tutor(lesson));
         for signal in signals {
             self.handle_renderer_signal(signal);
         }
@@ -2328,7 +2328,7 @@ mod tests {
     fn the_tutor_flag_opens_the_tutor() {
         let mut app = GpuiApp::new(Document::empty());
         let before = app.editor.document_buffer_id;
-        app.open_tutor(1);
+        app.open_tutor(Some(1));
         assert_ne!(
             app.editor.document_buffer_id, before,
             "the tutor's lesson buffer is the active one"

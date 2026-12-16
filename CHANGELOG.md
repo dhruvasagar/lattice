@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.14 — 2026-12-16
 
 ### Added
 - **The tutor celebrates.** A finished lesson's banner twinkles for a moment. Finish every lesson and fireworks go off above the lesson, settling on a banner with your total; finishing lesson 7 again with all seven done sets them off again. A lesson counts as finished once you reach its card, even by skipping. `:set notutor.animations` shows each celebration at its last frame, without motion. `:tutor-fireworks` plays the fireworks over any window, to see them without finishing the tutor. See [`tutor-mode`](help:tutor-mode).

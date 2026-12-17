@@ -39,6 +39,7 @@ Prefix: **TU**.
 | TU.8 | Lessons 6 (as `lesson-6.rs`) and 7 rewritten | ✅ |
 | TU.9 | Celebration: a finished lesson's banner twinkles, finishing the tutor sets off fireworks over the view; `tutor.animations` | ✅ |
 | TU.10 | Resuming: bare `:tutor` carries on where the tutor was left, text and all; the tutor keeps its files only when the binary opts in | ✅ |
+| TU.11 | The headerline follows the theme, the score is drawn in diamonds, and a cleared lesson flashes the whole row | ✅ |
 
 ## TU.1 — exercise model
 
@@ -250,3 +251,31 @@ text; the exercise with your text), Dhruva chose the last.
   finished lesson resuming at the next, the last lesson clearing the record,
   a changed lesson resuming on fresh text, `:tutor N` replacing the record,
   and the lesson file sitting beside the scores.
+
+## TU.11 — a headerline that fits the theme
+
+Design §5.2–§5.4. From playing the reworked tutor: its headerline did not
+match the theme, the lesson-clear twinkle went unnoticed, and the stars could
+be hearts or diamonds. Lives stay retired: Dhruva kept the scoring as it is.
+
+Checked in a running TUI first: the twinkle did play, frame by frame, with no
+key pressed. It changed six characters and a colour on a row already in neon,
+so it was easy to miss.
+
+**As built:**
+
+- `Tone` names what each piece of the row is; each tone is a
+  `tutor.headerline.<tone>` element the mode registers with a palette default,
+  and `tutor.headerline` is the row's background (`mantle`).
+- `TutorHeaderline` replaces the `SimpleHeaderlineHandle`: it resolves the
+  colours in `render` and folds the theme's version into its own, so
+  `:colorscheme` repaints the row. No theme registry falls back to fixed
+  colours.
+- Diamonds, `◆` / `◇`, for the score. Not hearts, which read as lives.
+- The flash: for 32 frames (about three seconds) the row's background steps
+  through the good, gem, win and hint tones, four frames (360 ms) each, with
+  its text in the row's background colour. The fireworks sky keeps its own
+  night background.
+- Tests: themed colours, a colorscheme change repainting the row, the no-theme
+  fallback, the flash's steps and settling, and the flash staying under three
+  changes a second.

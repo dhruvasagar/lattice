@@ -180,9 +180,10 @@ impl Editor {
         if let Some(record) = resume {
             session.restore(&record.results, record.exercise.as_deref());
         }
-        let handle = lattice_cells::SimpleHeaderlineHandle::new(
-            crate::tutor::TutorViewState::default(),
-            crate::tutor::render_tutor_headerline,
+        let handle = crate::tutor::TutorHeaderline::new(
+            self.services
+                .get::<crate::ui::theme::ThemeRegistryHandle>()
+                .map(|theme| (*theme).clone()),
         );
         self.tutor_dress(buffer_id, &handle);
         self.tutor_buffer = Some(buffer_id);
@@ -224,11 +225,7 @@ impl Editor {
     /// Put the tutor's headerline and `tutor-mode` on `buffer`: the lesson
     /// buffer and its section view both carry them, so the keys work and the
     /// headerline shows on either.
-    fn tutor_dress(
-        &mut self,
-        buffer: BufferId,
-        handle: &lattice_cells::SimpleHeaderlineHandle<crate::tutor::TutorViewState>,
-    ) {
+    fn tutor_dress(&mut self, buffer: BufferId, handle: &crate::tutor::TutorHeaderlineHandle) {
         // Unregister any stale provider (a lesson reopened), then register.
         let provider_id = buffer.0 as u64 ^ crate::tutor::TUTOR_PROVIDER_TAG;
         self.virtual_row_providers.unregister(buffer, provider_id);
@@ -265,7 +262,7 @@ impl Editor {
         &mut self,
         source: BufferId,
         lesson: u32,
-        handle: &lattice_cells::SimpleHeaderlineHandle<crate::tutor::TutorViewState>,
+        handle: &crate::tutor::TutorHeaderlineHandle,
     ) -> Option<BufferId> {
         let doc = self.buffers.document_handle(source)?;
         let mut sources = std::collections::HashMap::new();
@@ -956,7 +953,7 @@ impl Editor {
     /// `sky`. `None` when the editor has no gate registry.
     fn tutor_play(
         &self,
-        header: Option<lattice_cells::SimpleHeaderlineHandle<crate::tutor::TutorViewState>>,
+        header: Option<crate::tutor::TutorHeaderlineHandle>,
         sky: Option<std::sync::Arc<crate::tutor::Fireworks>>,
     ) -> Option<lattice_mode::idle_gate::IdleGateHandle> {
         use crate::tutor::celebrate::{FRAME, SPARKLE_FRAMES};

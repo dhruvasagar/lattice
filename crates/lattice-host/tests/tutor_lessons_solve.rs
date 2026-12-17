@@ -624,7 +624,7 @@ fn headerline(editor: &Editor) -> String {
 }
 
 #[test]
-fn a_slower_run_earns_fewer_stars() {
+fn a_slower_run_earns_fewer_diamonds() {
     let (mut editor, _scores) = open(2);
     // 2.7 is `3dw`, par 3; `dwdwdw` gets there in twice that. Skips that
     // clear a section go on to the next, so six reach it.
@@ -638,9 +638,9 @@ fn a_slower_run_earns_fewer_stars() {
         s.flash.map(|f| f.outcome),
         Some(Outcome::Done { moves: 6, par: 3 })
     );
-    assert_eq!(s.score(), 200, "twice par is two stars");
+    assert_eq!(s.score(), 200, "twice par is two diamonds");
     assert!(
-        headerline(&editor).starts_with(" ✓ ★★☆ 6/3"),
+        headerline(&editor).starts_with(" ✓ ◆◆◇ 6/3"),
         "{}",
         headerline(&editor)
     );

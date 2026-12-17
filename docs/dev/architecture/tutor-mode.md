@@ -15,7 +15,7 @@ describe the same exercise.
 
 The score rewards learning the short way to do a thing. Each exercise has a
 **par**: the number of moves its reference solution takes. Finishing at or under
-par earns three stars. This is vimgolf's idea, and it fits a vim tutor better
+par earns three diamonds. This is vimgolf's idea, and it fits a vim tutor better
 than a timer. A timer charges you for reading the lesson. Par charges only for
 the keys you spend on the exercise.
 
@@ -119,7 +119,7 @@ text = "HELLO WORLD"
 | `used = ["…"]` | each named command ran since the exercise started (registry names) |
 | `options = { name = "value" }` | each option resolves to that value |
 | `panes = N` | at least N panes are open |
-| `manual = true` | nothing can be checked (an LSP server is needed, say); skip-only, no stars |
+| `manual = true` | nothing can be checked (an LSP server is needed, say); skip-only, no diamonds |
 
 An exercise is done only when **every** condition holds **and** the editor is in
 Normal mode. Typing in Insert never triggers an advance mid-word: the `<Esc>`
@@ -189,10 +189,10 @@ When the exercise is done:
    goes to the top of the view (`zt`) and the cursor to its block.
 
 If an exercise is already done when it becomes current (you did it while
-reading ahead), it passes at once with one star and the result says "done
+reading ahead), it passes at once with one diamond and the result says "done
 early". The solver test asserts that no exercise starts out done.
 
-After the last exercise the headerline shows the lesson card: stars, score,
+After the last exercise the headerline shows the lesson card: diamonds, score,
 high score and "NEW RECORD" when beaten. `<CR>` then opens the next lesson.
 
 `:tutor N` always starts lesson N afresh. If the lesson is on screen and
@@ -272,7 +272,7 @@ that section, otherwise to the heading.
 |---|---|
 | `<C-j>` / `:tutor-next-section` | Next section, once every exercise in this one has ended. Otherwise say how many are left and that `<C-s>` skips. On the last section, the next lesson. |
 | `<C-k>` / `:tutor-prev-section` | Previous section. Nothing is reset. |
-| `<C-s>` / `:tutor-next` | Skip the current exercise: no stars. When that clears the section, go to the next one; with nothing left on screen, go to the next section. On the lesson card, open the next lesson. |
+| `<C-s>` / `:tutor-next` | Skip the current exercise: no diamonds. When that clears the section, go to the next one; with nothing left on screen, go to the next section. On the lesson card, open the next lesson. |
 | `:tutor-prev` | Go back one exercise and restore its practice block to the lesson's text, so it can be done again. The restore is one edit, so `u` brings back what you had. |
 | `<CR>` | Its usual motion, except on the lesson card, where it opens the next lesson. |
 
@@ -371,19 +371,25 @@ how much it changed since the exercise began (`TutorSession::started_at`, set
 when the exercise is seated). It is called moves, not keys, because follow-ups count. Par
 is measured with the same counter, so the comparison is fair whichever it counts.
 
-### 5.2 Stars and score
+### 5.2 Diamonds and score
 
-| Moves | Stars | Points |
+| Moves | Diamonds | Points |
 |---|---|---|
-| fewer than par | ★★★ "under par" | 350 |
-| par | ★★★ | 300 |
-| up to 2 × par | ★★ | 200 |
-| more | ★ | 100 |
+| fewer than par | ◆◆◆ "under par" | 350 |
+| par | ◆◆◆ | 300 |
+| up to 2 × par | ◆◆◇ | 200 |
+| more | ◆◇◇ | 100 |
 | skipped | — | 0 |
-| done early | ★ | 100 |
+| done early | ◆◇◇ | 100 |
 
 A `manual` exercise marked done with `<C-s>` shows "done" and scores nothing.
-An exercise with no par scores as at par.
+An exercise with no par scores as at par. The code counts them as stars
+(`Outcome::stars`, `TutorSession::stars`); diamonds are only how the
+headerline draws them. A diamond, not a heart, because hearts read as lives,
+and the tutor has none (§8).
+
+The glyphs are `◆` and `◇`, from the BMP block the icon palette already falls
+back to, so they show in any terminal font.
 
 The lesson score is the sum. The high score per lesson is kept in
 `<config-home>/lattice/tutor-scores.toml` (`TutorScores`), keyed by the
@@ -404,30 +410,51 @@ on the next key, whatever that key did.
 ### 5.3 The headerline
 
 ```
- ✓ ★★☆ 5/3 │ TUTOR 1·4/9  Change a word with  cw  par 2 │ ★ 9/27  SCORE 900  HI 1250
+ ✓ ◆◆◇ 5/3 │ TUTOR 1·4/9  Change a word with  cw  par 2 │ ◆ 9/27  SCORE 900  HI 1250
 ```
 
 From left to right:
 
-- the previous exercise's result, until the next move: stars and moves/par,
+- the previous exercise's result, until the next move: diamonds and moves/par,
   "under par!" when beaten, "done early", "done" for a marked manual one, or
   "↷ skipped";
 - lesson·exercise/total, the title and its par, so the target is visible
   before you start; a manual exercise shows `(<C-s> when done)` instead;
-- stars so far out of the lesson's maximum;
+- diamonds so far out of the lesson's maximum;
 - score and high score.
 
 `manual` exercises count toward neither. The hint replaces the right-hand side
 when it shows.
 
+The row's colours come from the theme. Each piece has a tone (`Tone`), and
+each tone is an element the mode registers, `tutor.headerline.<tone>`, with a
+default from the palette: the label teal, the title blue, the diamonds cyan,
+a cleared lesson green, a record pink. `tutor.headerline` is the row's
+background, `mantle` by default, the canvas surface conversation bands use.
+`TutorHeaderline` resolves the colours in `render`, which the virtual-rows
+worker calls, never the UI thread, and folds the theme's resolved version into
+its own, so `:colorscheme` repaints the row as magit's headerline does. A
+harness with no theme registry paints fixed colours. The row once carried its
+own retro palette, navy and neon; on any theme but a dark one it looked pasted
+in.
+
 ### 5.4 Celebration
 
 Finishing a lesson is a small moment; finishing the tutor is a big one.
 
-- **A lesson:** the card's banner twinkles for about a second and a half. Its
-  `***` change to frames of `✦ ✧ ★`, three characters like the stars they
-  replace, and its colour cycles. Then it settles on the plain banner. Only
-  the stars change, so the rest of the headerline does not move.
+- **A lesson:** the headerline flashes for about three seconds. The whole
+  row takes a bright tone as its background (good, gem, win, hint in turn),
+  with its text in the row's own background colour, and the banner's `***`
+  change to frames of `✦ ✧ ★`, three characters like the stars they replace,
+  so nothing on the row moves. Then it settles on the card. The first version
+  changed only the banner's six stars and its colour, and was easy to miss.
+
+  The background holds each colour for four frames, 360 ms, so it changes
+  under three times a second: faster than that, a flashing area is a
+  photosensitivity risk. The stars still twinkle every frame; a glyph that
+  small is not a flash. A whole-row background is what both renderers already
+  paint for a headerline. A reverse-video banner alone would have needed
+  per-cell backgrounds in virtual rows, which neither renderer paints.
 - **The tutor:** when a finish leaves every shipped lesson finished, eight
   rows of fireworks appear above the section view's first line. Rockets
   climb and burst for about two and a half seconds, then the sky settles on
@@ -506,7 +533,7 @@ Lesson 5's diff needs two files that differ, so it too is taught without an
 exercise.
 
 LSP exercises (`gd`, `K`, `:lsp-rename`) need a running server, so they are
-`manual`: skip-only bonus exercises, outside the star count.
+`manual`: skip-only bonus exercises, outside the diamond count.
 
 ---
 

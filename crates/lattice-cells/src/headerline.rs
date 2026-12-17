@@ -38,8 +38,8 @@ pub struct HeaderlineRow {
     /// be hidden instead of returning an empty cell slice).
     pub cells: Arc<[Cell]>,
     /// Override the renderer's sticky-row background.  `None` → renderer uses
-    /// the theme-defined header background.  `Some(0xRRGGBB)` → hard-coded
-    /// colour (e.g. tutor's retro palette).
+    /// the theme-defined header background.  `Some(0xRRGGBB)` → that
+    /// colour (e.g. the tutor's `tutor.headerline`).
     pub bg: Option<u32>,
 }
 

@@ -15,7 +15,7 @@ primitive), and to `multibuffer-views.md` (§6 first production consumer).
 A buffer's header is a read-only sticky row anchored above line 0,
 pinned to the viewport. Many subsystems produce content for this row:
 
-- **Tutor mode** — lesson name, score, timer.
+- **Tutor mode** — lesson, exercise, par and score.
 - **Multibuffer search** — scan progress ("searching 42 files..."),
   completion status.
 - **LSP session** — "Initializing..." / "Ready" / "Error" status.
@@ -80,13 +80,14 @@ render surface.
 The trait is the load-bearing abstraction. Two paths feed it:
 
 1. **`SimpleHeaderlineHandle<S>`** — for modes that own dedicated
-   header state (tutor, multibuffer search). Zero boilerplate: the
+   header state (multibuffer search). Zero boilerplate: the
    handle wraps the state, stores a renderer closure, and bumps
    version on update.
 
 2. **Direct `Headerline` impl** — for modes whose header is a view
-   into existing state (LSP session, VCS context) or for WASM plugin
-   shims that wrap a WIT callback. Avoids state duplication.
+   into existing state (LSP session, VCS context), for one that
+   resolves its colours through the theme (magit, tutor), or for WASM
+   plugin shims that wrap a WIT callback. Avoids state duplication.
 
 `HeaderlineProvider` wraps any `Headerline` impl and registers as a
 `VirtualRowProvider` (the underlying sticky-row primitive from
@@ -107,8 +108,8 @@ pub struct HeaderlineRow {
 `cells` is the row content — the same `Arc<[Cell]>` shape that backs
 `CellRow`, so renderers paint headerlines through the existing fast
 path. `bg: None` means the renderer picks the theme-defined sticky-row
-background; `bg: Some(0xRRGGBB)` overrides it (tutor's retro palette
-does this).
+background; `bg: Some(0xRRGGBB)` overrides it (the tutor
+does this, with its own theme element).
 
 ### 3.2 `Headerline` trait
 
@@ -196,7 +197,6 @@ The provider can be constructed either from a `SimpleHeaderlineHandle`
 Use this when the mode has **dedicated header state** that doesn't
 live elsewhere. Examples:
 
-- **Tutor mode** — `TutorViewState` with lesson info, score, timer.
 - **Multibuffer search** — `HeaderlineStatus` with file count, match
   count, scan progress.
 
@@ -205,8 +205,8 @@ Pattern:
 ```rust
 // In mode boot:
 let handle = SimpleHeaderlineHandle::new(
-	TutorViewState::default(),
-	render_tutor_headerline,  // closure in the mode
+	MyViewState::default(),
+	render_my_headerline,  // closure in the mode
 );
 let provider = handle.provider(PROVIDER_ID);
 register_virtual_row_provider(provider);
@@ -215,10 +215,9 @@ register_virtual_row_provider(provider);
 buffer.set_headerline_handle(handle.clone());
 
 // Later, on state change:
-if let Some(handle) = buffer.get_headerline_handle::<TutorViewState>() {
+if let Some(handle) = buffer.get_headerline_handle::<MyViewState>() {
 	handle.update(|s| {
-		s.score += 10;
-		s.timer = elapsed;
+		s.done += 1;
 	});
 }
 ```
@@ -228,8 +227,12 @@ Benefit: no manual version management; the handle owns versioning.
 ### Path 2: Direct `Headerline` impl (existing state)
 
 Use this when the header is a **view into existing state**, or when
-the producer is a WASM plugin. Examples:
+the producer is a WASM plugin, or when its colours are theme elements.
+A theme-live row resolves them in `render()` and folds the theme's
+resolved version into `version()`, so `:colorscheme` repaints it.
+Examples:
 
+- **Magit and tutor modes** — `MagitHeaderline`, `TutorHeaderline`.
 - **LSP mode** — the session struct carries ready/error/initializing
   flags. Implement `Headerline` directly on the session.
 - **Plugin provider** — the plugin's WIT result is wrapped in a

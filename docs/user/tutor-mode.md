@@ -1,5 +1,5 @@
 ---
-summary: "The interactive tutor: lessons that check your work, move you on when it is right, and score each exercise in stars against a par."
+summary: "The interactive tutor: lessons that check your work, move you on when it is right, and score each exercise in diamonds against a par."
 related: [modal-editing, modes, help]
 ---
 
@@ -84,7 +84,7 @@ lesson). It counts as **done early** when you get to it.
 
 One exercise cannot be checked here: lesson 5's language-server bonus, which
 needs a server for your own code. The headerline marks it `(<C-s> when done)`.
-Try it, then press `<C-s>`. It is outside the star count.
+Try it, then press `<C-s>`. It is outside the diamond count.
 
 - `<C-s>` skips the current exercise. It scores nothing. When that was the
   section's last exercise, the next section opens.
@@ -97,49 +97,57 @@ Try it, then press `<C-s>`. It is outside the star count.
 If you delete an exercise's `--->` label, the tutor cannot find the exercise.
 The headerline says so: `:tutor N` restarts the lesson.
 
-## Par and stars
+## Par and diamonds
 
 Every checked exercise has a **par**: the number of moves the reference answer
 takes. A move is a key you press, plus the odd step a key takes on its own
 (`V` and `c` each count one more). Keys a macro replays are free: `@a` costs
 what it takes to type it. Beat par and you score more:
 
-| Moves | Stars | Points |
+| Moves | Diamonds | Points |
 |---|---|---|
-| fewer than par | ★★★ under par | 350 |
-| par | ★★★ | 300 |
-| up to twice par | ★★ | 200 |
-| more | ★ | 100 |
-| done early | ★ | 100 |
+| fewer than par | ◆◆◆ under par | 350 |
+| par | ◆◆◆ | 300 |
+| up to twice par | ◆◆◇ | 200 |
+| more | ◆◇◇ | 100 |
+| done early | ◆◇◇ | 100 |
 | skipped | | 0 |
 
 An exercise you mark done with `<C-s>` (the unchecked kind) scores nothing and
-earns no stars, so it does not count against you either. Take more than twice
+earns no diamonds, so it does not count against you either. Take more than twice
 par and the exercise's **hint** appears.
 
 ## The headerline
 
 ```
- ✓ ★★☆ 6/4 │ TUTOR 2·3/9  Uppercase "wrong"  par 5 │ ★ 5/21  SCORE 500  HI 1800
+ ✓ ◆◆◇ 6/4 │ TUTOR 2·3/9  Uppercase "wrong"  par 5 │ ◆ 5/21  SCORE 500  HI 1800
 ```
 
-- **`✓ ★★☆ 6/4`**: how the exercise you just finished went, in stars and
+- **`✓ ◆◆◇ 6/4`**: how the exercise you just finished went, in diamonds and
   moves against par (or `done early`, `done`, `↷ skipped`). It shows until
   your next key.
 - **`TUTOR 2·3/9`**: lesson 2, exercise 3 of 9, then its title and par. On a
   section with nothing left to do it reads `TUTOR 2  <section>  │ <C-j> next
   section` instead.
-- **`★ 5/21`**: stars so far, out of what the lesson can give.
+- **`◆ 5/21`**: diamonds so far, out of what the lesson can give.
 - **`SCORE`**: this run's score. **`HI`**: your best score for this lesson,
   kept between sessions.
-- When the hint is due it takes the place of the stars and score.
+- When the hint is due it takes the place of the diamonds and score.
+
+The headerline takes its colours from your colorscheme, and `:colorscheme`
+repaints it live. Its theme elements are `tutor.headerline` (the row's
+background) and, for its parts, `tutor.headerline.label`, `.value`, `.title`,
+`.key`, `.gem`, `.score`, `.good`, `.muted`, `.hint`, `.warn`, `.win` and
+`.frame` (the separators). Override them as you would any other element.
 
 When the last exercise ends, the headerline shows the **lesson card**:
-`*** LESSON 2 CLEAR ***`, your stars, how many you did, your score and high
+`*** LESSON 2 CLEAR ***`, your diamonds, how many you did, your score and high
 score, and `NEW RECORD!` when you beat it. Press `<CR>` (or `<C-s>`) to open
 the next lesson. After lesson 7 it shows `*** ALL LESSONS CLEAR ***`.
 
-Finishing a lesson makes its banner twinkle for a moment. Finish every lesson
+Finishing a lesson flashes the headerline: for about three seconds the whole
+row steps through the theme's bright colours while its banner twinkles, then
+it settles on the card. Finish every lesson
 and the tutor sets off fireworks above the lesson, then leaves a banner with
 your total. A lesson counts as finished once you reach its card, even if you
 skipped your way there. You get the fireworks again each time you finish
@@ -154,7 +162,7 @@ seconds.
 
 `:tutor` picks up where you left off, in this session or a later one: the
 same lesson, the section you were reading, the exercise you were on, the
-stars and score so far, and the lesson's text with your edits. It says where
+diamonds and score so far, and the lesson's text with your edits. It says where
 it put you: `tutor: back at lesson 3, exercise 3.4`. If you had finished a
 lesson, it opens the next one. Once you finish lesson 7 it starts over at
 lesson 1.

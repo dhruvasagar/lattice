@@ -26,20 +26,20 @@ try again.
 The bar above the text shows where you are:
 
 ```
- ✓ ★★★ 19/19 │ TUTOR 1·2/11  Move with l and delete with x  par 16 │ ★ 3/30  SCORE 300
+ ✓ ◆◆◆ 19/19 │ TUTOR 1·2/11  Move with l and delete with x  par 16 │ ◆ 3/30  SCORE 300
 ```
 
-- `✓ ★★★ 4/4`: how the exercise you just finished went, in stars and moves
+- `✓ ◆◆◆ 4/4`: how the exercise you just finished went, in diamonds and moves
   against its par, until your next key
 - `TUTOR 1·2/11`: lesson 1, exercise 2 of 11, its title and its **par**: the
   moves the reference answer takes
-- `★ 3/30`: stars so far, out of what the lesson can give
+- `◆ 3/30`: diamonds so far, out of what the lesson can give
 - `SCORE`: this run's score; once you have finished the lesson, `HI` shows your
   best
 
 Each key is a move, and a few count as two because they set off a second step
-(`v` starts Visual mode, then extends the selection). At par you earn three stars and 300 points; beat par
-and you earn 350. Within twice par is two stars, more than that one. Take more
+(`v` starts Visual mode, then extends the selection). At par you earn three diamonds and 300 points; beat par
+and you earn 350. Within twice par is two diamonds, more than that one. Take more
 than twice par and a hint appears in the headerline. Par is a target, not a
 rule: some exercises have a shorter way than the one this lesson teaches.
 

@@ -41,8 +41,13 @@ lattice_config::options! {
 /// Time between frames.
 pub const FRAME: Duration = Duration::from_millis(90);
 
-/// Frames the banner twinkles for, about a second and a half.
-pub const SPARKLE_FRAMES: u32 = 16;
+/// Frames a cleared lesson's headerline flashes for, about three seconds.
+pub const SPARKLE_FRAMES: u32 = 32;
+
+/// Frames the flash holds each colour for. At [`FRAME`] apiece that is a
+/// change every 360 ms, under the three a second that can trigger
+/// photosensitive seizures.
+pub const FLASH_STEP: u32 = 4;
 
 /// Frames the fireworks play for, about two and a half seconds. The last
 /// one is the still banner that stays.
@@ -59,7 +64,8 @@ pub const SKY_ROWS: usize = 8;
 /// block lines up with the text under it.
 pub const SKY_COLS: usize = 72;
 
-/// The sky's background, the headerline's.
+/// The sky's background: a night sky, whatever the theme, so the
+/// fireworks' colours read the same on every colorscheme.
 const SKY_BG: u32 = 0x0a0a1a;
 
 /// Provider-id tag for the fireworks rows (`"tutor_sk"`), xored with the
@@ -71,12 +77,6 @@ pub const SKY_PROVIDER_TAG: u64 = 0x7475_746F_725F_736B;
 pub fn sparkle_stars(frame: u32) -> &'static str {
     const STARS: [&str; 6] = ["✦✧✦", "✧★✧", "★✦★", "✧✦✧", "✦★✦", "★✧★"];
     STARS[frame as usize % STARS.len()]
-}
-
-/// A twinkling banner's colour on `frame`.
-pub fn sparkle_colour(frame: u32) -> u32 {
-    const COLOURS: [u32; 5] = [0x00ff88, 0xffd700, 0xff00ff, 0x88ccff, 0xffcc66];
-    COLOURS[frame as usize % COLOURS.len()]
 }
 
 /// What the settled sky says.
@@ -392,6 +392,12 @@ mod tests {
         for frame in [0, 7, 19, SKY_FRAMES - 1] {
             assert_eq!(sky_frame(frame, &totals()), sky_frame(frame, &totals()));
         }
+    }
+
+    #[test]
+    fn the_flash_changes_colour_under_three_times_a_second() {
+        let per_change = FRAME * FLASH_STEP;
+        assert!(per_change.as_millis() > 333, "{per_change:?}");
     }
 
     #[test]

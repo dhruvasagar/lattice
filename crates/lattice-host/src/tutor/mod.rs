@@ -12,8 +12,8 @@ pub mod session;
 pub use celebrate::{Celebration, Fireworks, SkyTotals, TutorAnimations};
 pub use lessons::{LESSONS, ShippedLesson, shipped_lesson};
 pub use mode::{
-    ACTION_CARD_NEXT, TUTOR_PROVIDER_TAG, TutorCard, TutorHeaderlineState, TutorMode,
-    TutorViewState, register_tutor_actions, register_tutor_modes, render_tutor_headerline,
+    ACTION_CARD_NEXT, TUTOR_PROVIDER_TAG, Tone, TutorCard, TutorHeaderline, TutorHeaderlineHandle,
+    TutorHeaderlineState, TutorMode, TutorViewState, register_tutor_actions, register_tutor_modes,
 };
 pub use progress::{TutorProgress, fingerprint, progress_path};
 pub use scores::{TutorScores, default_scores_path, enable_persistence, persistence_enabled};

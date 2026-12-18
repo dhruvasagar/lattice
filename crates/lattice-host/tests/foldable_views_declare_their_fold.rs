@@ -45,6 +45,9 @@ const ALLOWED: &[&str] = &[
     "crates/lattice-keymap/src/keymap_entry.rs",
     // Insert-mode surfaces: completion / snippet / command-line `<Tab>`.
     "crates/lattice-snippet/src/modes.rs",
+    // `inline-suggestion-mode` takes the ghost text at the cursor. Insert
+    // mode only, and its layer exists only while a suggestion shows.
+    "crates/lattice-mode/src/modes/inline_suggestion.rs",
     "crates/lattice-host/src/command_line_mode.rs",
     "crates/lattice-host/src/command_line_expand_mode.rs",
     // A prompt's `<Tab>` completes the word at the cursor from the words the

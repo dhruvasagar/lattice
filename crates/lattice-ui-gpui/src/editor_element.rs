@@ -470,12 +470,11 @@ pub(crate) struct EditorElement {
     /// cache — it is cursor-transient, like the cursor / underline
     /// overlays.
     pub(crate) inline_diag_summary: Option<InlineDiagSummary>,
-    /// Ghost text — `(line, text, 0xRRGGBB)` — drawn italic after the
-    /// end of the cursor's line. Active pane only; the host decides
-    /// whether there is any (`CompletionRenderState::ghost`). An
-    /// end-of-row overlay
-    /// like the fold summary, so it never widens the row.
-    pub(crate) ghost_text: Option<(u32, String, u32)>,
+    /// Ghost text — `(line, byte, text, 0xRRGGBB)` — drawn italic at
+    /// the cursor, the rest of the row moved right by its width (see
+    /// [`GhostSplit`]). Active pane only; the host decides whether there
+    /// is any (`CompletionRenderState::ghost`).
+    pub(crate) ghost_text: Option<(u32, u32, String, u32)>,
     /// S4.1 (2026-05-27): cell-grid substrate snapshot. Populated
     /// from `render_state.cells.matrix.load_full()` for the active
     /// pane; `None` for inactive panes (the cells worker publishes
@@ -990,6 +989,8 @@ pub(crate) struct EditorElementPrepaintState {
     /// meaning as [`Self::inline_diag_overlay`]. Painted past the
     /// row's advance so the trailer never joins the column model.
     fold_summary_overlays: Vec<(usize, u32, ShapedLine)>,
+    /// The suggestion drawn at the cursor, if one shows on a visible row.
+    ghost: Option<GhostSplit>,
     /// DB.4-gpui: the parsed dashboard branding composition, if the
     /// viewport holds a `BrandingBlock` virtual-row group. `paint` draws
     /// it as a 2-D composition (quad mark + shaped wordmark) over the
@@ -2637,7 +2638,7 @@ impl Element for EditorElement {
         // Anchored to the LAST visible row of the head line so the
         // summary trails the whole heading when it wraps, matching the
         // diagnostic summary's `rposition`.
-        let mut fold_summary_overlays: Vec<(usize, u32, ShapedLine)> = self
+        let fold_summary_overlays: Vec<(usize, u32, ShapedLine)> = self
             .gutter
             .iter()
             .filter_map(|meta| {
@@ -2682,43 +2683,66 @@ impl Element for EditorElement {
                 Some((row, end_col, shaped))
             })
             .collect();
-        // Ghost text rides the same list — it is the
-        // same thing, text trailing a row past its last column. A line
-        // cannot be both a closed fold's head and the line being typed
-        // on, so the two never land on one row.
-        if let Some((line, text, color)) = self.ghost_text.as_ref()
-            && let Some(row) = row_meta.iter().rposition(|(l, _)| l == line)
-        {
-            let total_cols = self
-                .cell_matrix
-                .as_ref()
-                .and_then(|m| m.row_at_source_line(*line))
-                .map(|r| r.col_count())
-                .unwrap_or(0);
-            let end_col = if wrap_width == 0 {
-                total_cols
-            } else {
+        // Ghost text, drawn inside its row: the row's own text is shaped
+        // again either side of it for the paths that paint shaped text,
+        // and the cell path splits its cells at the same column.
+        let ghost = self
+            .ghost_text
+            .as_ref()
+            .and_then(|(line, byte, text, color)| {
+                let first = row_meta.iter().position(|(l, _)| l == line)?;
+                // A scaled heading row paints in pieces of its own; it gets
+                // no suggestion rather than one drawn over its title.
+                if row_split.get(first).is_some_and(|s| s.is_some()) {
+                    return None;
+                }
+                let line_text = row_meta[first].1.clone();
+                let coords = inlay_offsets_per_row
+                    .get(first)
+                    .cloned()
+                    .unwrap_or_default();
+                let at_col = byte_to_combined_col(&line_text, *byte as usize, &coords) as u32;
+                let rows = row_meta[first..]
+                    .iter()
+                    .take_while(|(l, _)| l == line)
+                    .count();
+                let segments = &row_segment[first..first + rows];
+                let (offset, col) = ghost_place(at_col, wrap_width, leftcol, segments)?;
+                let row = first + offset;
+                let (combined, runs, _) = build_runs(&line_text, 0, *line);
+                let total = combined.chars().count();
                 let seg = row_segment.get(row).copied().unwrap_or(0);
-                total_cols.saturating_sub(seg.saturating_mul(wrap_width))
-            };
-            let mut italic = font.clone();
-            italic.style = gpui::FontStyle::Italic;
-            let runs = vec![TextRun {
-                len: text.len(),
-                font: italic,
-                color: rgb(*color).into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }];
-            let shaped = window.text_system().shape_line(
-                SharedString::from(text.clone()),
-                font_size,
-                &runs,
-                None,
-            );
-            fold_summary_overlays.push((row, end_col, shaped));
-        }
+                let (lo, hi) = shaped_char_range(total, seg, wrap_width, leftcol, false);
+                let split = (at_col as usize).clamp(lo, hi);
+                let shape = |text: String, runs: Vec<TextRun>, size: Pixels| {
+                    window
+                        .text_system()
+                        .shape_line(SharedString::from(text), size, &runs, None)
+                };
+                let (t, r) = slice_runs_to_char_range(&combined, &runs, lo, split);
+                let before = shape(t, r, font_size);
+                let (t, r) = slice_runs_to_char_range(&combined, &runs, split, hi);
+                let after = shape(t, r, font_size);
+                let mut italic = font.clone();
+                italic.style = gpui::FontStyle::Italic;
+                let ghost_runs = vec![TextRun {
+                    len: text.len(),
+                    font: italic,
+                    color: rgb(*color).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }];
+                let shaped = shape(text.clone(), ghost_runs, font_size);
+                Some(GhostSplit {
+                    row,
+                    col,
+                    cell: (split - lo) as u32,
+                    shaped,
+                    before,
+                    after,
+                })
+            });
 
         EditorElementPrepaintState {
             shaped_text,
@@ -2741,6 +2765,7 @@ impl Element for EditorElement {
             row_split,
             inline_diag_overlay,
             fold_summary_overlays,
+            ghost,
             branding: build_branding_paint(&branding_rows),
             media: {
                 let paints = build_media_paints(&media_rows);
@@ -2830,8 +2855,17 @@ impl Element for EditorElement {
                 _ => 1.0,
             }
         };
+        // Columns after the suggestion's are drawn past it.
+        let ghost_shift = prepaint
+            .ghost
+            .as_ref()
+            .map(|g| (g.row, g.col, g.shaped.width));
         let col_x = |i: usize, col: u32| -> Pixels {
-            column_origin_x(row_scales.get(i), col, text_origin_x, advance, leftcol)
+            let x = column_origin_x(row_scales.get(i), col, text_origin_x, advance, leftcol);
+            match ghost_shift {
+                Some((row, at, width)) if row == i && col > at => x + width,
+                _ => x,
+            }
         };
         // F.2: with variable row height the cumulative stack of
         // `viewport_height` rows can exceed the pane (the host still
@@ -3131,30 +3165,38 @@ impl Element for EditorElement {
                                             !ligatures
                                         }
                                         _ => {
-                                            if ligatures {
-                                                crate::paint_cells::paint_cells_row_bg_only(
-                                                    seg_cells,
-                                                    origin,
-                                                    advance,
-                                                    row_h(i),
-                                                    window,
-                                                );
-                                                false
-                                            } else {
-                                                crate::paint_cells::paint_cells_row(
-                                                    seg_cells,
-                                                    origin,
-                                                    advance,
-                                                    row_h(i),
-                                                    prepaint.text_ascent,
-                                                    &prepaint.font,
-                                                    prepaint.font_size,
-                                                    self.theme.foreground,
-                                                    &self.glyph_resolver,
-                                                    window,
-                                                );
-                                                true
+                                            let ghost = prepaint
+                                                .ghost
+                                                .as_ref()
+                                                .filter(|g| g.row == i)
+                                                .map(|g| (g.cell as usize, g.shaped.width));
+                                            for (cells, at) in
+                                                split_at_ghost(seg_cells, origin, advance, ghost)
+                                            {
+                                                if ligatures {
+                                                    crate::paint_cells::paint_cells_row_bg_only(
+                                                        cells,
+                                                        at,
+                                                        advance,
+                                                        row_h(i),
+                                                        window,
+                                                    );
+                                                } else {
+                                                    crate::paint_cells::paint_cells_row(
+                                                        cells,
+                                                        at,
+                                                        advance,
+                                                        row_h(i),
+                                                        prepaint.text_ascent,
+                                                        &prepaint.font,
+                                                        prepaint.font_size,
+                                                        self.theme.foreground,
+                                                        &self.glyph_resolver,
+                                                        window,
+                                                    );
+                                                }
                                             }
+                                            !ligatures
                                         }
                                     }
                                 }
@@ -3192,6 +3234,13 @@ impl Element for EditorElement {
                             let piece_y = line_y + (max_ad - piece_ad) * 0.5;
                             let piece_x = text_origin_x + sl.x_offset(p.start_col, advance);
                             let _ = p.shaped.paint(point(piece_x, piece_y), h, window, cx);
+                        }
+                    }
+                    _ if prepaint.ghost.as_ref().is_some_and(|g| g.row == i) => {
+                        if let Some(g) = prepaint.ghost.as_ref() {
+                            let after = ghost_after_x(origin.x, advance, g.cell, g.shaped.width);
+                            let _ = g.before.paint(origin, row_h(i), window, cx);
+                            let _ = g.after.paint(point(after, line_y), row_h(i), window, cx);
                         }
                     }
                     _ => {
@@ -3368,6 +3417,23 @@ impl Element for EditorElement {
                     pane = self.pane_idx,
                     error = ?err,
                     "fold summary ShapedLine::paint failed"
+                );
+            }
+        }
+
+        if let Some(g) = prepaint.ghost.as_ref() {
+            let line_y = row_top(g.row);
+            if line_y < pane_bottom
+                && let Err(err) =
+                    g.shaped
+                        .paint(point(col_x(g.row, g.col), line_y), row_h(g.row), window, cx)
+            {
+                tracing::warn!(
+                    target: "lattice_gpui::editor_element",
+                    row = g.row,
+                    pane = self.pane_idx,
+                    error = ?err,
+                    "ghost text ShapedLine::paint failed"
                 );
             }
         }
@@ -4141,6 +4207,63 @@ fn shaped_char_range(
         (leftcol as usize).min(total_chars)
     };
     (lo, total_chars)
+}
+
+/// Text suggested at the cursor (`CompletionRenderState::ghost`), drawn
+/// inside its row: the row's text after it moves right by its width, as
+/// every editor with inline suggestions draws them. The caret stays in
+/// front of it.
+struct GhostSplit {
+    /// The display row it is drawn in.
+    row: usize,
+    /// Its column, in the space `col_x` takes.
+    col: u32,
+    /// How many of the row's painted cells come before it.
+    cell: u32,
+    shaped: ShapedLine,
+    /// The row's own text either side of it, for the paths that paint
+    /// shaped text rather than cells.
+    before: ShapedLine,
+    after: ShapedLine,
+}
+
+/// Where a suggestion at display column `col` of a line goes: which of
+/// the line's display rows it lands in, by offset into `segments` (each
+/// row's wrap segment, in order), and its column there in the space
+/// `col_x` takes — the line's column with wrapping off, the row's own
+/// with it on. At a segment's end it stays in that row, where the caret
+/// is. `None` when panned off to the left.
+fn ghost_place(col: u32, wrap_width: u32, leftcol: u32, segments: &[u32]) -> Option<(usize, u32)> {
+    if wrap_width == 0 {
+        return (col >= leftcol && !segments.is_empty()).then_some((0, col));
+    }
+    let seg = col / wrap_width;
+    let offset = segments.iter().rposition(|s| *s <= seg)?;
+    let start = segments[offset].saturating_mul(wrap_width);
+    Some((offset, col - start))
+}
+
+/// The x the text after a suggestion starts at: `cell` cells into the
+/// row, plus the suggestion's width.
+fn ghost_after_x(origin_x: Pixels, advance: Pixels, cell: u32, width: Pixels) -> Pixels {
+    origin_x + advance * (cell as f32) + width
+}
+
+/// A row's cells either side of a suggestion — `ghost` is how many cells
+/// come before it and its width — each with the origin it is painted at.
+/// Without one, everything is in the first part.
+fn split_at_ghost(
+    cells: &[lattice_cells::Cell],
+    origin: gpui::Point<Pixels>,
+    advance: Pixels,
+    ghost: Option<(usize, Pixels)>,
+) -> [(&[lattice_cells::Cell], gpui::Point<Pixels>); 2] {
+    let Some((at, width)) = ghost else {
+        return [(cells, origin), (&[], origin)];
+    };
+    let (before, after) = cells.split_at(at.min(cells.len()));
+    let after_x = ghost_after_x(origin.x, advance, before.len() as u32, width);
+    [(before, origin), (after, point(after_x, origin.y))]
 }
 
 fn segment_char_range(total_chars: usize, seg: u32, wrap_width: u32) -> (usize, usize) {
@@ -5018,6 +5141,37 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_suggestion_lands_in_the_row_holding_its_column() {
+        // Unwrapped: the line's one row, at the line's column.
+        assert_eq!(ghost_place(5, 0, 0, &[0]), Some((0, 5)));
+        assert_eq!(ghost_place(5, 0, 2, &[0]), Some((0, 5)), "col_x pans");
+        assert_eq!(ghost_place(5, 0, 10, &[0]), None, "panned off");
+        // Wrapped at 10: the row's own column.
+        assert_eq!(ghost_place(15, 10, 0, &[0, 1]), Some((1, 5)));
+        assert_eq!(ghost_place(3, 10, 0, &[0, 1]), Some((0, 3)));
+        // At the end of a full last segment the caret is on that row.
+        assert_eq!(ghost_place(20, 10, 0, &[0, 1]), Some((1, 10)));
+        // Rows cut off by the pane's height: the last one shown.
+        assert_eq!(ghost_place(25, 10, 0, &[0]), Some((0, 25)));
+    }
+
+    #[test]
+    fn the_cells_after_a_suggestion_move_right_by_its_width() {
+        let cells = [lattice_cells::Cell::BLANK; 6];
+        let origin = point(px(10.), px(4.));
+        let [(before, at0), (after, at1)] =
+            split_at_ghost(&cells, origin, px(8.), Some((2, px(24.))));
+        assert_eq!((before.len(), after.len()), (2, 4));
+        assert_eq!(at0, origin);
+        assert_eq!(at1, point(px(10. + 16. + 24.), px(4.)));
+
+        let [(all, _), (none, _)] = split_at_ghost(&cells, origin, px(8.), None);
+        assert_eq!((all.len(), none.len()), (6, 0));
+        let [(all, _), (none, _)] = split_at_ghost(&cells, origin, px(8.), Some((9, px(24.))));
+        assert_eq!((all.len(), none.len()), (6, 0), "at the end of the row");
+    }
 
     /// A block visible for two hundred frames must start ONE decode,
     /// not two hundred. `claim` is what makes prepaint's dispatch idempotent.

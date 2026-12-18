@@ -3163,7 +3163,7 @@ impl EditorView {
             .any(|m| *m == lattice_lsp::modes::LspDiagnosticsMode::mode_id());
         // Ghost text, on the focused pane's cursor line: the host decides
         // whether there is any.
-        let ghost_text: Option<(u32, String, u32)> = render_state
+        let ghost_text: Option<(u32, u32, String, u32)> = render_state
             .completion
             .ghost
             .as_ref()
@@ -3173,7 +3173,7 @@ impl EditorView {
                     .get(theme_ids.ghost_text)
                     .fg
                     .map_or(0x6c7086, |c| c.to_rgb_u32(0x6c7086));
-                (ghost.line, ghost.first.to_string(), color)
+                (ghost.line, ghost.byte, ghost.first.to_string(), color)
             });
         let inline_diag_summary: Option<crate::editor_element::InlineDiagSummary> =
             if is_active && diag_mode_on {

@@ -117,6 +117,12 @@ GF.3 (language-aware lookup) 📝. Design:
 [`../architecture/goto-file.md`](../architecture/goto-file.md). See
 [`slice-plans/goto-file.md`](slice-plans/goto-file.md).
 
+🚧 **Inline suggestions (GT series).** Ghost text at the cursor, from
+snippets and from a model (`:llm-complete`), through one
+`inline-suggestion-mode`. Design:
+[`../architecture/inline-suggestion.md`](../architecture/inline-suggestion.md).
+See [`slice-plans/inline-suggestion.md`](slice-plans/inline-suggestion.md).
+
 ✅ **Form buffers (FM series).** One lifecycle for every buffer that is a
 form to submit (commit, note, rebase todo, capture, system prompt,
 customize, oil, issue draft): the mode supplies submit and discard

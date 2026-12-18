@@ -68,7 +68,8 @@ follow-on.
 
 Non-goals (deferred to follow-up):
 
-- AI / Copilot-style multi-line ghost text.
+- AI / Copilot-style multi-line ghost text. Not a popup concern: it is
+  [`inline-suggestion.md`](inline-suggestion.md).
 - "Smart completion" type-aware filtering (JetBrains
   Ctrl+Shift+Space).
 - Postfix templates (`.var`, `.if`).
@@ -606,9 +607,10 @@ With `completion.ghost_text` on (off by default), the rest of
 the top candidate is shown dim after the cursor, when the
 cursor is at the end of its line. The host decides whether
 there is any and publishes it as
-`CompletionRenderState::ghost_suffix`; both renderers only
-draw it. Multi-line proposals are out of scope for v1; the
-popup is the primary surface.
+`CompletionRenderState::ghost`; both renderers only draw it.
+Suggestions made without the popup, and of several lines, are
+[`inline-suggestion.md`](inline-suggestion.md), which draws
+through the same value.
 
 ---
 

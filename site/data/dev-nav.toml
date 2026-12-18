@@ -287,6 +287,7 @@ docs = [
   "architecture/lsp-architecture",
   "notes/lsp-features",
   "architecture/insert-completion",
+  "architecture/inline-suggestion",
   "architecture/completion-pipeline-unification",
   "architecture/treesitter-context",
   "architecture/error-list",

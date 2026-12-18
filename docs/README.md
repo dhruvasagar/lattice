@@ -60,6 +60,7 @@ listed, by area, in the website's dev docs (`site/data/dev-nav.toml`).
 | [keymap-architecture.md](dev/architecture/keymap-architecture.md)| Layered keymap registry, chord trie, dispatch.                                                  |
 | [lsp-architecture.md](dev/architecture/lsp-architecture.md)      | LSP supervisor / actor / client, attach lifecycle, capability gating.                          |
 | [insert-completion.md](dev/architecture/insert-completion.md)    | Insert-mode completion: sources, ranking, popup, ghost text.                                   |
+| [inline-suggestion.md](dev/architecture/inline-suggestion.md)    | Ghost text at the cursor: one mode fed by sources (snippets, the LLM), its keys, drawing and lifecycle. |
 | [plugin-host.md](dev/architecture/plugin-host.md)                | Plugin host design fragment: the exercised-trait → WIT-mirror spine, capability/security model, per-seam rationale. |
 | [plugin-observability.md](dev/architecture/plugin-observability.md) | Plugin boundary-trace observability: the tracer, the gated hot-path grammar seam, the `*plugin-trace*` views, `plugin.trace-level`, `wasi:logging`. |
 | [plugin-treesitter-seam.md](dev/architecture/plugin-treesitter-seam.md) | **v1 foundational** plugin↔tree-sitter query seam: point-in-time snapshot, node/cursor resources, host-side queries. Unlocks structural plugins (motions/text-objects/folds). |

@@ -642,7 +642,10 @@ may catch up. `:llm-stop` works everywhere and `<C-c>` in a chat. The chat
 headerline carries model, profile (`*` when overridden), state, tokens and cost; the
 modeline carries only whether a request is running.
 
-**Not in v1:** ghost-text completion, images, org-specific branching or per-heading
+Completion at the cursor (`:llm-complete`) is a suggestion source; its contract is
+[`inline-suggestion.md`](inline-suggestion.md) §7.
+
+**Not in v1:** images, org-specific branching or per-heading
 settings, and OAuth for remote MCP servers (a token from an environment variable or
 command works).
 

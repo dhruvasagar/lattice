@@ -28,13 +28,16 @@ use lattice_grammar::registry::{ActionSpec, CommandRegistry, ExCommandSpec, Surf
 use lattice_mode::modes::inline_suggestion::{
     InlineSuggestion, InlineSuggestionsHandle, InlineTicket,
 };
-use lattice_mode::{ActionHandler, BufferStoreHandle};
+use lattice_mode::{ActionHandler, BufferStoreHandle, SubsystemBoot};
 use lattice_protocol::position::{Position, Range};
 
 use super::chat::LlmChatsHandle;
 use super::config::{ChosenModel, resolve_key};
 use super::operators::{echo, refusal};
-use super::options::{DEFAULT_COMPLETE_CONTEXT, LlmCompleteContextBytes, LlmCompleteModel};
+use super::options::{
+    DEFAULT_COMPLETE_CONTEXT, LlmCompleteAuto, LlmCompleteContextBytes, LlmCompleteDelay,
+    LlmCompleteModel,
+};
 use super::rewrite::unwrap_fence;
 use super::sink::LlmInlineHandle;
 use super::{
@@ -227,6 +230,17 @@ impl LlmComplete {
     /// Ask for a completion at `at` in `buffer`. Returns at once: the answer
     /// shows when it comes. `Err` says why nothing was sent.
     pub fn ask(self: &Arc<Self>, buffer: BufferId, at: Position) -> Result<(), Effect> {
+        self.ask_with(buffer, at, false)
+    }
+
+    /// [`Self::ask`]; an `auto` request, which nobody asked for, says nothing
+    /// when it fails or finds nothing and is labelled so in `:llm-requests`.
+    fn ask_with(
+        self: &Arc<Self>,
+        buffer: BufferId,
+        at: Position,
+        auto: bool,
+    ) -> Result<(), Effect> {
         if let Some(refused) = refusal(&self.chats, Some(&self.store), buffer) {
             return Err(refused);
         }
@@ -284,7 +298,7 @@ impl LlmComplete {
         let ticket = self.slot.begin(buffer, at, &text);
         let this = self.clone();
         self.chats.runtime().spawn(async move {
-            let Some(outcome) = this.run(buffer, chosen, fim, request, &ticket).await else {
+            let Some(outcome) = this.run(buffer, chosen, fim, request, &ticket, auto).await else {
                 return;
             };
             let notice = match outcome {
@@ -304,6 +318,10 @@ impl LlmComplete {
                 }
                 Err(why) => echo(EchoLevel::Error, format!("llm: no suggestion: {why}")),
             };
+            if auto {
+                tracing::debug!(?notice, "llm: an automatic completion found nothing");
+                return;
+            }
             this.notices.send(vec![notice]);
         });
         Ok(())
@@ -318,6 +336,7 @@ impl LlmComplete {
         fim: Option<Arc<dyn Provider>>,
         request: LlmRequest,
         ticket: &InlineTicket,
+        auto: bool,
     ) -> Option<Result<(String, StopReason), String>> {
         let provider = chosen.provider;
         let cached = self
@@ -343,7 +362,7 @@ impl LlmComplete {
         let id = requests.start_with_key(
             RequestTarget {
                 buffer,
-                label: "complete".into(),
+                label: if auto { "complete (auto)" } else { "complete" }.into(),
             },
             request,
             fim.unwrap_or_else(|| provider.build()),
@@ -383,6 +402,77 @@ impl LlmComplete {
     fn key(&self) -> std::sync::MutexGuard<'_, Option<(String, ApiKey)>> {
         self.key.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// `llm.complete.delay`, while `llm.complete.auto` is on.
+fn auto_delay(config: Option<&ConfigRegistry>) -> Option<std::time::Duration> {
+    let config = config?;
+    if !*config.get_typed::<LlmCompleteAuto>()? {
+        return None;
+    }
+    let ms = config.get_typed::<LlmCompleteDelay>().map_or(500, |ms| *ms);
+    Some(std::time::Duration::from_millis(ms.max(0) as u64))
+}
+
+/// Whether `rest`, the line after the cursor, leaves room for a completion:
+/// nothing but closing brackets, quotes and punctuation, as an editor's
+/// auto-pairs leave after the cursor.
+fn only_closers(rest: &str) -> bool {
+    rest.chars().all(|c| {
+        c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | '`' | ';' | ',')
+    })
+}
+
+impl LlmComplete {
+    /// The idle gate's body: typing paused. Asks once, if the slot has a spot
+    /// and its file's line has room; a request that is refused or fails is
+    /// only logged.
+    fn ask_after_pause(self: &Arc<Self>) {
+        if auto_delay(self.config.as_deref()).is_none() {
+            return;
+        }
+        let Some((buffer, at)) = self.slot.idle_spot() else {
+            return;
+        };
+        // A file: not the command line, a chat's prompt or a scratch buffer,
+        // whose text is not code you meant to send.
+        if self.store.path_for(buffer).is_none() {
+            return;
+        }
+        let Some(document) = self.store.handle_for(buffer) else {
+            return;
+        };
+        let line = document.snapshot().buffer.line(at.line).unwrap_or_default();
+        if !only_closers(line.get(at.byte as usize..).unwrap_or("")) {
+            return;
+        }
+        if let Err(why) = self.ask_with(buffer, at, true) {
+            tracing::debug!(?why, "llm: an automatic completion was not sent");
+        }
+    }
+}
+
+/// `llm.complete.auto`: an idle gate that asks once typing pauses, armed by
+/// the slot each time typing leaves nothing showing. The gate lives as long
+/// as the slot, which holds the listener that arms it.
+pub fn install_auto(boot: &mut impl SubsystemBoot, complete: &LlmCompleteHandle) {
+    let gate = boot.idle_gate(
+        "llm-complete-auto",
+        Box::new({
+            let complete = complete.clone();
+            move || {
+                complete.ask_after_pause();
+                Vec::new()
+            }
+        }),
+    );
+    let config = complete.config.clone();
+    complete
+        .slot
+        .on_typing(Arc::new(move || match auto_delay(config.as_deref()) {
+            Some(delay) => gate.arm(tokio::time::Instant::now() + delay),
+            None => gate.disarm(),
+        }));
 }
 
 /// `<C-x><C-a>`: complete at the cursor, which is in Insert already.
@@ -522,6 +612,15 @@ mod tests {
     fn line_breaks_within_are_kept() {
         let at = around("fn f() {", "");
         assert_eq!(tidy("\n    y();\n}\n", &at), "\n    y();\n}");
+    }
+
+    #[test]
+    fn only_closing_text_after_the_cursor_leaves_room() {
+        assert!(only_closers(""));
+        assert!(only_closers(");\n"));
+        assert!(only_closers("\"}]  ,"));
+        assert!(!only_closers("x)"));
+        assert!(!only_closers(" + 1"));
     }
 
     #[test]

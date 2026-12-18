@@ -14,7 +14,7 @@ the lines below.
 | GT.5 | `:llm-complete` and `<C-x><C-a>` over the chat endpoint | ✅ |
 | GT.6 | Mid-line ghost in the GPUI window | ✅ |
 | GT.7 | Fill-in-the-middle endpoints (Mistral, DeepSeek, Ollama) via a provider's `fim_url` | ✅ |
-| GT.8 | `llm.complete.auto` | 📝 |
+| GT.8 | `llm.complete.auto` and `llm.complete.delay`; files only | ✅ |
 | GT.9 | Plugin sources (WIT `inline-source`) | ⛔ its own plugin-API release |
 | GT.10 | LSP `textDocument/inlineCompletion` | ⛔ until `lsp-types` carries it |
 
@@ -36,4 +36,5 @@ the lines below.
   cursor.
 
 Bench: the keystroke publish with a source registered and nothing to suggest,
-and with a suggestion being typed through (`dispatch_publish`).
+and with a suggestion being typed through (`dispatch_publish`). ✅ with GT.8,
+debug-build numbers in `benchmarks.md`; release numbers owed.

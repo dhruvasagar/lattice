@@ -367,6 +367,7 @@ pub fn install(
         });
     if let Some(complete) = &complete {
         super::complete::register(boot.commands_mut(), complete.clone());
+        super::complete::install_auto(boot, complete);
     }
     // LL.26: after the asks and rewrites, since `:'<,'>llm-menu` holds one.
     let store = boot.buffer_store().clone();

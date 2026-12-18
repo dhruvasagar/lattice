@@ -445,6 +445,29 @@ noticeable.
 
 ---
 
+## GT — an inline suggestion on the keystroke path (2026-12-18)
+
+A suggestion showing at the cursor costs each keystroke a reconcile of the
+slot (follow the typing, or end it) and, on publish, the ghost's first line
+plus a check of the immediate virtual-row providers, which rebuild the
+buffer's rows on the actor when the suggestion's further lines moved. Bench:
+`dispatch_publish/insert_keystroke_2000_{no_suggestion,typing_through_suggestion}`
+in `crates/lattice-host/benches/dispatch_publish.rs`: one character typed and
+deleted in Insert mode on a 2 000-line document, each followed by a publish;
+without a suggestion, and through a three-line one.
+
+| Two keystrokes and their publishes | Time (debug build) |
+|---|---|
+| no suggestion | 2.18 ms |
+| typing through a three-line suggestion | 2.23 ms |
+
+About 28 µs a keystroke in a debug build, under 3 % of the keystroke.
+Measured in a debug build only: the release build did not fit beside the
+other work on the machine that took these. Release numbers are owed; the
+ratio is what to watch.
+
+---
+
 ## SI.12 — mode range highlights on the publish path (2026-10-24)
 
 A live snippet's placeholders are tinted through a mode range-highlight

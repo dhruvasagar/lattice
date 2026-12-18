@@ -277,11 +277,17 @@ struct Offer {
     suggestion: InlineSuggestion,
 }
 
+/// Told that typing left nothing to show. See
+/// [`InlineSuggestions::on_typing`].
+pub type TypingListener = Arc<dyn Fn() + Send + Sync>;
+
 /// The one suggestion slot and its sources.
 #[derive(Default)]
 pub struct InlineSuggestions {
     inner: Mutex<Inner>,
     offers: OnceLock<InboundBus<Offer>>,
+    /// Apart from `inner`: a listener runs with the slot unlocked.
+    typing: Mutex<Vec<TypingListener>>,
 }
 
 impl std::fmt::Debug for InlineSuggestions {
@@ -381,16 +387,55 @@ impl InlineSuggestions {
         true
     }
 
+    /// Call `listener` on the actor after each edit typed in Insert mode
+    /// that leaves nothing showing and nothing asked for: the moment a source
+    /// that asks after a pause in typing starts its clock. It must return at
+    /// once. Listeners last as long as the slot.
+    pub fn on_typing(&self, listener: TypingListener) {
+        self.typing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(listener);
+    }
+
+    /// Where a suggestion could be asked for now: the active buffer and its
+    /// cursor, while in Insert mode with nothing showing, nothing asked for
+    /// and the completion popup closed.
+    pub fn idle_spot(&self) -> Option<(BufferId, Position)> {
+        let inner = self.lock();
+        let seen = inner.seen?;
+        (inner.live.is_none() && inner.pending.is_none() && !inner.hidden)
+            .then_some((seen.buffer, seen.cursor))
+    }
+
     /// Bring the slot in line with the buffer: shorten what was typed
     /// through, end what no longer fits, and ask the local sources when an
     /// edit left nothing showing. Answers whether a suggestion shows now.
     pub fn reconcile(&self, probe: &SessionProbe<'_>) -> bool {
+        let (showing, typed) = self.reconcile_locked(probe);
+        if typed {
+            let listeners = self
+                .typing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            for listener in listeners {
+                listener();
+            }
+        }
+        showing
+    }
+
+    /// [`Self::reconcile`] under the lock. Also answers whether typing left
+    /// nothing showing and nothing asked for.
+    fn reconcile_locked(&self, probe: &SessionProbe<'_>) -> (bool, bool) {
         let mut inner = self.lock();
+        let mut typed = false;
         if probe.modal != ModalState::Insert {
             inner.seen = None;
             inner.accepted = false;
             inner.clear();
-            return false;
+            return (false, false);
         }
         let snapshot = probe.document.snapshot();
         let now = Seen {
@@ -421,6 +466,7 @@ impl InlineSuggestions {
             let typing = edited && !std::mem::take(&mut inner.accepted);
             if typing && inner.live.is_none() && !probe.completion_popup {
                 inner.ask_local(probe, text);
+                typed = inner.live.is_none() && inner.pending.is_none();
             }
         }
         if inner.live.is_some() && (before != Some(now) || recheck) {
@@ -433,7 +479,7 @@ impl InlineSuggestions {
             inner.hidden = probe.completion_popup;
             inner.version += 1;
         }
-        inner.live.is_some() && !inner.hidden
+        (inner.live.is_some() && !inner.hidden, typed)
     }
 
     /// What to draw in `buffer`; `None` when nothing shows there.

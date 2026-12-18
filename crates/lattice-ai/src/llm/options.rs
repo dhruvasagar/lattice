@@ -367,6 +367,20 @@ lattice_config::options! {
     #[name("llm.complete.context_bytes")]
     #[validate(v_complete_context)]
     pub LlmCompleteContextBytes: i64 = DEFAULT_COMPLETE_CONTEXT;
+
+    /// Ask for a completion by itself once typing pauses in Insert mode, as
+    /// `<C-x><C-a>` would, in a file whose line has nothing after the cursor
+    /// but closing brackets, quotes and punctuation. Off by default: it sends
+    /// your code, and costs money, without a key being pressed. A failure is
+    /// not shown, only logged. Global only.
+    #[name("llm.complete.auto")]
+    pub LlmCompleteAuto: bool = false;
+
+    /// How long typing must pause before `llm.complete.auto` asks, in
+    /// milliseconds. Global only.
+    #[name("llm.complete.delay")]
+    #[validate(v_complete_delay)]
+    pub LlmCompleteDelay: i64 = 500;
 }
 
 /// `llm.complete.context_bytes` when nothing sets it: about 2,000 tokens.
@@ -378,6 +392,16 @@ fn v_complete_context(v: &i64) -> Result<(), String> {
     } else {
         Err(format!(
             "llm.complete.context_bytes must be between 256 and 1048576, not {v}"
+        ))
+    }
+}
+
+fn v_complete_delay(v: &i64) -> Result<(), String> {
+    if (50..=10_000).contains(v) {
+        Ok(())
+    } else {
+        Err(format!(
+            "llm.complete.delay must be between 50 and 10000 milliseconds, not {v}"
         ))
     }
 }

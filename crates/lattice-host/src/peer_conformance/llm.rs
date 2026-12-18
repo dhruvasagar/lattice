@@ -452,3 +452,86 @@ pub fn a_fim_provider_gets_the_text_either_side<P: PeerUnderTest>() {
     assert_eq!(sent[0]["suffix"], ";\n");
     assert!(sent[0].get("messages").is_none(), "{}", sent[0]);
 }
+
+/// A peer editing a scratch Rust file holding `text`, whose model completes
+/// with `said`; `llm.complete.auto` on when `auto`, with a short pause.
+fn typing_in_a_file<P: PeerUnderTest>(
+    text: &str,
+    said: &'static str,
+    auto: bool,
+) -> (P, Log, Runtime) {
+    let (mut peer, log, rt) = completing::<P>("", said);
+    let path = temp_dir("llm-auto").join("auto.rs");
+    std::fs::write(&path, text).expect("write the file");
+    press(&mut peer, &format!(":e {}<CR>", path.display()));
+    let mut set = |option: &str| {
+        peer.editor_mut().do_set(option);
+        peer.republish();
+    };
+    set("llm.complete.delay=50");
+    if auto {
+        set("llm.complete.auto");
+    }
+    (peer, log, rt)
+}
+
+/// Let typing pause past `llm.complete.delay`, and run what is due then, as
+/// the actor's timer would.
+fn pause<P: PeerUnderTest>(peer: &mut P) {
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let _ = peer.editor_mut().fire_idle_gates();
+    peer.republish();
+}
+
+/// What the model was sent, once anything sent has had time to arrive.
+fn sent_after_a_while(log: &Log) -> usize {
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    log.lock().unwrap().len()
+}
+
+/// With `llm.complete.auto` on, a pause in typing asks once, and the answer
+/// shows with no key pressed.
+pub fn auto_completion_asks_once_typing_pauses<P: PeerUnderTest>() {
+    let (mut peer, log, _rt) = typing_in_a_file::<P>("let total = \n", "s.sum();", true);
+    press(&mut peer, "Ax");
+    assert!(log.lock().unwrap().is_empty(), "nothing before the pause");
+    pause(&mut peer);
+    assert!(
+        settle_woken(&mut peer, |p| ghost(p).is_some()),
+        "the suggestion never showed: {}",
+        said(&peer)
+    );
+    assert_eq!(ghost(&peer).as_deref(), Some("s.sum();"));
+    // Another pause with the suggestion showing asks nothing more.
+    pause(&mut peer);
+    assert_eq!(sent_after_a_while(&log), 1, "one request per pause");
+    press(&mut peer, "<Tab>");
+    assert_eq!(text(&peer), "let total = xs.sum();\n");
+}
+
+/// `llm.complete.auto` is off unless set: typing and pausing sends nothing.
+pub fn auto_completion_is_off_by_default<P: PeerUnderTest>() {
+    let (mut peer, log, _rt) = typing_in_a_file::<P>("let total = \n", "s.sum();", false);
+    press(&mut peer, "Ax");
+    pause(&mut peer);
+    assert_eq!(sent_after_a_while(&log), 0);
+    assert_eq!(ghost(&peer), None);
+}
+
+/// Text after the cursor other than closing brackets and punctuation means
+/// the line is being edited, not written: a pause there asks nothing.
+pub fn auto_completion_waits_for_room_after_the_cursor<P: PeerUnderTest>() {
+    let (mut peer, log, _rt) = typing_in_a_file::<P>("total + 1\nf()\n", "y", true);
+    press(&mut peer, "ix");
+    pause(&mut peer);
+    assert_eq!(sent_after_a_while(&log), 0, "text follows the cursor");
+
+    press(&mut peer, "<Esc>j$ix");
+    pause(&mut peer);
+    assert!(
+        settle_woken(&mut peer, |p| ghost(p).is_some()),
+        "only `)` follows: {}",
+        said(&peer)
+    );
+    assert_eq!(log.lock().unwrap().len(), 1);
+}

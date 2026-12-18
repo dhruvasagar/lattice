@@ -118,8 +118,10 @@ GF.3 (language-aware lookup) 📝. Design:
 [`slice-plans/goto-file.md`](slice-plans/goto-file.md).
 
 🚧 **Inline suggestions (GT series).** Ghost text at the cursor, from
-snippets and from a model (`:llm-complete`), through one
-`inline-suggestion-mode`. Design:
+snippets and from a model (`:llm-complete`, by request or after a pause with
+`llm.complete.auto`, through a chat or fill-in-the-middle endpoint), through
+one `inline-suggestion-mode`. GT.1–GT.8 ✅ (2026-12-18); plugin sources
+(GT.9) and LSP inline completion (GT.10) ⛔ deferred. Design:
 [`../architecture/inline-suggestion.md`](../architecture/inline-suggestion.md).
 See [`slice-plans/inline-suggestion.md`](slice-plans/inline-suggestion.md).
 

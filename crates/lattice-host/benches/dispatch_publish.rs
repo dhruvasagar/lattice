@@ -43,6 +43,13 @@
 //!   four stops and their mirrors). The difference is what a live
 //!   snippet's placeholder tint adds to every publish.
 //!
+//! - `insert_keystroke_2000_{no_suggestion,typing_through_suggestion}` —
+//!   a character typed and deleted again in Insert mode, each followed by
+//!   the publish a keystroke ends in. Without a suggestion the slot is asked
+//!   and finds nothing; with a three-line one showing, the typing follows
+//!   it, and the ghost and its rows are redrawn in the same frame. The
+//!   difference is what a suggestion adds to every keystroke.
+//!
 //! Run:
 //!
 //!   cargo bench -p lattice-host --bench dispatch_publish
@@ -218,6 +225,55 @@ fn publish_with_mode_highlights(c: &mut Criterion) {
     group.finish();
 }
 
+fn press(editor: &mut Editor, keys: &str) {
+    let mut partial = Vec::new();
+    for chord in lattice_protocol::chord::parse_chord_sequence(keys).expect("keys") {
+        let _ = editor.dispatch_chord(chord, &mut partial);
+    }
+}
+
+fn insert_keystroke_with_suggestion(c: &mut Criterion) {
+    let mut group = c.benchmark_group("dispatch_publish");
+    for with in [false, true] {
+        let mut editor = editor_with_doc(2_000);
+        press(&mut editor, "A");
+        if with {
+            let text = editor.document.snapshot().buffer.clone();
+            let ticket =
+                editor
+                    .inline_suggestions
+                    .begin(editor.document_buffer_id, editor.cursor, &text);
+            ticket.offer(
+                lattice_mode::modes::inline_suggestion::InlineSuggestion::insert(
+                    "xyz\n    more();\n}",
+                ),
+            );
+            let _ = editor.run_tick_pending();
+        }
+        editor.publish_render_state();
+        assert_eq!(
+            editor.render_state.load_full().completion.ghost.is_some(),
+            with,
+            "the suggestion shows exactly when there is one"
+        );
+        let name = if with {
+            "insert_keystroke_2000_typing_through_suggestion"
+        } else {
+            "insert_keystroke_2000_no_suggestion"
+        };
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                press(&mut editor, "x");
+                editor.publish_render_state();
+                press(&mut editor, "<BS>");
+                editor.publish_render_state();
+                black_box(editor.render_state.load_full());
+            });
+        });
+    }
+    group.finish();
+}
+
 fn mutated_modes(c: &mut Criterion) {
     let mut group = c.benchmark_group("dispatch_publish");
     let mut editor = populated_editor();
@@ -380,6 +436,7 @@ criterion_group!(
     keystroke_publish,
     steady_state,
     publish_with_mode_highlights,
+    insert_keystroke_with_suggestion,
     mutated_modes,
     mutated_all,
     unmemoised

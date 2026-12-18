@@ -43,7 +43,8 @@ back when the popup closes.
   See [`snippet-completion-mode`](help:snippet-completion-mode).
 
 - **The language model.** `<C-x><C-a>` in Insert, or `:llm-complete`, asks
-  the model for the text at the cursor. See [`llm-mode`](help:llm-mode).
+  the model for the text at the cursor, and `llm.complete.auto` asks when
+  typing pauses. See [`llm-mode`](help:llm-mode).
 
 Only one suggestion shows at a time.
 

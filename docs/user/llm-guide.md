@@ -354,7 +354,9 @@ and in a file `llm.exclude` names.
 cursor and shows the answer as ghost text: `<Tab>` takes it. Only the text
 around the cursor in the current buffer is sent, up to
 `llm.complete.context_bytes`. Point `llm.complete.model` at a small, fast
-model. See [`llm-mode`](help:llm-mode) for the details.
+model. `:set llm.complete.auto` asks by itself whenever typing pauses at the
+end of a line; it is off by default since it sends code without a key being
+pressed. See [`llm-mode`](help:llm-mode) for the details.
 
 Code models do this best through a **fill-in-the-middle** endpoint, which
 takes the text before and after the cursor and returns what goes between,
@@ -815,6 +817,8 @@ asking. `@unknown` is just text.
 | `llm.serve_tools` | Serve the plugins' tools to agents outside the editor (off); global only |
 | `llm.complete.model` | The model `:llm-complete` asks; empty uses `llm.model`; global only |
 | `llm.complete.context_bytes` | How much text around the cursor a completion sends (8192); global only |
+| `llm.complete.auto` | Complete by itself when typing pauses (off); global only |
+| `llm.complete.delay` | The pause `llm.complete.auto` waits for, in milliseconds (500); global only |
 
 `:set llm.model?` shows value and layer, `:setlocal llm.model=x` changes it for this buffer,
 `:setlocal llm.model&` goes back. An empty value means "not set at this layer".
@@ -903,7 +907,9 @@ still pass one on purpose.
 
 **What leaves the machine.** What a request sends is visible beforehand with `:llm-inspect`.
 Text is sent only from what you ask about, what you attached, what a tool you enabled
-reads, and, for `:llm-complete`, the text around the cursor in that one buffer. `llm.exclude` lists files that are never sent, as gitignore patterns (the syntax
+reads, and, for `:llm-complete`, the text around the cursor in that one buffer.
+`llm.complete.auto`, off by default, is the one thing that sends without a key
+being pressed. `llm.exclude` lists files that are never sent, as gitignore patterns (the syntax
 of `.gitignore`, `.aiexclude` and `.aiignore`). The default:
 
 ```toml

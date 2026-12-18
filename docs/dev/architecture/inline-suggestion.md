@@ -1,6 +1,7 @@
 # Inline suggestions (`inline-suggestion-mode`)
 
-**Status:** 🚧 in progress. Slice plan:
+**Status:** 🚧 snippets and the LLM source, the keys and both renderers are
+built; plugin sources and LSP inline completion (§9) are not. Slice plan:
 [`slice-plans/inline-suggestion.md`](../operations/slice-plans/inline-suggestion.md).
 
 Ghost text: a dimmed proposal drawn at the cursor in Insert mode, which is
@@ -79,6 +80,12 @@ host knows no source.
   (`InlineSuggestions::begin`), works off-thread, and offers the answer against
   the ticket through `SubsystemBoot::inbound`. A ticket whose spot is gone is
   refused, so a late answer can never land on text it was not made for.
+- An **automatic** asker needs to know when typing has stopped. The slot
+  offers two generic hooks rather than a source kind: `on_typing` calls its
+  listeners (outside the slot's lock) after an Insert edit left nothing
+  showing and nothing asked for, and `idle_spot` says where a suggestion could
+  be asked for now. The asker arms an idle gate from the first and checks the
+  second when the gate fires; §7 is the one user.
 
 ## 3. Active only while something shows
 
@@ -139,7 +146,10 @@ actor when such a provider's version moved, before it publishes. Every other
 provider keeps the worker path.
 
 **Text after the cursor** stays on the cursor's line, after the first line of
-the suggestion, as Neovim's ghost text does.
+the suggestion, and moves right while it shows, as Neovim's ghost text and
+VS Code's inline suggestions do. The terminal composes the line with the ghost
+spliced in; the window splits the shaped line at the cursor and draws the rest
+after the ghost.
 
 Rows belong to the buffer, not the window: a second window on the same buffer
 shows the further lines too, without the first.
@@ -175,11 +185,39 @@ cursor. `llm-mode` owns both.
   the language; the file name. No other buffer, no chat context, no tools.
   `llm.exclude` refuses the request. `:llm-inspect` shows it.
 - **How.** A fill-in-the-middle endpoint where the provider has one, else a
-  chat request that asks for only the inserted text.
+  chat request that asks for only the inserted text. The endpoint is a
+  provider's `fim_url`, named in the user's own config and never guessed from
+  a host name: providers that offer one disagree on the path (Mistral's
+  `/v1/fim/completions`, DeepSeek's `/beta/completions`, Ollama's
+  `/v1/completions`) but share the body (`prompt`, `suffix`, streamed
+  `choices[].text`), so one OpenAI-compatible client serves them all. Only an
+  OpenAI-compatible provider may have one, and like `base_url` a project's
+  config cannot set it.
 - **When.** On request. `llm.complete.auto`, off by default, also asks after a
   pause in typing. Automatic requests send code and cost money without a key
-  being pressed, so they are opted into. They are made only when nothing but
-  closing punctuation follows the cursor.
+  being pressed, so they are opted into.
+
+### Automatic requests follow convention
+
+How long a pause is, and where a suggestion may be asked for, are UX
+convention: users carry the feel of Copilot-style completion between editors.
+
+- **The pause** is `llm.complete.delay`, 75 ms. That is Copilot's debounce in
+  Zed and in copilot.lua; Zed waits 150 ms for Codestral and 0 for its own
+  model, and copilot.el defaults to 0. A long pause (an earlier draft had
+  500 ms) leaves the suggestion arriving after the user has already typed on.
+  The cost of a short one is requests, which is bounded twice: a request in
+  flight means no idle spot, so pauses cannot stack requests, and typing on
+  cancels it. The guide tells users of paid models to raise it.
+- **Room after the cursor.** A suggestion is asked for when the rest of the
+  line is empty, or closing brackets and quotes followed by at most one `:`,
+  `{`, `;` or `,` (`fn f(|) {`, `if (|):`). Anything else means a line is
+  being edited, where a completion that only inserts would be wrong more
+  often than right; that is the rule Copilot applies. Rewriting text after the
+  cursor is a different feature (Zed's and Cursor's edit predictions), not
+  this one.
+- **Files only.** Never the command line, a chat's prompt or a scratch
+  buffer, whose text is not code meant to be sent.
 
 The answer is cleaned before it is shown: a code fence around it goes, and so
 does text at its end that repeats what already follows the cursor.
@@ -199,3 +237,5 @@ returns an `Option`.
   its own plugin-API release.
 - LSP `textDocument/inlineCompletion` is a natural later source. `lsp-types`
   0.97 does not carry its types.
+- One `llm.complete.delay` for every provider. Zed keeps one per provider; a
+  user switching between a local and a paid model sets it again.

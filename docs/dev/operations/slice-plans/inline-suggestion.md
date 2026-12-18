@@ -32,8 +32,8 @@ the lines below.
 - **GT.6** Column arithmetic of caret and text after the ghost.
 - **GT.7** Request shape and stream decoding from recorded bodies; live check
   only where a key is at hand, and say so.
-- **GT.8** Off by default; one request per pause; none with text after the
-  cursor.
+- **GT.8** Off by default; 75 ms pause and the rest-of-line rule as Copilot
+  does them (design §7); no request while one is in flight; typing cancels.
 
 Bench: the keystroke publish with a source registered and nothing to suggest,
 and with a suggestion being typed through (`dispatch_publish`). ✅ with GT.8,

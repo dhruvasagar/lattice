@@ -647,6 +647,8 @@ rows still get the replicated text.
   (`zj`/`zk`, dd-on-fold semantics).
 - [`completion`](help:completion) — insert-mode completion +
   ghost text.
+- [`inline-suggestion-mode`](help:inline-suggestion-mode) — a
+  suggestion at the cursor, from a snippet or the language model.
 - [`ex-commands`](help:ex-commands) — the `:` line.
 - [`options`](help:options) — `:set` + `:customize`.
 - [`lsp`](help:lsp) — LSP feature surface.

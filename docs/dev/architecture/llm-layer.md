@@ -47,6 +47,7 @@ The entry points differ only in their defaults.
 | Script or bind it | `:'<,'>llm-ask explain this` | As ask |
 | Have it work on code | `:llm coding` | Chat with tools on |
 | Adjust one request | `:llm-menu` | Whatever is chosen |
+| Complete at the cursor | `<C-x><C-a>` in Insert, `:llm-complete`, or `llm.complete.auto` | Ghost text ([`inline-suggestion.md`](inline-suggestion.md)) |
 
 Commands are dashed and namespaced per the naming rule. Coding is a profile, so
 there is no `:agent` command.
@@ -244,6 +245,7 @@ by it.
 	[llm.providers.local]
 	kind = "openai-compatible"
 	base_url = "http://localhost:11434/v1"
+	fim_url = "http://localhost:11434/v1/completions"	# fill-in-the-middle, for :llm-complete
 
 	[llm.profiles.writer]
 	system = "~/.config/lattice/llm/editor.md"
@@ -293,7 +295,7 @@ Some sources of settings are not necessarily the user.
 |---|---|---|
 | Menu, ex-commands, global config | Everything | — |
 | `@profile` in a prompt (may be pasted) | Model, system prompt, parameters | Wider tools or permissions; asks first |
-| Project config, session files (may be cloned or downloaded) | Model, system prompt, parameters, narrower tools | `base_url`, key commands, wider tools, trust, MCP servers |
+| Project config, session files (may be cloned or downloaded) | Model, system prompt, parameters, narrower tools | Providers (their `base_url`, `fim_url` and key sources), wider tools, trust, MCP servers |
 
 Without this, opening a file from a cloned repo could send an API key to that
 repo's server, enable exec, or start a program, since a stdio MCP server is a command to

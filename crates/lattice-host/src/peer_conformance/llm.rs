@@ -518,8 +518,9 @@ pub fn auto_completion_is_off_by_default<P: PeerUnderTest>() {
     assert_eq!(ghost(&peer), None);
 }
 
-/// Text after the cursor other than closing brackets and punctuation means
-/// the line is being edited, not written: a pause there asks nothing.
+/// Text after the cursor other than closing brackets and quotes (and one
+/// final `:`, `{`, `;` or `,`) means the line is being edited, not written: a
+/// pause there asks nothing.
 pub fn auto_completion_waits_for_room_after_the_cursor<P: PeerUnderTest>() {
     let (mut peer, log, _rt) = typing_in_a_file::<P>("total + 1\nf()\n", "y", true);
     press(&mut peer, "ix");

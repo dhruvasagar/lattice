@@ -137,6 +137,7 @@ with them.
 | `picker.prompt` | the `>` marker where typing begins |
 | `picker.root` | the project root a rooted picker is scoped to |
 | `picker.count` | the `(3/40)` match count and `searching…` status |
+| `ghost.text` | a [suggestion](help:inline-suggestion-mode) at the cursor, not yet taken, and the completion popup's preview |
 
 The `transient.*` set exists because a menu row is three columns that
 mean different things — the key you press, what it does, and whether

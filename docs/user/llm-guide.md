@@ -17,7 +17,7 @@ them all.
 
 ## What it is
 
-There are three ways in, and they share one engine.
+There are four ways in, and they share one engine.
 
 - **A chat.** `:llm` opens a buffer with a read-only transcript above and an
   editable prompt below. You talk to the model there.
@@ -26,6 +26,8 @@ There are three ways in, and they share one engine.
   the focus.
 - **A rewrite.** `<leader>ar` followed by a motion asks the model to change that
   text. The answer comes back as a diff you accept or reject.
+- **A completion.** `<C-x><C-a>` in Insert mode asks for the text at the
+  cursor, and it shows as ghost text that `<Tab>` takes.
 
 Every use is the same thing underneath: some text, an instruction and a set of
 settings, sent to a destination. The entry points differ only in their defaults.
@@ -818,7 +820,7 @@ asking. `@unknown` is just text.
 | `llm.complete.model` | The model `:llm-complete` asks; empty uses `llm.model`; global only |
 | `llm.complete.context_bytes` | How much text around the cursor a completion sends (8192); global only |
 | `llm.complete.auto` | Complete by itself when typing pauses (off); global only |
-| `llm.complete.delay` | The pause `llm.complete.auto` waits for, in milliseconds (500); global only |
+| `llm.complete.delay` | The pause `llm.complete.auto` waits for, in milliseconds (75; raise it for a paid model); global only |
 
 `:set llm.model?` shows value and layer, `:setlocal llm.model=x` changes it for this buffer,
 `:setlocal llm.model&` goes back. An empty value means "not set at this layer".

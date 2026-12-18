@@ -377,10 +377,12 @@ lattice_config::options! {
     pub LlmCompleteAuto: bool = false;
 
     /// How long typing must pause before `llm.complete.auto` asks, in
-    /// milliseconds. Global only.
+    /// milliseconds. Short, so a suggestion is there when you stop to look;
+    /// a request already asked for holds the next one back, and typing on
+    /// cancels it. Global only.
     #[name("llm.complete.delay")]
     #[validate(v_complete_delay)]
-    pub LlmCompleteDelay: i64 = 500;
+    pub LlmCompleteDelay: i64 = DEFAULT_COMPLETE_DELAY;
 }
 
 /// `llm.complete.context_bytes` when nothing sets it: about 2,000 tokens.
@@ -396,12 +398,15 @@ fn v_complete_context(v: &i64) -> Result<(), String> {
     }
 }
 
+/// `llm.complete.delay` when nothing sets it.
+pub const DEFAULT_COMPLETE_DELAY: i64 = 75;
+
 fn v_complete_delay(v: &i64) -> Result<(), String> {
-    if (50..=10_000).contains(v) {
+    if (0..=10_000).contains(v) {
         Ok(())
     } else {
         Err(format!(
-            "llm.complete.delay must be between 50 and 10000 milliseconds, not {v}"
+            "llm.complete.delay must be between 0 and 10000 milliseconds, not {v}"
         ))
     }
 }

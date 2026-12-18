@@ -604,10 +604,13 @@ false to keep the popup compact for fast typing flows.
 ### 5.4 Ghost text
 
 With `completion.ghost_text` on (off by default), the rest of
-the top candidate is shown dim after the cursor, when the
-cursor is at the end of its line. The host decides whether
-there is any and publishes it as
-`CompletionRenderState::ghost`; both renderers only draw it.
+the selected candidate is shown dim after the cursor, when the
+cursor is at the end of its line. A snippet row previews its
+body instead, under `snippet.ghost_text` (on in code by
+default). Each option is read for the buffer, so a mode or
+`:setlocal` can change it. The host decides whether there is
+any and publishes it as `CompletionRenderState::ghost`; both
+renderers only draw it.
 Suggestions made without the popup, and of several lines, are
 [`inline-suggestion.md`](inline-suggestion.md), which draws
 through the same value.

@@ -48,6 +48,12 @@ the sources that declared it. Markdown and plain text stay
 manual even with it on; turn it on for one language with
 `[completion.per-language.<lang>] auto_trigger = true`.
 
+The popup is one of two ways to complete. The other is a single
+suggestion drawn as ghost text at the cursor, which `<Tab>` takes:
+a snippet's body once you have typed its trigger, or the language
+model's guess with `<C-x><C-a>`. See
+[`inline-suggestion-mode`](help:inline-suggestion-mode).
+
 ## Navigating the popup
 
 Once the popup is open, lattice activates a transient
@@ -509,5 +515,7 @@ typing-flow completion.
 - [`completion-popup`](#) — multi-column layout details.
 - [`completion-snippets`](#) — TextMate snippet syntax (4.2.g.4).
 - [`lsp`](help:lsp) — LSP integration overall.
+- [`inline-suggestion-mode`](help:inline-suggestion-mode) — one
+  suggestion as ghost text, from snippets or the language model.
 - [`docs/insert-completion.md`](../dev/architecture/insert-completion.md) —
   full behavioural spec.

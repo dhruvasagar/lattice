@@ -117,12 +117,13 @@ OpenAI-compatible server, including a local one such as Ollama. No agent
 program sits in between. The model, system prompt, context and tools are
 settings you can change per buffer, and `:llm-inspect` shows the exact request.
 
-There are three ways to use a model:
+There are four ways to use a model:
 
 |                                 |                                                                                                                                       |
 |---------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
 | **Ask** (`<leader>aa{motion}`)  | `<leader>aaip` asks about a paragraph, from any buffer: code, a compiler error, a terminal. The answer opens beside you, or goes under the text, to a register or to the echo area |
 | **Rewrite** (`<leader>ar{motion}`) | Say what to change. The result opens as a diff: edit it, then accept or reject it. One `u` undoes it                                |
+| **Complete** (`<C-x><C-a>`)     | In Insert mode, the model's guess at the text at the cursor shows as ghost text; `<Tab>` takes it. Code models get a fill-in-the-middle request. `llm.complete.auto` asks whenever typing pauses |
 | **Chat** (`:llm`)               | A buffer with a transcript and a prompt. [Fork it, retry with another model, save it, resume it, or export it](https://dhruvasagar.github.io/lattice/docs/llm/llm-chat-mode/) to Markdown or org |
 
 - **It's all buffers.** Chats, running requests, attached context and tool

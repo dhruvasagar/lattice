@@ -161,8 +161,9 @@ The tribute is **additive**. It does not change the vim grammar:
 
 - **The leader layer is Normal-mode only.** It binds chords in
   Normal mode and nowhere else. Insert mode is untouched — `<C-x>`
-  there keeps whatever Insert-mode meaning it has (e.g. completion
-  triggers), and so does every other key. Visual / Operator-Pending
+  there keeps whatever Insert-mode meaning it has (completion
+  triggers such as `<C-x><C-o>`, `<C-x><C-s>` and `<C-x><C-a>`), and so
+  does every other key. Visual / Operator-Pending
   / Replace / the `:` and `/` lines are all unaffected.
 - **No alphabetic motion is remapped.** `h` `j` `k` `l`, `w` `b` `e`,
   operators, text objects, counts — all exactly as

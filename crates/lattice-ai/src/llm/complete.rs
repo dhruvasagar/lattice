@@ -410,17 +410,21 @@ fn auto_delay(config: Option<&ConfigRegistry>) -> Option<std::time::Duration> {
     if !*config.get_typed::<LlmCompleteAuto>()? {
         return None;
     }
-    let ms = config.get_typed::<LlmCompleteDelay>().map_or(500, |ms| *ms);
+    let ms = config
+        .get_typed::<LlmCompleteDelay>()
+        .map_or(super::options::DEFAULT_COMPLETE_DELAY, |ms| *ms);
     Some(std::time::Duration::from_millis(ms.max(0) as u64))
 }
 
 /// Whether `rest`, the line after the cursor, leaves room for a completion:
-/// nothing but closing brackets, quotes and punctuation, as an editor's
-/// auto-pairs leave after the cursor.
+/// closing brackets and quotes, as auto-pairs leave them, then at most one
+/// `:`, `{`, `;` or `,` to end the line (`fn f(|) {`, `if (|):`). Any other
+/// text means a line is being edited rather than written.
 fn only_closers(rest: &str) -> bool {
-    rest.chars().all(|c| {
-        c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | '`' | ';' | ',')
-    })
+    let tail = rest.trim().trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ')' | ']' | '}' | '>' | '"' | '\'' | '`')
+    });
+    matches!(tail, "" | ":" | "{" | ";" | ",")
 }
 
 impl LlmComplete {
@@ -619,8 +623,13 @@ mod tests {
         assert!(only_closers(""));
         assert!(only_closers(");\n"));
         assert!(only_closers("\"}]  ,"));
+        assert!(only_closers(") {"));
+        assert!(only_closers("):"));
         assert!(!only_closers("x)"));
         assert!(!only_closers(" + 1"));
+        assert!(!only_closers(";;"));
+        assert!(!only_closers(", b)"));
+        assert!(!only_closers("{ x }"));
     }
 
     #[test]

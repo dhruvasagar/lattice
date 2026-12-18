@@ -218,14 +218,22 @@ code models such as Codestral answer best; the
 and the echo area says so.
 
 **By itself.** `:set llm.complete.auto` asks once typing pauses in Insert
-mode, for `llm.complete.delay` milliseconds (500 by default), as if you had
+mode, for `llm.complete.delay` milliseconds (75 by default), as if you had
 pressed `<C-x><C-a>`. It is off by default, because it sends your code and
 costs money without a key being pressed. It asks only in a file (never the
-command line or a chat's prompt), only when nothing is showing, and only when
-the rest of the line is empty or closing brackets, quotes and punctuation:
-text after the cursor means you are editing a line, not writing one. One
-pause is one request, labelled `complete (auto)` in `:llm-requests`, and one
-that fails or finds nothing says nothing; `--log-level debug` shows why.
+command line or a chat's prompt), only when nothing is showing or being asked
+for, and only when the rest of the line leaves room: nothing, or closing
+brackets and quotes followed by at most one `:`, `{`, `;` or `,`. Any other
+text after the cursor means you are editing a line, not writing one. These are
+the rules Copilot-style completion follows elsewhere, so a suggestion turns up
+where you are used to seeing one.
+
+A short pause still means many requests: typing at an ordinary pace stops
+often enough to ask between words. Typing on cancels a request in flight, but
+a paid model is still billed for what it started. With such a model, raise
+`llm.complete.delay` (300 to 500 asks far less often); a local model can take
+0. Each request is labelled `complete (auto)` in `:llm-requests`, and one that
+fails or finds nothing says nothing; `--log-level debug` shows why.
 
 The reply is tidied before it shows: a code fence is taken off, a line the
 model started over is not repeated, and text already after the cursor (a

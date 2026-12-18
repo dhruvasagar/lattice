@@ -11464,10 +11464,8 @@ mod tests {
         let mut app = app_with("foo", 5);
         app.editor.set_modal(lattice_grammar::ModalState::Insert);
         app.editor.set_cursor(pos(0, 3));
-        app.editor
-            .config
-            .set_typed::<lattice_config::CompletionGhostText>(true)
-            .expect("set ghost_text");
+        // As `:set` does, so the buffer's resolved options see it.
+        app.editor.do_set("completion.ghost_text");
         // Install a popup with `foobar` as the top candidate
         // and `foo` as the typed query.
         let mut state = lattice_completion::InsertCompletionState::open(
@@ -11550,10 +11548,7 @@ mod tests {
         let mut app = app_with("foobaz", 5);
         app.editor.set_modal(lattice_grammar::ModalState::Insert);
         app.editor.set_cursor(pos(0, 3)); // between `foo` and `baz`
-        app.editor
-            .config
-            .set_typed::<lattice_config::CompletionGhostText>(true)
-            .expect("set ghost_text");
+        app.editor.do_set("completion.ghost_text");
         let mut state = lattice_completion::InsertCompletionState::open(
             lattice_completion::CompletionTrigger::Manual,
             app.editor.cursor,

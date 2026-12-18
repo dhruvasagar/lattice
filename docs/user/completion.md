@@ -368,7 +368,8 @@ prose typing.
 | `completion.auto_trigger` | bool | `false` | Open the popup automatically as you type. |
 | `completion.min_chars` | int | `2` | With `auto_trigger`, how many characters of a word open the popup. |
 | `completion.extra_commit_chars` | string | `""` | Editor-side commit characters unioned with each LSP server's per-item `commitCharacters`. Typing one of these while the popup is open accepts the focused candidate then inserts the character (e.g. `:set completion.extra_commit_chars=.,;` to accept on `.`, `,`, or `;` globally). (4.2.g.7) |
-| `completion.ghost_text` | bool | `false` | Render the top-ranked candidate's suffix as a dimmed inline overlay after the cursor while the popup is open. Off by default; flip on for vscode-style preview. Only fires when the cursor is at end-of-line and the top candidate is a case-insensitive prefix of the typed query. Suppressed in path-completion mode (filenames are already shown in full). (4.2.g.7) |
+| `completion.ghost_text` | bool | `false` | Render the selected candidate's suffix as a dimmed inline overlay after the cursor while the popup is open. Off by default; flip on for vscode-style preview. Only fires when the typed query is a case-insensitive prefix of the selected candidate. Suppressed in path-completion mode (filenames are already shown in full). A snippet row previews its body instead, under `snippet.ghost_text`. |
+| `snippet.ghost_text` | `code` / `all` / `off` | `code` | Show a snippet's body as ghost text once its whole trigger is typed, and for a snippet row selected in the popup. `code` leaves out prose buffers. See [`snippet-completion-mode`](help:snippet-completion-mode). |
 | `completion.auto_insert_single` | bool | `true` | Auto-accept when only one candidate matches. |
 | `completion.source.<name>.priority` | int | source-default | Ranker priority of `lsp`, `snippet`, `buffer-words`, `path` or `tree-sitter`. A plugin's source ranks by the priority it declares. |
 

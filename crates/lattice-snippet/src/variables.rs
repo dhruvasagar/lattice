@@ -31,6 +31,9 @@
 
 use std::collections::HashMap;
 
+use lattice_mode::BufferFacts;
+use lattice_protocol::position::Position;
+
 /// Editor-supplied context the renderer consults to resolve
 /// variable references. The host fills in the file / cursor
 /// fields; timestamp + random / UUID values are computed at
@@ -86,6 +89,49 @@ pub struct TimestampParts {
 }
 
 impl VariableContext {
+    /// The variables that describe the active buffer, for a snippet at
+    /// `cursor` on `line`. Reads no disk and no clipboard, so a preview can
+    /// ask for it while the user types.
+    pub fn for_buffer(facts: &dyn BufferFacts, cursor: Position, line: &str) -> Self {
+        let comments = facts.comment_syntax();
+        let (block_comment_start, block_comment_end) = comments.block.unzip();
+        let mut ctx = Self {
+            line_index: Some(cursor.line),
+            current_line: Some(line.to_string()),
+            line_comment: comments.line,
+            block_comment_start,
+            block_comment_end,
+            ..Self::default()
+        };
+        if let Some(path) = facts.path() {
+            ctx.filepath = Some(path.display().to_string());
+            ctx.filename = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string);
+            ctx.directory = path.parent().map(|dir| dir.display().to_string());
+        }
+        ctx
+    }
+
+    /// Fill in the workspace the buffer's file belongs to, and its path
+    /// within it. Finding the root may look at the disk.
+    pub fn with_workspace(mut self, facts: &dyn BufferFacts) -> Self {
+        let root = facts.workspace_root();
+        self.workspace_folder = Some(root.display().to_string());
+        self.workspace_name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string);
+        if let Some(path) = facts.path() {
+            // A file outside the workspace shows its full path, as VS Code's
+            // relative label does.
+            let relative = path.strip_prefix(&root).unwrap_or(&path);
+            self.relative_filepath = Some(relative.display().to_string());
+        }
+        self
+    }
+
     /// Resolve a variable name to its expansion text. Returns
     /// `None` when neither the built-in set nor `extra` knows
     /// the name -- the renderer then emits the snippet's

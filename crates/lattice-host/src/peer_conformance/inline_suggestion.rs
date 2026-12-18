@@ -174,10 +174,8 @@ pub fn the_popup_hides_a_suggestion<P: PeerUnderTest>() {
     assert_eq!(ghost(&peer).as_deref(), Some("ter"), "kept meanwhile");
 }
 
-/// `<Tab>` steps a live snippet's placeholders, though the suggestion came
-/// after it; `<C-y>` takes the suggestion.
-pub fn a_live_snippet_keeps_tab_from_a_suggestion<P: PeerUnderTest>() {
-    let mut peer = boot::<P>("\n");
+/// Give the trigger `zzpair` a snippet, in every language.
+fn add_snippet<P: PeerUnderTest>(peer: &mut P, body: &str) {
     let editor = peer.editor_mut();
     let mut registry = (**editor.snippet_registry.load()).clone();
     registry.insert(
@@ -185,13 +183,20 @@ pub fn a_live_snippet_keeps_tab_from_a_suggestion<P: PeerUnderTest>() {
         lattice_snippet::Snippet {
             name: "conformance-pair".into(),
             prefixes: vec!["zzpair".into()],
-            body: lattice_snippet::parse::parse("($1, $2)$0").expect("snippet parses"),
+            body: lattice_snippet::parse::parse(body).expect("snippet parses"),
             description: None,
             scope: String::new(),
         },
     );
     editor.snippet_registry.store(Arc::new(registry));
     peer.republish();
+}
+
+/// `<Tab>` steps a live snippet's placeholders, though the suggestion came
+/// after it; `<C-y>` takes the suggestion.
+pub fn a_live_snippet_keeps_tab_from_a_suggestion<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("\n");
+    add_snippet(&mut peer, "($1, $2)$0");
 
     press(&mut peer, "izzpair<C-x><C-s>a");
     assert_eq!(text(&peer), "(a, )\n");
@@ -294,4 +299,61 @@ pub fn taking_a_suggestion_counts_its_rows_once<P: PeerUnderTest>() {
     press(&mut peer, "<Tab>");
     assert_eq!(peer.editor().cursor.line, 11);
     assert_eq!(peer.editor().scroll, 2, "the cursor is on the last row");
+}
+
+/// A typed trigger shows its snippet's body; `<Tab>` expands it, live
+/// placeholders and all.
+pub fn a_typed_trigger_shows_its_snippet<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("\ntail\n");
+    add_snippet(&mut peer, "zzpair(${1:a}) {\n\t$2\n}$0");
+    set(&mut peer, "snippet.ghost_text=all");
+    press(&mut peer, "izzpai");
+    assert_eq!(ghost(&peer), None, "not a whole trigger");
+    press(&mut peer, "r");
+    assert_eq!(ghost(&peer).as_deref(), Some("(a) {"));
+    assert_eq!(rows(&peer).len(), 2, "its further lines show too");
+    assert_eq!(drawn_at(&peer, "tail"), 3);
+
+    press(&mut peer, "<Tab>b");
+    assert_eq!(text(&peer), "zzpair(b) {\n    \n}\ntail\n");
+    assert_eq!(drawn_at(&peer, "tail"), 3, "where it was drawn");
+    press(&mut peer, "<Tab>c");
+    assert_eq!(text(&peer), "zzpair(b) {\n    c\n}\ntail\n");
+}
+
+/// A trigger is just a word until asked otherwise in a buffer with no
+/// language, and typing on from one shows nothing more.
+pub fn a_trigger_in_prose_shows_nothing<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("\n");
+    add_snippet(&mut peer, "($1, $2)$0");
+    press(&mut peer, "izzpair");
+    assert_eq!(ghost(&peer), None);
+
+    set(&mut peer, "snippet.ghost_text=all");
+    press(&mut peer, "<BS>r");
+    assert_eq!(ghost(&peer).as_deref(), Some(" → (, )"));
+    press(&mut peer, "s");
+    assert_eq!(ghost(&peer), None);
+    assert_eq!(text(&peer), "zzpairs\n");
+}
+
+/// The popup previews the snippet row it is on, on one line.
+pub fn the_popup_previews_its_snippet_row<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("\n");
+    add_snippet(&mut peer, "zzpair($1) {\n\t$2\n}$0");
+    set(&mut peer, "snippet.ghost_text=all");
+    press(&mut peer, "izzpa<C-Space>");
+    assert!(
+        peer.editor().insert_completion.is_some(),
+        "the popup opened"
+    );
+    let rs = peer.editor().render_state.load_full();
+    let ghost = rs.completion.ghost.as_ref().expect("a preview");
+    assert_eq!(&*ghost.first, "ir() { …");
+    assert_eq!(rows(&peer), [], "the popup is where they would be");
+}
+
+fn set<P: PeerUnderTest>(peer: &mut P, option: &str) {
+    peer.editor_mut().do_set(option);
+    peer.republish();
 }

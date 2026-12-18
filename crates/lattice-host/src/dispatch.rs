@@ -32035,44 +32035,11 @@ impl Editor {
     /// the active buffer / cursor / clipboard / etc. Powers
     /// `$TM_FILENAME`, `$TM_CURRENT_LINE`, etc.
     pub fn snippet_variable_context(&self) -> lattice_snippet::VariableContext {
-        let mut ctx = lattice_snippet::VariableContext::default();
-        let snap = self.document.snapshot();
-        if let Some(path) = snap.path.as_ref() {
-            ctx.filepath = Some(path.display().to_string());
-            ctx.filename = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(|s| s.to_string());
-            ctx.directory = path.parent().map(|p| p.display().to_string());
-        }
-        ctx.line_index = Some(self.cursor.line);
-        if let Some(line) = snap.buffer.line(self.cursor.line) {
-            ctx.current_line = Some(line);
-        }
-        if let Some(word) = crate::lsp_helpers::word_under_cursor(&snap.buffer, self.cursor) {
-            ctx.current_word = Some(word);
-        }
-        // SI.10: the workspace the file belongs to (the root `:files` and
-        // the pickers use), and the file's path within it.
-        let root = self.picker_workspace_root_path(&snap);
-        ctx.workspace_folder = Some(root.display().to_string());
-        ctx.workspace_name = root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.to_string());
-        if let Some(path) = snap.path.as_ref() {
-            // A file outside the workspace shows its full path, as VS Code's
-            // relative label does.
-            let rel = path.strip_prefix(&root).unwrap_or(path.as_path());
-            ctx.relative_filepath = Some(rel.display().to_string());
-        }
-        // SI.10: the language's comment strings (`$LINE_COMMENT`, …).
-        let comments = self.active_lang().comment_syntax();
-        ctx.line_comment = comments.line;
-        if let Some((start, end)) = comments.block {
-            ctx.block_comment_start = Some(start);
-            ctx.block_comment_end = Some(end);
-        }
+        let buffer = self.document.snapshot().buffer.clone();
+        let line = buffer.line(self.cursor.line).unwrap_or_default();
+        let mut ctx = lattice_snippet::VariableContext::for_buffer(self, self.cursor, &line)
+            .with_workspace(self);
+        ctx.current_word = crate::lsp_helpers::word_under_cursor(&buffer, self.cursor);
         ctx
     }
 
@@ -32361,6 +32328,22 @@ impl lattice_mode::BufferFacts for Editor {
 
     fn indent_unit(&self) -> lattice_core::IndentUnit {
         Editor::indent_unit(self, self.document_buffer_id)
+    }
+
+    fn options(&self) -> Option<&lattice_config::ResolvedOptions> {
+        self.resolved_options.get(&self.document_buffer_id)
+    }
+
+    fn path(&self) -> Option<std::path::PathBuf> {
+        self.document.snapshot().path.as_deref().cloned()
+    }
+
+    fn workspace_root(&self) -> std::path::PathBuf {
+        self.picker_workspace_root_path(&self.document.snapshot())
+    }
+
+    fn comment_syntax(&self) -> lattice_grammar::CommentSyntax {
+        self.active_lang().comment_syntax()
     }
 }
 
@@ -36787,36 +36770,38 @@ impl Editor {
         chars
     }
 
-    /// Phase 4.2.g.7 ghost-text suffix. Phase 5.8.AD.4.
+    /// What the completion popup previews for its selected row: the rest of
+    /// a candidate the typed text is a prefix of, under
+    /// `completion.ghost_text`, or a snippet's body, under
+    /// `snippet.ghost_text`. Of a body of several lines only the first, and
+    /// an ellipsis: the popup is where the others would be.
     pub fn completion_ghost_text_suffix(&self) -> Option<String> {
-        if !*self
-            .config
-            .get_typed::<lattice_config::CompletionGhostText>()
-            .expect("CompletionGhostText")
-        {
-            return None;
-        }
         if self.completion_in_path_context {
             return None;
         }
         let state = self.insert_completion.as_ref()?;
-        if state.query.is_empty() {
+        let typed = state.query.as_str();
+        if typed.is_empty() {
             return None;
         }
-        let top = state.rendered.first()?;
-        let text = top.raw.text.as_str();
-        let prefix = state.query.as_str();
-        if text.len() < prefix.len() {
-            return None;
+        let row = state.selected_candidate()?;
+        if let Some(snippet) = self.snippet_meta_for(row) {
+            if !lattice_snippet::ghost::shows_ghost(self) {
+                return None;
+            }
+            let line = self.document.snapshot().buffer.line(self.cursor.line)?;
+            let text =
+                lattice_snippet::ghost::preview(&snippet.body, typed, self, self.cursor, &line)?;
+            return Some(match text.split_once('\n') {
+                Some((first, _)) => format!("{} …", first.trim_end()),
+                None => text,
+            });
         }
-        let (head, tail) = text.split_at(prefix.len());
-        if !head.eq_ignore_ascii_case(prefix) {
-            return None;
-        }
-        if tail.is_empty() {
-            return None;
-        }
-        Some(tail.to_string())
+        let enabled = self
+            .resolved_option_opt::<lattice_config::CompletionGhostText>(self.document_buffer_id)
+            .is_some_and(|on| *on);
+        let (head, rest) = row.raw.text.split_at_checked(typed.len())?;
+        (enabled && head.eq_ignore_ascii_case(typed) && !rest.is_empty()).then(|| rest.to_string())
     }
 
     /// GD.5c: the ghost text to draw, or `None` when there is none to
@@ -36827,11 +36812,6 @@ impl Editor {
     /// top of the text that follows. Runs once per publish; the line is
     /// only read when there is a suffix.
     pub fn completion_ghost_text_at_cursor(&self) -> Option<String> {
-        // This runs on every publish. With no popup open there is no
-        // suffix, so say so before reading an option — the read is wasted
-        // work there, and it panics on an editor booted without the
-        // completion options (as the bare test boots are).
-        self.insert_completion.as_ref()?;
         let suffix = self.completion_ghost_text_suffix()?;
         let line = self
             .document

@@ -36,6 +36,14 @@ wrapped.
 While the completion popup is open the suggestion waits behind it, and comes
 back when the popup closes.
 
+## Where suggestions come from
+
+- **Snippets.** A whole snippet trigger before the cursor shows the
+  snippet's body; taking it expands the snippet with live placeholders.
+  See [`snippet-completion-mode`](help:snippet-completion-mode).
+
+Only one suggestion shows at a time.
+
 ## Colour
 
 The theme element `ghost.text`.
@@ -49,3 +57,5 @@ None of its own.
 - [`completion-popup-mode`](help:completion-popup-mode): the other thing that
   completes, a list you choose from.
 - [`completion`](help:completion): completion in Insert mode.
+- [`snippet-completion-mode`](help:snippet-completion-mode): snippets as
+  suggestions.

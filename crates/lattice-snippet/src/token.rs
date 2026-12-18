@@ -55,6 +55,14 @@ impl SnippetBody {
             _ => false,
         })
     }
+
+    /// Whether the body uses a variable that needs the workspace root,
+    /// which may take a look at the disk to find.
+    pub fn uses_workspace(&self) -> bool {
+        ["WORKSPACE_NAME", "WORKSPACE_FOLDER", "RELATIVE_FILEPATH"]
+            .iter()
+            .any(|name| self.uses_variable(name))
+    }
 }
 
 /// Choice placeholder option (`${1|opt1,opt2,opt3|}` -> three

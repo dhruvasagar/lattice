@@ -24,6 +24,7 @@ use lattice_completion::{
     InsertContext, RawCandidate, SourceId, SyncCompletionSource,
 };
 use lattice_grammar::{CommandRegistryHandle, Effect, ModalState, VisualKind};
+use lattice_mode::modes::inline_suggestion::{LocalSourceRegistration, register_local_source};
 use lattice_mode::{
     ActionContext, ActionHandler, ActionHandlerContribution, ActionHandlerRegistration,
     ActionHandlerRegistryHandle, ActivationPolicy, BufferStoreHandle, CapabilitySet, Keymap,
@@ -104,9 +105,9 @@ impl SyncCompletionSource for SnippetCompletionSource {
 }
 
 /// `snippet-completion-mode` -- the `Mode` adapter that
-/// contributes [`SnippetCompletionSource`] when active.
-/// Marker mode otherwise; the contribution is the whole
-/// point.
+/// contributes [`SnippetCompletionSource`] when active, and
+/// shows the body of a typed trigger as ghost text
+/// ([`crate::ghost`]).
 pub struct SnippetCompletionMode {
     pub registry: Arc<SharedSnippetRegistry>,
 }
@@ -118,7 +119,8 @@ impl SnippetCompletionMode {
 }
 
 impl Mode for SnippetCompletionMode {
-    type Guard = ();
+    /// The ghost-text source, withdrawn when the mode goes off.
+    type Guard = Option<LocalSourceRegistration>;
     fn id(&self) -> ModeId {
         Self::mode_id()
     }
@@ -147,8 +149,10 @@ impl Mode for SnippetCompletionMode {
             })),
         }]
     }
-    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
+        let source = crate::ghost::source(Arc::clone(&self.registry));
+        let registration = register_local_source(&ctx, Self::mode_id(), source);
+        Box::pin(async move { Ok(registration) })
     }
 }
 
@@ -233,7 +237,7 @@ fn is_snippet_word_byte(b: u8) -> bool {
 /// `None` when there is no word prefix. Kept pure (no buffer store)
 /// so the scan is unit-testable with a plain `&str` — mirrors how
 /// `snippet_group_cursor_effect` is extracted for the nav handlers.
-fn snippet_trigger_range(line_text: &str, cursor: Position) -> Option<Range> {
+pub(crate) fn snippet_trigger_range(line_text: &str, cursor: Position) -> Option<Range> {
     let bytes = line_text.as_bytes();
     let cursor_byte = (cursor.byte as usize).min(bytes.len());
     let mut start = cursor_byte;

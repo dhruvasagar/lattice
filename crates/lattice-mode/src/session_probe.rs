@@ -43,6 +43,19 @@ pub trait BufferFacts {
 
     /// What one level of its indentation is, and how wide a tab is drawn.
     fn indent_unit(&self) -> lattice_core::IndentUnit;
+
+    /// Its options, buffer-local values included. `None` before the first
+    /// resolution.
+    fn options(&self) -> Option<&lattice_config::ResolvedOptions>;
+
+    /// The file it is, if it is one.
+    fn path(&self) -> Option<std::path::PathBuf>;
+
+    /// The root of the project it belongs to. May look at the disk.
+    fn workspace_root(&self) -> std::path::PathBuf;
+
+    /// How its language writes comments.
+    fn comment_syntax(&self) -> lattice_grammar::CommentSyntax;
 }
 
 /// A session-backed minor mode's predicate: `true` while its mode should be

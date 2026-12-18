@@ -37,6 +37,7 @@
 pub mod activation;
 pub mod active;
 pub mod builtins;
+pub mod ghost;
 pub mod load;
 pub mod modes;
 pub mod parse;
@@ -55,6 +56,7 @@ pub use crate::activation::{
 };
 pub use crate::active::{ActiveSnippet, TabstopGroup};
 pub use crate::builtins::{builtin_packs, load_builtins, load_builtins_into};
+pub use crate::ghost::{SnippetGhostMode, SnippetGhostText};
 pub use crate::load::{DirLoad, LoadError, PackLoad, load_dir, load_pack, load_pack_from_str};
 pub use crate::modes::{
     SNIPPET_COMPLETION_SOURCE_ID, SNIPPET_PAYLOAD_KIND_ID, SnippetCompletionMode,

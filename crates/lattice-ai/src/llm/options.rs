@@ -352,6 +352,34 @@ lattice_config::options! {
     /// refused. Applies at once. Global only.
     #[name("llm.serve_tools")]
     pub LlmServeTools: bool = false;
+
+    /// The model `:llm-complete` (`<C-x><C-a>` in Insert) asks, as
+    /// `provider/model` or a bare name on the default provider. Completions
+    /// want a small, fast model without reasoning; a chat model is usually
+    /// slow and costs more. Empty uses the buffer's `llm.model`. Global only.
+    #[name("llm.complete.model")]
+    #[validate(v_model)]
+    pub LlmCompleteModel: String = String::new();
+
+    /// How much of the text around the cursor a completion sends, in bytes:
+    /// three quarters of it before the cursor, one after. Only the current
+    /// buffer's text is ever sent. Global only.
+    #[name("llm.complete.context_bytes")]
+    #[validate(v_complete_context)]
+    pub LlmCompleteContextBytes: i64 = DEFAULT_COMPLETE_CONTEXT;
+}
+
+/// `llm.complete.context_bytes` when nothing sets it: about 2,000 tokens.
+pub const DEFAULT_COMPLETE_CONTEXT: i64 = 8 * 1024;
+
+fn v_complete_context(v: &i64) -> Result<(), String> {
+    if (256..=1024 * 1024).contains(v) {
+        Ok(())
+    } else {
+        Err(format!(
+            "llm.complete.context_bytes must be between 256 and 1048576, not {v}"
+        ))
+    }
 }
 
 /// `llm.history_mib` when nothing sets it.

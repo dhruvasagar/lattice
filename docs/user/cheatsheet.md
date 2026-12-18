@@ -185,6 +185,7 @@ see the [language models guide](help:llm-guide).
 | `<leader>ar{motion}` | `:llm-rewrite` | Rewrite the text, reviewed as a diff |
 | `<leader>ac{motion}` | `:llm-context-add` | Attach text to this buffer's requests |
 | `<leader>as` | `:llm-send` | Send the buffer up to the cursor's line |
+| `<C-x><C-a>` (Insert) | `:llm-complete` | Suggest the text at the cursor; `<Tab>` takes it |
 | `<leader>am` | `:llm-menu` | Change the model and other settings |
 | `<leader>ai` | `:llm-inspect` | See exactly what is sent |
 | `<CR>` / `<C-c>` (chat, Insert) | — | Send / stop the reply |

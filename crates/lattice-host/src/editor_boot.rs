@@ -694,6 +694,10 @@ impl Editor {
         }
         boot.register_service::<lattice_core::ProjectResolverHandle>(project_resolver);
 
+        // Ghost text at the cursor. Before `lattice_ai::install`, which takes
+        // its slot for `:llm-complete`.
+        lattice_mode::modes::inline_suggestion::install(&mut boot);
+
         // TR.1: the transient-menu registry — a `lattice-picker` mechanism the
         // EDITOR owns, registered before any install that populates it.
         // `lattice_ai::install` registers `llm-menu` into it, so it must precede
@@ -790,8 +794,6 @@ impl Editor {
         // list's ring, a service the host's recording funnel writes to
         // (`Editor::jump_list`).
         lattice_mode::modes::jump_list::install(&mut boot);
-        // Ghost text at the cursor; snippets and the LLM layer feed it.
-        lattice_mode::modes::inline_suggestion::install(&mut boot);
         let jump_views: lattice_mode::modes::jump_list::JumpViewsHandle = Arc::new(
             crate::popup::HostJumpViews::new(buffers.clone(), popup_back_stack.depth()),
         );

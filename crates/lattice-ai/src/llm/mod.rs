@@ -13,6 +13,7 @@
 pub mod agents_md;
 pub mod chat;
 pub mod commands;
+pub mod complete;
 pub mod config;
 pub mod context;
 pub mod export;

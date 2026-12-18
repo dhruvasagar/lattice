@@ -26,6 +26,7 @@ use lattice_protocol::CancellationToken;
 use lattice_protocol::edit::Edit;
 use lattice_protocol::position::{Position, Range};
 use lattice_theme::{ElementName, ThemeRegistryHandle};
+use tokio::sync::Notify;
 
 use crate::action_handler_registry::{ActionContext, ActionHandlerContribution};
 use crate::activator::VirtualRowRegistrar;
@@ -182,6 +183,7 @@ struct Pending {
     ticket: u64,
     spot: Spot,
     cancel: CancellationToken,
+    cancelled: Arc<Notify>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,6 +231,7 @@ impl Inner {
     fn cancel_pending(&mut self) {
         if let Some(p) = self.pending.take() {
             p.cancel.cancel();
+            p.cancelled.notify_waiters();
         }
     }
 
@@ -298,10 +301,20 @@ pub struct InlineTicket {
     id: u64,
     /// Cancelled once the answer is no longer wanted.
     pub cancel: CancellationToken,
+    cancelled: Arc<Notify>,
     offers: Option<InboundBus<Offer>>,
 }
 
 impl InlineTicket {
+    /// Wait until the answer is no longer wanted.
+    pub async fn cancelled(&self) {
+        // Made before the flag is read: a cancel between the two wakes it.
+        let notified = self.cancelled.notified();
+        if !self.cancel.is_cancelled() {
+            notified.await;
+        }
+    }
+
     /// Offer the answer, from any thread. It shows without a keypress, unless
     /// the ticket has been cancelled meanwhile.
     pub fn offer(&self, suggestion: InlineSuggestion) {
@@ -333,12 +346,14 @@ impl InlineSuggestions {
         let ticket = InlineTicket {
             id: inner.next_ticket,
             cancel: CancellationToken::new(),
+            cancelled: Arc::new(Notify::new()),
             offers: self.offers.get().cloned(),
         };
         inner.pending = Some(Pending {
             ticket: ticket.id,
             spot: Spot::new(buffer, at, text),
             cancel: ticket.cancel.clone(),
+            cancelled: ticket.cancelled.clone(),
         });
         // The caller may be about to move the cursor here (a command run from
         // Normal), so the next reconcile checks rather than compares.

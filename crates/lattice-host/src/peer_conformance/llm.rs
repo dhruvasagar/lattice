@@ -15,7 +15,7 @@ use lattice_ai::llm::chat::LlmChatsHandle;
 use lattice_ai::llm::config::LlmConfig;
 use serde_json::{Value, json};
 
-use super::completion::{settle, temp_dir};
+use super::completion::{settle, settle_woken, temp_dir};
 use super::{PeerUnderTest, boot, press, text};
 
 /// Every request body the mock model received, in order.
@@ -62,6 +62,14 @@ fn sse(events: &[Value]) -> String {
 /// (lattice tool name, arguments) when there are any; every other reply
 /// says "done".
 fn serve(calls: Vec<(&'static str, Value)>) -> (std::net::SocketAddr, Log) {
+    serve_saying(calls, "done")
+}
+
+/// [`serve`], with `said` for "done". An empty one ends without a word.
+fn serve_saying(
+    calls: Vec<(&'static str, Value)>,
+    said: &'static str,
+) -> (std::net::SocketAddr, Log) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
     let log: Log = Arc::default();
@@ -91,7 +99,7 @@ fn serve(calls: Vec<(&'static str, Value)>) -> (std::net::SocketAddr, Log) {
                     ])
                 } else {
                     sse(&[
-                        json!({"choices":[{"index":0,"delta":{"content":"done"}}]}),
+                        json!({"choices":[{"index":0,"delta":{"content":said}}]}),
                         json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
                     ])
                 };
@@ -139,13 +147,17 @@ fn with_model<P: PeerUnderTest>(
     let rt = runtime();
     let (addr, log) = serve(calls);
     let peer = boot::<P>(text);
+    use_model(&peer, addr, tools);
+    (peer, log, rt)
+}
+
+fn use_model<P: PeerUnderTest>(peer: &P, addr: std::net::SocketAddr, tools: &str) {
     let toml = format!(
         "[llm]\ntools = \"{tools}\"\n[llm.providers.mock]\nkind = \"openai-compatible\"\nbase_url = \"http://{addr}/v1\"\nmodel = \"mock-model\"\n"
     );
-    chats(&peer).set_config(LlmConfig::from_table(
+    chats(peer).set_config(LlmConfig::from_table(
         &toml.parse::<toml::Table>().expect("toml"),
     ));
-    (peer, log, rt)
 }
 
 fn buffer_text<P: PeerUnderTest>(peer: &P, id: lattice_core::BufferId) -> String {
@@ -318,4 +330,98 @@ pub fn a_tool_question_is_answered_in_its_popup<P: PeerUnderTest>() {
         "the model got the output: {second}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A peer over `text` whose model completes with `said`, its llm keys bound.
+fn completing<P: PeerUnderTest>(text: &str, said: &'static str) -> (P, Log, Runtime) {
+    let rt = runtime();
+    let (addr, log) = serve_saying(Vec::new(), said);
+    let mut peer = boot::<P>(text);
+    use_model(&peer, addr, "");
+    chords_bound(&mut peer);
+    (peer, log, rt)
+}
+
+/// The echo area's text.
+fn said<P: PeerUnderTest>(peer: &P) -> String {
+    let message = peer.editor().last_message.as_ref();
+    message.map(|m| m.text.clone()).unwrap_or_default()
+}
+
+fn ghost<P: PeerUnderTest>(peer: &P) -> Option<String> {
+    let rs = peer.editor().render_state.load_full();
+    rs.completion.ghost.as_ref().map(|g| g.first.to_string())
+}
+
+/// `<C-x><C-a>` in Insert: the model's answer shows at the cursor with no
+/// key pressed, and `<Tab>` puts it in the buffer.
+pub fn a_completion_shows_as_ghost_text_and_tab_takes_it<P: PeerUnderTest>() {
+    let (mut peer, log, _rt) =
+        completing::<P>("let xs = [1, 2];\nlet total = ;\n", "```\nxs.sum();\n```");
+    press(&mut peer, "jf;i<C-x><C-a>");
+    assert!(
+        settle_woken(&mut peer, |p| ghost(p).is_some()),
+        "the suggestion never showed: {}",
+        said(&peer)
+    );
+    assert_eq!(
+        ghost(&peer).as_deref(),
+        Some("xs.sum()"),
+        "no fence, and not the `;` that is there"
+    );
+    assert_eq!(text(&peer), "let xs = [1, 2];\nlet total = ;\n");
+
+    press(&mut peer, "<Tab>");
+    assert_eq!(text(&peer), "let xs = [1, 2];\nlet total = xs.sum();\n");
+
+    let sent = log.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one request");
+    let sent = sent[0].to_string();
+    assert!(
+        sent.contains("let total = <|cursor|>;"),
+        "the cursor is marked: {sent}"
+    );
+    assert!(!sent.contains("\"tools\""), "no tools are offered: {sent}");
+}
+
+/// `:llm-complete` from Normal starts Insert after the cursor, as `a` does.
+pub fn llm_complete_from_normal_starts_insert<P: PeerUnderTest>() {
+    let (mut peer, _log, _rt) = completing::<P>("total\n", " + 1");
+    press(&mut peer, "$:llm-complete<CR>");
+    assert!(
+        settle_woken(&mut peer, |p| ghost(p).is_some()),
+        "the suggestion never showed"
+    );
+    let editor = peer.editor();
+    assert_eq!(editor.modal, lattice_grammar::ModalState::Insert);
+    assert_eq!(editor.cursor.byte, 5);
+    press(&mut peer, "<C-y>");
+    assert_eq!(text(&peer), "total + 1\n");
+}
+
+/// Typing on cancels the request, and its answer never shows.
+pub fn typing_on_cancels_a_completion<P: PeerUnderTest>() {
+    let (mut peer, _log, _rt) = completing::<P>("total\n", " + 1");
+    press(&mut peer, "A<C-x><C-a>x");
+    let requests = chats(&peer).requests().clone();
+    assert!(
+        settle(&mut peer, |_| requests
+            .snapshot()
+            .iter()
+            .all(|r| r.state.is_terminal())),
+        "nothing is left running"
+    );
+    assert_eq!(ghost(&peer), None);
+    assert_eq!(text(&peer), "totalx\n");
+}
+
+/// An answer with nothing in it says so, rather than leave the user waiting.
+pub fn an_empty_completion_says_so<P: PeerUnderTest>() {
+    let (mut peer, _log, _rt) = completing::<P>("total\n", "");
+    press(&mut peer, "A<C-x><C-a>");
+    assert!(
+        settle_woken(&mut peer, |p| said(p).contains("no suggestion")),
+        "nothing was said"
+    );
+    assert_eq!(ghost(&peer), None);
 }

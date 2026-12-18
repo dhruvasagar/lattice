@@ -12,6 +12,9 @@
 //! requests, `L` last answer, `k` stop). The prefix pressed alone and held
 //! shows them through which-key, which reads this same layer.
 //!
+//! One key is not under the prefix: Insert `<C-x><C-a>` completes at the
+//! cursor (`super::super::complete`).
+//!
 //! [`LlmKeys`] binds them into this mode's keymap layer, so they exist only
 //! where the mode is active, and **rebinds them whenever `llm.prefix`
 //! changes**: on `:set`, and when `lattice.toml` is read, which happens after
@@ -31,6 +34,7 @@ use lattice_mode::{
 };
 
 use crate::llm::chat::LlmChatsHandle;
+use crate::llm::complete::{ACTION_COMPLETE, LlmCompleteHandle, complete_handler};
 use crate::llm::operators::{
     ACTION_ASK_CONFIRMED, ACTION_ASK_CONTINUE, ACTION_ASK_SEND, LlmAsksHandle, confirmed_handler,
     continue_handler, send_handler,
@@ -42,6 +46,8 @@ pub struct LlmMode {
     asks: LlmAsksHandle,
     rewrites: LlmRewritesHandle,
     keys: LlmKeysHandle,
+    /// `None` in a harness without ghost text.
+    complete: Option<LlmCompleteHandle>,
     modeline_registered: std::sync::atomic::AtomicBool,
 }
 
@@ -51,12 +57,14 @@ impl LlmMode {
         asks: LlmAsksHandle,
         rewrites: LlmRewritesHandle,
         keys: LlmKeysHandle,
+        complete: Option<LlmCompleteHandle>,
     ) -> Self {
         Self {
             chats,
             asks,
             rewrites,
             keys,
+            complete,
             modeline_registered: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -86,7 +94,14 @@ impl Mode for LlmMode {
     }
 
     fn action_handlers(&self) -> Vec<ActionHandlerContribution> {
-        vec![
+        let complete = self
+            .complete
+            .clone()
+            .map(|complete| ActionHandlerContribution {
+                action_name: ACTION_COMPLETE,
+                handler: complete_handler(complete),
+            });
+        let mut handlers = vec![
             ActionHandlerContribution {
                 action_name: ACTION_ASK_SEND,
                 handler: send_handler(self.chats.clone(), self.asks.clone()),
@@ -110,7 +125,9 @@ impl Mode for LlmMode {
                     self.rewrites.clone(),
                 ),
             },
-        ]
+        ];
+        handlers.extend(complete);
+        handlers
     }
 
     fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, ()> {
@@ -146,7 +163,13 @@ pub struct PrefixBindings {
     pub operators: Vec<PrefixOperator>,
     /// `(key, command)`: commands bound in Normal mode.
     pub commands: Vec<(&'static str, lattice_grammar::CommandId)>,
+    /// `(keys, command)`: bound in Insert mode as they are, without the
+    /// prefix, whose first key is usually text there.
+    pub insert: Vec<(&'static str, lattice_grammar::CommandId)>,
 }
+
+/// `:llm-complete`'s key in Insert, beside the other `<C-x>` completions.
+pub const COMPLETE_KEY: &str = "<C-x><C-a>";
 
 /// The commands under the prefix, by name, in which-key's order.
 pub const PREFIX_COMMANDS: [(&str, &str); 8] = [
@@ -265,6 +288,19 @@ impl LlmKeys {
                 o.op,
                 chord.last().cloned(),
                 o.post_motion_char,
+            );
+        }
+        for (keys, command) in &self.bindings.insert {
+            let Ok(keys) = lattice_protocol::parse_chord_sequence(keys) else {
+                continue;
+            };
+            let path: Vec<_> = keys.iter().cloned().map(ChordPattern::Literal).collect();
+            keymap.bind(
+                layer,
+                BindingMode::Insert,
+                &path,
+                lattice_grammar::CommandInvocation::of(*command),
+                source(),
             );
         }
         for (key, command) in &self.bindings.commands {

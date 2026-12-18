@@ -42,6 +42,9 @@ back when the popup closes.
   snippet's body; taking it expands the snippet with live placeholders.
   See [`snippet-completion-mode`](help:snippet-completion-mode).
 
+- **The language model.** `<C-x><C-a>` in Insert, or `:llm-complete`, asks
+  the model for the text at the cursor. See [`llm-mode`](help:llm-mode).
+
 Only one suggestion shows at a time.
 
 ## Colour
@@ -59,3 +62,4 @@ None of its own.
 - [`completion`](help:completion): completion in Insert mode.
 - [`snippet-completion-mode`](help:snippet-completion-mode): snippets as
   suggestions.
+- [`llm-mode`](help:llm-mode): the model's suggestions.

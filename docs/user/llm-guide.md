@@ -348,6 +348,14 @@ rewrites several places shows them one at a time. A rewrite is refused, with the
 in a read-only buffer, in a composed view (rewrite in the file), over a block selection,
 and in a file `llm.exclude` names.
 
+### Completing at the cursor
+
+`<C-x><C-a>` in Insert mode, or `:llm-complete`, asks for the text at the
+cursor and shows the answer as ghost text: `<Tab>` takes it. Only the text
+around the cursor in the current buffer is sent, up to
+`llm.complete.context_bytes`. Point `llm.complete.model` at a small, fast
+model. See [`llm-mode`](help:llm-mode) for the details.
+
 ### Large selections
 
 A selection over 32 KB (about 8,000 tokens) asks before it is sent, naming its size.
@@ -772,6 +780,8 @@ asking. `@unknown` is just text.
 | `llm.history_mib` | How much of what requests sent `:llm-inspect` keeps for the run, in MiB (64); global only |
 | `llm.prefix` | The keys every llm chord starts with; global only |
 | `llm.serve_tools` | Serve the plugins' tools to agents outside the editor (off); global only |
+| `llm.complete.model` | The model `:llm-complete` asks; empty uses `llm.model`; global only |
+| `llm.complete.context_bytes` | How much text around the cursor a completion sends (8192); global only |
 
 `:set llm.model?` shows value and layer, `:setlocal llm.model=x` changes it for this buffer,
 `:setlocal llm.model&` goes back. An empty value means "not set at this layer".
@@ -859,8 +869,8 @@ A command the model runs and an MCP server lattice starts do not inherit the var
 still pass one on purpose.
 
 **What leaves the machine.** What a request sends is visible beforehand with `:llm-inspect`.
-Text is sent only from what you ask about, what you attached, and what a tool you enabled
-reads. `llm.exclude` lists files that are never sent, as gitignore patterns (the syntax
+Text is sent only from what you ask about, what you attached, what a tool you enabled
+reads, and, for `:llm-complete`, the text around the cursor in that one buffer. `llm.exclude` lists files that are never sent, as gitignore patterns (the syntax
 of `.gitignore`, `.aiexclude` and `.aiignore`). The default:
 
 ```toml

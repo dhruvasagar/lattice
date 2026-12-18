@@ -639,6 +639,15 @@ impl LlmChats {
             .filter(|v| !v.trim().is_empty())
     }
 
+    /// The provider and model `model` names (`provider/model`, a bare model,
+    /// or nothing), by the rules a request's `llm.model` follows.
+    pub fn choose_model(&self, model: Option<&str>) -> Result<super::config::ChosenModel, String> {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .choose(model, self.default_provider().as_deref())
+    }
+
     /// Everything but a freshly read project layer: the project layer is the
     /// cached one (a file, read off-thread), which a request replaces with its
     /// own read.

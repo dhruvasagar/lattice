@@ -336,6 +336,7 @@ pub fn install(
     super::modes::context::register_actions(boot.commands_mut());
     let store = boot.buffer_store().clone();
     let attach_op = super::context::register(boot.commands_mut(), chats.clone(), store, anchors);
+    let notices = inline.clone();
     asks.set_inline(inline);
     boot.register_service::<super::operators::LlmAsksHandle>(asks.clone());
     let store = boot.buffer_store().clone();
@@ -351,6 +352,22 @@ pub fn install(
     let rewrite_ops =
         super::rewrite::register(boot.commands_mut(), chats.clone(), rewrites.clone(), store);
     super::commands::register(boot.commands_mut(), chats.clone());
+    // `:llm-complete`: needs the ghost text's slot, which a harness may lack.
+    let complete: Option<super::complete::LlmCompleteHandle> = boot
+        .service::<lattice_mode::modes::inline_suggestion::InlineSuggestionsHandle>()
+        .map(|slot| {
+            Arc::new(super::complete::LlmComplete::new(
+                chats.clone(),
+                (*slot).clone(),
+                boot.buffer_store().clone(),
+                notices,
+                boot.service::<Arc<lattice_config::ConfigRegistry>>()
+                    .map(|c| (*c).clone()),
+            ))
+        });
+    if let Some(complete) = &complete {
+        super::complete::register(boot.commands_mut(), complete.clone());
+    }
     // LL.26: after the asks and rewrites, since `:'<,'>llm-menu` holds one.
     let store = boot.buffer_store().clone();
     super::menu::register_ex(
@@ -381,6 +398,11 @@ pub fn install(
             .iter()
             .filter_map(|(key, name)| registry.id_by_name(name).map(|id| (*key, id)))
             .collect();
+        let insert = registry
+            .id_by_name(super::complete::ACTION_COMPLETE)
+            .map(|id| (super::modes::llm_mode::COMPLETE_KEY, id))
+            .into_iter()
+            .collect();
         let config = boot
             .service::<Arc<lattice_config::ConfigRegistry>>()
             .map(|c| (*c).clone());
@@ -388,6 +410,7 @@ pub fn install(
             PrefixBindings {
                 operators,
                 commands,
+                insert,
             },
             config,
         ))
@@ -404,6 +427,7 @@ pub fn install(
             asks,
             rewrites,
             keys,
+            complete,
         ))
         .expect("llm-mode register");
     // The menu is a transient like magit's; its source is looked up under the

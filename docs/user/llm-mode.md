@@ -189,6 +189,35 @@ last line, and send it. What is below the cursor is not sent. The answer goes wh
 `llm.destination` says, a chat beside you by default, and the focus stays where it is.
 In a chat, `:llm-send` sends the chat's prompt, as `<CR>` does.
 
+## Completing at the cursor
+
+`<C-x><C-a>` in Insert mode asks the model for the text at the cursor, and
+its answer shows as dimmed ghost text there, the way
+[`inline-suggestion-mode`](help:inline-suggestion-mode) shows any
+suggestion: `<Tab>` or `<C-y>` takes it, `<C-Right>` takes its next word,
+`<C-e>` drops it, and typing on goes on without it. `:llm-complete` does the
+same from Normal mode, starting Insert after the cursor as `a` does. Nothing
+enters the buffer until you take it. Typing, moving the cursor or leaving
+Insert before the answer comes cancels the request, and an answer with
+nothing in it says `no suggestion`.
+
+It sends **only text around the cursor in this buffer**: up to
+`llm.complete.context_bytes` of it (8 KiB by default), three quarters before
+the cursor and the rest after, with the file's name and language. No chat,
+no context, no tools and no system prompt of yours go with it, and a file
+`llm.exclude` names is refused. The request is an ordinary one, so
+`:llm-requests` lists it and `:llm-inspect` shows it.
+
+Completions want a small, fast model without reasoning, which is usually
+not the one you chat with: set `llm.complete.model`, as `provider/model` or
+a bare model on the default provider. Unset, it uses the buffer's
+`llm.model`. A model that spends its reply reasoning leaves nothing to show,
+and the echo area says so.
+
+The reply is tidied before it shows: a code fence is taken off, a line the
+model started over is not repeated, and text already after the cursor (a
+closing bracket, a `;`) is not added twice.
+
 ## Rewriting text
 
 `<leader>ar` is an operator that changes text, and it never changes it
@@ -280,6 +309,10 @@ or `:set llm.prefix=<C-c>.` for this session. The chords move at once:
 Press the prefix and wait, and which-key lists these (`which-key.delay`,
 300 ms by default); the next key still runs its chord, so typing quickly
 never waits. A value that is not keys is refused and the chords stay put.
+
+One key is not under the prefix: `<C-x><C-a>` in Insert, which completes at
+the cursor beside the other `<C-x>` completions. A prefix's first key is
+usually text in Insert mode.
 
 A buffer that bound the prefix's first key by itself would win over the
 llm chords in that buffer. No bundled mode does: their stops are `<C-g>`,

@@ -24,6 +24,7 @@
 //! [llm.providers.local]
 //! kind = "openai-compatible"
 //! base_url = "http://localhost:11434/v1"
+//! fim_url = "http://localhost:11434/v1/completions"  # for :llm-complete
 //! model = "qwen2.5-coder"
 //!
 //! [llm.profiles.writer]
@@ -53,7 +54,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::settings::{RawSet, SettingKey, parse_profile, validate, value_text};
-use super::{AnthropicProvider, ApiKey, GeminiProvider, OpenAiProvider, Provider};
+use super::{AnthropicProvider, ApiKey, FimProvider, GeminiProvider, OpenAiProvider, Provider};
 
 const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -89,6 +90,9 @@ pub struct ProviderConfig {
     /// means no cost is shown: a made-up price is worse than none.
     pub input_cost_per_mtok: Option<f64>,
     pub output_cost_per_mtok: Option<f64>,
+    /// A fill-in-the-middle endpoint, which `:llm-complete` uses in place of
+    /// a chat request. An OpenAI-compatible provider's only.
+    pub fim_url: Option<String>,
 }
 
 /// `[llm.web]`: what `web.search` asks (AT.2). Only ever from the user's own
@@ -142,6 +146,13 @@ impl ProviderConfig {
             ProviderKind::OpenAiCompatible => Arc::new(OpenAiProvider::new(&self.base_url)),
             ProviderKind::Gemini => Arc::new(GeminiProvider::new(&self.base_url)),
         }
+    }
+
+    /// The fill-in-the-middle request for the text either side of the
+    /// cursor, if this provider has an endpoint for one.
+    pub fn build_fim(&self, prefix: String, suffix: String) -> Option<Arc<dyn Provider>> {
+        let url = self.fim_url.as_ref()?;
+        Some(Arc::new(FimProvider::new(url, prefix, suffix)))
     }
 }
 
@@ -448,6 +459,21 @@ fn parse_provider(name: &str, t: &toml::Table) -> Result<(ProviderConfig, Vec<St
         (None, Some(cmd)) => KeySource::Command(cmd),
         (None, None) => KeySource::None,
     };
+    let fim_url = str_of(t, "fim_url").and_then(|url| {
+        if kind != ProviderKind::OpenAiCompatible {
+            warnings.push(format!(
+                "llm: provider `{name}`: fim_url is for openai-compatible providers; ignored"
+            ));
+            return None;
+        }
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            warnings.push(format!(
+                "llm: provider `{name}`: fim_url must be an http(s) URL; ignored"
+            ));
+            return None;
+        }
+        Some(url)
+    });
     Ok((
         ProviderConfig {
             name: name.to_string(),
@@ -457,6 +483,7 @@ fn parse_provider(name: &str, t: &toml::Table) -> Result<(ProviderConfig, Vec<St
             model: str_of(t, "model"),
             input_cost_per_mtok: t.get("input_cost_per_mtok").and_then(number),
             output_cost_per_mtok: t.get("output_cost_per_mtok").and_then(number),
+            fim_url,
         },
         warnings,
     ))
@@ -1117,6 +1144,39 @@ mod tests {
     }
 
     #[test]
+    fn a_fim_url_belongs_to_an_openai_compatible_provider() {
+        let c = cfg(r#"
+            [llm.providers.mistral]
+            kind = "openai-compatible"
+            base_url = "https://api.mistral.ai/v1"
+            fim_url = "https://api.mistral.ai/v1/fim/completions"
+            [llm.providers.anthropic]
+            fim_url = "https://api.anthropic.com/fim"
+            [llm.providers.bad]
+            fim_url = "file:///etc/passwd"
+        "#);
+        assert_eq!(
+            c.providers["mistral"].fim_url.as_deref(),
+            Some("https://api.mistral.ai/v1/fim/completions")
+        );
+        assert!(
+            c.providers["mistral"]
+                .build_fim("a".into(), "b".into())
+                .is_some()
+        );
+        assert_eq!(c.providers["anthropic"].fim_url, None);
+        assert_eq!(c.providers["bad"].fim_url, None);
+        assert!(
+            c.providers["bad"]
+                .build_fim("a".into(), "b".into())
+                .is_none()
+        );
+        let w = c.warnings.join("\n");
+        assert!(w.contains("`anthropic`: fim_url is for"), "{w}");
+        assert!(w.contains("`bad`: fim_url must be"), "{w}");
+    }
+
+    #[test]
     fn env_beats_command_and_neither_means_none() {
         let c = cfg(r#"
             [llm.providers.a]
@@ -1140,6 +1200,7 @@ mod tests {
             model: None,
             input_cost_per_mtok: None,
             output_cost_per_mtok: None,
+            fim_url: None,
         };
         let settings = super::super::settings::Settings {
             temperature: Some(0.2),
@@ -1172,6 +1233,7 @@ mod tests {
             model: None,
             input_cost_per_mtok: None,
             output_cost_per_mtok: None,
+            fim_url: None,
         }
     }
 

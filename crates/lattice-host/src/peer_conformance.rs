@@ -686,6 +686,7 @@ macro_rules! peer_conformance_tests {
             llm_complete_from_normal_starts_insert,
             typing_on_cancels_a_completion,
             an_empty_completion_says_so,
+            a_fim_provider_gets_the_text_either_side,
             a_tool_question_is_answered_in_its_popup,
             gss_wraps_the_line,
             closing_the_gs_picker_changes_nothing,

@@ -11,7 +11,9 @@
 //!
 //! Only the current buffer's text is sent, at most `llm.complete.context_bytes`
 //! of it, with the file's name and language: no chat, no context, no tools, no
-//! system prompt of the user's. `llm.exclude` refuses the file. The request is
+//! system prompt of the user's. A provider with a `fim_url` gets the two halves
+//! as a fill-in-the-middle request and nothing else; the others get one chat
+//! message with the cursor marked. `llm.exclude` refuses the file. The request is
 //! an ordinary one in the registry, so `:llm-requests`, `:llm-stop` and
 //! `:llm-inspect` know it.
 
@@ -36,8 +38,8 @@ use super::options::{DEFAULT_COMPLETE_CONTEXT, LlmCompleteContextBytes, LlmCompl
 use super::rewrite::unwrap_fence;
 use super::sink::LlmInlineHandle;
 use super::{
-    ApiKey, LlmRequest, Message, Params, RequestState, RequestTarget, Sink, SinkFlow, StopReason,
-    StreamEvent,
+    ApiKey, LlmRequest, Message, Params, Provider, RequestState, RequestTarget, Sink, SinkFlow,
+    StopReason, StreamEvent,
 };
 
 /// `<C-x><C-a>` in Insert.
@@ -254,20 +256,35 @@ impl LlmComplete {
             .or_else(|| self.store.name_for(buffer))
             .unwrap_or_else(|| "untitled".into());
         let language = lattice_core::language::language_id_for_path(path.as_deref());
-        let request = LlmRequest {
-            model: chosen.model.clone(),
-            system: Some(SYSTEM.to_string()),
-            messages: vec![Message::User(around.prompt(&name, &language))],
-            tools: Vec::new(),
-            params: Params {
-                max_tokens: Some(MAX_TOKENS),
-                temperature: None,
+        let params = Params {
+            max_tokens: Some(MAX_TOKENS),
+            temperature: None,
+        };
+        // The provider's fill-in-the-middle endpoint when it has one: the
+        // model was trained on the two halves, so it needs no instructions.
+        let fim = chosen
+            .provider
+            .build_fim(around.before.clone(), around.after.clone());
+        let request = match fim {
+            Some(_) => LlmRequest {
+                model: chosen.model.clone(),
+                system: None,
+                messages: Vec::new(),
+                tools: Vec::new(),
+                params,
+            },
+            None => LlmRequest {
+                model: chosen.model.clone(),
+                system: Some(SYSTEM.to_string()),
+                messages: vec![Message::User(around.prompt(&name, &language))],
+                tools: Vec::new(),
+                params,
             },
         };
         let ticket = self.slot.begin(buffer, at, &text);
         let this = self.clone();
         self.chats.runtime().spawn(async move {
-            let Some(outcome) = this.run(buffer, chosen, request, &ticket).await else {
+            let Some(outcome) = this.run(buffer, chosen, fim, request, &ticket).await else {
                 return;
             };
             let notice = match outcome {
@@ -292,11 +309,13 @@ impl LlmComplete {
         Ok(())
     }
 
-    /// Run `request`. `None` once the answer is no longer wanted.
+    /// Run `request`, through `fim` when the provider has one. `None` once
+    /// the answer is no longer wanted.
     async fn run(
         &self,
         buffer: BufferId,
         chosen: ChosenModel,
+        fim: Option<Arc<dyn Provider>>,
         request: LlmRequest,
         ticket: &InlineTicket,
     ) -> Option<Result<(String, StopReason), String>> {
@@ -327,7 +346,7 @@ impl LlmComplete {
                 label: "complete".into(),
             },
             request,
-            provider.build(),
+            fim.unwrap_or_else(|| provider.build()),
             key,
             Box::new(Collect {
                 text: String::new(),

@@ -13,7 +13,7 @@ the lines below.
 | GT.4 | Snippets: the body as a suggestion, and as the popup's preview | ✅ |
 | GT.5 | `:llm-complete` and `<C-x><C-a>` over the chat endpoint | ✅ |
 | GT.6 | Mid-line ghost in the GPUI window | ✅ |
-| GT.7 | Fill-in-the-middle endpoints (Mistral, DeepSeek, Ollama) | 📝 |
+| GT.7 | Fill-in-the-middle endpoints (Mistral, DeepSeek, Ollama) via a provider's `fim_url` | ✅ |
 | GT.8 | `llm.complete.auto` | 📝 |
 | GT.9 | Plugin sources (WIT `inline-source`) | ⛔ its own plugin-API release |
 | GT.10 | LSP `textDocument/inlineCompletion` | ⛔ until `lsp-types` carries it |

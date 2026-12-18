@@ -356,6 +356,39 @@ around the cursor in the current buffer is sent, up to
 `llm.complete.context_bytes`. Point `llm.complete.model` at a small, fast
 model. See [`llm-mode`](help:llm-mode) for the details.
 
+Code models do this best through a **fill-in-the-middle** endpoint, which
+takes the text before and after the cursor and returns what goes between,
+with no chat around it. Give an OpenAI-compatible provider the endpoint as
+`fim_url` and completions use it:
+
+```toml
+[llm]
+complete.model = "mistral/codestral-latest"
+
+[llm.providers.mistral]                  # Codestral
+kind        = "openai-compatible"
+base_url    = "https://api.mistral.ai/v1"
+fim_url     = "https://api.mistral.ai/v1/fim/completions"
+api_key_env = "MISTRAL_API_KEY"
+
+[llm.providers.deepseek]                 # deepseek-chat
+kind        = "openai-compatible"
+base_url    = "https://api.deepseek.com"
+fim_url     = "https://api.deepseek.com/beta/completions"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[llm.providers.local]                    # Ollama, with a model that has a FIM template
+kind     = "openai-compatible"
+base_url = "http://localhost:11434/v1"
+fim_url  = "http://localhost:11434/v1/completions"
+model    = "qwen2.5-coder:1.5b"
+```
+
+Any server with an OpenAI-style `/v1/completions` that takes `suffix` works
+the same way. Chats and the operators still use `base_url`; only completions
+use `fim_url`. Without one, a completion is a chat request that asks for only
+the inserted text.
+
 ### Large selections
 
 A selection over 32 KB (about 8,000 tokens) asks before it is sent, naming its size.

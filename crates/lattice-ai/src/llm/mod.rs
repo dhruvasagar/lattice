@@ -42,7 +42,9 @@ pub use request::{
 };
 pub use transport::SinkFlow;
 
-pub use provider::{AnthropicProvider, GeminiProvider, OpenAiProvider, Provider, StreamDecoder};
+pub use provider::{
+    AnthropicProvider, FimProvider, GeminiProvider, OpenAiProvider, Provider, StreamDecoder,
+};
 
 use serde_json::Value;
 

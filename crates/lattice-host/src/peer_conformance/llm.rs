@@ -425,3 +425,30 @@ pub fn an_empty_completion_says_so<P: PeerUnderTest>() {
     );
     assert_eq!(ghost(&peer), None);
 }
+
+/// A provider with a `fim_url` gets the text either side of the cursor as
+/// `prompt` and `suffix`, with no messages and no instructions.
+pub fn a_fim_provider_gets_the_text_either_side<P: PeerUnderTest>() {
+    let _rt = runtime();
+    let (addr, log) = serve_saying(Vec::new(), "xs.sum()");
+    let mut peer = boot::<P>("let total = ;\n");
+    let toml = format!(
+        "[llm.providers.mock]\nkind = \"openai-compatible\"\nbase_url = \"http://{addr}/v1\"\nfim_url = \"http://{addr}/v1/fim/completions\"\nmodel = \"mock-model\"\n"
+    );
+    chats(&peer).set_config(LlmConfig::from_table(
+        &toml.parse::<toml::Table>().expect("toml"),
+    ));
+    chords_bound(&mut peer);
+    press(&mut peer, "f;i<C-x><C-a>");
+    assert!(
+        settle_woken(&mut peer, |p| ghost(p).is_some()),
+        "the suggestion never showed: {}",
+        said(&peer)
+    );
+    assert_eq!(ghost(&peer).as_deref(), Some("xs.sum()"));
+    let sent = log.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one request");
+    assert_eq!(sent[0]["prompt"], "let total = ");
+    assert_eq!(sent[0]["suffix"], ";\n");
+    assert!(sent[0].get("messages").is_none(), "{}", sent[0]);
+}

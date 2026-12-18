@@ -211,7 +211,10 @@ no context, no tools and no system prompt of yours go with it, and a file
 Completions want a small, fast model without reasoning, which is usually
 not the one you chat with: set `llm.complete.model`, as `provider/model` or
 a bare model on the default provider. Unset, it uses the buffer's
-`llm.model`. A model that spends its reply reasoning leaves nothing to show,
+`llm.model`. A provider with a `fim_url` gets a fill-in-the-middle request
+instead of a chat one, the two halves of the text and nothing else, which
+code models such as Codestral answer best; the
+[language models guide](help:llm-guide) shows how to set one up. A model that spends its reply reasoning leaves nothing to show,
 and the echo area says so.
 
 The reply is tidied before it shows: a code fence is taken off, a line the

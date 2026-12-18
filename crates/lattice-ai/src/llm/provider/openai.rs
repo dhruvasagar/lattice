@@ -152,7 +152,7 @@ fn message(m: &Message) -> Value {
 }
 
 #[derive(Default)]
-struct OpenAiDecoder {
+pub(super) struct OpenAiDecoder {
     sse: SseParser,
     /// Tool-call index -> id, in index order, for calls not yet ended.
     open: BTreeMap<u64, String>,
@@ -245,7 +245,10 @@ impl OpenAiDecoder {
         {
             out.push(StreamEvent::Reasoning(t.into()));
         }
-        if let Some(t) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+        // `text` is the legacy Completions chunk, which the fill-in-the-middle
+        // endpoints but Mistral's stream.
+        let text = delta["content"].as_str().or(choice["text"].as_str());
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
             out.push(StreamEvent::Text(t.into()));
         }
         if let Some(calls) = delta["tool_calls"].as_array() {

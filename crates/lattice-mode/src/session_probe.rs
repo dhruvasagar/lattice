@@ -28,6 +28,18 @@ pub struct SessionProbe<'a> {
     /// The buffer's document: its snapshot for positions, and the handle a
     /// session ending here sends its cleanup through (untracking ranges).
     pub document: &'a dyn lattice_runtime::Document,
+    /// Is the insert-completion popup open?
+    pub completion_popup: bool,
+    /// What else there is to know about the buffer, worked out on asking:
+    /// most probes never do.
+    pub facts: &'a dyn BufferFacts,
+}
+
+/// The editor's answers about the active buffer.
+pub trait BufferFacts {
+    /// Its language id, as snippet packs and language servers name it;
+    /// empty when it has none.
+    fn language(&self) -> String;
 }
 
 /// A session-backed minor mode's predicate: `true` while its mode should be

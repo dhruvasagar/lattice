@@ -790,6 +790,8 @@ impl Editor {
         // list's ring, a service the host's recording funnel writes to
         // (`Editor::jump_list`).
         lattice_mode::modes::jump_list::install(&mut boot);
+        // Ghost text at the cursor; snippets and the LLM layer feed it.
+        lattice_mode::modes::inline_suggestion::install(&mut boot);
         let jump_views: lattice_mode::modes::jump_list::JumpViewsHandle = Arc::new(
             crate::popup::HostJumpViews::new(buffers.clone(), popup_back_stack.depth()),
         );
@@ -2313,7 +2315,12 @@ impl Editor {
         // for the program rather than being dropped when `boot` drops here.
         let boot_tick_registrations = boot.into_registrations();
 
+        let inline_suggestions = services
+            .get::<lattice_mode::modes::inline_suggestion::InlineSuggestionsHandle>()
+            .map(|handle| (*handle).clone())
+            .unwrap_or_default();
         let mut editor = Editor {
+            inline_suggestions: inline_suggestions.clone(),
             jump_list: services
                 .get::<lattice_mode::modes::jump_list::JumpListHandle>()
                 .map(|handle| (*handle).clone())
@@ -2814,10 +2821,19 @@ impl Editor {
             // `lattice-snippet` (`snippet_active_predicate`); the host
             // runs a generic loop. Clone the handle so
             // `snippet_session` still moves into its own field below.
-            session_backed_minors: vec![crate::editor::SessionBackedMinor {
-                active: lattice_snippet::snippet_active_predicate(snippet_session.clone()),
-                mode_id: lattice_snippet::modes::SnippetActiveMode::mode_id(),
-            }],
+            session_backed_minors: vec![
+                crate::editor::SessionBackedMinor {
+                    active: lattice_snippet::snippet_active_predicate(snippet_session.clone()),
+                    mode_id: lattice_snippet::modes::SnippetActiveMode::mode_id(),
+                },
+                crate::editor::SessionBackedMinor {
+                    active: lattice_mode::modes::inline_suggestion::active_predicate(
+                        inline_suggestions,
+                    ),
+                    mode_id: lattice_mode::modes::inline_suggestion::InlineSuggestionMode::mode_id(
+                    ),
+                },
+            ],
             snippet_session,
             range_highlights,
             // Default user snippet dir: `~/.config/lattice/snippets`

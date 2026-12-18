@@ -5692,31 +5692,28 @@ pub(crate) fn compose_pane_lines(
                 TuiStyle::default().fg(fold_summary_color),
             ));
         }
-        // Ghost text (Phase 4.2.g.7 polish). When the cursor
-        // sits at end-of-line on this row AND the popup's
-        // top-ranked candidate has a suffix to preview, paint
-        // it as a dimmed inline overlay so the user sees the
-        // most-likely accept inline. Cursor block visually
-        // overlays the first ghost char (the typed prefix
-        // ends right before it).
-        // DR.3: ghost text previews the active completion at the
-        // active cursor — interaction state, focused pane only.
-        //
-        // GD.5c: the suffix and its "cursor at end of line" rule are
-        // the host's, read from published state. This used to call
-        // `completion_ghost_text_suffix`, a blocking actor round-trip
-        // from the draw path on every frame the cursor sat at a line's
-        // end.
+        // Ghost text, on the focused pane's cursor line: the host decides
+        // whether there is any and where (`CompletionRenderState::ghost`).
+        // Spliced after `wrap_cols` was measured, so it never adds a
+        // display row. The text that follows the cursor moves right.
         if ctx.is_active
-            && line_idx == app.ad().cursor.line
-            && let Some(suffix) = app.render_state.load().completion.ghost_suffix.clone()
+            && let Some(ghost) = app.render_state.load().completion.ghost.clone()
+            && ghost.line == line_idx
         {
-            body.push(Span::styled(
-                suffix.to_string(),
-                TuiStyle::default()
-                    .fg(Color::DarkGray)
-                    .add_modifier(Modifier::ITALIC),
-            ));
+            let at = (ghost.byte as usize).min(line_len);
+            // `map_ob` knows nothing of the inlays spliced in above.
+            let inlays: usize = view
+                .inlay_hints
+                .iter()
+                .filter(|h| h.line == line_idx && (h.byte as usize) < at)
+                .map(|h| h.text.len())
+                .sum();
+            body = splice_virtual_text_into_spans(
+                body,
+                map_ob(at) + inlays,
+                ghost.first.to_string(),
+                ghost_text_style(overlay_resolved, overlay_ids),
+            );
         }
         // M.7.3.c: current-line highlight. When
         // `current-line-highlight-mode` is active (M.7.2 minor
@@ -6241,6 +6238,20 @@ fn inlay_hint_style(
     // actual buffer content".
     let fg = resolved
         .get(ids.inlay_hint)
+        .fg
+        .map(crate::theme::host_color_to_ratatui)
+        .unwrap_or(Color::DarkGray);
+    TuiStyle::default().fg(fg).add_modifier(Modifier::ITALIC)
+}
+
+/// Style for text suggested at the cursor, from `ghost.text` (the GPUI peer
+/// reads the same element).
+fn ghost_text_style(
+    resolved: &lattice_host::ui::theme::ResolvedTheme,
+    ids: &lattice_host::ui::theme::BuiltinElementIds,
+) -> TuiStyle {
+    let fg = resolved
+        .get(ids.ghost_text)
         .fg
         .map(crate::theme::host_color_to_ratatui)
         .unwrap_or(Color::DarkGray);
@@ -11491,15 +11502,45 @@ mod tests {
             composed.contains("foo") && composed.contains("bar"),
             "expected ghost suffix appended; got `{composed}`",
         );
-        // The LAST span on the line is the ghost — confirm it's
-        // dim-styled (DarkGray) so it renders subtler than the
-        // buffer text.
+        // The LAST span on the line is the ghost, in the theme's
+        // ghost colour.
         let last = lines[0]
             .spans
             .last()
             .expect("at least one span on the rendered line");
         assert_eq!(last.content.as_ref(), "bar");
-        assert_eq!(last.style.fg, Some(Color::DarkGray));
+        let rs = app.render_state.load_full();
+        let cells = rs.cells.load();
+        let fg = cells
+            .resolved_theme
+            .get(cells.theme_ids.ghost_text)
+            .fg
+            .map(crate::theme::host_color_to_ratatui);
+        assert!(fg.is_some());
+        assert_eq!(last.style.fg, fg);
+    }
+
+    /// A suggestion with text after the cursor is drawn at the cursor, and
+    /// that text moves right rather than being covered. The tab before it
+    /// is drawn wider than its one byte.
+    #[test]
+    fn a_mid_line_suggestion_is_drawn_at_the_cursor() {
+        let mut app = app_with("\tfoo(;", 5);
+        app.editor.set_modal(lattice_grammar::ModalState::Insert);
+        app.editor.set_cursor(pos(0, 5));
+        app.editor.sync_keymap_overlays();
+        let ticket = app.editor.inline_suggestions.begin(
+            app.editor.document_buffer_id,
+            app.editor.cursor,
+            &app.editor.document.snapshot().buffer,
+        );
+        ticket.offer(lattice_mode::modes::inline_suggestion::InlineSuggestion::insert("bar)"));
+        app.editor.run_tick_pending();
+        app.editor.publish_render_state();
+
+        let lines = compose_visible_lines(&app, &app.ad().snapshot.clone(), 1, 80);
+        let composed = line_text(&lines[0]);
+        assert!(composed.contains("foo(bar);"), "got `{composed}`");
     }
 
     #[test]

@@ -123,6 +123,12 @@ pub enum KeymapRank {
     /// The layer sits above the major. The default.
     #[default]
     AboveMajor,
+    /// The layer sits above the major and the always-on layers, and below
+    /// every [`AboveMajor`](Self::AboveMajor) minor whenever each was
+    /// activated. For a mode that offers rather than acts: the ghost text's
+    /// `<Tab>` must not take the key from a live snippet, whichever appeared
+    /// first.
+    BelowMinors,
     /// The layer sits below the major and below the always-on layers
     /// (the built-in keymap and the user's and buffer's bindings).
     BelowMajor,

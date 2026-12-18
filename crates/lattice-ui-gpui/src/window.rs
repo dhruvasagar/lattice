@@ -3161,18 +3161,20 @@ impl EditorView {
             .active_minor_modes
             .iter()
             .any(|m| *m == lattice_lsp::modes::LspDiagnosticsMode::mode_id());
-        // GD.5c: completion ghost text, in the fold summary's dim tone
-        // (the same "this is not your text" tone). The host publishes a
-        // suffix only when one should be shown.
-        let ghost_text: Option<(u32, String, u32)> = if is_active {
-            render_state
-                .completion
-                .ghost_suffix
-                .as_ref()
-                .map(|s| (self.app.ad().cursor.line, s.to_string(), fold_summary_color))
-        } else {
-            None
-        };
+        // Ghost text, on the focused pane's cursor line: the host decides
+        // whether there is any.
+        let ghost_text: Option<(u32, String, u32)> = render_state
+            .completion
+            .ghost
+            .as_ref()
+            .filter(|_| is_active)
+            .map(|ghost| {
+                let color = resolved_theme
+                    .get(theme_ids.ghost_text)
+                    .fg
+                    .map_or(0x6c7086, |c| c.to_rgb_u32(0x6c7086));
+                (ghost.line, ghost.first.to_string(), color)
+            });
         let inline_diag_summary: Option<crate::editor_element::InlineDiagSummary> =
             if is_active && diag_mode_on {
                 render_state

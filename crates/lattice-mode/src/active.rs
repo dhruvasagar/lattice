@@ -40,6 +40,10 @@ pub struct ActiveModes {
     /// ([`KeymapRank::BelowMajor`]). A subset of `minors`; only
     /// [`Self::keymap_gated_ids`] reads it.
     below_major: SmallVec<[ModeId; 2]>,
+    /// The active minors whose keymap ranks below the other minors
+    /// ([`KeymapRank::BelowMinors`]). A subset of `minors`; only
+    /// [`Self::keymap_gated_ids`] reads it.
+    below_minors: SmallVec<[ModeId; 1]>,
     /// Who switched each implied minor on: `(minor, by)`, where `by` is
     /// the mode whose activation pulled `minor` in (its `implies()`, or a
     /// shared minor its declarations imply). A minor with no entry was
@@ -70,7 +74,8 @@ impl ActiveModes {
 
     /// The mode ids the keymap lookup must gate on, lowest priority
     /// first: the minors that rank below the major
-    /// ([`KeymapRank::BelowMajor`]), then the active major, then the
+    /// ([`KeymapRank::BelowMajor`]), then the active major, then the minors
+    /// that rank below the rest ([`KeymapRank::BelowMinors`]), then the
     /// other minors, each group in activation order (each overlaying the
     /// previous). Pass this to
     /// `KeymapHandle::lookup_with_context` so a `MajorMode` layer
@@ -82,7 +87,14 @@ impl ActiveModes {
         let below = |m: &&ModeId| self.below_major.contains(m);
         ids.extend(self.minors.iter().filter(below).copied());
         ids.extend(self.major);
-        ids.extend(self.minors.iter().filter(|m| !below(m)).copied());
+        let offers = |m: &&ModeId| self.below_minors.contains(m);
+        ids.extend(self.minors.iter().filter(offers).copied());
+        ids.extend(
+            self.minors
+                .iter()
+                .filter(|m| !below(m) && !offers(m))
+                .copied(),
+        );
         ids
     }
 
@@ -141,8 +153,11 @@ impl ActiveModes {
         }
         self.minors.push(mode);
         self.below_major.retain(|m| *m != mode);
-        if rank == KeymapRank::BelowMajor {
-            self.below_major.push(mode);
+        self.below_minors.retain(|m| *m != mode);
+        match rank {
+            KeymapRank::AboveMajor => {}
+            KeymapRank::BelowMinors => self.below_minors.push(mode),
+            KeymapRank::BelowMajor => self.below_major.push(mode),
         }
     }
 
@@ -151,6 +166,7 @@ impl ActiveModes {
     /// was actually active (no-op if not).
     pub(crate) fn remove_minor(&mut self, mode: ModeId) -> bool {
         self.below_major.retain(|m| *m != mode);
+        self.below_minors.retain(|m| *m != mode);
         self.claim(mode);
         if let Some(idx) = self.minors.iter().position(|&m| m == mode) {
             self.minors.remove(idx);
@@ -271,6 +287,23 @@ mod tests {
         // Re-activated at the default rank, it is an ordinary minor again.
         a.push_minor(defaults);
         assert_eq!(a.keymap_gated_ids(), vec![major, adds, defaults]);
+    }
+
+    /// A below-minors minor yields a shared key to every ordinary minor,
+    /// though it was activated after it, and takes it from the major.
+    #[test]
+    fn a_below_minors_minor_is_gated_under_the_other_minors() {
+        let mut a = ActiveModes::new();
+        let major = ModeId::new("org-mode");
+        let offer = ModeId::new("inline-suggestion-mode");
+        let busy = ModeId::new("active-snippet-mode");
+        a.set_major(Some(major));
+        a.push_minor(busy);
+        a.push_minor_ranked(offer, KeymapRank::BelowMinors);
+        assert_eq!(a.keymap_gated_ids(), vec![major, offer, busy]);
+
+        assert!(a.remove_minor(offer));
+        assert_eq!(a.keymap_gated_ids(), vec![major, busy]);
     }
 
     #[test]

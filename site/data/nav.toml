@@ -290,6 +290,7 @@ description = "The completion gate, the popup keymap, and each source that feeds
 docs = [
   "completion-mode",
   "completion-popup-mode",
+  "inline-suggestion-mode",
   "buffer-words-mode",
   "path-completion-mode",
   "tree-sitter-completion-mode",

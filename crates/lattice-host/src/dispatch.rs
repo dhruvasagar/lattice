@@ -1668,9 +1668,7 @@ impl Editor {
                 insert: self.insert_completion.clone().map(std::sync::Arc::new),
                 state: self.completion_state.clone().map(std::sync::Arc::new),
                 docs_buffer_id: self.completion_docs_buffer,
-                ghost_suffix: self
-                    .completion_ghost_text_at_cursor()
-                    .map(std::sync::Arc::from),
+                ghost: self.inline_ghost().map(std::sync::Arc::new),
             }),
             popup: std::sync::Arc::new(PopupRenderState {
                 buffer_id: self.popup_buffer,
@@ -2113,6 +2111,8 @@ impl Editor {
             .hash(&mut h);
         self.completion_state.is_some().hash(&mut h);
         self.insert_completion.is_some().hash(&mut h);
+        // A suggestion can land, and draw, with no key pressed.
+        self.inline_suggestions.version().hash(&mut h);
         // Echo line.
         self.last_message.is_some().hash(&mut h);
         // Lifecycle chrome.
@@ -21363,6 +21363,10 @@ impl Editor {
         // "works after I hit something" bug the inbound primitive exists
         // to rule out, one layer down. One comparison when nothing changed.
         self.maybe_reparse_syntax();
+        // Last, so it sees what the drains above landed.
+        if self.reconcile_session_minors() {
+            self.recompute_active_completion_sources_for(self.document_buffer_id);
+        }
         signals
     }
 
@@ -22217,6 +22221,71 @@ impl Editor {
         });
     }
 
+    /// Session-backed minor modes: bring each registered `(predicate,
+    /// mode-id)` in line on the active buffer, so the mode is active exactly
+    /// while its predicate holds. Modes contribute these at boot
+    /// (`active-snippet-mode` keys off the shared `SnippetSession`), so this
+    /// names no subsystem.
+    ///
+    /// Runs in the keystroke tail and at the end of every tick: a session can
+    /// start with no key pressed (a suggestion landing from a background
+    /// request), and its keys must exist as soon as it shows. Answers whether
+    /// anything was switched.
+    fn reconcile_session_minors(&mut self) -> bool {
+        let buffer_id = self.document_buffer_id;
+        let proto_id = lattice_protocol::ids::BufferId::new(buffer_id.0 as u64);
+        let mut switched = false;
+        // Cloned (cheap `Arc`s) so the loop can borrow the rest of `self`.
+        for minor in self.session_backed_minors.clone() {
+            // Scoped to the active buffer, so a session live in another one
+            // never activates its mode here.
+            let want = (minor.active)(&lattice_mode::SessionProbe {
+                buffer: buffer_id,
+                modal: self.modal,
+                cursor: self.cursor,
+                document: &*self.document,
+                completion_popup: self.insert_completion.is_some(),
+                facts: self,
+            });
+            let have = self
+                .active_modes
+                .get(&buffer_id)
+                .is_some_and(|active| active.has_minor(minor.mode_id));
+            // Taking the entry out bumps the map's version, which costs a
+            // rebuild of the published modes, so only when there is a change.
+            if want == have {
+                continue;
+            }
+            switched = true;
+            let mut active = self.active_modes.remove(&buffer_id).unwrap_or_default();
+            let registry = self.mode_registry.load_full();
+            if want {
+                if let Err(e) = registry.activate_minor(
+                    &mut active,
+                    &self.mode_guards,
+                    &self.config,
+                    &self.event_bus,
+                    &self.services,
+                    proto_id,
+                    minor.mode_id,
+                    self.capabilities_for_proto(proto_id),
+                ) {
+                    self.note_activation_failure(buffer_id, minor.mode_id, &e);
+                }
+            } else {
+                let _ = registry.deactivate_minor(
+                    &mut active,
+                    &self.mode_guards,
+                    &self.event_bus,
+                    proto_id,
+                    minor.mode_id,
+                );
+            }
+            self.active_modes.insert(buffer_id, active);
+        }
+        switched
+    }
+
     /// Slice 3c.final.E.5e: reconcile the keymap-layer stack +
     /// `completion-popup-mode` activation against the editor's
     /// current popup / active-snippet state. Hoisted from the
@@ -22236,58 +22305,8 @@ impl Editor {
 
         let buffer_id = self.document_buffer_id;
         let proto_id = lattice_protocol::ids::BufferId::new(buffer_id.0 as u64);
+        self.reconcile_session_minors();
         let mut active = self.active_modes.remove(&buffer_id).unwrap_or_default();
-
-        // Session-backed minor modes: reconcile each registered
-        // `(predicate, mode-id)` on the active buffer — the mode is
-        // active iff its predicate is true. Modes contribute these
-        // at boot (`active-snippet-mode` keys off the shared
-        // `SnippetSession` via `snippet_active_predicate`), so this
-        // generic method carries no subsystem-specific
-        // `is_active()` literal (`feedback_mode_owns_its_surface`).
-        // MO.3: minors use K.2.4-registered keymap entries +
-        // `activate_minor` / `deactivate_minor` for K.1.c scoping
-        // (same pattern as LspMode); no push_layer/pop_layer.
-        //
-        // Snapshot the (cheap-`Arc`) entries first so the
-        // `&self.*` borrows the activate/deactivate calls need
-        // don't conflict with iterating `self.session_backed_minors`.
-        let session_minors: Vec<crate::editor::SessionBackedMinor> =
-            self.session_backed_minors.clone();
-        for minor in &session_minors {
-            // SN.3e: scope the predicate to the buffer being reconciled
-            // (`buffer_id == self.document_buffer_id`), so a snippet live
-            // in another buffer never activates the mode here.
-            let want = (minor.active)(&lattice_mode::SessionProbe {
-                buffer: buffer_id,
-                modal: self.modal,
-                cursor: self.cursor,
-                document: &*self.document,
-            });
-            let have = active.has_minor(minor.mode_id);
-            if want && !have {
-                if let Err(e) = self.mode_registry.load_full().activate_minor(
-                    &mut active,
-                    &self.mode_guards,
-                    &self.config,
-                    &self.event_bus,
-                    &self.services,
-                    proto_id,
-                    minor.mode_id,
-                    self.capabilities_for_proto(proto_id),
-                ) {
-                    self.note_activation_failure(buffer_id, minor.mode_id, &e);
-                }
-            } else if !want && have {
-                let _ = self.mode_registry.load_full().deactivate_minor(
-                    &mut active,
-                    &self.mode_guards,
-                    &self.event_bus,
-                    proto_id,
-                    minor.mode_id,
-                );
-            }
-        }
 
         // CSM.K1: bring `completion-popup-mode` activation in line
         // with `want_popup` (inlined from the prior App-side helper
@@ -32293,6 +32312,12 @@ impl Editor {
     }
 }
 
+impl lattice_mode::BufferFacts for Editor {
+    fn language(&self) -> String {
+        self.active_language_id()
+    }
+}
+
 /// HP.2: fold `extra`'s per-line spans into `base`, growing `base` when
 /// `extra` reaches past its last line.
 ///
@@ -36770,6 +36795,29 @@ impl Editor {
             .unwrap_or_default();
         let line = line.trim_end_matches(['\n', '\r']);
         (self.cursor.byte as usize == line.len()).then_some(suffix)
+    }
+
+    /// The ghost text to draw at the cursor: the popup's preview while the
+    /// popup is open, else the inline suggestion. Runs once per publish, and
+    /// costs a lock when there is neither.
+    fn inline_ghost(&self) -> Option<crate::render_state::InlineGhost> {
+        let (text, at) = if self.insert_completion.is_some() {
+            (self.completion_ghost_text_at_cursor()?, self.cursor)
+        } else {
+            let (at, text) = self.inline_suggestions.showing(self.document_buffer_id)?;
+            (text, at)
+        };
+        // The slot is brought in line before every publish that follows a
+        // key; one that does not must not draw at a place the cursor left.
+        if at != self.cursor {
+            return None;
+        }
+        let first = text.split('\n').next().unwrap_or_default();
+        Some(crate::render_state::InlineGhost {
+            line: at.line,
+            byte: at.byte,
+            first: first.trim_end_matches('\r').into(),
+        })
     }
 
     /// Accept the focused completion candidate. Three paths:

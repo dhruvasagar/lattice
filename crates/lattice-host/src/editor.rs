@@ -513,6 +513,8 @@ pub struct Editor {
     /// `<C-i>` walk the jumps and the unbound mark-history actions the
     /// named marks.
     pub jump_list: lattice_mode::modes::jump_list::JumpListHandle,
+    /// The ghost-text slot `inline-suggestion-mode` owns, read at publish.
+    pub inline_suggestions: lattice_mode::modes::inline_suggestion::InlineSuggestionsHandle,
     /// CM.2 (2026-07-22): the error list — a persistent,
     /// cross-file list of navigable locations walked by generic
     /// `:cnext` / `]q` dispatch. Core/host state shaped like

@@ -300,7 +300,7 @@ pub use crate::scanned_excerpt_source::{
     ScannedExcerptSourceRegistryHandle,
 };
 pub use crate::services::ServiceRegistry;
-pub use crate::session_probe::{SessionPredicate, SessionProbe};
+pub use crate::session_probe::{BufferFacts, SessionPredicate, SessionProbe};
 pub use crate::startup::Startup;
 pub use crate::style_source::{
     BufferStyles, LineStyle, StyleContext, StyleRegistration, StyleSource, StyleSources,

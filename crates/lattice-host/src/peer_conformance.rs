@@ -50,6 +50,8 @@ mod lsp_requests;
 pub use lsp_requests::*;
 mod snippet;
 pub use snippet::*;
+mod inline_suggestion;
+pub use inline_suggestion::*;
 mod llm;
 pub use llm::*;
 mod goto_file;
@@ -715,6 +717,13 @@ macro_rules! peer_conformance_tests {
             tab_in_a_table_moves_to_the_next_cell_not_the_jump_list,
             ctrl_o_from_help_returns_to_the_document,
             history_edits_lists_the_changes_and_enter_jumps,
+            a_suggestion_lands_without_a_key_and_tab_takes_it,
+            a_suggestion_follows_what_is_typed,
+            a_suggestion_is_taken_by_the_word_or_dismissed,
+            a_suggestion_ends_when_the_cursor_leaves_it,
+            a_late_answer_is_refused,
+            the_popup_hides_a_suggestion,
+            a_live_snippet_keeps_tab_from_a_suggestion,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

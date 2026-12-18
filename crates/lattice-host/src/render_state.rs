@@ -2248,15 +2248,23 @@ pub struct CompletionRenderState {
     /// registry and route the content through the `PaneId::COMPLETION_DOCS`
     /// compose seam. `None` when no docs buffer exists.
     pub docs_buffer_id: Option<lattice_core::BufferId>,
-    /// GD.5c: the rest of the top completion candidate, to draw dimmed
-    /// after the cursor — `Some` only when it should be shown at all
-    /// (`Editor::completion_ghost_text_at_cursor`: the option is on,
-    /// the candidate extends what was typed, and the cursor is at the
-    /// end of its line). Published so a renderer does not ask the
-    /// editor each frame: the terminal renderer did, with a blocking
-    /// actor call from its draw function, and the GPUI window showed
-    /// no ghost text at all.
-    pub ghost_suffix: Option<std::sync::Arc<str>>,
+    /// Ghost text at the cursor, when there is any to draw: the popup's
+    /// preview, or the inline suggestion. The host decides; a renderer only
+    /// draws it.
+    pub ghost: Option<std::sync::Arc<InlineGhost>>,
+}
+
+/// Text drawn at the cursor that is not in the buffer
+/// (`docs/dev/architecture/inline-suggestion.md` §4), in the theme's
+/// `ghost.text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineGhost {
+    /// The line it is drawn on: the cursor's.
+    pub line: u32,
+    /// The byte of that line it starts at: the cursor's.
+    pub byte: u32,
+    /// The text, one line of it.
+    pub first: std::sync::Arc<str>,
 }
 
 /// Help / hover / signature popup's render-side projection.

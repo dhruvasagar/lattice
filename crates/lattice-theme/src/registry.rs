@@ -1157,6 +1157,11 @@ pub fn register_builtins(reg: &dyn ThemeRegistry) {
         spec().fg(Color::Rgb(0x7f, 0x84, 0x9c)),
         "Inlay hint virtual text (overlay1).",
     );
+    reg_one(
+        "ghost.text",
+        spec().fg(Color::Rgb(0x6c, 0x70, 0x86)).italic(),
+        "Suggested text at the cursor, not in the buffer until accepted.",
+    );
 
     // ---- Completion annotations (T.6) ----
     // The 5 base (unselected) colours; the selected-row BRIGHTENING
@@ -1688,6 +1693,7 @@ pub struct BuiltinElementIds {
     pub doc_highlight_text: ElementId,
     pub substitute_preview: ElementId,
     pub inlay_hint: ElementId,
+    pub ghost_text: ElementId,
     // T.6 — completion-annotation base (unselected) colours; the
     // selected-row brightening stays renderer logic on top of these.
     pub completion_annotation_kind: ElementId,
@@ -1846,6 +1852,7 @@ impl Default for BuiltinElementIds {
             doc_highlight_text: ElementId::INVALID,
             substitute_preview: ElementId::INVALID,
             inlay_hint: ElementId::INVALID,
+            ghost_text: ElementId::INVALID,
             picker_root: ElementId::INVALID,
             picker_title: ElementId::INVALID,
             picker_prompt: ElementId::INVALID,
@@ -2061,6 +2068,7 @@ impl BuiltinElementIds {
             doc_highlight_text: id("doc_highlight.text"),
             substitute_preview: id("substitute.preview"),
             inlay_hint: id("inlay.hint"),
+            ghost_text: id("ghost.text"),
             picker_root: id("picker.root"),
             picker_title: id("picker.title"),
             picker_prompt: id("picker.prompt"),

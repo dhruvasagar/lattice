@@ -227,6 +227,7 @@ same surface).
 | Help buffers               | [`help-mode`](help:help-mode) | ✅      |
 | Completion gate            | [`completion-mode`](help:completion-mode) | ✅      |
 | Completion popup keys      | [`completion-popup-mode`](help:completion-popup-mode) | ✅      |
+| Suggestions at the cursor  | [`inline-suggestion-mode`](help:inline-suggestion-mode) | ✅      |
 |   — buffer-words source    | [`buffer-words-mode`](help:buffer-words-mode) | ✅      |
 |   — path source            | [`path-completion-mode`](help:path-completion-mode) | ✅      |
 |   — tree-sitter source     | [`tree-sitter-completion-mode`](help:tree-sitter-completion-mode) | ✅      |

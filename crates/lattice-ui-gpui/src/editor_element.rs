@@ -470,10 +470,10 @@ pub(crate) struct EditorElement {
     /// cache — it is cursor-transient, like the cursor / underline
     /// overlays.
     pub(crate) inline_diag_summary: Option<InlineDiagSummary>,
-    /// GD.5c: completion ghost text — `(line, text, 0xRRGGBB)` — drawn
-    /// dimmed and italic after the end of the cursor's line. Active
-    /// pane only; the host decides whether there is any
-    /// (`CompletionRenderState::ghost_suffix`). An end-of-row overlay
+    /// Ghost text — `(line, text, 0xRRGGBB)` — drawn italic after the
+    /// end of the cursor's line. Active pane only; the host decides
+    /// whether there is any (`CompletionRenderState::ghost`). An
+    /// end-of-row overlay
     /// like the fold summary, so it never widens the row.
     pub(crate) ghost_text: Option<(u32, String, u32)>,
     /// S4.1 (2026-05-27): cell-grid substrate snapshot. Populated
@@ -2682,7 +2682,7 @@ impl Element for EditorElement {
                 Some((row, end_col, shaped))
             })
             .collect();
-        // GD.5c: completion ghost text rides the same list — it is the
+        // Ghost text rides the same list — it is the
         // same thing, text trailing a row past its last column. A line
         // cannot be both a closed fold's head and the line being typed
         // on, so the two never land on one row.

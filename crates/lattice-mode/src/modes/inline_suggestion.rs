@@ -16,14 +16,19 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use lattice_cells::{
+    AnchorPosition, Cell, ProviderId, VirtualRow, VirtualRowKind, VirtualRowProvider, cell_flags,
+};
 use lattice_core::{Buffer, BufferId};
 use lattice_grammar::effect::Effect;
 use lattice_grammar::{ActionSpec, CommandRegistry, ModalState};
 use lattice_protocol::CancellationToken;
 use lattice_protocol::edit::Edit;
 use lattice_protocol::position::{Position, Range};
+use lattice_theme::{ElementName, ThemeRegistryHandle};
 
 use crate::action_handler_registry::{ActionContext, ActionHandlerContribution};
+use crate::activator::VirtualRowRegistrar;
 use crate::context::ModeContext;
 use crate::contributions::Keymap;
 use crate::inbound::InboundBus;
@@ -203,6 +208,21 @@ struct Inner {
     next_ticket: u64,
     /// Moves whenever what [`InlineSuggestions::showing`] answers may have.
     version: u64,
+    /// The buffer's tab width, and the display column of the cursor, when a
+    /// suggestion last showed: what its tabs are drawn by.
+    tabstop: u32,
+    column: u32,
+}
+
+/// What to draw of the suggestion: the part not typed yet, tabs expanded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Showing {
+    /// Where it starts: the cursor.
+    pub at: Position,
+    /// Its first line, drawn at the cursor.
+    pub first: String,
+    /// Its further lines, drawn as rows below.
+    pub further: Vec<String>,
 }
 
 impl Inner {
@@ -388,6 +408,12 @@ impl InlineSuggestions {
                 inner.ask_local(probe, text);
             }
         }
+        if inner.live.is_some() && (before != Some(now) || recheck) {
+            inner.tabstop = u32::from(probe.facts.indent_unit().tab_width());
+            let line = snapshot.buffer.line(probe.cursor.line).unwrap_or_default();
+            let before = line.get(..probe.cursor.byte as usize).unwrap_or("");
+            inner.column = expand_tabs(before, 0, inner.tabstop).chars().count() as u32;
+        }
         if inner.hidden != probe.completion_popup {
             inner.hidden = probe.completion_popup;
             inner.version += 1;
@@ -395,17 +421,24 @@ impl InlineSuggestions {
         inner.live.is_some() && !inner.hidden
     }
 
-    /// What to draw in `buffer`, and where: the part of the suggestion not
-    /// typed yet, at the cursor. `None` when nothing shows there.
-    pub fn showing(&self, buffer: BufferId) -> Option<(Position, String)> {
+    /// What to draw in `buffer`; `None` when nothing shows there.
+    pub fn showing(&self, buffer: BufferId) -> Option<Showing> {
         let inner = self.lock();
         if inner.hidden {
             return None;
         }
         let live = inner.live.as_ref()?;
         let seen = inner.seen?;
-        (live.spot.buffer == buffer && seen.buffer == buffer)
-            .then(|| (seen.cursor, live.rest().to_string()))
+        if live.spot.buffer != buffer || seen.buffer != buffer {
+            return None;
+        }
+        let mut lines = live.rest().split('\n').map(|l| l.trim_end_matches('\r'));
+        let first = lines.next().unwrap_or_default();
+        Some(Showing {
+            at: seen.cursor,
+            first: expand_tabs(first, inner.column, inner.tabstop),
+            further: lines.map(|l| expand_tabs(l, 0, inner.tabstop)).collect(),
+        })
     }
 
     /// Moves whenever what shows may have changed.
@@ -471,6 +504,21 @@ fn next_word(text: &str) -> &str {
     &text[..blanks + end]
 }
 
+/// `text`, starting at display column `column`, with its tabs as blanks.
+fn expand_tabs(text: &str, column: u32, tabstop: u32) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = column;
+    for c in text.chars() {
+        let width = if c == '\t' { tabstop - at % tabstop } else { 1 };
+        match c {
+            '\t' => out.extend(std::iter::repeat_n(' ', width as usize)),
+            _ => out.push(c),
+        }
+        at += width;
+    }
+    out
+}
+
 /// Where `text` inserted at `at` ends.
 fn end_of(at: Position, text: &str) -> Position {
     match text.rsplit_once('\n') {
@@ -524,6 +572,132 @@ pub fn register_local_source(
     })
 }
 
+/// The [`VirtualRowProvider`] id of a suggestion's further lines.
+pub const GHOST_ROWS_PROVIDER_ID: ProviderId = 0x6768_6f73_7472_6f77; // "ghostrow"
+
+/// The further lines of the suggestion, as rows below the cursor's line.
+struct GhostRows {
+    slot: InlineSuggestionsHandle,
+    buffer: BufferId,
+    theme: Option<ThemeRegistryHandle>,
+}
+
+impl std::fmt::Debug for GhostRows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GhostRows")
+            .field("buffer", &self.buffer)
+            .finish_non_exhaustive()
+    }
+}
+
+impl GhostRows {
+    fn fg(&self) -> u32 {
+        const FALLBACK: u32 = 0x6c_70_86;
+        self.theme
+            .as_ref()
+            .and_then(|theme| {
+                let id = theme.id(&ElementName::from_static("ghost.text"))?;
+                theme.resolved().get(id).fg
+            })
+            .map_or(FALLBACK, |fg| fg.to_rgb_u32(FALLBACK))
+    }
+}
+
+impl VirtualRowProvider for GhostRows {
+    fn id(&self) -> ProviderId {
+        GHOST_ROWS_PROVIDER_ID
+    }
+
+    /// A hash of the rows themselves, so typing along the first line, which
+    /// leaves them as they are, rebuilds nothing.
+    fn version(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let Some(shown) = self.slot.showing(self.buffer) else {
+            return 0;
+        };
+        if shown.further.is_empty() {
+            return 0;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (shown.at.line, shown.further).hash(&mut hasher);
+        self.theme
+            .as_ref()
+            .map(|theme| theme.resolved().version())
+            .hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn collect(&self) -> Vec<VirtualRow> {
+        let Some(shown) = self.slot.showing(self.buffer) else {
+            return Vec::new();
+        };
+        let fg = self.fg();
+        shown
+            .further
+            .iter()
+            .map(|line| VirtualRow {
+                media: None,
+                anchor_line: shown.at.line,
+                position: AnchorPosition::Below,
+                cells: line
+                    .chars()
+                    .map(|c| Cell::new(c as u32, fg, 0, cell_flags::ITALIC))
+                    .collect(),
+                height: 1,
+                kind: VirtualRowKind::Annotation,
+                bg: None,
+                scales: None,
+                gutter_line: None,
+                gutter_fg: None,
+            })
+            .collect()
+    }
+
+    /// A suggested line has to go in the frame the real one appears.
+    fn immediate(&self) -> bool {
+        true
+    }
+}
+
+/// Withdraws the rows when the mode goes off.
+pub struct GhostRowsRegistration {
+    registrar: Arc<dyn VirtualRowRegistrar>,
+    buffer: BufferId,
+}
+
+impl Drop for GhostRowsRegistration {
+    fn drop(&mut self) {
+        self.registrar
+            .unregister(self.buffer, GHOST_ROWS_PROVIDER_ID);
+    }
+}
+
+/// `None` in a harness without the services.
+fn register_rows(ctx: &ModeContext) -> Option<GhostRowsRegistration> {
+    let registrar = ctx
+        .service::<Arc<dyn VirtualRowRegistrar>>()
+        .map(|outer| (*outer).clone())?;
+    let slot = ctx
+        .service::<InlineSuggestionsHandle>()
+        .map(|outer| (*outer).clone())?;
+    let theme = ctx
+        .service::<ThemeRegistryHandle>()
+        .map(|outer| (*outer).clone());
+    let buffer = BufferId(ctx.buffer_id().raw() as u32);
+    // `register` refuses to replace: an earlier activation's guard can be
+    // dropped after this one starts.
+    registrar.unregister(buffer, GHOST_ROWS_PROVIDER_ID);
+    registrar.register(
+        buffer,
+        Arc::new(GhostRows {
+            slot,
+            buffer,
+            theme,
+        }),
+    );
+    Some(GhostRowsRegistration { registrar, buffer })
+}
+
 /// See the module docs.
 pub struct InlineSuggestionMode;
 
@@ -573,7 +747,7 @@ fn slot(ctx: &ActionContext<'_>) -> Option<InlineSuggestionsHandle> {
 }
 
 impl Mode for InlineSuggestionMode {
-    type Guard = ();
+    type Guard = Option<GhostRowsRegistration>;
 
     fn id(&self) -> ModeId {
         Self::mode_id()
@@ -610,8 +784,8 @@ impl Mode for InlineSuggestionMode {
         ]
     }
 
-    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn on_activate(&self, ctx: ModeContext) -> LifecycleFuture<'_, Self::Guard> {
+        Box::pin(async move { Ok(register_rows(&ctx)) })
     }
 }
 
@@ -741,6 +915,13 @@ mod tests {
         assert_eq!(next_word("\n    y z"), "\n    y");
         assert_eq!(next_word("  "), "  ");
         assert_eq!(next_word("héllo wörld"), "héllo");
+    }
+
+    #[test]
+    fn tabs_are_drawn_to_the_next_stop() {
+        assert_eq!(expand_tabs("\tx", 0, 4), "    x");
+        assert_eq!(expand_tabs("\tx", 3, 4), " x");
+        assert_eq!(expand_tabs("a\tb", 0, 4), "a   b");
     }
 
     #[test]

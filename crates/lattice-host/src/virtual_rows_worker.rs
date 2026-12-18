@@ -166,6 +166,27 @@ impl VirtualRowProviderRegistry {
             .unwrap_or_default()
     }
 
+    /// What the buffer's [immediate](VirtualRowProvider::immediate)
+    /// providers would draw, as a hash of their versions; `0` when it has
+    /// none. Read on every publish, so it costs a lock and no allocation.
+    pub fn immediate_fingerprint(&self, buffer_id: BufferId) -> u64 {
+        let by_buffer = self
+            .by_buffer
+            .lock()
+            .expect("VirtualRowProviderRegistry mutex poisoned");
+        let Some(scope) = by_buffer.get(&buffer_id) else {
+            return 0;
+        };
+        let mut any = false;
+        let mut hasher = DefaultHasher::new();
+        for (id, provider) in scope.iter().filter(|(_, p)| p.immediate()) {
+            any = true;
+            (id, provider.version()).hash(&mut hasher);
+        }
+        // `| 1`: having one is never the same as having none.
+        if any { hasher.finish() | 1 } else { 0 }
+    }
+
     /// True iff no buffer scope holds any provider.
     pub fn is_empty(&self) -> bool {
         self.by_buffer
@@ -258,6 +279,12 @@ impl VirtualRowsWorkerState {
     }
 }
 
+/// The state, shared between the worker and the editor actor, which rebuilds
+/// a buffer itself when an
+/// [immediate](VirtualRowProvider::immediate) provider moved. One state keeps
+/// published versions unique and lets each see what the other published.
+pub type SharedWorkerState = Arc<Mutex<VirtualRowsWorkerState>>;
+
 /// Stable hash of the worker's input axes — providers
 /// (each via `id` + `version`), in snapshot order, and the
 /// document's `source_line_count`. The order is hashed because it
@@ -339,32 +366,49 @@ pub fn recompute_pane(
     state: &mut VirtualRowsWorkerState,
     providers: &VirtualRowProviderRegistry,
 ) -> WorkerDecision {
-    let Some(snapshot) = pane.snapshot.as_ref() else {
+    recompute_buffer(
+        pane.buffer_id,
+        pane.snapshot.as_deref(),
+        &pane.virtual_rows_matrix,
+        state,
+        providers,
+    )
+}
+
+/// Bring one buffer's published matrix, `cell`, up to date with its
+/// `snapshot` and its providers.
+pub fn recompute_buffer(
+    buffer_id: BufferId,
+    snapshot: Option<&lattice_runtime::DocumentSnapshot>,
+    cell: &ArcSwap<VirtualRowMatrix>,
+    state: &mut VirtualRowsWorkerState,
+    providers: &VirtualRowProviderRegistry,
+) -> WorkerDecision {
+    let Some(snapshot) = snapshot else {
         // No snapshot — buffer closed mid-publish, or no
         // active document for this pane. Clear this pane's
         // matrix if it isn't already empty; idempotent on
         // repeat clears so the second call doesn't churn the
         // Arc. Drop the cached fingerprint so a later
         // re-bind doesn't false-positive cache-hit.
-        state.last_fingerprints.remove(&pane.buffer_id);
-        let existing = pane.virtual_rows_matrix.load();
+        state.last_fingerprints.remove(&buffer_id);
+        let existing = cell.load();
         if existing.is_empty() && existing.source_line_count == 0 {
             return WorkerDecision::Clear;
         }
-        pane.virtual_rows_matrix
-            .store(Arc::new(VirtualRowMatrix::empty()));
+        cell.store(Arc::new(VirtualRowMatrix::empty()));
         return WorkerDecision::Clear;
     };
 
     // CV.3: content space — virtual rows anchor to real source lines.
     let source_line_count = snapshot.buffer.content_line_count();
-    let provider_snap = providers.snapshot(pane.buffer_id);
+    let provider_snap = providers.snapshot(buffer_id);
     let fingerprint = compute_fingerprint(&provider_snap, source_line_count);
 
-    if state.last_fingerprints.get(&pane.buffer_id) == Some(&fingerprint) {
+    if state.last_fingerprints.get(&buffer_id) == Some(&fingerprint) {
         return WorkerDecision::CacheHit;
     }
-    state.last_fingerprints.insert(pane.buffer_id, fingerprint);
+    state.last_fingerprints.insert(buffer_id, fingerprint);
 
     let mut rows: Vec<VirtualRow> = Vec::new();
     for p in &provider_snap {
@@ -375,7 +419,7 @@ pub fn recompute_pane(
     state.next_publish_version = publish_version.wrapping_add(1);
     let new_matrix =
         VirtualRowMatrix::build(rows, source_line_count, VirtualRowVersion(publish_version));
-    pane.virtual_rows_matrix.store(Arc::new(new_matrix));
+    cell.store(Arc::new(new_matrix));
     WorkerDecision::Recomputed
 }
 
@@ -396,13 +440,13 @@ pub async fn run(
     render_state: Arc<ArcSwap<RenderState>>,
     wake: VirtualRowsWake,
     providers: Arc<VirtualRowProviderRegistry>,
+    state: SharedWorkerState,
     paint_request: Arc<tokio::sync::Notify>,
 ) {
     info!(
         target: "lattice_host::virtual_rows_worker",
         "virtual-rows worker spawned"
     );
-    let mut state = VirtualRowsWorkerState::new();
     let mut tick: u64 = 0;
     // 2026-08-16: aggregated for the same reason as the cells worker's —
     // `*messages*` is a rendered buffer fed by the log pipeline, so a log
@@ -415,7 +459,12 @@ pub async fn run(
     loop {
         wake.0.notified().await;
         let t0 = std::time::Instant::now();
-        let decision = recompute(&mut state, &render_state, &providers);
+        let decision = {
+            // Poisoning means a provider panicked while collecting; the
+            // state only decides what to rebuild.
+            let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+            recompute(&mut state, &render_state, &providers)
+        };
         let elapsed_us = t0.elapsed().as_micros();
         tick += 1;
         if matches!(decision, WorkerDecision::Recomputed | WorkerDecision::Clear) {

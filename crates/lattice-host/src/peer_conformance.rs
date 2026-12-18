@@ -724,6 +724,9 @@ macro_rules! peer_conformance_tests {
             a_late_answer_is_refused,
             the_popup_hides_a_suggestion,
             a_live_snippet_keeps_tab_from_a_suggestion,
+            the_lines_below_stay_put_while_a_suggestion_is_typed,
+            a_typed_line_break_turns_a_suggested_row_into_a_line,
+            taking_a_suggestion_counts_its_rows_once,
         );
     };
     (@each $peer:ty; $($scenario:ident),+ $(,)?) => {

@@ -40,6 +40,9 @@ pub trait BufferFacts {
     /// Its language id, as snippet packs and language servers name it;
     /// empty when it has none.
     fn language(&self) -> String;
+
+    /// What one level of its indentation is, and how wide a tab is drawn.
+    fn indent_unit(&self) -> lattice_core::IndentUnit;
 }
 
 /// A session-backed minor mode's predicate: `true` while its mode should be

@@ -204,3 +204,94 @@ pub fn a_live_snippet_keeps_tab_from_a_suggestion<P: PeerUnderTest>() {
     press(&mut peer, "<C-y>");
     assert_eq!(text(&peer), "(a, def)\n");
 }
+
+/// The rows drawn below each line, as published now: no waiting for the
+/// worker.
+fn rows<P: PeerUnderTest>(peer: &P) -> Vec<(u32, String)> {
+    let editor = peer.editor();
+    let matrix = editor
+        .virtual_rows_matrix_for(editor.document_buffer_id)
+        .load_full();
+    matrix
+        .rows
+        .iter()
+        .map(|row| {
+            let text = row.cells.iter().map(|c| char::from_u32(c.codepoint));
+            (row.anchor_line, text.map(|c| c.unwrap_or('?')).collect())
+        })
+        .collect()
+}
+
+/// Where `text` is drawn: how many lines and rows are above its line.
+fn drawn_at<P: PeerUnderTest>(peer: &P, line_text: &str) -> usize {
+    let lines = text(peer);
+    let line = lines
+        .lines()
+        .position(|l| l == line_text)
+        .unwrap_or_else(|| panic!("{line_text:?} is in {lines:?}"));
+    let above = rows(peer)
+        .iter()
+        .filter(|(anchor, _)| (*anchor as usize) < line)
+        .count();
+    line + above
+}
+
+/// The further lines of a suggestion are rows below the cursor's line, and
+/// they change in the same publish as the edit: while the suggestion is
+/// typed through, or taken, the text below it stays where it was drawn.
+pub fn the_lines_below_stay_put_while_a_suggestion_is_typed<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("fn a\ntail\n");
+    press(&mut peer, "A");
+    suggest(&mut peer, " {\n\tx();\n}");
+    assert_eq!(ghost(&peer).as_deref(), Some(" {"));
+    let indented = format!("{}x();", " ".repeat(tab_width(&peer)));
+    assert_eq!(rows(&peer), [(0, indented), (0, "}".into())]);
+    assert_eq!(drawn_at(&peer, "tail"), 3);
+
+    press(&mut peer, " {");
+    assert_eq!(drawn_at(&peer, "tail"), 3, "along the first line");
+
+    press(&mut peer, "<Tab>");
+    assert_eq!(text(&peer), "fn a {\n\tx();\n}\ntail\n");
+    assert_eq!(rows(&peer), []);
+    assert_eq!(drawn_at(&peer, "tail"), 3, "taken");
+    assert_eq!(peer.editor().cursor.line, 2);
+}
+
+fn tab_width<P: PeerUnderTest>(peer: &P) -> usize {
+    let editor = peer.editor();
+    *editor.resolved_option::<lattice_config::core_options::Tabstop>(editor.document_buffer_id)
+        as usize
+}
+
+/// A line break typed through a suggestion turns a suggested row into a
+/// line, in one publish.
+pub fn a_typed_line_break_turns_a_suggested_row_into_a_line<P: PeerUnderTest>() {
+    let mut peer = boot::<P>("one\ntail\n");
+    press(&mut peer, "A");
+    suggest(&mut peer, ",\ntwo,\nthree");
+    assert_eq!(drawn_at(&peer, "tail"), 3);
+
+    press(&mut peer, ",<CR>");
+    assert_eq!(text(&peer), "one,\n\ntail\n");
+    assert_eq!(ghost(&peer).as_deref(), Some("two,"));
+    assert_eq!(rows(&peer), [(1, "three".to_string())]);
+    assert_eq!(drawn_at(&peer, "tail"), 3, "in the same publish");
+
+    press(&mut peer, "<Esc>");
+    assert_eq!(rows(&peer), [], "and the rest goes with the suggestion");
+}
+
+/// Taking a suggestion of several lines at the bottom of the window scrolls
+/// only as far as the cursor needs.
+pub fn taking_a_suggestion_counts_its_rows_once<P: PeerUnderTest>() {
+    let lines: String = (0..30).map(|n| format!("line {n}\n")).collect();
+    let mut peer = boot::<P>(&lines);
+    peer.set_viewport_height(10);
+    press(&mut peer, "9GA");
+    assert_eq!(peer.editor().scroll, 0);
+    suggest(&mut peer, "\na\nb\nc");
+    press(&mut peer, "<Tab>");
+    assert_eq!(peer.editor().cursor.line, 11);
+    assert_eq!(peer.editor().scroll, 2, "the cursor is on the last row");
+}

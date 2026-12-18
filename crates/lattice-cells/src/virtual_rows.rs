@@ -542,6 +542,20 @@ pub trait VirtualRowProvider: Send + Sync + std::fmt::Debug {
     /// provider's own background task with the result cached
     /// here.
     fn collect(&self) -> Vec<VirtualRow>;
+
+    /// Must the rows change in the same frame as the edit that moved
+    /// [`Self::version`]?
+    ///
+    /// The worker publishes a frame or more after the edit. That is right
+    /// for a row that describes the text, and wrong for one that stands in
+    /// for text being typed: a suggested line has to go in the frame its
+    /// real line appears, or everything below jumps twice. When an immediate
+    /// provider's version moves, the host rebuilds the buffer's rows on the
+    /// editor actor before it publishes, so [`Self::collect`] (and that of
+    /// every provider beside it) runs there: keep it cheap.
+    fn immediate(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

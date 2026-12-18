@@ -26,6 +26,13 @@ it.
 goes to the next placeholder, and in a table to the next cell. `<C-y>` takes
 the suggestion there.
 
+A suggestion of several lines shows all of them: the first after the cursor,
+the rest as rows below it, which move the lines under them down until the
+suggestion ends. Typing a line break that matches turns its next row into
+that line, so nothing below moves twice. Tabs in it are drawn at your
+`tabstop`. A line too long for the window is cut off at its edge rather than
+wrapped.
+
 While the completion popup is open the suggestion waits behind it, and comes
 back when the popup closes.
 

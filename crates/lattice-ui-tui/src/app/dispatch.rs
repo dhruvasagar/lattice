@@ -847,7 +847,7 @@ impl App {
         let popup_dismissed = matches!(pre_active, BufferKind::Help)
             && matches!(self.ad().buffer_kind, BufferKind::Document);
         if !popup_dismissed {
-            self.ensure_cursor_visible();
+            self.mutate_editor(|e| e.ensure_cursor_visible_after_dispatch());
         }
         self.maybe_reparse_syntax();
         // The State-A hover auto-dismiss lived HERE as well as in

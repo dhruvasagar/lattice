@@ -1727,10 +1727,12 @@ impl Editor {
         // so the service registration, the worker below, and the Editor field
         // all see the same providers.
         let virtual_row_providers = vrp.clone();
+        let virtual_rows_state = crate::virtual_rows_worker::SharedWorkerState::default();
         runtime_handle.spawn(crate::virtual_rows_worker::run(
             render_state_arc.clone(),
             virtual_rows_wake.clone(),
             virtual_row_providers.clone(),
+            virtual_rows_state.clone(),
             paint_request.clone(),
         ));
 
@@ -2749,6 +2751,8 @@ impl Editor {
             // here as the `runtime_handle.spawn(...)` above.
             virtual_rows_wake,
             virtual_rows_matrix_cell,
+            virtual_rows_state,
+            immediate_rows_seen: (document_buffer_id, 0),
             // D.4.d.2.0 (2026-05-29): same-Arc-identity
             // seeding for the active doc's virtual-rows
             // matrix; subsequent buffers lazy-insert via

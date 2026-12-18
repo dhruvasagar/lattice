@@ -858,7 +858,7 @@ impl Editor {
             let popup_dismissed =
                 pre_popup_focused && matches!(self.active_buffer, BufferKind::Document);
             if !popup_dismissed {
-                self.ensure_cursor_visible();
+                self.ensure_cursor_visible_after_dispatch();
             }
             self.maybe_reparse_syntax();
             self.sync_keymap_overlays();
@@ -2427,6 +2427,7 @@ impl Editor {
         // makes the payload correct: this runs after the keystroke has been
         // fully applied, so `partial_chord` and the active-mode set agree.
         self.publish_partial_chord_pending();
+        self.sync_immediate_rows();
         let next = self.build_render_state();
         // B2.3 (2026-06-04): bring each pane's canonical `DisplayMatrix`
         // text-current synchronously BEFORE publishing, so the renderer
@@ -22221,6 +22222,47 @@ impl Editor {
         });
     }
 
+    /// [`Self::ensure_cursor_visible`] for the tail of a dispatch.
+    ///
+    /// The scroll counts the virtual rows above the cursor. Rows of a
+    /// suggestion the dispatch just accepted or typed through are still
+    /// there, and stand for lines that are now in the buffer, so they are
+    /// settled first; counted twice, they scrolled the view near its bottom.
+    pub fn ensure_cursor_visible_after_dispatch(&mut self) {
+        if self.immediate_rows_seen.1 != 0 {
+            self.reconcile_session_minors();
+            self.sync_immediate_rows();
+        }
+        self.ensure_cursor_visible();
+    }
+
+    /// Rebuild the active buffer's virtual rows here, on the actor, when a
+    /// provider that declares itself
+    /// [immediate](lattice_cells::VirtualRowProvider::immediate) has moved,
+    /// so its rows are published with the edit that moved them.
+    ///
+    /// If the worker is in the middle of a rebuild this leaves the rows to
+    /// it, rather than wait, and looks again on the next publish.
+    fn sync_immediate_rows(&mut self) {
+        let buffer = self.document_buffer_id;
+        let now = self.virtual_row_providers.immediate_fingerprint(buffer);
+        let (seen_buffer, seen) = self.immediate_rows_seen;
+        let seen = if seen_buffer == buffer { seen } else { 0 };
+        if now != seen {
+            let Ok(mut state) = self.virtual_rows_state.try_lock() else {
+                return;
+            };
+            crate::virtual_rows_worker::recompute_buffer(
+                buffer,
+                Some(&self.document.snapshot()),
+                &self.virtual_rows_matrix_for(buffer),
+                &mut state,
+                &self.virtual_row_providers,
+            );
+        }
+        self.immediate_rows_seen = (buffer, now);
+    }
+
     /// Session-backed minor modes: bring each registered `(predicate,
     /// mode-id)` in line on the active buffer, so the mode is active exactly
     /// while its predicate holds. Modes contribute these at boot
@@ -32316,6 +32358,10 @@ impl lattice_mode::BufferFacts for Editor {
     fn language(&self) -> String {
         self.active_language_id()
     }
+
+    fn indent_unit(&self) -> lattice_core::IndentUnit {
+        Editor::indent_unit(self, self.document_buffer_id)
+    }
 }
 
 /// HP.2: fold `extra`'s per-line spans into `base`, growing `base` when
@@ -36798,25 +36844,21 @@ impl Editor {
     }
 
     /// The ghost text to draw at the cursor: the popup's preview while the
-    /// popup is open, else the inline suggestion. Runs once per publish, and
-    /// costs a lock when there is neither.
+    /// popup is open, else the inline suggestion's first line. Runs once per
+    /// publish, and costs a lock when there is neither.
     fn inline_ghost(&self) -> Option<crate::render_state::InlineGhost> {
-        let (text, at) = if self.insert_completion.is_some() {
-            (self.completion_ghost_text_at_cursor()?, self.cursor)
+        let (at, first) = if self.insert_completion.is_some() {
+            (self.cursor, self.completion_ghost_text_at_cursor()?)
         } else {
-            let (at, text) = self.inline_suggestions.showing(self.document_buffer_id)?;
-            (text, at)
+            let shown = self.inline_suggestions.showing(self.document_buffer_id)?;
+            (shown.at, shown.first)
         };
         // The slot is brought in line before every publish that follows a
         // key; one that does not must not draw at a place the cursor left.
-        if at != self.cursor {
-            return None;
-        }
-        let first = text.split('\n').next().unwrap_or_default();
-        Some(crate::render_state::InlineGhost {
+        (at == self.cursor).then(|| crate::render_state::InlineGhost {
             line: at.line,
             byte: at.byte,
-            first: first.trim_end_matches('\r').into(),
+            first: first.into(),
         })
     }
 

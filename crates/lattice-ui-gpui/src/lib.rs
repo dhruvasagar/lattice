@@ -1465,7 +1465,7 @@ impl GpuiApp {
             let popup_dismissed =
                 pre_popup_focused && matches!(e.active_buffer, BufferKind::Document);
             if !popup_dismissed {
-                e.ensure_cursor_visible();
+                e.ensure_cursor_visible_after_dispatch();
             }
             e.maybe_reparse_syntax();
             e.sync_keymap_overlays();

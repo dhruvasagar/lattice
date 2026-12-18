@@ -2263,7 +2263,8 @@ pub struct InlineGhost {
     pub line: u32,
     /// The byte of that line it starts at: the cursor's.
     pub byte: u32,
-    /// The text, one line of it.
+    /// The text, one line of it, tabs expanded. Any further lines are
+    /// virtual rows below the cursor's.
     pub first: std::sync::Arc<str>,
 }
 

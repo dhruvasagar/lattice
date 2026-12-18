@@ -9,7 +9,7 @@ the lines below.
 |---|---|---|
 | GT.1 | Design and this plan | ✅ |
 | GT.2 | `InlineSuggestions`, `inline-suggestion-mode`, `KeymapRank::BelowMinors`, one-line ghost in both renderers | ✅ |
-| GT.3 | Further lines as virtual rows, published with the edit | 📝 |
+| GT.3 | Further lines as virtual rows, published with the edit | ✅ |
 | GT.4 | Snippets: the body as a suggestion, and as the popup's preview | 📝 |
 | GT.5 | `:llm-complete` and `<C-x><C-a>` over the chat endpoint | 📝 |
 | GT.6 | Mid-line ghost in the GPUI window | 📝 |

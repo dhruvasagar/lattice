@@ -2095,6 +2095,11 @@ pub struct Editor {
     /// teardown.
     pub virtual_row_providers:
         std::sync::Arc<crate::virtual_rows_worker::VirtualRowProviderRegistry>,
+    /// The worker's state, for [`Self::sync_immediate_rows`].
+    pub virtual_rows_state: crate::virtual_rows_worker::SharedWorkerState,
+    /// The active buffer, and what its immediate row providers drew, when
+    /// [`Self::sync_immediate_rows`] last looked.
+    pub immediate_rows_seen: (BufferId, u64),
     /// D.3.a.1 (2026-05-29): the bus-subscription guard from
     /// `DiffSubsystem::bind`. Held for the editor's lifetime;
     /// its `Drop` unsubscribes the bus + aborts the drainer

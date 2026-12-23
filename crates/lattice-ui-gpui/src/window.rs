@@ -337,6 +337,16 @@ struct RowBand {
     count: u32,
 }
 
+/// The space a node of the pane tree is painted in, and the cell size that
+/// a pinned split's cells are measured in.
+#[derive(Clone, Copy)]
+struct PaneSpace {
+    width_px: f32,
+    height_px: f32,
+    row_px: f32,
+    col_px: f32,
+}
+
 /// Per-leaf chrome and cell size, constant across one pane-tree walk.
 #[derive(Clone, Copy)]
 struct LeafMetrics {
@@ -394,15 +404,16 @@ fn collect_pane_geometries(
             let cols = (usable_w / col_px).floor().max(1.0) as u32;
             out.push((*idx, rows, cols));
         }
-        PaneNode::HorizontalSplit { top, bottom, ratio } => {
-            // Issue #28: ratio-aware split (0.5 = even).
-            let top_h = available_h_px * *ratio;
+        // Sized by `SplitSize::first_share`, the rule `compute_rects` uses,
+        // so a pinned pane is as many cells here as in the terminal.
+        PaneNode::HorizontalSplit { top, bottom, size } => {
+            let top_h = available_h_px * size.first_share(available_h_px, row_px);
             let bot_h = available_h_px - top_h;
             collect_pane_geometries(top, available_w_px, top_h, leaf, out);
             collect_pane_geometries(bottom, available_w_px, bot_h, leaf, out);
         }
-        PaneNode::VerticalSplit { left, right, ratio } => {
-            let left_w = available_w_px * *ratio;
+        PaneNode::VerticalSplit { left, right, size } => {
+            let left_w = available_w_px * size.first_share(available_w_px, col_px);
             let right_w = available_w_px - left_w;
             collect_pane_geometries(left, left_w, available_h_px, leaf, out);
             collect_pane_geometries(right, right_w, available_h_px, leaf, out);
@@ -1804,7 +1815,7 @@ impl EditorView {
         node: &PaneNode,
         theme: &GpuiTheme,
         active_idx: usize,
-        row_px: f32,
+        space: PaneSpace,
         pane_rows: &std::collections::HashMap<usize, u32>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -1820,7 +1831,7 @@ impl EditorView {
         // the split a `basis: auto` so it consumes only free space,
         // never claiming an explicit 100% that displaces siblings.
         //
-        // `row_px` is the editor row height threaded through so
+        // `space.row_px` is the editor row height threaded through so
         // terminal panes can lock each painted row to exactly that
         // metric (default GPUI `text-sm` line-height is ~20px while
         // the editor uses ~18.2px; the mismatch made a terminal pane
@@ -1852,16 +1863,26 @@ impl EditorView {
         const RATIO_SCALE: f32 = 1_000_000.0;
         match node {
             PaneNode::Leaf(idx) => {
-                self.paint_pane(*idx, theme, *idx == active_idx, row_px, pane_rows, cx)
+                self.paint_pane(*idx, theme, *idx == active_idx, space.row_px, pane_rows, cx)
             }
-            PaneNode::HorizontalSplit { top, bottom, ratio } => {
-                let ratio = ratio.clamp(0.05, 0.95);
+            PaneNode::HorizontalSplit { top, bottom, size } => {
+                // The rule `compute_rects` and `collect_pane_geometries`
+                // size a split with, so a pinned pane holds its rows here.
+                let ratio = size.first_share(space.height_px, space.row_px);
+                let top_space = PaneSpace {
+                    height_px: space.height_px * ratio,
+                    ..space
+                };
+                let bottom_space = PaneSpace {
+                    height_px: space.height_px - top_space.height_px,
+                    ..space
+                };
                 div()
                     .flex()
                     .flex_col()
                     .flex_grow()
                     .child(
-                        self.paint_pane_tree(top, theme, active_idx, row_px, pane_rows, cx)
+                        self.paint_pane_tree(top, theme, active_idx, top_space, pane_rows, cx)
                             .flex_grow()
                             .flex_basis(px(ratio * RATIO_SCALE))
                             .min_h(px(0.0))
@@ -1869,20 +1890,35 @@ impl EditorView {
                             .border_color(rgb(theme.popup_border)),
                     )
                     .child(
-                        self.paint_pane_tree(bottom, theme, active_idx, row_px, pane_rows, cx)
-                            .flex_grow()
-                            .flex_basis(px((1.0 - ratio) * RATIO_SCALE))
-                            .min_h(px(0.0)),
+                        self.paint_pane_tree(
+                            bottom,
+                            theme,
+                            active_idx,
+                            bottom_space,
+                            pane_rows,
+                            cx,
+                        )
+                        .flex_grow()
+                        .flex_basis(px((1.0 - ratio) * RATIO_SCALE))
+                        .min_h(px(0.0)),
                     )
             }
-            PaneNode::VerticalSplit { left, right, ratio } => {
-                let ratio = ratio.clamp(0.05, 0.95);
+            PaneNode::VerticalSplit { left, right, size } => {
+                let ratio = size.first_share(space.width_px, space.col_px);
+                let left_space = PaneSpace {
+                    width_px: space.width_px * ratio,
+                    ..space
+                };
+                let right_space = PaneSpace {
+                    width_px: space.width_px - left_space.width_px,
+                    ..space
+                };
                 div()
                     .flex()
                     .flex_row()
                     .flex_grow()
                     .child(
-                        self.paint_pane_tree(left, theme, active_idx, row_px, pane_rows, cx)
+                        self.paint_pane_tree(left, theme, active_idx, left_space, pane_rows, cx)
                             .flex_grow()
                             .flex_basis(px(ratio * RATIO_SCALE))
                             .min_w(px(0.0))
@@ -1890,7 +1926,7 @@ impl EditorView {
                             .border_color(rgb(theme.popup_border)),
                     )
                     .child(
-                        self.paint_pane_tree(right, theme, active_idx, row_px, pane_rows, cx)
+                        self.paint_pane_tree(right, theme, active_idx, right_space, pane_rows, cx)
                             .flex_grow()
                             .flex_basis(px((1.0 - ratio) * RATIO_SCALE))
                             .min_w(px(0.0)),
@@ -4661,7 +4697,12 @@ impl Render for EditorView {
                 &render_state.panes.tree.render_root(),
                 &theme,
                 active_idx,
-                estimated_row_px,
+                PaneSpace {
+                    width_px: avail_w_px,
+                    height_px: avail_h_px,
+                    row_px: estimated_row_px,
+                    col_px: glyph_advance_px,
+                },
                 &pane_row_map,
                 cx,
             )
@@ -7171,7 +7212,53 @@ mod popup_geometry_tests {
 #[cfg(test)]
 mod pane_geometry_split_tests {
     use super::{LeafMetrics, collect_pane_geometries, default_ui_row_px};
-    use lattice_core::ui::pane::{PaneNode, PaneState, PaneTree, SplitOrientation};
+    use lattice_core::ui::pane::{
+        PaneNode, PaneRect, PaneState, PaneTree, SplitChild, SplitOrientation, SplitSize,
+    };
+
+    /// A pinned pane is as many columns in the window as in the terminal,
+    /// at every window width: both peers size a split through
+    /// `SplitSize::first_share`, the window in pixels and the terminal in
+    /// cells, so a sidebar does not change width between them.
+    #[test]
+    fn a_pinned_pane_gets_the_same_columns_as_in_the_terminal() {
+        let root = PaneNode::VerticalSplit {
+            left: Box::new(PaneNode::Leaf(0)),
+            right: Box::new(PaneNode::Leaf(1)),
+            size: SplitSize::Pinned {
+                child: SplitChild::First,
+                cells: 30,
+            },
+        };
+        let tree = PaneTree::from_parts(root.clone(), vec![PaneState::default(); 2], 0).unwrap();
+        let (row_px, col_px) = (20.0_f32, 8.0_f32);
+        for cols in [80_u16, 200, 60, 35] {
+            let mut gpui = Vec::new();
+            collect_pane_geometries(
+                &root,
+                f32::from(cols) * col_px,
+                800.0,
+                LeafMetrics {
+                    per_leaf_v_chrome_px: 0.0,
+                    per_leaf_h_chrome_px: 0.0,
+                    row_px,
+                    col_px,
+                },
+                &mut gpui,
+            );
+            let mut tui = tree.compute_rects(PaneRect {
+                x: 0,
+                y: 0,
+                width: cols,
+                height: 40,
+            });
+            tui.sort_by_key(|(idx, _)| *idx);
+            let tui_cols: Vec<u32> = tui.iter().map(|(_, r)| u32::from(r.width)).collect();
+            let gpui_cols: Vec<u32> = gpui.iter().map(|(_, _, c)| *c).collect();
+            assert_eq!(gpui_cols, tui_cols, "at {cols} columns");
+            assert_eq!(gpui_cols[0], 30, "at {cols} columns");
+        }
+    }
 
     /// ZP.3: the GPUI half of the zoom contract. This peer does not
     /// call `compute_rects` — it recurses over `PaneNode` itself — so
@@ -7230,7 +7317,7 @@ mod pane_geometry_split_tests {
         PaneNode::HorizontalSplit {
             top: Box::new(top),
             bottom: Box::new(bottom),
-            ratio: 0.5,
+            size: SplitSize::Ratio(0.5),
         }
     }
 
@@ -7238,7 +7325,7 @@ mod pane_geometry_split_tests {
         PaneNode::VerticalSplit {
             left: Box::new(left),
             right: Box::new(right),
-            ratio: 0.5,
+            size: SplitSize::Ratio(0.5),
         }
     }
 

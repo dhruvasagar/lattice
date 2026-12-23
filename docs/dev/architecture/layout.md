@@ -276,7 +276,7 @@ either a ratio or a fixed cell count for one named child:
 ```rust
 pub enum SplitSize {
 	Ratio(f32),
-	Pinned { child: Child, cells: u16 },	// Child = First | Second
+	Pinned { child: SplitChild, cells: u16 },	// SplitChild = First | Second
 }
 ```
 
@@ -287,11 +287,27 @@ alone, as vim does for `winfixwidth`. When the window is too small for the
 pinned cells plus the other child's minimum, the pinned child shrinks; the pin
 is a preference, never a reason to hide a pane.
 
-The TUI reads rectangles from `compute_rects` in `lattice-core`, but the GPUI
+Every renderer sizes a split through one function, `SplitSize::first_share
+(total, cell)`, in whatever unit it lays out in. The TUI reads rectangles
+from `compute_rects` in `lattice-core`, which calls it in cells. The GPUI
 peer walks `PaneNode` itself (through `render_root`) to build its element
-tree, so a pin changes both: `compute_rects`, and GPUI's own walk, which must
-size a pinned child in cells rather than as a flex share. Both land in the
-same slice.
+tree, and calls it in pixels, with the column width as the cell. A pinned
+sidebar is therefore the same number of columns in the window as in the
+terminal, and a test holds the two to it.
+
+A pinned child in the middle of a layout split sits between flexible
+siblings, and the binary tree has to put it inside one of them. Lowering
+chooses the nesting that keeps the flexible children in proportion when the
+window resizes: a pinned first child is split off against the rest, as any
+first child is, and a pinned last child is split off first,
+`split(split(a, b), c)`, so `a` and `b` share one ratio. A pin anywhere else
+holds its cells, but the siblings on either side of it then give way
+unevenly; a layout that wants that is rare enough not to shape the tree.
+
+Capture reads a pinned split back as its pinned child in `Cells` and the
+other child unsized. The other child is not merged into the split around
+it, because its own children's shares are of what the pin leaves, not of
+the whole.
 
 ### 5.4 Snapshot
 

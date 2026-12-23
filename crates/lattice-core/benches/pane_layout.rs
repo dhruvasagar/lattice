@@ -52,6 +52,39 @@ fn compute_rects_unzoomed(c: &mut Criterion) {
     g.finish();
 }
 
+/// The same trees as `compute_rects_unzoomed`, with the outermost split
+/// pinned, as a sidebar layout has. A pin is sized by arithmetic on its
+/// cells instead of a ratio, so it should cost what a ratio split costs.
+fn compute_rects_pinned(c: &mut Criterion) {
+    use lattice_core::ui::layout::{
+        NodeSpec, PaneContent, PaneSpec, Size, SizedNode, capture, lower,
+    };
+    let mut g = c.benchmark_group("pane::compute_rects_pinned");
+    for n in [2usize, 4, 8] {
+        let rest = capture(&tree_with(n - 1));
+        let spec = NodeSpec::Split {
+            orientation: SplitOrientation::Vertical,
+            children: vec![
+                SizedNode {
+                    size: Some(Size::Cells(30)),
+                    node: NodeSpec::Pane(PaneSpec::new(PaneContent::Empty)),
+                },
+                SizedNode {
+                    size: None,
+                    node: rest,
+                },
+            ],
+        };
+        let lowered = lower(&spec, area()).unwrap();
+        let panes = lowered.panes.iter().map(|_| PaneState::default()).collect();
+        let t = PaneTree::from_parts(lowered.root, panes, 0).unwrap();
+        g.bench_with_input(BenchmarkId::from_parameter(n), &t, |b, t| {
+            b.iter(|| black_box(t.compute_rects(black_box(area()))));
+        });
+    }
+    g.finish();
+}
+
 fn compute_rects_zoomed(c: &mut Criterion) {
     let mut g = c.benchmark_group("pane::compute_rects_zoomed");
     for n in [2usize, 4, 8] {
@@ -104,6 +137,7 @@ fn layout_lower_and_capture(c: &mut Criterion) {
 criterion_group!(
     benches,
     compute_rects_unzoomed,
+    compute_rects_pinned,
     compute_rects_zoomed,
     render_root,
     layout_lower_and_capture

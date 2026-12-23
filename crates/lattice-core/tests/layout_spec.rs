@@ -16,7 +16,8 @@ use lattice_core::ui::layout::{
     LayoutError, LayoutSpec, NodeSpec, PaneContent, PaneSpec, Size, SizedNode, capture, lower,
 };
 use lattice_core::ui::pane::{
-    MAX_SPLIT_RATIO, PaneId, PaneNode, PaneRect, PaneState, PaneTree, SplitOrientation,
+    MAX_SPLIT_RATIO, PaneId, PaneNode, PaneRect, PaneState, PaneTree, SplitChild, SplitOrientation,
+    SplitSize,
 };
 
 fn area() -> PaneRect {
@@ -50,11 +51,41 @@ fn columns(children: Vec<SizedNode>) -> NodeSpec {
     }
 }
 
-fn ratio_of(node: &PaneNode) -> f32 {
+fn size_of(node: &PaneNode) -> SplitSize {
     match node {
-        PaneNode::VerticalSplit { ratio, .. } | PaneNode::HorizontalSplit { ratio, .. } => *ratio,
+        PaneNode::VerticalSplit { size, .. } | PaneNode::HorizontalSplit { size, .. } => *size,
         PaneNode::Leaf(_) => panic!("expected a split, got a leaf"),
     }
+}
+
+fn ratio_of(node: &PaneNode) -> f32 {
+    match size_of(node) {
+        SplitSize::Ratio(ratio) => ratio,
+        pinned => panic!("expected a ratio split, got {pinned:?}"),
+    }
+}
+
+fn sized_area(width: u16, height: u16) -> PaneRect {
+    PaneRect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }
+}
+
+/// The width of every pane in `tree` laid out `width` wide, by pane index.
+fn widths(tree: &PaneTree, width: u16) -> Vec<u16> {
+    let mut rects = tree.compute_rects(sized_area(width, 40));
+    rects.sort_by_key(|(idx, _)| *idx);
+    rects.into_iter().map(|(_, r)| r.width).collect()
+}
+
+/// A tree whose geometry is `lowered`, with fresh panes.
+fn tree_of(spec: &NodeSpec, width: u16) -> PaneTree {
+    let lowered = lower(spec, sized_area(width, 40)).unwrap();
+    let panes = lowered.panes.iter().map(|_| first_pane()).collect();
+    PaneTree::from_parts(lowered.root, panes, lowered.focus).unwrap()
 }
 
 fn rects_by_id(tree: &PaneTree) -> HashMap<PaneId, PaneRect> {
@@ -123,7 +154,12 @@ fn three_unsized_columns_lower_to_thirds() {
     let spec = columns(vec![flex(file("a")), flex(file("b")), flex(file("c"))]);
     let lowered = lower(&spec, area()).unwrap();
     assert_eq!(lowered.panes.len(), 3);
-    let PaneNode::VerticalSplit { right, ratio, .. } = &lowered.root else {
+    let PaneNode::VerticalSplit {
+        right,
+        size: SplitSize::Ratio(ratio),
+        ..
+    } = &lowered.root
+    else {
         panic!("expected columns, got {:?}", lowered.root);
     };
     assert!((ratio - 1.0 / 3.0).abs() < 1e-5, "{ratio}");
@@ -138,7 +174,12 @@ fn sized_children_take_theirs_and_the_rest_share() {
         flex(file("c")),
     ]);
     let lowered = lower(&spec, area()).unwrap();
-    let PaneNode::VerticalSplit { right, ratio, .. } = &lowered.root else {
+    let PaneNode::VerticalSplit {
+        right,
+        size: SplitSize::Ratio(ratio),
+        ..
+    } = &lowered.root
+    else {
         panic!("expected columns");
     };
     assert!((ratio - 0.5).abs() < 1e-5);
@@ -146,18 +187,70 @@ fn sized_children_take_theirs_and_the_rest_share() {
 }
 
 #[test]
-fn cells_become_a_share_of_the_parent_extent() {
+fn cells_lower_to_a_pinned_split() {
     let spec = columns(vec![
         sized(Size::Cells(30), file("tree")),
         flex(file("main")),
     ]);
     let lowered = lower(&spec, area()).unwrap();
-    assert!((ratio_of(&lowered.root) - 0.25).abs() < 1e-5);
+    assert_eq!(
+        size_of(&lowered.root),
+        SplitSize::Pinned {
+            child: SplitChild::First,
+            cells: 30
+        }
+    );
+}
+
+/// A sidebar keeps its 30 columns however wide the window gets, and the
+/// other pane takes the difference: vim's `winfixwidth`.
+#[test]
+fn a_pinned_pane_keeps_its_cells_across_window_resizes() {
+    let spec = columns(vec![
+        sized(Size::Cells(30), file("tree")),
+        flex(file("main")),
+    ]);
+    let tree = tree_of(&spec, 80);
+    for width in [80, 200, 60, 35] {
+        assert_eq!(widths(&tree, width), vec![30, width - 30], "at {width}");
+    }
+}
+
+/// With the pin on the last pane, the panes before it share one ratio, so
+/// they stay equal to each other as the window grows, rather than one of
+/// them absorbing the whole change.
+#[test]
+fn a_pinned_last_pane_leaves_the_others_in_proportion() {
+    let spec = columns(vec![
+        flex(file("a")),
+        flex(file("b")),
+        sized(Size::Cells(20), file("tests")),
+    ]);
+    let tree = tree_of(&spec, 120);
+    for width in [120, 220] {
+        let w = widths(&tree, width);
+        assert_eq!(w[2], 20, "at {width}: {w:?}");
+        assert!(w[0].abs_diff(w[1]) <= 1, "at {width}: {w:?}");
+    }
+}
+
+/// A window too narrow for the pin shrinks it rather than squeezing the
+/// other pane out of sight.
+#[test]
+fn a_window_too_small_for_the_pin_shrinks_it_and_keeps_both_panes() {
+    let spec = columns(vec![
+        sized(Size::Cells(500), file("tree")),
+        flex(file("main")),
+    ]);
+    let tree = tree_of(&spec, 120);
+    let w = widths(&tree, 120);
+    assert!(w[0] < 120 && w[1] >= 6, "{w:?}");
+    assert!(f32::from(w[0]) / 120.0 <= MAX_SPLIT_RATIO + 0.01, "{w:?}");
 }
 
 #[test]
 fn nested_cells_are_measured_against_their_own_parent() {
-    // The right column is 60 wide, so 15 cells there is a quarter of it.
+    // The right column is 60 wide; 15 cells of it are pinned.
     let spec = columns(vec![
         flex(file("left")),
         flex(columns(vec![
@@ -165,21 +258,46 @@ fn nested_cells_are_measured_against_their_own_parent() {
             flex(file("wide")),
         ])),
     ]);
-    let lowered = lower(&spec, area()).unwrap();
-    let PaneNode::VerticalSplit { right, .. } = &lowered.root else {
-        panic!("expected columns");
-    };
-    assert!((ratio_of(right) - 0.25).abs() < 1e-2, "{}", ratio_of(right));
+    let tree = tree_of(&spec, 120);
+    assert_eq!(widths(&tree, 120), vec![60, 15, 45]);
+}
+
+/// `<C-w>>` on a pinned split moves the pin by one cell per press, and
+/// `<C-w>=` leaves it alone.
+#[test]
+fn resize_moves_a_pin_by_cells_and_equalize_keeps_it() {
+    let spec = columns(vec![
+        sized(Size::Cells(30), file("tree")),
+        flex(file("main")),
+    ]);
+    let mut tree = tree_of(&spec, 120);
+    tree.set_active(0);
+    assert!(tree.resize_active_split(SplitOrientation::Vertical, 0.05 * 3.0));
+    assert_eq!(widths(&tree, 120), vec![33, 87]);
+    tree.set_active(1);
+    assert!(tree.resize_active_split(SplitOrientation::Vertical, 0.05));
+    assert_eq!(
+        widths(&tree, 120),
+        vec![32, 88],
+        "growing the other side shrinks the pin"
+    );
+    assert!(!tree.equalize_ratios(), "a pin is not equalised");
+    assert_eq!(widths(&tree, 120), vec![32, 88]);
 }
 
 #[test]
-fn oversized_cells_clamp_instead_of_failing() {
+fn capture_reads_a_pin_back_as_cells() {
     let spec = columns(vec![
-        sized(Size::Cells(500), file("tree")),
-        flex(file("main")),
+        flex(file("a")),
+        flex(file("b")),
+        sized(Size::Cells(20), file("tests")),
     ]);
-    let ratio = ratio_of(&lower(&spec, area()).unwrap().root);
-    assert!(ratio <= MAX_SPLIT_RATIO && ratio > 0.5, "{ratio}");
+    let tree = tree_of(&spec, 120);
+    let NodeSpec::Split { children, .. } = capture(&tree) else {
+        panic!("expected a split");
+    };
+    assert_eq!(children.last().unwrap().size, Some(Size::Cells(20)));
+    assert_same_geometry(&tree, &relower(&tree));
 }
 
 #[test]
@@ -305,7 +423,7 @@ fn from_parts_refuses_a_tree_that_does_not_match_its_leaves() {
     let pair = |a, b| PaneNode::VerticalSplit {
         left: Box::new(PaneNode::Leaf(a)),
         right: Box::new(PaneNode::Leaf(b)),
-        ratio: 0.5,
+        size: SplitSize::Ratio(0.5),
     };
     assert!(PaneTree::from_parts(pair(0, 1), two(), 1).is_some());
     assert!(

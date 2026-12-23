@@ -18,7 +18,8 @@ use std::path::PathBuf;
 
 use crate::BufferId;
 use crate::ui::pane::{
-    MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneId, PaneNode, PaneRect, PaneTree, SplitOrientation,
+    MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneId, PaneNode, PaneRect, PaneTree, SplitChild,
+    SplitOrientation, SplitSize,
 };
 
 /// A layout: one or more tabs, each a tree of panes.
@@ -70,7 +71,8 @@ pub enum Size {
     /// exact ratio, which a whole percent would round.
     Fraction(f32),
     /// A fixed number of columns (in a `Vertical` split) or rows (in a
-    /// `Horizontal` one).
+    /// `Horizontal` one). It lowers to a [`SplitSize::Pinned`] split, so the
+    /// child keeps its cells when the window resizes.
     Cells(u16),
 }
 
@@ -236,10 +238,11 @@ fn validate_node(node: &NodeSpec, focused: &mut usize) -> Result<(), LayoutError
 
 /// Lower one tab's tree into `area`, the tab's size in cells.
 ///
-/// `area` is needed because a [`Size::Cells`] child becomes a ratio of its
-/// parent's extent. A fixed size larger than the window does not fail: it is
-/// clamped like any ratio, so a layout written for a wide screen still opens
-/// on a narrow one with every pane visible.
+/// `area` is the space the spec is laid out in, which decides how the panes
+/// under a split share it. A [`Size::Cells`] child becomes a pinned split;
+/// one larger than the window does not fail, it shrinks as any pin does
+/// ([`SplitSize::first_share`]), so a layout written for a wide screen still
+/// opens on a narrow one with every pane visible.
 pub fn lower(root: &NodeSpec, area: PaneRect) -> Result<Lowered, LayoutError> {
     validate_tree(root)?;
     let mut panes = Vec::new();
@@ -305,9 +308,15 @@ fn shares(children: &[SizedNode], extent: u16) -> Vec<f32> {
     raw.into_iter().map(|s| s / total).collect()
 }
 
-/// Fold `children` into right-nested binary splits: `[a, b, c]` becomes
+/// Fold `children` into nested binary splits. `[a, b, c]` becomes
 /// `split(a, split(b, c))`, each ratio the first child's share of what
 /// remains. `width` x `height` is the space these children share.
+///
+/// A `Cells` child becomes a pinned split against everything after it. A
+/// pinned last child is split off first instead, `split(split(a, b), c)`, so
+/// that the flexible children before it share one ratio and stay in
+/// proportion to each other when the window resizes; nested the other way,
+/// the pin would sit inside one of them and only that one would give way.
 fn fold(
     orientation: SplitOrientation,
     children: &[SizedNode],
@@ -316,28 +325,45 @@ fn fold(
     height: u16,
     panes: &mut Vec<PaneSpec>,
 ) -> PaneNode {
-    let remaining: f32 = shares.iter().sum();
-    let first_share = shares[0] / remaining.max(f32::EPSILON);
-    let first_extent = (f32::from(along(orientation, width, height)) * first_share).round() as u16;
-    let (first_w, first_h, rest_w, rest_h) = match orientation {
-        SplitOrientation::Vertical => (
-            first_extent,
-            height,
-            width.saturating_sub(first_extent),
-            height,
-        ),
-        SplitOrientation::Horizontal => (
-            width,
-            first_extent,
-            width,
-            height.saturating_sub(first_extent),
-        ),
-    };
-    let first = lower_node(&children[0].node, first_w, first_h, panes);
-    if children.len() == 1 {
-        return first;
+    if let [only] = children {
+        return lower_node(&only.node, width, height, panes);
     }
-    let ratio = first_share.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+    let last = children.len() - 1;
+    let extent = along(orientation, width, height);
+    let cells = |child: &SizedNode| match child.size {
+        Some(Size::Cells(n)) => Some(n),
+        _ => None,
+    };
+    if let (None, Some(n)) = (cells(&children[0]), cells(&children[last])) {
+        let size = SplitSize::Pinned {
+            child: SplitChild::Second,
+            cells: n,
+        };
+        let ((rest_w, rest_h), (pin_w, pin_h)) = divide(orientation, width, height, size, extent);
+        let rest = fold(
+            orientation,
+            &children[..last],
+            &shares[..last],
+            rest_w,
+            rest_h,
+            panes,
+        );
+        let pinned = lower_node(&children[last].node, pin_w, pin_h, panes);
+        return join(orientation, rest, pinned, size);
+    }
+    let size = match cells(&children[0]) {
+        Some(n) => SplitSize::Pinned {
+            child: SplitChild::First,
+            cells: n,
+        },
+        None => {
+            let remaining: f32 = shares.iter().sum();
+            let share = shares[0] / remaining.max(f32::EPSILON);
+            SplitSize::Ratio(share.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO))
+        }
+    };
+    let ((first_w, first_h), (rest_w, rest_h)) = divide(orientation, width, height, size, extent);
+    let first = lower_node(&children[0].node, first_w, first_h, panes);
     let rest = fold(
         orientation,
         &children[1..],
@@ -346,16 +372,43 @@ fn fold(
         rest_h,
         panes,
     );
+    join(orientation, first, rest, size)
+}
+
+/// The sizes of a split's two children, as `compute_rects` will draw them.
+fn divide(
+    orientation: SplitOrientation,
+    width: u16,
+    height: u16,
+    size: SplitSize,
+    extent: u16,
+) -> ((u16, u16), (u16, u16)) {
+    let total = f32::from(extent);
+    let first = (total * size.first_share(total, 1.0)).round() as u16;
+    let second = extent.saturating_sub(first);
+    match orientation {
+        SplitOrientation::Vertical => ((first, height), (second, height)),
+        SplitOrientation::Horizontal => ((width, first), (width, second)),
+    }
+}
+
+fn join(
+    orientation: SplitOrientation,
+    first: PaneNode,
+    second: PaneNode,
+    size: SplitSize,
+) -> PaneNode {
+    let (first, second) = (Box::new(first), Box::new(second));
     match orientation {
         SplitOrientation::Vertical => PaneNode::VerticalSplit {
-            left: Box::new(first),
-            right: Box::new(rest),
-            ratio,
+            left: first,
+            right: second,
+            size,
         },
         SplitOrientation::Horizontal => PaneNode::HorizontalSplit {
-            top: Box::new(first),
-            bottom: Box::new(rest),
-            ratio,
+            top: first,
+            bottom: second,
+            size,
         },
     }
 }
@@ -365,7 +418,10 @@ fn fold(
 ///
 /// Every chain of same-orientation splits, nested on either side, becomes
 /// one n-ary split whose children carry their exact [`Size::Fraction`] of
-/// it. The result lowers back to the same geometry.
+/// it. A pinned split becomes a split of its pinned child, sized in
+/// [`Size::Cells`], and the rest, unsized; the rest is not merged into the
+/// split around it, because its children's shares are of what the pin
+/// leaves, not of the whole. The result lowers back to the same geometry.
 pub fn capture(tree: &PaneTree) -> NodeSpec {
     let active = tree.active_index();
     let pane = |idx: usize| {
@@ -378,13 +434,33 @@ pub fn capture(tree: &PaneTree) -> NodeSpec {
 }
 
 fn capture_node(node: &PaneNode, pane: &impl Fn(usize) -> NodeSpec) -> NodeSpec {
-    let orientation = match node {
+    let (orientation, first, second, size) = match node {
         PaneNode::Leaf(idx) => return pane(*idx),
-        PaneNode::VerticalSplit { .. } => SplitOrientation::Vertical,
-        PaneNode::HorizontalSplit { .. } => SplitOrientation::Horizontal,
+        PaneNode::VerticalSplit { left, right, size } => {
+            (SplitOrientation::Vertical, left, right, *size)
+        }
+        PaneNode::HorizontalSplit { top, bottom, size } => {
+            (SplitOrientation::Horizontal, top, bottom, *size)
+        }
     };
-    let mut children = Vec::new();
-    flatten(node, orientation, 1.0, pane, &mut children);
+    let children = match size {
+        SplitSize::Ratio(_) => {
+            let mut children = Vec::new();
+            flatten(node, orientation, 1.0, pane, &mut children);
+            children
+        }
+        SplitSize::Pinned { child, cells } => {
+            let child_spec = |node: &PaneNode, size| SizedNode {
+                size,
+                node: capture_node(node, pane),
+            };
+            let pinned = Some(Size::Cells(cells));
+            match child {
+                SplitChild::First => vec![child_spec(first, pinned), child_spec(second, None)],
+                SplitChild::Second => vec![child_spec(first, None), child_spec(second, pinned)],
+            }
+        }
+    };
     NodeSpec::Split {
         orientation,
         children,
@@ -401,12 +477,23 @@ fn flatten(
     out: &mut Vec<SizedNode>,
 ) {
     let parts = match (node, orientation) {
-        (PaneNode::VerticalSplit { left, right, ratio }, SplitOrientation::Vertical) => {
-            Some((left, right, *ratio))
-        }
-        (PaneNode::HorizontalSplit { top, bottom, ratio }, SplitOrientation::Horizontal) => {
-            Some((top, bottom, *ratio))
-        }
+        (
+            PaneNode::VerticalSplit {
+                left,
+                right,
+                size: SplitSize::Ratio(ratio),
+            },
+            SplitOrientation::Vertical,
+        ) => Some((left, right, *ratio)),
+        (
+            PaneNode::HorizontalSplit {
+                top,
+                bottom,
+                size: SplitSize::Ratio(ratio),
+            },
+            SplitOrientation::Horizontal,
+        ) => Some((top, bottom, *ratio)),
+        // A pinned split stays one child here: see `capture`.
         _ => None,
     };
     match parts {

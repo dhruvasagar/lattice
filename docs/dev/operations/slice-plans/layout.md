@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -19,7 +19,7 @@ would notice it.
 | LY.0 | Design fragment + this plan | docs | ✅ |
 | LY.1 | `LayoutSpec`, lowering, capture | core | ✅ |
 | LY.2 | `<C-w>=` sizes by span, as vim does | core | ✅ |
-| LY.3 | Pinned sizes | core, both peers verified | 📝 |
+| LY.3 | Pinned sizes | core, both peers verified | ✅ |
 | LY.4 | Apply + snapshot | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, host | 📝 |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, both peers | 📝 |
@@ -48,7 +48,7 @@ Design §4.1–4.2.
   tree with.
 - `lower(&NodeSpec) -> PaneNode` plus the leaf list, n-ary to right-folded
   binary, with sized children taking their share and the rest sharing.
-  `Cells` lowers to a ratio against a given area until LY.3 replaces it.
+  `Cells` lowered to a ratio against a given area; since LY.3 it is a pin.
 - `capture(&PaneTree) -> NodeSpec` with `Existing` leaves, folding same-axis
   chains back into one n-ary split.
 - Invalid specs are a typed error, never a panic: an empty split, sizes over
@@ -76,16 +76,21 @@ Design §5.3. `PaneNode` splits carry `SplitSize::{Ratio, Pinned}`.
 
 - `compute_rects` honours pins; the pinned child shrinks only when the area
   cannot hold it plus the other child's minimum.
-- `resize_active_split` adjusts cells on a pinned split; `equalize_ratios`
-  skips it.
-- `lower` emits `Pinned` for `Cells`; `capture` reads it back as `Cells`.
+- `resize_active_split` adjusts cells on a pinned split (one cell per
+  press); `equalize_ratios` skips it. The rewrite also fixed a latent bug:
+  a resize applied at the nearest matching split went on to the next one up
+  as well, so one press could move two splits.
+- `lower` emits `Pinned` for `Cells`, splitting a pinned last child off
+  first; `capture` reads it back as `Cells`.
 - GPUI does not use `compute_rects`: it walks `PaneNode` through
-  `render_root` and sizes children as flex shares. Its walk sizes a pinned
-  child in cells, in this slice.
-- Tests: a 30-cell pane holds across resizes of 80 → 200 → 60 → 35 cells;
-  too-small window shrinks the pin and keeps both panes; `<C-w>>` on a pin.
-  TUI and GPUI render tests for the same tree.
-- Bench: `compute_rects` with pins, against the current numbers.
+  `render_root`. Both of its walks (`collect_pane_geometries`,
+  `paint_pane_tree`) size splits through `SplitSize::first_share` in pixels.
+- Tests: a 30-cell pane holds across 80 → 200 → 60 → 35 cells; a pinned last
+  pane leaves the others equal; a too-small window shrinks the pin and keeps
+  both panes; `<C-w>>` moves a pin by cells and `<C-w>=` leaves it; capture
+  round-trips a pin; GPUI and `compute_rects` give a pinned pane the same
+  columns at every width.
+- Bench: `pane::compute_rects_pinned`, against `compute_rects_unzoomed`.
 
 ## LY.4 — Apply + snapshot
 

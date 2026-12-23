@@ -284,32 +284,88 @@ pub enum PaneNode {
     /// [`PaneTree::leaves`].
     Leaf(usize),
     /// Two panes stacked top + bottom (a horizontal cut).
-    /// `ratio` is the top child's share of the total height,
-    /// clamped to `MIN_SPLIT_RATIO..=MAX_SPLIT_RATIO`. Default
-    /// 0.5 = even split. Issue #28 (2026-05-22): `<C-w>=`
-    /// resets every ratio to 0.5; `<C-w>+` / `<C-w>-` nudge
-    /// the nearest HorizontalSplit ancestor's ratio.
+    /// `<C-w>+` / `<C-w>-` resize the nearest one above the active pane.
     HorizontalSplit {
         /// The upper child.
         top: Box<PaneNode>,
         /// The lower child.
         bottom: Box<PaneNode>,
-        /// `top`'s share of the height, in `0.0..=1.0`.
-        ratio: f32,
+        /// How the height is divided between them.
+        size: SplitSize,
     },
     /// Two panes side by side left + right (a vertical cut).
-    /// `ratio` is the left child's share of the total width.
-    /// `<C-w>>` / `<C-w><` nudge the nearest VerticalSplit
-    /// ancestor's ratio.
+    /// `<C-w>>` / `<C-w><` resize the nearest one above the active pane.
     VerticalSplit {
         /// The left child.
         left: Box<PaneNode>,
         /// The right child.
         right: Box<PaneNode>,
-        /// `left`'s share of the width, in `0.0..=1.0`.
-        ratio: f32,
+        /// How the width is divided between them.
+        size: SplitSize,
     },
 }
+
+/// How a split divides its extent between its two children.
+///
+/// Every renderer sizes a split through [`Self::first_share`], in whatever
+/// unit it lays out in (cells in the terminal, pixels in the window), so a
+/// pinned pane follows one rule everywhere.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SplitSize {
+    /// The first child's share of the extent, kept within
+    /// `MIN_SPLIT_RATIO..=MAX_SPLIT_RATIO` by every mutation.
+    Ratio(f32),
+    /// One child is a fixed number of cells and the other takes the rest,
+    /// so a window resize changes only the other child: vim's
+    /// `winfixwidth` / `winfixheight`.
+    Pinned {
+        /// Which child is fixed.
+        child: SplitChild,
+        /// Its columns (in a vertical split) or rows (in a horizontal one).
+        cells: u16,
+    },
+}
+
+/// One of a split's two children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitChild {
+    /// The top or left child.
+    First,
+    /// The bottom or right child.
+    Second,
+}
+
+impl SplitSize {
+    /// An even split, as `<C-w>s` and `<C-w>v` make.
+    pub const EVEN: Self = Self::Ratio(DEFAULT_SPLIT_RATIO);
+
+    /// The first child's share of a split `total` long, where one cell is
+    /// `cell` long (`1.0` when `total` is itself in cells).
+    ///
+    /// A pinned child gets its cells, except that it shrinks when the split
+    /// cannot hold them and still leave the other child
+    /// [`MIN_SPLIT_RATIO`] of it: a pin is a preference, never a reason to
+    /// squeeze the other pane out of sight.
+    pub fn first_share(self, total: f32, cell: f32) -> f32 {
+        match self {
+            Self::Ratio(ratio) => ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO),
+            Self::Pinned { child, cells } => {
+                if total <= 0.0 {
+                    return DEFAULT_SPLIT_RATIO;
+                }
+                let pinned = (f32::from(cells) * cell / total).min(MAX_SPLIT_RATIO);
+                match child {
+                    SplitChild::First => pinned,
+                    SplitChild::Second => 1.0 - pinned,
+                }
+            }
+        }
+    }
+}
+
+/// What one press of a resize chord (`<C-w>>`, `<C-w>+`, ...) moves a
+/// split's ratio by. On a pinned split one step is one cell, as in vim.
+pub const RESIZE_STEP: f32 = 0.05;
 
 /// Default split ratio for newly-created splits. 0.5 = even.
 pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
@@ -748,12 +804,12 @@ impl PaneTree {
             SplitOrientation::Horizontal => PaneNode::HorizontalSplit {
                 top: Box::new(PaneNode::Leaf(active_idx)),
                 bottom: Box::new(PaneNode::Leaf(new_idx)),
-                ratio: DEFAULT_SPLIT_RATIO,
+                size: SplitSize::EVEN,
             },
             SplitOrientation::Vertical => PaneNode::VerticalSplit {
                 left: Box::new(PaneNode::Leaf(active_idx)),
                 right: Box::new(PaneNode::Leaf(new_idx)),
-                ratio: DEFAULT_SPLIT_RATIO,
+                size: SplitSize::EVEN,
             },
         };
         let replaced = self.root.replace_leaf(active_idx, split);
@@ -852,7 +908,7 @@ impl PaneTree {
             return false;
         }
         let active = self.active;
-        resize_active_recursive(&mut self.root, active, orientation, delta).is_some()
+        resize_active_recursive(&mut self.root, active, orientation, delta) == ResizeSearch::Applied
     }
 
     /// Navigate cardinally from the active pane. Returns the new
@@ -1051,8 +1107,9 @@ impl PaneTree {
 fn compute_rects_recursive(node: &PaneNode, area: PaneRect, out: &mut Vec<(usize, PaneRect)>) {
     match node {
         PaneNode::Leaf(idx) => out.push((*idx, area)),
-        PaneNode::HorizontalSplit { top, bottom, ratio } => {
-            let top_h = ((area.height as f32) * *ratio).round() as u16;
+        PaneNode::HorizontalSplit { top, bottom, size } => {
+            let height = f32::from(area.height);
+            let top_h = (height * size.first_share(height, 1.0)).round() as u16;
             let top_rect = PaneRect {
                 height: top_h,
                 ..area
@@ -1065,8 +1122,9 @@ fn compute_rects_recursive(node: &PaneNode, area: PaneRect, out: &mut Vec<(usize
             compute_rects_recursive(top, top_rect, out);
             compute_rects_recursive(bottom, bot_rect, out);
         }
-        PaneNode::VerticalSplit { left, right, ratio } => {
-            let left_w = ((area.width as f32) * *ratio).round() as u16;
+        PaneNode::VerticalSplit { left, right, size } => {
+            let width = f32::from(area.width);
+            let left_w = (width * size.first_share(width, 1.0)).round() as u16;
             let left_rect = PaneRect {
                 width: left_w,
                 ..area
@@ -1129,18 +1187,23 @@ fn equalize_recursive(node: &mut PaneNode) -> bool {
     };
     match node {
         PaneNode::Leaf(_) => false,
-        PaneNode::HorizontalSplit { top, bottom, ratio }
+        PaneNode::HorizontalSplit { top, bottom, size }
         | PaneNode::VerticalSplit {
             left: top,
             right: bottom,
-            ratio,
+            size,
         } => {
             // Weighted by span, not by a flat 0.5: `V(A, V(B, C))` is only
             // equal thirds when the outer ratio is 1/3 and the inner 1/2.
-            let (lc, rc) = (span(top, orientation), span(bottom, orientation));
-            let target = lc as f32 / (lc + rc) as f32;
-            let changed = (*ratio - target).abs() > f32::EPSILON;
-            *ratio = target;
+            // A pinned split keeps its cells, as vim's `<C-w>=` leaves a
+            // `winfixwidth` window alone.
+            let mut changed = false;
+            if let SplitSize::Ratio(ratio) = size {
+                let (lc, rc) = (span(top, orientation), span(bottom, orientation));
+                let target = lc as f32 / (lc + rc) as f32;
+                changed = (*ratio - target).abs() > f32::EPSILON;
+                *ratio = target;
+            }
             let l = equalize_recursive(top);
             let r = equalize_recursive(bottom);
             changed || l || r
@@ -1148,61 +1211,69 @@ fn equalize_recursive(node: &mut PaneNode) -> bool {
     }
 }
 
-/// Issue #28: recursive helper for `PaneTree::resize_active_split`.
-/// Returns `Some(())` if the active leaf was found AND a
-/// matching-orientation ancestor was hit; `None` otherwise so
-/// the caller can decide whether to no-op.
-///
-/// Walks top-down. At each split node, recurses into both
-/// sides asking "did you contain the active leaf?". When a
-/// child returns "yes, but no orientation-matching ancestor
-/// upstream", this node — if its orientation matches —
-/// applies the delta. The first matching ancestor on the path
-/// up from the active leaf wins.
+/// What [`resize_active_recursive`] found under a node.
+#[derive(PartialEq)]
+enum ResizeSearch {
+    /// The active pane is not under this node.
+    NotHere,
+    /// The active pane is under it, and no split on the way up to here
+    /// had the requested orientation.
+    Found,
+    /// A split on the way up was resized. Nothing above it may resize
+    /// too, or one press would move two splits.
+    Applied,
+}
+
+/// Recursive helper for `PaneTree::resize_active_split`: resize the nearest
+/// split of `orientation` above the active pane, growing the side the
+/// active pane is on by `delta`.
 fn resize_active_recursive(
     node: &mut PaneNode,
     active: usize,
     orientation: SplitOrientation,
     delta: f32,
-) -> Option<()> {
-    match node {
-        PaneNode::Leaf(idx) if *idx == active => Some(()),
-        PaneNode::Leaf(_) => None,
-        PaneNode::HorizontalSplit { top, bottom, ratio } => {
-            // active was in `top` ⇒ grow = positive delta;
-            // active was in `bottom` ⇒ grow = negate delta.
-            if resize_active_recursive(top, active, orientation, delta).is_some() {
-                if matches!(orientation, SplitOrientation::Horizontal) {
-                    *ratio = (*ratio + delta).clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-                    return Some(());
-                }
-                return Some(());
-            }
-            if resize_active_recursive(bottom, active, orientation, delta).is_some() {
-                if matches!(orientation, SplitOrientation::Horizontal) {
-                    *ratio = (*ratio - delta).clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-                    return Some(());
-                }
-                return Some(());
-            }
-            None
+) -> ResizeSearch {
+    let (first, second, size, own) = match node {
+        PaneNode::Leaf(idx) if *idx == active => return ResizeSearch::Found,
+        PaneNode::Leaf(_) => return ResizeSearch::NotHere,
+        PaneNode::HorizontalSplit { top, bottom, size } => {
+            (top, bottom, size, SplitOrientation::Horizontal)
         }
-        PaneNode::VerticalSplit { left, right, ratio } => {
-            if resize_active_recursive(left, active, orientation, delta).is_some() {
-                if matches!(orientation, SplitOrientation::Vertical) {
-                    *ratio = (*ratio + delta).clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-                    return Some(());
-                }
-                return Some(());
+        PaneNode::VerticalSplit { left, right, size } => {
+            (left, right, size, SplitOrientation::Vertical)
+        }
+    };
+    for (child, side) in [(first, SplitChild::First), (second, SplitChild::Second)] {
+        match resize_active_recursive(child, active, orientation, delta) {
+            ResizeSearch::NotHere => continue,
+            ResizeSearch::Applied => return ResizeSearch::Applied,
+            ResizeSearch::Found if own != orientation => return ResizeSearch::Found,
+            ResizeSearch::Found => {
+                grow(size, side, delta);
+                return ResizeSearch::Applied;
             }
-            if resize_active_recursive(right, active, orientation, delta).is_some() {
-                if matches!(orientation, SplitOrientation::Vertical) {
-                    *ratio = (*ratio - delta).clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-                    return Some(());
-                }
-                return Some(());
-            }
-            None
+        }
+    }
+    ResizeSearch::NotHere
+}
+
+/// Grow child `side` of a split by `delta` (negative shrinks it). A ratio
+/// moves by `delta`; a pin moves by one cell per [`RESIZE_STEP`], never
+/// below one cell.
+fn grow(size: &mut SplitSize, side: SplitChild, delta: f32) {
+    match size {
+        SplitSize::Ratio(ratio) => {
+            let signed = if side == SplitChild::First {
+                delta
+            } else {
+                -delta
+            };
+            *ratio = (*ratio + signed).clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+        }
+        SplitSize::Pinned { child, cells } => {
+            let steps = (delta / RESIZE_STEP).round() as i32;
+            let signed = if *child == side { steps } else { -steps };
+            *cells = (i32::from(*cells) + signed).clamp(1, i32::from(u16::MAX)) as u16;
         }
     }
 }
@@ -1285,7 +1356,11 @@ mod tests {
 
         // Outer split: left subtree = 1 leaf (A), right = 2 leaves (B,C) ⇒ 1/3.
         match t.root() {
-            PaneNode::VerticalSplit { left, right, ratio } => {
+            PaneNode::VerticalSplit {
+                left,
+                right,
+                size: SplitSize::Ratio(ratio),
+            } => {
                 assert!(
                     (*ratio - 1.0 / 3.0).abs() < 1e-4,
                     "outer ratio = 1/3 (A gets a third), got {ratio}"
@@ -1293,7 +1368,10 @@ mod tests {
                 assert!(left.is_single_leaf(), "left is the lone A leaf");
                 // Inner split: two leaves ⇒ even 0.5 (each then a third overall).
                 match &**right {
-                    PaneNode::VerticalSplit { ratio: inner, .. } => assert!(
+                    PaneNode::VerticalSplit {
+                        size: SplitSize::Ratio(inner),
+                        ..
+                    } => assert!(
                         (*inner - 0.5).abs() < 1e-4,
                         "inner ratio = 1/2, got {inner}"
                     ),
@@ -1312,19 +1390,28 @@ mod tests {
         let column = PaneNode::HorizontalSplit {
             top: leaf(1),
             bottom: leaf(2),
-            ratio: 0.8,
+            size: SplitSize::Ratio(0.8),
         };
         let mut root = PaneNode::VerticalSplit {
             left: leaf(0),
             right: Box::new(column),
-            ratio: 0.2,
+            size: SplitSize::Ratio(0.2),
         };
         assert!(equalize_recursive(&mut root));
-        let PaneNode::VerticalSplit { right, ratio, .. } = &root else {
+        let PaneNode::VerticalSplit {
+            right,
+            size: SplitSize::Ratio(ratio),
+            ..
+        } = &root
+        else {
             panic!("expected VerticalSplit root");
         };
         assert!((ratio - 0.5).abs() < 1e-4, "A gets half, got {ratio}");
-        let PaneNode::HorizontalSplit { ratio: inner, .. } = &**right else {
+        let PaneNode::HorizontalSplit {
+            size: SplitSize::Ratio(inner),
+            ..
+        } = &**right
+        else {
             panic!("expected the right column to stay a HorizontalSplit");
         };
         assert!(
@@ -1341,25 +1428,70 @@ mod tests {
         let pair = PaneNode::VerticalSplit {
             left: leaf(1),
             right: leaf(2),
-            ratio: 0.5,
+            size: SplitSize::Ratio(0.5),
         };
         let column = PaneNode::HorizontalSplit {
             top: Box::new(pair),
             bottom: leaf(3),
-            ratio: 0.5,
+            size: SplitSize::Ratio(0.5),
         };
         let mut root = PaneNode::VerticalSplit {
             left: leaf(0),
             right: Box::new(column),
-            ratio: 0.5,
+            size: SplitSize::Ratio(0.5),
         };
         assert!(equalize_recursive(&mut root));
-        let PaneNode::VerticalSplit { ratio, .. } = &root else {
+        let PaneNode::VerticalSplit {
+            size: SplitSize::Ratio(ratio),
+            ..
+        } = &root
+        else {
             panic!("expected VerticalSplit root");
         };
         assert!(
             (ratio - 1.0 / 3.0).abs() < 1e-4,
             "A is a third, got {ratio}"
+        );
+    }
+
+    /// One resize press moves one border: the nearest split of that
+    /// orientation above the active pane, and not the splits above it too.
+    #[test]
+    fn resize_moves_only_the_nearest_matching_split() {
+        let leaf = |i| Box::new(PaneNode::Leaf(i));
+        let root = PaneNode::VerticalSplit {
+            left: leaf(0),
+            right: Box::new(PaneNode::VerticalSplit {
+                left: leaf(1),
+                right: leaf(2),
+                size: SplitSize::EVEN,
+            }),
+            size: SplitSize::EVEN,
+        };
+        let mut t = PaneTree::from_parts(root, vec![PaneState::default(); 3], 2).unwrap();
+        assert!(t.resize_active_split(SplitOrientation::Vertical, 0.1));
+        let PaneNode::VerticalSplit {
+            right,
+            size: SplitSize::Ratio(outer),
+            ..
+        } = t.root()
+        else {
+            panic!("expected VerticalSplit root");
+        };
+        assert!(
+            (outer - 0.5).abs() < 1e-6,
+            "outer border stays, got {outer}"
+        );
+        let PaneNode::VerticalSplit {
+            size: SplitSize::Ratio(inner),
+            ..
+        } = &**right
+        else {
+            panic!("expected the inner VerticalSplit");
+        };
+        assert!(
+            (inner - 0.4).abs() < 1e-6,
+            "pane 2 grows by 0.1, got {inner}"
         );
     }
 

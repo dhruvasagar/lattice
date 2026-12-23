@@ -5,6 +5,9 @@
 ### Changed
 - **`<C-w>=` sizes panes as vim does when splits are mixed.** It gave every pane an equal area, so with a pane beside a column of two, the lone pane got a third of the width. It now makes panes equal width across each row of columns and equal height down each column of rows, so the lone pane gets half, and the two in the column split it evenly. Panes split one way only are equal as before.
 
+### Fixed
+- **One `<C-w>>`, `<C-w><`, `<C-w>+` or `<C-w>-` moves one border.** In three or more columns (or rows), resizing a pane also moved the border of every split around it of the same kind, so one press could widen a pane twice over and shift a pane you were not resizing. It now moves only the border nearest the pane.
+
 ## 0.10.15 — 2026-12-18
 
 ### Added

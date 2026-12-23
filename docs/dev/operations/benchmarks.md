@@ -71,6 +71,38 @@ target rather than just a slower number.
 
 ---
 
+## LY.1, LY.3 — layout specs and pinned splits (2026-12-23)
+
+⚠️ **AMD Ryzen 7 9700X, WSL2 on Windows, rustc 1.94.0.** `cargo bench -p
+lattice-core --bench pane_layout`. Not the M1 Pro the ZP.5 rows below were
+taken on, so the unzoomed column is re-measured here as the baseline rather
+than read across. Design: [`../architecture/layout.md`](../architecture/layout.md)
+§4.2, §5.3.
+
+| Leaves | `compute_rects` unzoomed | outermost split pinned |
+|---|---|---|
+| 2 | 12.1 ns | 13.5 ns |
+| 4 | 30.0 ns | 30.3 ns |
+| 8 | 64.1 ns | 65.1 ns |
+
+**A pinned split costs what a ratio split costs.** `compute_rects` is on the
+per-frame path in both peers, so this is the number that decides whether a
+sidebar layout may pin freely. A pin is sized by dividing its cells by the
+extent, one step more than a ratio. The 1.4 ns gap at two leaves is outside
+the run's confidence intervals; at four and eight leaves the walk dominates
+and the two columns are within a nanosecond.
+
+| 12 panes | time |
+|---|---|
+| `capture` (pane tree → spec) | 300 ns |
+| `lower` (spec → pane tree) | 455 ns |
+
+Both run once per layout apply, save or history step, never per frame. They
+are benched at 12 panes, a large hand-written layout, so that a lowering
+which went quadratic in pane count would show here.
+
+---
+
 ## SH.3 — opening the shell-history picker (2026-12-05)
 
 ⚠️ **WSL2 dev box, release.** `cargo bench -p lattice-compilation --bench

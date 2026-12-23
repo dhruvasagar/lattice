@@ -153,7 +153,8 @@ domains rather than introducing a mechanism:
 
 | Piece | Home |
 |-------|------|
-| Session + state types, encode/decode, schema versioning | `lattice-core` (owns `Document`, buffers) |
+| Session + state types, encode/decode, schema versioning | `lattice-core` (owns `Document`, buffers). The pane-tree part of a session is `LayoutSpec` from [`layout.md`](layout.md) §4, not a second serialisation of the tree |
+| Capturing and rebuilding the pane tree | `Editor::layout_snapshot` / `Editor::apply_layout`, [`layout.md`](layout.md) §5, shared with the `layout` plugin |
 | Capture / apply against the live editor, ex-commands, options | `lattice-host` subsystem installed via `SubsystemBoot` |
 | The `Restore` dashboard section | `lattice-dashboard` (owns the launch surface) |
 
@@ -228,6 +229,7 @@ to an error.
 - `dashboard.md` — the launch surface and its section registry.
 - `boot-composition.md` §3 — `SubsystemBoot::inbound` and the
   async-results-need-a-wake rule.
+- `layout.md` — `LayoutSpec`, apply and snapshot, which a session reuses.
 - `pane-groups.md`, `pane-buffer-history.md` — the layout structures
   serialised here.
 - `design.md` §5.1.1 — the position-history ring in the global store.

@@ -7695,6 +7695,22 @@ advances on its own, and the score is vimgolf-style par, drawn in diamonds.
 Design: [`../architecture/tutor-mode.md`](../architecture/tutor-mode.md).
 Slice plan: [`slice-plans/archive/tutor.md`](slice-plans/archive/tutor.md).
 
+## Layouts (LY, 2026-12-23 — 📝 LY.0 ✅ designed, LY.1–LY.14 planned)
+
+A bundled `layout` plugin (`layout-mode`) that re-tiles the open panes with
+presets, applies layouts the user wrote or captured
+(`~/.config/lattice/layouts/`, a project's `.lattice/layouts/`), and places
+buffers by rule when the host picks the pane, so a file tree can stay 30
+columns on the left without a dock. Rules become the one placement
+mechanism: `DisplayTarget`, the ten `*.display` category options and their
+two host functions are merged into one `Placement` and one `display` entry
+point, and the options are retired. It rests on two host primitives,
+apply a layout and read one, which session persistence reuses and is
+sequenced after. Also fixes `<C-w>=` to give three columns thirds, and adds
+fixed-size panes. Answers `design.md` §15 open question 14.
+Design: [`../architecture/layout.md`](../architecture/layout.md).
+Slice plan: [`slice-plans/layout.md`](slice-plans/layout.md).
+
 ---
 
 ## Conventions for updating this doc

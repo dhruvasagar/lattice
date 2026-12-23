@@ -1,0 +1,270 @@
+# Layouts — slice plan
+
+> **Status: 📝 PLANNED (2026-12-23).** LY.0 ✅ (design). Nothing built.
+> Sequencing companion to the design fragment
+> [`../../architecture/layout.md`](../../architecture/layout.md).
+> Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
+> follows this plan and builds on LY.1 and LY.4.
+
+The host half lands first (LY.1–LY.7), then the plugin API in one shape
+(LY.8), then the `layout` plugin (LY.9–LY.13). Every WIT change in the plan
+is in LY.8 and ships in **one** plugin-API version at LY.14, so the WIT is
+audited against every later slice before LY.8 starts, not grown slice by
+slice. Each slice lands green as its own commit, with its doc, bench, test
+and error handling, and a `## Unreleased` CHANGELOG entry where a user
+would notice it.
+
+| Slice | What | Crates | Status |
+|---|---|---|---|
+| LY.0 | Design fragment + this plan | docs | ✅ |
+| LY.1 | `LayoutSpec`, lowering, capture | core | 📝 |
+| LY.2 | `<C-w>=` counts leaves | core | 📝 |
+| LY.3 | Pinned sizes | core, both peers verified | 📝 |
+| LY.4 | Apply + snapshot | host | 📝 |
+| LY.5a | One placement vocabulary, one entry point, rule table | core, host | 📝 |
+| LY.5b | The ten display categories become sources; options retired | core, host, config, both peers | 📝 |
+| LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | 📝 |
+| LY.6 | `layout-changed` event | protocol, host | 📝 |
+| LY.7 | `{project}` grant template | plugin-host | 📝 |
+| LY.8 | WIT for the whole feature | wit, plugin-host, plugin-api | 📝 |
+| LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | 📝 |
+| LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
+| LY.11 | Capture: save and delete | plugins/layout | 📝 |
+| LY.12 | Rules from files | plugins/layout | 📝 |
+| LY.13 | Layout history | plugins/layout | 📝 |
+| LY.14 | User docs, API publish, release notes | docs, wit | 📝 |
+| LY.15 | Recreate synthetic buffers from a capture | host | ⛔ deferred to session persistence |
+| LY.16 | Apply a project's layout when it opens | plugins/layout | ⛔ deferred (design §11) |
+
+## LY.1 — `LayoutSpec`, lowering, capture
+
+Design §4.1–4.2.
+
+- `lattice-core/src/ui/layout.rs`: `LayoutSpec`, `TabSpec`, `NodeSpec`,
+  `SizedNode`, `Size`, `PaneSpec`, `PaneContent`, `BufferRef`; serde.
+- `lower(&NodeSpec) -> PaneNode` plus the leaf list, n-ary to right-folded
+  binary, with sized children taking their share and the rest sharing.
+  `Cells` lowers to a ratio against a given area until LY.3 replaces it.
+- `capture(&PaneTree) -> NodeSpec` with `Existing` leaves, folding same-axis
+  chains back into one n-ary split.
+- Invalid specs are a typed error, never a panic: an empty split, sizes over
+  100%, a `Percent` of 0, more than one `focus`.
+- Tests: round-trip (spec → tree → spec) for 1–6 leaves and nested mixes;
+  chain folding; every invalid case.
+- Bench: lower + capture of a 12-leaf tree (`lattice-core` benches).
+
+## LY.2 — `<C-w>=` counts leaves
+
+Design §5.2. `equalize_ratios` weights each child by its same-axis leaf
+count. Pinned splits arrive in LY.3 and are skipped from then on.
+
+- Tests: three and four columns give equal shares; mixed axes; zoomed still
+  refuses.
+- `docs/user/buffers.md` `<C-w>=` row; CHANGELOG (a chord changes
+  behaviour, toward vim's).
+
+## LY.3 — Pinned sizes
+
+Design §5.3. `PaneNode` splits carry `SplitSize::{Ratio, Pinned}`.
+
+- `compute_rects` honours pins; the pinned child shrinks only when the area
+  cannot hold it plus the other child's minimum.
+- `resize_active_split` adjusts cells on a pinned split; `equalize_ratios`
+  skips it.
+- `lower` emits `Pinned` for `Cells`; `capture` reads it back as `Cells`.
+- Verify GPUI reaches `compute_rects` with cell units unchanged
+  (`grep -rn compute_rects crates/lattice-ui-gpui/`); no peer-specific code
+  is expected, and if any is needed it lands in both peers in this slice.
+- Tests: a 30-cell pane holds across resizes of 80 → 200 → 60 → 35 cells;
+  too-small window shrinks the pin and keeps both panes; `<C-w>>` on a pin.
+  TUI and GPUI render tests for the same tree.
+- Bench: `compute_rects` with pins, against the current numbers.
+
+## LY.4 — Apply + snapshot
+
+Design §5.1, §5.4.
+
+- `Editor::apply_layout(spec, ApplyTarget) -> ApplyReport` and
+  `Editor::layout_snapshot() -> LayoutSnapshot`. Generic pane-tree
+  primitives, no layout-feature logic.
+- One publish per apply; zoom cleared; displaced buffers hidden, never
+  closed.
+- `File` leaves load through `SubsystemBoot::inbound`; `Command` leaves run
+  in leaf order with their pane focused; focus ends on the `focus` leaf.
+- Per-leaf degradation into `ApplyReport`.
+- Tests: the design §14 list for apply (one publish, nothing closed,
+  degradation, async without a keypress, `Existing` keeps cursor / scroll /
+  pane-buffer history, `NewTab` with labels).
+- Bench: apply a 12-pane, 3-tab spec of open buffers (`lattice-host`
+  benches). Keystroke ratchet unaffected.
+
+## LY.5a — One placement vocabulary, one entry point, rule table
+
+Design §8.1–8.3. Dhruva's call (2026-12-23): one mechanism for placement,
+nothing duplicated.
+
+- `lattice-core`: `Placement` (`ActivePane`, `Split`, `Side`, `Tab`,
+  `Popup`, `Floating`), `DisplayRequest`, `DisplaySource` (string id).
+- `lattice-host`: `Editor::display(DisplayRequest)` with the one resolution
+  order (already shown → first matching rule → `fallback`); the rule table
+  keyed by publisher, matching `source` / `major` / `name` / `path`, order
+  project → user → `init.rs` → host.
+- `Effect::DisplayBuffer` goes through `display`; `display_elsewhere` is
+  deleted in this slice, its behaviour pinned first by the existing
+  `display-buffer` tests, which must pass unchanged.
+- Bench: match against 50 rules on open.
+
+## LY.5b — The ten display categories become sources; options retired
+
+Design §8.2, §8.4.
+
+- **Parity tests first:** for each of the ten categories, where it lands
+  today under its default, written and green before anything moves.
+- Every `BufferDisplayCategory` call site (45 at the time of writing) builds
+  a `DisplayRequest` with its source id instead.
+- Host seeds default rules reproducing `BufferDisplayPreference::resolve`.
+  The parity tests stay green.
+- Retire the ten `*.display` options; setting one is refused with a message
+  naming its replacement rule, with TOML to paste. `picker.display` stays.
+- Delete `Editor::display_buffer`, `resolve_display`, `BufferDisplay`,
+  `BufferDisplayPreference`, `BufferDisplayCategory`, `DisplayTarget`.
+  Done when a grep for each finds nothing.
+- Both peers: the popup and floating signals each renderer consumes keep
+  their shapes; grep `crates/lattice-ui-gpui/` and `crates/lattice-ui-tui/`
+  for every deleted type.
+- User docs that name the retired options updated; CHANGELOG entry marked
+  breaking.
+
+## LY.5c — Remaining host-chosen opens, `Side`, `reuse`, audit
+
+Design §8.3, §8.5.
+
+- Synthetic-buffer opens (`OpenSyntheticBuffer` and peers, fallback
+  `ActivePane`) and picker `<CR>` go through `display`.
+- `Side` (a new split at the tab's root edge, a `lattice-core` `PaneTree`
+  op, pinned for `Cells`), `reuse`, `focus`.
+- **Open-path audit:** every path that puts a buffer in a pane, classified
+  explicit or host-chosen, written into design §8.5 as a table, with one test
+  per row (explicit: never redirected; host-chosen: redirected by a matching
+  rule, unchanged without one).
+
+## LY.6 — `layout-changed` event
+
+Design §5.5. A typed event on the bus, fired on tree shape or size change,
+coalesced to one per dispatch; not on in-pane buffer switch or scroll.
+Tests: one event for `<C-w>v`, one for `<C-w>>`, one for an apply, none for
+`:bn` or `<C-e>`.
+
+## LY.7 — `{project}` grant template
+
+Design §10. A reserved template in `lattice-plugin-host`'s capability
+parser, resolved per call against the project root of the path being read
+or written (project resolution's `root-for-path`).
+
+- `:plugins` shows it expanded per known project.
+- Refusal names the grant, as templated grants already do.
+- Tests: reads inside `<root>/.lattice/layouts` pass; `<root>/src` and
+  `<root>/.lattice/llm.toml` refuse; a path in no project refuses; `..`
+  traversal and symlinks out refuse.
+- `plugin-manifest.md` §2 gains the template.
+
+## LY.8 — WIT for the whole feature
+
+Design §3, §4.1 (flat node list).
+
+Before starting: walk LY.9–LY.13 and list every call, type and event they
+use; this slice lands all of it.
+
+- `layout.wit`: `snapshot`, `set-placement-rules`; the flat `layout-node`
+  list and its records.
+- `app-effect::apply-layout(apply-layout-payload)`, appended last.
+- `placement` replaces `display-target` in `display-buffer-payload`, which
+  gains `source`. Breaking: the API version is a minor bump.
+- `event-kind::layout-changed`, appended last.
+- Host side in `lattice-plugin-host`: validation of the node list (range,
+  cycle, reachability; whole-tree refusal with a reason), conversion to
+  `LayoutSpec`.
+- Generated plugin-API reference regenerated; `scripts/docs-check.sh`.
+- Not published here: LY.14 publishes once.
+
+## LY.9 — `layout` plugin: mode, presets, cycle
+
+Design §6, §7.
+
+- `plugins/layout/` standalone `wasm32-wasip2` workspace, the `lighthouse`
+  shape (`toml` with `parse` only arrives in LY.10).
+- Named everywhere a bundled plugin is: `CORE_PLUGINS` in
+  `xtask/src/main.rs`, `crates/lattice-plugin-host/build.rs`,
+  `site/data/plugins.toml`, the demo-script check
+  (`docs/media/series/README.org`, guarded by
+  `the_demo_script_names_every_bundled_plugin.rs`), and the
+  plugin-manager list.
+- `layout-mode` global minor; the five presets; `:layout <preset>`,
+  `:layout-next`, `:layout-prev`; `<C-w><Space>` at
+  `MinorMode(layout-mode)`; `layout.main-size`, `layout.cycle` options.
+- `plugins/layout/doc/layout.md` as `:help layout`.
+- Tests: each preset for 1–7 panes (shape and that every pane keeps its
+  cursor and scroll); cycle wraps; the chord is absent with the mode off.
+
+## LY.10 — Layout files, picker, suspended panes
+
+Design §4.3–4.4, §10.
+
+- Read `~/.config/lattice/layouts/*.toml` and
+  `<project>/.lattice/layouts/*.toml` (project wins on a clash); watch both.
+- `:layout` with no argument: picker over presets and files with
+  descriptions. `:layout-tab <name>`.
+- Parse errors name the file, line and key; a bad file is skipped, the rest
+  still list.
+- Project command panes open as `layout-pending-mode` buffers; `<CR>` runs
+  the command in that pane. User command panes run at once.
+- Tests: precedence, watch picks up an edit without reload, every parse
+  error path, suspended vs immediate commands, a missing directory is not an
+  error.
+
+## LY.11 — Capture: save and delete
+
+Design §7.
+
+- `:layout-save <name>`, `:layout-save-project <name>` write TOML from a
+  snapshot (`file` for files, `buffer` for synthetic buffers, sizes as
+  captured); refuse to overwrite without `!`.
+- `:layout-delete <name>` after a confirm.
+- Tests: save → apply round-trips shape and sizes; a capture with a
+  synthetic buffer that is gone applies with an empty pane and a report
+  line; the project write stays inside the grant.
+
+## LY.12 — Rules from files
+
+Design §8.
+
+- Parse both `rules.toml` files (every match field, `source` included, and
+  every `Placement`); publish through `set-placement-rules` on load and on
+  every watched change.
+- `:layout-rules`: the rules in force, in order, with their source file.
+- Tests: file-tree pinned left at 30 and reused across reopenings;
+  `*compilation*` at the bottom without focus; a bad rule is refused with
+  its file and the rest apply; unloading the plugin removes its rules.
+
+## LY.13 — Layout history
+
+Design §9. Per-tab ring fed by `layout-changed` and pre-apply snapshots;
+`:layout-undo` / `:layout-redo`; `layout.history-size`.
+Tests: undo after a preset restores shape and sizes exactly; undo after a
+close brings the pane back if its buffer is open, skips it otherwise; redo
+after a new change is cleared.
+
+## LY.14 — User docs, API publish, release notes
+
+- `docs/user/layouts.md` (presets, files, rules, trust), linked from
+  `docs/user/buffers.md`; site nav.
+- Feature checklist and `implementation.md` entry closed out.
+- One plugin-API version for LY.8's WIT, a minor bump; Dhruva runs the
+  publish. org posts `display-buffer` (export output, `src/export/sink.rs`
+  and `pdf.rs`) and moves to `placement` when it re-pins; org-clients does
+  not use it.
+
+## Afterwards
+
+Session persistence (`session-persistence.md`) needs its own slice plan. It
+reuses `LayoutSpec` (LY.1), apply and snapshot (LY.4), and picks up LY.15.

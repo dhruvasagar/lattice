@@ -122,7 +122,7 @@ pub struct TabSpec {
 }
 
 pub enum NodeSpec {
-	Split { axis: Axis, children: Vec<SizedNode> },
+	Split { orientation: SplitOrientation, children: Vec<SizedNode> },
 	Pane(PaneSpec),
 }
 
@@ -132,8 +132,8 @@ pub struct SizedNode {
 }
 
 pub enum Size {
-	Percent(u8),	// of the parent, 1..=99
-	Cells(u16),	// fixed columns (vertical axis) or rows (horizontal)
+	Fraction(f32),	// of the parent, 0 < f < 1; files write it as "35%"
+	Cells(u16),	// fixed columns (vertical split) or rows (horizontal)
 }
 
 pub struct PaneSpec {
@@ -284,9 +284,11 @@ alone, as vim does for `winfixwidth`. When the window is too small for the
 pinned cells plus the other child's minimum, the pinned child shrinks; the pin
 is a preference, never a reason to hide a pane.
 
-The rectangle maths is in `lattice-core` (`compute_rects`), which both
-renderers read, so neither peer needs a change of its own. The slice verifies
-that GPUI's cell metrics reach `compute_rects` unchanged.
+The TUI reads rectangles from `compute_rects` in `lattice-core`, but the GPUI
+peer walks `PaneNode` itself (through `render_root`) to build its element
+tree, so a pin changes both: `compute_rects`, and GPUI's own walk, which must
+size a pinned child in cells rather than as a flex share. Both land in the
+same slice.
 
 ### 5.4 Snapshot
 
@@ -374,7 +376,7 @@ placement.
 ```rust
 pub enum Placement {
 	ActivePane,
-	Split { axis: Axis },	// beside the active pane, as <C-w>s / <C-w>v
+	Split { orientation: SplitOrientation },	// beside the active pane, as <C-w>s / <C-w>v
 	Side { edge: Edge, size: Option<Size> },	// at an edge of the whole tab
 	Tab,
 	Popup(PopupPlacement),	// focused overlay, centred or at the cursor
@@ -432,7 +434,7 @@ reuse = true
 [[rule]]
 source = "help.describe"
 place = "split"
-axis = "vertical"
+orientation = "vertical"
 
 [[rule]]
 name = "*compilation*"
@@ -444,7 +446,7 @@ focus = false
 [[rule]]
 path = "**/*_test.go"
 place = "split"
-axis = "vertical"
+orientation = "vertical"
 ```
 
 **Match** on any of `source`, `major` (mode id), `name` (buffer-name glob),

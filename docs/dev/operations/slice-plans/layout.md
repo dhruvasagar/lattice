@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 📝 PLANNED (2026-12-23).** LY.0 ✅ (design). Nothing built.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -17,7 +17,7 @@ would notice it.
 | Slice | What | Crates | Status |
 |---|---|---|---|
 | LY.0 | Design fragment + this plan | docs | ✅ |
-| LY.1 | `LayoutSpec`, lowering, capture | core | 📝 |
+| LY.1 | `LayoutSpec`, lowering, capture | core | ✅ |
 | LY.2 | `<C-w>=` counts leaves | core | 📝 |
 | LY.3 | Pinned sizes | core, both peers verified | 📝 |
 | LY.4 | Apply + snapshot | host | 📝 |
@@ -41,7 +41,11 @@ would notice it.
 Design §4.1–4.2.
 
 - `lattice-core/src/ui/layout.rs`: `LayoutSpec`, `TabSpec`, `NodeSpec`,
-  `SizedNode`, `Size`, `PaneSpec`, `PaneContent`, `BufferRef`; serde.
+  `SizedNode`, `Size`, `PaneSpec`, `PaneContent`, `BufferRef`. No serde
+  yet: the plugin parses its own TOML, and session persistence adds the
+  derives when it has a format to write.
+- `PaneTree::from_parts`, the validated constructor apply builds a lowered
+  tree with.
 - `lower(&NodeSpec) -> PaneNode` plus the leaf list, n-ary to right-folded
   binary, with sized children taking their share and the rest sharing.
   `Cells` lowers to a ratio against a given area until LY.3 replaces it.
@@ -72,9 +76,9 @@ Design §5.3. `PaneNode` splits carry `SplitSize::{Ratio, Pinned}`.
 - `resize_active_split` adjusts cells on a pinned split; `equalize_ratios`
   skips it.
 - `lower` emits `Pinned` for `Cells`; `capture` reads it back as `Cells`.
-- Verify GPUI reaches `compute_rects` with cell units unchanged
-  (`grep -rn compute_rects crates/lattice-ui-gpui/`); no peer-specific code
-  is expected, and if any is needed it lands in both peers in this slice.
+- GPUI does not use `compute_rects`: it walks `PaneNode` through
+  `render_root` and sizes children as flex shares. Its walk sizes a pinned
+  child in cells, in this slice.
 - Tests: a 30-cell pane holds across resizes of 80 → 200 → 60 → 35 cells;
   too-small window shrinks the pin and keeps both panes; `<C-w>>` on a pin.
   TUI and GPUI render tests for the same tree.

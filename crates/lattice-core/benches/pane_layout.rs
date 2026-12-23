@@ -84,10 +84,28 @@ fn render_root(c: &mut Criterion) {
     g.finish();
 }
 
+/// Lowering a layout and capturing one, both run once per layout apply or
+/// save, never per frame. Benched at 12 panes, the size of a large
+/// hand-written layout, so a lowering that went quadratic shows up.
+fn layout_lower_and_capture(c: &mut Criterion) {
+    use lattice_core::ui::layout::{capture, lower};
+    let mut g = c.benchmark_group("layout");
+    let t = tree_with(12);
+    let spec = capture(&t);
+    g.bench_function("capture/12", |b| {
+        b.iter(|| black_box(capture(black_box(&t))))
+    });
+    g.bench_function("lower/12", |b| {
+        b.iter(|| black_box(lower(black_box(&spec), area())))
+    });
+    g.finish();
+}
+
 criterion_group!(
     benches,
     compute_rects_unzoomed,
     compute_rects_zoomed,
-    render_root
+    render_root,
+    layout_lower_and_capture
 );
 criterion_main!(benches);

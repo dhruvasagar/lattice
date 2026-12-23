@@ -278,7 +278,7 @@ impl PaneState {
 /// an explicit orientation and a ratio. New splits start at
 /// [`DEFAULT_SPLIT_RATIO`]; [`PaneTree::resize_active_split`] and
 /// [`PaneTree::equalize_ratios`] adjust them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PaneNode {
     /// A concrete pane. The `usize` indexes into
     /// [`PaneTree::leaves`].
@@ -573,6 +573,30 @@ impl PaneTree {
             active: 0,
             zoomed: None,
         }
+    }
+
+    /// Build a tree from a geometry and its leaves, with `active` focused.
+    ///
+    /// The shape a lowered layout (`ui::layout::lower`) produces. Returns
+    /// `None` unless every `Leaf(i)` in `root` indexes `leaves`, each index
+    /// appears exactly once, and `active` is in range: a tree that breaks
+    /// any of those would have panes drawn twice or not at all.
+    pub fn from_parts(root: PaneNode, leaves: Vec<PaneState>, active: usize) -> Option<Self> {
+        let mut seen = vec![false; leaves.len()];
+        let mut valid = true;
+        root.for_each_leaf(&mut |idx| match seen.get_mut(idx) {
+            Some(slot) if !*slot => *slot = true,
+            _ => valid = false,
+        });
+        if !valid || !seen.iter().all(|s| *s) || active >= leaves.len() {
+            return None;
+        }
+        Some(Self {
+            leaves,
+            root,
+            active,
+            zoomed: None,
+        })
     }
 
     /// The zoomed pane's id, or `None` when the full split

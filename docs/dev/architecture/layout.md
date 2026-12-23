@@ -77,10 +77,11 @@ replaces them with one:
   active pane or split, resolved by `Editor::display_buffer`.
 - **Everything else** opens in the active pane.
 
-One existing defect matters here. `PaneTree::equalize_ratios` (`<C-w>=`)
-sets every ratio to 0.5. Three columns are two nested binary splits, so they
-equalise to 50/25/25. Vim gives thirds. Layouts make three and four columns
-common, so this is fixed as part of the feature (§5.2).
+`<C-w>=` (`PaneTree::equalize_ratios`) gives every pane an equal area. That
+is right for panes split one way (three columns get thirds), but not vim's
+rule when splits are mixed: beside a column of two panes, a lone pane gets a
+third of the width where vim gives it half. Layouts mix splits all the time,
+so this is fixed as part of the feature (§5.2).
 
 ## 3. Ownership
 
@@ -258,12 +259,14 @@ is marked).
 **Zoom** is cleared on the target tab first; a layout is a statement about
 what is on screen.
 
-### 5.2 Equalize counts leaves
+### 5.2 Equalize by span
 
-`<C-w>=` gives each child of a split a share proportional to the number of
-same-axis leaves under it, so a chain lowered from three columns equalises to
-thirds, as in vim. Pinned splits (§5.3) keep their size. This changes an
-existing chord's behaviour, toward vim's.
+`<C-w>=` gives each child of a split a share proportional to its **span**:
+the panes it puts side by side along that split's cut. Splits of the same
+orientation add their spans; a split of the other orientation spans as much
+as its widest child. So `A | (B over C)` is two columns and A gets half, and
+three columns still get thirds. Pinned splits (§5.3) keep their size. This
+changes an existing chord's behaviour for mixed splits, toward vim's.
 
 ### 5.3 Pinned sizes
 

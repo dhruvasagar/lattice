@@ -7706,7 +7706,7 @@ mechanism: `DisplayTarget`, the ten `*.display` category options and their
 two host functions are merged into one `Placement` and one `display` entry
 point, and the options are retired. It rests on two host primitives,
 apply a layout and read one, which session persistence reuses and is
-sequenced after. Also fixes `<C-w>=` to give three columns thirds, and adds
+sequenced after. Also makes `<C-w>=` size mixed splits as vim does, and adds
 fixed-size panes. Answers `design.md` §15 open question 14.
 Design: [`../architecture/layout.md`](../architecture/layout.md).
 Slice plan: [`slice-plans/layout.md`](slice-plans/layout.md).

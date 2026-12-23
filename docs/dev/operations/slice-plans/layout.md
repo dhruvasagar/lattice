@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -18,7 +18,7 @@ would notice it.
 |---|---|---|---|
 | LY.0 | Design fragment + this plan | docs | ✅ |
 | LY.1 | `LayoutSpec`, lowering, capture | core | ✅ |
-| LY.2 | `<C-w>=` counts leaves | core | 📝 |
+| LY.2 | `<C-w>=` sizes by span, as vim does | core | ✅ |
 | LY.3 | Pinned sizes | core, both peers verified | 📝 |
 | LY.4 | Apply + snapshot | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, host | 📝 |
@@ -57,12 +57,15 @@ Design §4.1–4.2.
   chain folding; every invalid case.
 - Bench: lower + capture of a 12-leaf tree (`lattice-core` benches).
 
-## LY.2 — `<C-w>=` counts leaves
+## LY.2 — `<C-w>=` sizes by span, as vim does
 
-Design §5.2. `equalize_ratios` weights each child by its same-axis leaf
-count. Pinned splits arrive in LY.3 and are skipped from then on.
+Design §5.2. `equalize_ratios` already weighted by leaf count (equal area,
+since 2026-06-30), which is right for one-way splits and not for mixed ones.
+It now weights each child by its span along the split's cut. Pinned splits
+arrive in LY.3 and are skipped from then on.
 
-- Tests: three and four columns give equal shares; mixed axes; zoomed still
+- Tests: the existing three-column test still holds; `A | (B over C)` gives A
+  half; a column holding two side-by-side panes spans two; zoomed still
   refuses.
 - `docs/user/buffers.md` `<C-w>=` row; CHANGELOG (a chord changes
   behaviour, toward vim's).

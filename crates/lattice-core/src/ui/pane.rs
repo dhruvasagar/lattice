@@ -811,13 +811,14 @@ impl PaneTree {
         true
     }
 
-    /// Walk the tree and reset every
-    /// split's ratio to [`DEFAULT_SPLIT_RATIO`] (0.5). Vim's
-    /// `<C-w>=`. Returns `true` if any ratio actually changed,
-    /// so the renderer can skip the publish when there's
-    /// nothing to do.
+    /// Vim's `<C-w>=`: make every pane as wide as the others in its row
+    /// of columns and as tall as the others in its column of rows.
     ///
-    /// Slice: Issue #28 (2026-05-22).
+    /// Each split's ratio is its first child's share of the panes that sit
+    /// side by side along that split's cut: for `A | (B over C)` that is
+    /// one column against one, so A gets half the width, not a third.
+    /// Returns `true` if any ratio actually changed, so the
+    /// renderer can skip the publish when there's nothing to do.
     pub fn equalize_ratios(&mut self) -> bool {
         // ZP.1: ratios describe a layout that is not on screen while
         // zoomed. Silently rewriting it would surprise the user on
@@ -1089,15 +1090,43 @@ fn compute_rects_recursive(node: &PaneNode, area: PaneRect, out: &mut Vec<(usize
 /// Returns `true` if any ratio changed.
 /// Number of leaf panes under `node`. Used to weight `<C-w>=` so EVERY pane
 /// ends equal-area, not just balanced binary trees.
-fn leaf_count(node: &PaneNode) -> usize {
-    match node {
-        PaneNode::Leaf(_) => 1,
-        PaneNode::HorizontalSplit { top, bottom, .. } => leaf_count(top) + leaf_count(bottom),
-        PaneNode::VerticalSplit { left, right, .. } => leaf_count(left) + leaf_count(right),
+/// How many panes `node` puts side by side along `orientation`'s cut: its
+/// columns for a `Vertical` split, its rows for a `Horizontal` one.
+///
+/// Splits of the same orientation add up; a split of the other orientation
+/// is as wide (or tall) as its widest child, because its children share the
+/// space across the cut rather than along it. `A | (B over C)` is two
+/// columns, not three.
+fn span(node: &PaneNode, orientation: SplitOrientation) -> usize {
+    match (node, orientation) {
+        (PaneNode::Leaf(_), _) => 1,
+        (PaneNode::VerticalSplit { left, right, .. }, SplitOrientation::Vertical)
+        | (
+            PaneNode::HorizontalSplit {
+                top: left,
+                bottom: right,
+                ..
+            },
+            SplitOrientation::Horizontal,
+        ) => span(left, orientation) + span(right, orientation),
+        (PaneNode::VerticalSplit { left, right, .. }, SplitOrientation::Horizontal)
+        | (
+            PaneNode::HorizontalSplit {
+                top: left,
+                bottom: right,
+                ..
+            },
+            SplitOrientation::Vertical,
+        ) => span(left, orientation).max(span(right, orientation)),
     }
 }
 
 fn equalize_recursive(node: &mut PaneNode) -> bool {
+    let orientation = match node {
+        PaneNode::Leaf(_) => return false,
+        PaneNode::VerticalSplit { .. } => SplitOrientation::Vertical,
+        PaneNode::HorizontalSplit { .. } => SplitOrientation::Horizontal,
+    };
     match node {
         PaneNode::Leaf(_) => false,
         PaneNode::HorizontalSplit { top, bottom, ratio }
@@ -1106,11 +1135,9 @@ fn equalize_recursive(node: &mut PaneNode) -> bool {
             right: bottom,
             ratio,
         } => {
-            // Equal AREA, not equal ratio: a binary tree like
-            // `V(A, V(B, C))` is only equal-thirds when the outer ratio is
-            // 1/3 and the inner 1/2. Weight each split by the leaf counts of
-            // its two subtrees so N panes at any nesting come out equal.
-            let (lc, rc) = (leaf_count(top), leaf_count(bottom));
+            // Weighted by span, not by a flat 0.5: `V(A, V(B, C))` is only
+            // equal thirds when the outer ratio is 1/3 and the inner 1/2.
+            let (lc, rc) = (span(top, orientation), span(bottom, orientation));
             let target = lc as f32 / (lc + rc) as f32;
             let changed = (*ratio - target).abs() > f32::EPSILON;
             *ratio = target;
@@ -1275,6 +1302,65 @@ mod tests {
             }
             other => panic!("expected VerticalSplit root, got {other:?}"),
         }
+    }
+
+    /// `A | (B over C)` is two columns, so `<C-w>=` gives A half the width,
+    /// as vim does, not a third (which equal-area weighting would give).
+    #[test]
+    fn equalize_counts_columns_not_panes_across_orientations() {
+        let leaf = |i| Box::new(PaneNode::Leaf(i));
+        let column = PaneNode::HorizontalSplit {
+            top: leaf(1),
+            bottom: leaf(2),
+            ratio: 0.8,
+        };
+        let mut root = PaneNode::VerticalSplit {
+            left: leaf(0),
+            right: Box::new(column),
+            ratio: 0.2,
+        };
+        assert!(equalize_recursive(&mut root));
+        let PaneNode::VerticalSplit { right, ratio, .. } = &root else {
+            panic!("expected VerticalSplit root");
+        };
+        assert!((ratio - 0.5).abs() < 1e-4, "A gets half, got {ratio}");
+        let PaneNode::HorizontalSplit { ratio: inner, .. } = &**right else {
+            panic!("expected the right column to stay a HorizontalSplit");
+        };
+        assert!(
+            (inner - 0.5).abs() < 1e-4,
+            "B and C halve the column, got {inner}"
+        );
+    }
+
+    /// A column holding two side-by-side panes is two columns wide: in
+    /// `A | ((B | C) over D)`, A is one column of three.
+    #[test]
+    fn equalize_spans_the_widest_row_of_a_nested_column() {
+        let leaf = |i| Box::new(PaneNode::Leaf(i));
+        let pair = PaneNode::VerticalSplit {
+            left: leaf(1),
+            right: leaf(2),
+            ratio: 0.5,
+        };
+        let column = PaneNode::HorizontalSplit {
+            top: Box::new(pair),
+            bottom: leaf(3),
+            ratio: 0.5,
+        };
+        let mut root = PaneNode::VerticalSplit {
+            left: leaf(0),
+            right: Box::new(column),
+            ratio: 0.5,
+        };
+        assert!(equalize_recursive(&mut root));
+        let PaneNode::VerticalSplit { ratio, .. } = &root else {
+            panic!("expected VerticalSplit root");
+        };
+        assert!(
+            (ratio - 1.0 / 3.0).abs() < 1e-4,
+            "A is a third, got {ratio}"
+        );
     }
 
     #[test]

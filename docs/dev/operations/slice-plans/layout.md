@@ -34,7 +34,7 @@ would notice it.
 | LY.10a | Command panes a plugin may run: aliases, viewers, `terminal <cmd>` | lattice-grammar, plugin-host | ✅ |
 | LY.10b | `{config}` grant template and `host-services.config-dir` | plugin-host, lattice-config | ✅ |
 | LY.10c | Layout files: read, apply, `:layout-tab` | plugins/layout | ✅ |
-| LY.10d | Suspended project command panes | plugins/layout | 📝 |
+| LY.10d | Suspended project command panes | plugins/layout, lattice-core, lattice-host | ✅ |
 | LY.10e | `:layout` picker | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
 | LY.12 | Rules from files | plugins/layout | 📝 |
@@ -489,6 +489,27 @@ Design §4.3–4.4, §10. Carved into LY.10a–e: the gate and grant work it
 needed landed first (10a, 10b), then the files (10c), suspended panes
 (10d) and the picker (10e).
 
+**Landed (LY.10d).** Two host commits went first. `pane-content::synthetic`
+(core `PaneContent::Synthetic`, sharing `SyntheticBuffer` with
+`DisplayContent`, the host's `ensure_synthetic` factored out of `display`)
+lets a mode's own buffer land in a layout pane; making it through
+`display-buffer` first would have placed it somewhere else first. And a
+fix: a pane naming the buffer already showing was reported "cannot show",
+because the fill read `activate_buffer`'s "nothing more to run" as a
+refusal. The plugin then declares `layout-pending-mode` (major, manual,
+implies `read-only-mode`, `<CR>` → `:layout-run-pending`). A project
+layout's command pane gets a `*layout: <command>*` buffer saying what it
+runs, and `<CR>` re-applies the snapshot's tree with that pane's content
+the command. What runs comes from the plugin's own record of what it held,
+not the buffer's text, and only from a `layout-pending-mode` buffer whose
+text is exactly what was seeded. After review: commands may not hold
+control characters, are held as their words and shown wrapped, so the
+pane shows everything that runs; and a synthetic pane whose mode is not
+registered is reported (own host commit). Tests: lowering and the `<CR>` tree natively; TUI
+end to end, covering the held buffer and its text, `<CR>` in another pane
+running nothing, `dd` refused, and `<CR>` turning the pane into the file
+tree with the other panes kept.
+
 **Landed (LY.10c).** `files.rs` parses a layout file into the presets'
 `Node`, now generic over what a pane holds, so one `flatten` lowers both;
 serde with `deny_unknown_fields` and `Spanned` nodes, so every error names
@@ -496,7 +517,7 @@ its line. Files are read on each command rather than watched (design §4.4):
 always current, nothing to go stale, and a few small reads on an explicit
 command. A name resolves project file, then user file, then preset.
 `:layout-tab` opens a file in new tabs and refuses a preset. Until 10d, a
-project layout's command panes come up empty with a warning naming them.
+project layout's command panes came up empty with a warning naming them.
 The world gains `host-services` and `project` (not `logging`: the grammar
 linker does not carry it). Review fixes, landed with it or just before:
 - `host-services.list-dir` (own commit): `walk` is the picker's walk, which

@@ -717,8 +717,25 @@ the precedents). A project layout's `command` panes could run programs. So:
 
 **A project layout's command panes start suspended.** The pane shows the
 command and `<CR>` runs it in place, which is Zellij's `start_suspended`. The
-pane holds a synthetic buffer that `layout-mode` owns (major
-`layout-pending-mode`). The user's own layouts run their commands at once.
+pane holds a synthetic buffer the `layout` plugin owns (major
+`layout-pending-mode`, which implies `read-only-mode`), made through the
+layout's `synthetic` pane content so it lands in the pane the layout chose.
+The user's own layouts run their commands at once.
+
+`<CR>` hands the tab back as `layout.snapshot` has it, every pane an
+`existing` one, with the held pane's content now its `command`, under
+`if-unchanged`: the host runs it in that pane as it runs any layout's
+command, through the same command gate, and nothing else moves. What runs
+is the command the plugin recorded when it applied the layout, never the
+buffer's text, and only from a buffer in `layout-pending-mode` whose text
+is still exactly what the plugin seeded. A buffer's name is not enough: a
+buffer of that name made by something else first would be reused, with its
+own text, so the text check is what keeps "what the user read" and "what
+runs" the same. To make the text say all of it, a command may not hold a
+control character (a newline would push the rest below the pane), it is
+held as its words one space apart (a command splits on whitespace when it
+runs, so this changes nothing that runs, and a run of spaces cannot push
+part of it off the side), and it is shown wrapped at 60 columns.
 `file`, `buffer` and `empty` panes, and every rule, apply from a project
 without asking, because none of them runs anything.
 

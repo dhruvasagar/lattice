@@ -48,6 +48,7 @@ children = [
   own project for a project's layout), `buffer` (an open buffer, by name) or
   `command` (run in the pane once the layout is up: `Tree`, `oil`,
   `messages`, `terminal`, `terminal cargo watch`). A pane with none is empty.
+  A value is one line: no newlines or tabs.
 - `size` is a share of the split: cells (`30`) or a percentage (`"35%"`).
   Children without one share what is left.
 - `focus = true` on one pane says where you land.
@@ -62,9 +63,11 @@ Files are read when you run the command, so an edit is current straight away.
 A file that does not read is named with the line at fault, and nothing
 changes.
 
-**A project's command panes do not run.** A project's `.lattice/` can come in
-a repository you cloned, so its `command` panes are left empty, and the
-message says which commands were held back. Your own layouts run theirs.
+**A project's command panes wait for you.** A project's `.lattice/` can come
+in a repository you cloned, so each of its `command` panes shows the command
+it would run, and `<CR>` in that pane runs it there (`:layout-run-pending`
+does the same). The other panes stay as they are. Your own layouts run their
+commands straight away.
 
 ## Cycling
 

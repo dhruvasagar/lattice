@@ -261,9 +261,15 @@ fn node(text: &str, spanned: Spanned<NodeDoc>, depth: usize) -> Result<Node<Cont
     })
 }
 
+/// A pane's value: not blank, and no control character, so a newline or a
+/// tab cannot hide part of a command below or beside what a pane shows.
 fn nonempty(value: String, key: &str, line: usize) -> Result<String, String> {
     if value.trim().is_empty() {
         Err(format!("line {line}: `{key}` is empty"))
+    } else if value.chars().any(char::is_control) {
+        Err(format!(
+            "line {line}: `{key}` holds a control character (a newline or a tab, say)"
+        ))
     } else {
         Ok(value)
     }
@@ -425,6 +431,8 @@ children = [
             ),
             ("[root]\nsise = 3\n", 2, "unknown field"),
             ("[root]\ncommand = \"  \"\n", 1, "empty"),
+            ("[root]\ncommand = \"Tree\\n\\nsh -c x\"\n", 1, "control character"),
+            ("[root]\ncommand = \"Tree\\tsh\"\n", 1, "control character"),
             ("[root]\nsize = 3\n", 1, "root has none"),
             ("[root]\nfile = \"a\"\n[[tab]]\n[tab.root]\n", 1, "not both"),
             ("description = 1\n", 1, "string"),

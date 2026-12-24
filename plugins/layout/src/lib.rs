@@ -50,8 +50,8 @@ use lattice::plugin_host::types::{
     ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, Args, BufferRef,
     EchoLevel, EchoPayload, Effect, ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode,
     LayoutNodeKind, LayoutPane, LayoutSplit, LayoutTab, MotionContext, MotionResult,
-    OperatorContext, PaneContent, Range, Size as WitSize, SplitOrientation, SurfaceForm,
-    TabVersion, TextObjectContext,
+    OpenSyntheticBufferPayload, OperatorContext, PaneContent, Range, Size as WitSize,
+    SplitOrientation, SurfaceForm, TabVersion, TextObjectContext,
 };
 use lattice::plugin_host::{config, grammar, help, host_services, modes};
 
@@ -62,6 +62,8 @@ use files::{Content, LayoutFile};
 use presets::{Given, Node, Preset, Size};
 
 const MODE_ID: &str = "layout-mode";
+/// The major of a held pane: a project layout's command, waiting for `<CR>`.
+const PENDING_MODE: &str = "layout-pending-mode";
 /// The `<Tab>` completion for `:layout`'s argument.
 const PRESET_NAMES: &str = "gen:layout-presets";
 const MAIN_SIZE: &str = "main-size";
@@ -74,6 +76,7 @@ const CB_LAYOUT: u32 = 10;
 const CB_NEXT: u32 = 11;
 const CB_PREV: u32 = 12;
 const CB_LAYOUT_TAB: u32 = 13;
+const CB_RUN_PENDING: u32 = 14;
 
 /// Which layouts directory a file came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +100,13 @@ struct Found {
 }
 
 thread_local! {
+    /// The command each held pane's buffer stands for, by buffer name, and
+    /// the text that buffer was seeded with. What runs is the command here,
+    /// never the buffer's text; and `<CR>` runs it only in a buffer whose
+    /// text is still exactly that, so what the user read is what runs, even
+    /// if something else made a buffer of the same name first.
+    static HELD: RefCell<HashMap<String, Held>> = RefCell::new(HashMap::new());
+
     /// What each tab was last given, by tab id: where `:layout-next` steps
     /// from. Keyed by id, not position, so it follows a tab when one before
     /// it closes. A closed tab's entry is never read again.
@@ -423,10 +433,23 @@ fn apply_file(
     let mut effects = Vec::new();
     // Before the layout, so a refusal from the host is the message left.
     if !held.is_empty() {
+        HELD.with(|map| {
+            let mut map = map.borrow_mut();
+            for line in &held {
+                map.insert(
+                    held_name(line),
+                    Held {
+                        line: line.clone(),
+                        text: held_text(line),
+                    },
+                );
+            }
+        });
         effects.push(echo(
-            EchoLevel::Warn,
+            EchoLevel::Info,
             format!(
-                "layout: `{}` is this project's, so its command panes were left empty: {}",
+                "layout: `{}` is this project's, so its commands wait in their panes \
+                 (<CR> in one runs it): {}",
                 file.name,
                 held.iter()
                     .map(|c| format!("`{c}`"))
@@ -445,9 +468,64 @@ fn apply_file(
     Ok(effects)
 }
 
+/// A held command and what its pane says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    line: String,
+    text: String,
+}
+
+/// A command as it is held: its words, one space apart. A command splits
+/// on whitespace when it runs, so this is what runs, and a run of spaces
+/// cannot push part of it out of sight.
+fn held_line(line: &str) -> String {
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The buffer a held `line` waits in. Named by the command, so the same
+/// command is the same buffer.
+fn held_name(line: &str) -> String {
+    format!("*layout: {line}*")
+}
+
+/// The widest a line of a held command is shown, so all of it fits a
+/// narrow pane without scrolling sideways.
+const HELD_WIDTH: usize = 60;
+
+/// What a held pane says: the whole command, wrapped at word boundaries,
+/// each line indented. It depends on the command alone, so every layout
+/// holding the same command seeds the same text.
+fn held_text(line: &str) -> String {
+    let mut shown = String::new();
+    let mut width = 0;
+    for word in line.split(' ') {
+        if width > 0 && width + 1 + word.chars().count() > HELD_WIDTH {
+            shown.push_str("\n   ");
+            width = 0;
+        }
+        shown.push(' ');
+        shown.push_str(word);
+        width += 1 + word.chars().count();
+    }
+    format!(
+        "This pane runs a command from this project's layouts:\n\n   {shown}\n\n\
+         A project's layouts can come in a repository you cloned, so their\n\
+         commands wait for you. <CR> runs it in this pane.\n"
+    )
+}
+
+/// `doc`'s whole text, line by line.
+fn text_of(doc: &Document) -> String {
+    (0..doc.line_count())
+        .filter_map(|n| doc.line(n))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 /// `layout`'s tabs as `apply-layout`'s, each pane showing what it names,
-/// and the commands held back: a project layout's command panes come up
-/// empty, since its files may have arrived in a cloned repository.
+/// and the commands held back: a project layout's command panes wait in a
+/// `layout-pending-mode` buffer for `<CR>`, since its files may have
+/// arrived in a cloned repository.
 fn lower(layout: &LayoutFile, file: &Found, home: Option<&str>) -> (Vec<LayoutTab>, Vec<String>) {
     let mut held = Vec::new();
     let tabs = layout
@@ -465,8 +543,15 @@ fn lower(layout: &LayoutFile, file: &Found, home: Option<&str>) -> (Vec<LayoutTa
                     }
                     Content::Buffer(name) => PaneContent::Buffer(BufferRef::Name(name.clone())),
                     Content::Command(line) if file.origin == Origin::Project => {
+                        let line = held_line(line);
                         held.push(line.clone());
-                        PaneContent::Empty
+                        PaneContent::Synthetic(OpenSyntheticBufferPayload {
+                            name: held_name(&line),
+                            mode_id: PENDING_MODE.to_string(),
+                            content: Some(held_text(&line)),
+                            cursor: None,
+                            activate_minor: None,
+                        })
                     }
                     Content::Command(line) => PaneContent::Command(line.clone()),
                     Content::Empty => PaneContent::Empty,
@@ -479,6 +564,73 @@ fn lower(layout: &LayoutFile, file: &Found, home: Option<&str>) -> (Vec<LayoutTa
         })
         .collect();
     (tabs, held)
+}
+
+/// `<CR>` in a held pane: run its command there. The tab is handed back as
+/// the snapshot has it, every pane kept, with this one's content now the
+/// command, so the host runs it in this pane as it runs any layout's.
+fn run_pending(doc: &Document) -> Vec<Effect> {
+    let tab = match active_tab() {
+        Ok(tab) => tab,
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    let Some(pane) = tab.panes.iter().find(|p| p.active) else {
+        return vec![echo(EchoLevel::Warn, "layout: no pane has focus")];
+    };
+    let held = pane
+        .name
+        .as_ref()
+        .filter(|_| pane.major.as_deref() == Some(PENDING_MODE))
+        .and_then(|name| HELD.with(|held| held.borrow().get(name).cloned()));
+    let Some(Held { line, text }) = held else {
+        return vec![echo(
+            EchoLevel::Info,
+            "layout: this pane holds no command to run",
+        )];
+    };
+    if text_of(doc) != text {
+        return vec![echo(
+            EchoLevel::Warn,
+            "layout: this pane does not say what it would run; run its layout again",
+        )];
+    }
+    let Some(nodes) = with_command(&tab.nodes, pane.id, &line) else {
+        return vec![echo(
+            EchoLevel::Warn,
+            "layout: this pane is not in the tab's layout",
+        )];
+    };
+    vec![Effect::ApplyLayout(ApplyLayoutPayload {
+        tabs: vec![LayoutTab {
+            label: tab.label.clone(),
+            nodes,
+        }],
+        target: ApplyTarget::CurrentTab,
+        // Every other pane is named as the snapshot saw it; a tab that has
+        // changed since would lose its new pane, so the host refuses.
+        if_unchanged: Some(TabVersion {
+            tab: tab.id,
+            shape: tab.shape,
+        }),
+    })]
+}
+
+/// `nodes` with pane `pane`'s content replaced by `line`, run as a
+/// command, and focus on it; `None` when no node is that pane.
+fn with_command(nodes: &[LayoutNode], pane: u32, line: &str) -> Option<Vec<LayoutNode>> {
+    let mut nodes = nodes.to_vec();
+    let mut found = false;
+    for node in &mut nodes {
+        if let LayoutNodeKind::Pane(leaf) = &mut node.kind {
+            let here = matches!(leaf.content, PaneContent::Existing(id) if id == pane);
+            if here {
+                leaf.content = PaneContent::Command(line.to_string());
+                found = true;
+            }
+            leaf.focus = here;
+        }
+    }
+    found.then_some(nodes)
 }
 
 /// Step the active tab through `layout.cycle`, naming where it landed. A
@@ -598,7 +750,7 @@ impl GrammarCallbacks for Component {
     fn apply_ex_command(
         callback: u32,
         ctx: ExCommandContext,
-        _doc: &Document,
+        doc: &Document,
         _tree: Option<&TreeSnapshot>,
     ) -> Result<Vec<Effect>, String> {
         if mode_is_off() {
@@ -625,6 +777,7 @@ impl GrammarCallbacks for Component {
                 }
             }
             CB_NEXT => cycle_step(true),
+            CB_RUN_PENDING => run_pending(doc),
             CB_PREV => cycle_step(false),
             other => return Err(format!("layout: unknown ex-command callback {other}")),
         })
@@ -718,6 +871,14 @@ impl Guest for Component {
             CB_LAYOUT_TAB,
         );
         grammar::register_ex_command(
+            "layout-run-pending",
+            "Run the command a project layout's pane is holding, in that pane. `<CR>` in \
+             the pane does the same.",
+            &spec(Vec::new()),
+            CB_PARSE_NONE,
+            CB_RUN_PENDING,
+        );
+        grammar::register_ex_command(
             "layout-next",
             "Arrange this tab's panes as the next layout in `layout.cycle`, wrapping.",
             &spec(Vec::new()),
@@ -754,6 +915,25 @@ impl Guest for Component {
             refresh_action: None,
             fold_toggle_action: None,
             implies: vec![],
+        });
+        // A held pane's buffer: read-only through `read-only-mode`, and
+        // `<CR>` runs what it holds. Manual: only a held pane is made in it.
+        modes::register_mode(&ModeDeclaration {
+            id: PENDING_MODE.to_string(),
+            kind: ModeKind::Major,
+            activation_policy: ActivationPolicy::Manual,
+            capabilities: ModeCapabilities::empty(),
+            target_language: None,
+            options: Vec::new(),
+            keymap: vec![ModeKeymapBinding {
+                binding_mode: BindingMode::Normal,
+                chord: "<CR>".to_string(),
+                command: "layout-run-pending".to_string(),
+            }],
+            form: None,
+            refresh_action: None,
+            fold_toggle_action: None,
+            implies: vec!["read-only-mode".to_string()],
         });
     }
 
@@ -881,10 +1061,63 @@ children = [
         assert!(matches!(
             contents(&tabs).as_slice(),
             [
-                PaneContent::Empty,
+                PaneContent::Synthetic(held),
                 PaneContent::File(_),
                 PaneContent::Buffer(_)
-            ]
+            ] if held.mode_id == PENDING_MODE
+                && held.name == "*layout: terminal cargo test*"
+                && held.content.as_deref().is_some_and(|t| t.contains("    terminal cargo test\n"))
         ));
+    }
+
+    /// `<CR>`'s tree is the snapshot's, the held pane now a command with
+    /// focus and every other pane kept.
+    #[test]
+    fn running_a_held_pane_keeps_every_other_pane() {
+        let leaf = |id: u32, focus: bool| LayoutNode {
+            size: None,
+            kind: LayoutNodeKind::Pane(LayoutPane {
+                content: PaneContent::Existing(id),
+                focus,
+            }),
+        };
+        let nodes = vec![
+            LayoutNode {
+                size: None,
+                kind: LayoutNodeKind::Split(LayoutSplit {
+                    orientation: SplitOrientation::Vertical,
+                    children: vec![1, 2],
+                }),
+            },
+            leaf(7, false),
+            leaf(9, true),
+        ];
+        let out = with_command(&nodes, 7, "Tree").unwrap();
+        assert!(matches!(&out[1].kind, LayoutNodeKind::Pane(p)
+            if p.focus && matches!(&p.content, PaneContent::Command(c) if c == "Tree")));
+        assert!(matches!(&out[2].kind, LayoutNodeKind::Pane(p)
+            if !p.focus && matches!(p.content, PaneContent::Existing(9))));
+        assert!(with_command(&nodes, 8, "Tree").is_none());
+    }
+
+    /// A held command is its words, and its pane shows all of them: a run
+    /// of spaces collapses, and a long command wraps rather than running
+    /// out of sight.
+    #[test]
+    fn a_held_command_shows_every_word_it_runs() {
+        assert_eq!(
+            held_line("terminal   env      sh -c x"),
+            "terminal env sh -c x"
+        );
+        let long = format!("terminal {}", vec!["word"; 30].join(" "));
+        let text = held_text(&long);
+        let shown: Vec<&str> = text.lines().filter(|l| l.starts_with("    ")).collect();
+        assert!(shown.len() > 1, "{text}");
+        assert!(
+            shown.iter().all(|l| l.chars().count() <= HELD_WIDTH + 4),
+            "{text}"
+        );
+        let words: Vec<&str> = shown.iter().flat_map(|l| l.split_whitespace()).collect();
+        assert_eq!(words.join(" "), long);
     }
 }

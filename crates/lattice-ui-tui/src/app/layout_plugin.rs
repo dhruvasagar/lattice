@@ -340,11 +340,11 @@ children = [
 "#;
 
     /// A project's layout file opens what it names, relative to the
-    /// project, and focuses its `focus` pane. Its command pane stays empty:
-    /// a project's files may come from anyone, and the message says what
-    /// was held back.
+    /// project, and focuses its `focus` pane. Its command pane waits: a
+    /// read-only buffer saying what it would run, until `<CR>` in it runs
+    /// the command there, every other pane kept.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_project_layout_opens_what_it_names_and_holds_back_its_commands() {
+    async fn a_project_layout_holds_its_commands_until_enter() {
         let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
             return;
         };
@@ -353,17 +353,62 @@ children = [
         let files = pane_files(&app);
         assert_eq!(files[0].as_deref(), Some("notes.txt"), "{files:?}");
         assert_eq!(app.editor.pane_tree.active_index(), 1, "the `focus` pane");
+        assert!(message(&app).contains("`Tree`"), "{}", message(&app));
+
+        let held = app.editor.buffers.by_name("*layout: Tree*").expect("held");
+        app.editor.snapshot_active_pane();
         let leaves = app.editor.pane_tree.leaves().to_vec();
-        assert_ne!(
-            app.editor.buffers.kind_of(leaves[2].buffer_id),
+        assert_eq!(leaves[2].buffer_id, held, "the command pane holds it");
+        let text = app
+            .editor
+            .buffers
+            .document_handle(held)
+            .unwrap()
+            .snapshot()
+            .text()
+            .to_string();
+        assert!(text.contains("    Tree\n"), "{text}");
+
+        // `<CR>` elsewhere is vim's; nothing runs, and no pane changes.
+        let shown = |app: &mut App| {
+            app.editor.snapshot_active_pane();
+            app.editor
+                .pane_tree
+                .leaves()
+                .iter()
+                .map(|p| p.buffer_id)
+                .collect::<Vec<_>>()
+        };
+        let before = shown(&mut app);
+        press(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(shown(&mut app), before);
+
+        ctrl_w(&mut app);
+        press_chars(&mut app, "l");
+        assert_eq!(app.editor.active_pane_buffer_id(), held);
+        // Read-only: the text cannot change under the key that runs it.
+        press_chars(&mut app, "dd");
+        let after = app
+            .editor
+            .buffers
+            .document_handle(held)
+            .unwrap()
+            .snapshot()
+            .text()
+            .to_string();
+        assert_eq!(after, text, "`dd` changed nothing");
+        press(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(columns_and_rows(&app), (3, 1), "{}", message(&app));
+        assert_eq!(app.editor.pane_tree.active_index(), 2, "{}", message(&app));
+        assert_eq!(
+            app.editor
+                .buffers
+                .kind_of(app.editor.active_pane_buffer_id()),
             Some(lattice_core::buffers::BufferKind::FileTree),
-            "a project's command pane does not run"
-        );
-        assert!(
-            message(&app).contains("left empty") && message(&app).contains("`Tree`"),
             "{}",
             message(&app)
         );
+        assert_eq!(pane_files(&app)[0].as_deref(), Some("notes.txt"), "kept");
     }
 
     /// A layout file takes the name from a preset, and the project's file

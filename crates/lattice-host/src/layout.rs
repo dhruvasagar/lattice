@@ -489,6 +489,12 @@ impl Editor {
                 let mut signals = Vec::new();
                 let (id, reused) = self.ensure_synthetic(&buffer, &mut signals);
                 self.enqueue_renderer_signals(signals);
+                // A mode that is not registered leaves a writable buffer with
+                // no major and none of the mode's keys: not the view asked
+                // for, so it is reported like any fill that failed.
+                if self.major_of(id).as_deref() != Some(buffer.mode_id.as_str()) {
+                    return Err(format!("no mode {} for {}", buffer.mode_id, buffer.name));
+                }
                 self.show_buffer(id, || buffer.name.clone())?;
                 if let Some(pos) = buffer.cursor.filter(|_| !reused) {
                     self.set_cursor_clamped(pos);

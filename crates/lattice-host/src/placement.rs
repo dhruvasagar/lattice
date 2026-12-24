@@ -596,7 +596,7 @@ impl Editor {
     }
 
     /// The major mode of buffer `id`, when it has one.
-    fn major_of(&self, id: BufferId) -> Option<String> {
+    pub(crate) fn major_of(&self, id: BufferId) -> Option<String> {
         self.active_modes
             .get(&id)
             .and_then(|m| m.major())

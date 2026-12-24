@@ -330,6 +330,35 @@ async fn a_synthetic_pane_makes_its_buffer_once() {
     assert_eq!(text_of(&e, "*held*"), "one\ntwo\n", "not seeded over");
 }
 
+/// A synthetic pane naming a mode nobody registered is reported, not left
+/// as a bare writable buffer.
+#[tokio::test]
+async fn a_synthetic_pane_in_an_unknown_mode_is_reported() {
+    let mut e = editor();
+    apply(
+        &mut e,
+        columns(vec![
+            pane(
+                PaneContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
+                    name: "*nowhere*".to_string(),
+                    mode_id: "no-such-mode".to_string(),
+                    content: None,
+                    cursor: None,
+                    activate_minor: None,
+                }),
+                true,
+            ),
+            pane(PaneContent::Empty, false),
+        ]),
+    );
+    let text = e
+        .last_message
+        .as_ref()
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
+    assert!(text.contains("no mode no-such-mode"), "{text}");
+}
+
 /// A command that opens a tab moves the tab indices; focus still comes back
 /// to the layout's pane, found by its id.
 #[tokio::test]

@@ -71,7 +71,7 @@ target rather than just a slower number.
 
 ---
 
-## LY.1, LY.3 — layout specs and pinned splits (2026-12-23)
+## LY.1, LY.3, LY.4 — layout specs, pinned splits and applying a layout (2026-12-24)
 
 ⚠️ **AMD Ryzen 7 9700X, WSL2 on Windows, rustc 1.94.0.** `cargo bench -p
 lattice-core --bench pane_layout`. Not the M1 Pro the ZP.5 rows below were
@@ -100,6 +100,18 @@ and the two columns are within a nanosecond.
 Both run once per layout apply, save or history step, never per frame. They
 are benched at 12 panes, a large hand-written layout, so that a lowering
 which went quadratic in pane count would show here.
+
+| `Editor::apply_layout` (`cargo bench -p lattice-host --bench layout_apply`) | time |
+|---|---|
+| 12 open buffers, 3 tabs of 4 panes | 2.78 ms |
+
+**About 230 µs a pane, inside one frame at 120 Hz.** An apply runs once per
+layout command and publishes once, so the user sees the old frame until the
+new layout appears whole. The cost was not profiled; each pane is given its
+buffer through `activate_buffer`, the full activation a `:b` does (mode
+activation, the option cache, the live-document swap), and the lowering and
+capture above are a fraction of a microsecond of it. A layout of dozens of
+panes would be the reason to look at it.
 
 ---
 

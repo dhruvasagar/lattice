@@ -189,6 +189,93 @@ pub struct Lowered {
     pub focus: usize,
 }
 
+/// Where an applied layout goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyTarget {
+    /// The spec's first tab replaces the current tab's panes; any further
+    /// tabs open after it.
+    CurrentTab,
+    /// Every tab of the spec opens as a new tab after the current one.
+    NewTab,
+}
+
+/// What applying a layout could not do. Each pane that could not show what
+/// the spec asked for shows an empty buffer instead, and is listed here; the
+/// rest of the layout applies regardless.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApplyReport {
+    /// One entry per pane that fell back to an empty buffer.
+    pub problems: Vec<LeafProblem>,
+    /// The `Command` panes, each showing an empty buffer, with the command
+    /// still to run in it. They are not run by the apply: most commands open
+    /// their buffer through effects a renderer completes after the host
+    /// returns, so a command run inside the apply would land in whichever
+    /// pane had focus by then. The caller runs each one with its pane
+    /// focused, after the layout is on screen.
+    pub commands: Vec<PaneCommand>,
+}
+
+/// A `Command` pane's command, still to be run in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneCommand {
+    /// The pane to focus before running it.
+    pub pane: PaneId,
+    /// The ex-command line, as the spec gave it.
+    pub line: String,
+}
+
+/// One pane that did not come up as the spec asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeafProblem {
+    /// The spec's tab, from 0.
+    pub tab: usize,
+    /// The pane within that tab, in depth-first order from 0.
+    pub pane: usize,
+    /// Why, in words for the user.
+    pub reason: String,
+}
+
+/// Every tab's layout as it stands, with what each pane shows: what
+/// capture, presets and layout history start from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutSnapshot {
+    /// The tabs in order.
+    pub tabs: Vec<TabSnapshot>,
+    /// The index of the active tab.
+    pub active_tab: usize,
+    /// The size in cells the tabs are laid out in.
+    pub area: PaneRect,
+}
+
+/// One tab of a [`LayoutSnapshot`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabSnapshot {
+    /// The tab's own label, `None` when the tabline derives one.
+    pub label: Option<String>,
+    /// The tab's tree, its panes [`PaneContent::Existing`], the active one
+    /// focused.
+    pub root: NodeSpec,
+    /// What each pane shows, in pane-tree order.
+    pub panes: Vec<PaneInfo>,
+}
+
+/// What one pane of a [`TabSnapshot`] shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneInfo {
+    /// The pane.
+    pub id: PaneId,
+    /// The buffer in it.
+    pub buffer: BufferId,
+    /// The buffer's synthetic name, for a buffer that has one.
+    pub name: Option<String>,
+    /// The buffer's file, for a buffer that has one.
+    pub path: Option<PathBuf>,
+    /// The buffer's major mode, once one is active.
+    pub major: Option<String>,
+    /// Whether this is the tab's active pane.
+    pub active: bool,
+}
+
 /// Validate one tab's tree: every split non-empty, sizes in range, fractions
 /// within the whole, at most one focused pane.
 pub fn validate_tree(root: &NodeSpec) -> Result<(), LayoutError> {

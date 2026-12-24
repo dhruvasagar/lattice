@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -20,7 +20,9 @@ would notice it.
 | LY.1 | `LayoutSpec`, lowering, capture | core | ✅ |
 | LY.2 | `<C-w>=` sizes by span, as vim does | core | ✅ |
 | LY.3 | Pinned sizes | core, both peers verified | ✅ |
-| LY.4 | Apply + snapshot | host | 📝 |
+| LY.4 | Apply + snapshot | host | ✅ |
+| LY.4c | Run command panes after the layout lands | plugin, both peers | 📝 |
+| LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, host | 📝 |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, both peers | 📝 |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | 📝 |
@@ -101,14 +103,41 @@ Design §5.1, §5.4.
   primitives, no layout-feature logic.
 - One publish per apply; zoom cleared; displaced buffers hidden, never
   closed.
-- `File` leaves load through `SubsystemBoot::inbound`; `Command` leaves run
-  in leaf order with their pane focused; focus ends on the `focus` leaf.
+- `File` leaves open as `:e` opens them, on the actor, before the one
+  publish (decided 2026-12-24: no async open path exists to reuse; see
+  LY.4b). Focus ends on the `focus` leaf. `Empty` and failed leaves get a
+  new empty buffer.
+- `Command` leaves are not run by the apply (decided 2026-12-24): most
+  commands open their buffer through effects the peer completes after the
+  host returns, so they would land in the wrong pane. The pane starts empty
+  and the command comes back in `ApplyReport::commands`; LY.4c runs them.
+- The publish cache counts real publishes (`PublishCache::published`) so a
+  test can prove one apply is one publish.
 - Per-leaf degradation into `ApplyReport`.
 - Tests: the design §14 list for apply (one publish, nothing closed,
-  degradation, async without a keypress, `Existing` keeps cursor / scroll /
+  degradation, `Existing` keeps cursor / scroll /
   pane-buffer history, `NewTab` with labels).
 - Bench: apply a 12-pane, 3-tab spec of open buffers (`lattice-host`
   benches). Keystroke ratchet unaffected.
+
+## LY.4c — Run command panes after the layout lands
+
+`ApplyReport::commands` lists each `Command` pane with its command. Run them
+through the peer's normal effect pipeline, each with its pane focused, then
+put focus back on the layout's focused pane, without a keypress. Where this
+lives depends on the caller: the layout plugin's `:layout` (LY.10) issues
+them as `navigate-pane` + `invoke-command` effects in order, which the peer
+applies in sequence. Test that a `terminal` pane ends up holding the
+terminal, in both peers, and that the other panes did not change.
+
+## LY.4b — Open files off the actor
+
+Not layout-specific: `:e`, layout `File` leaves and session restore all read
+files synchronously on the editor actor today. One host primitive reads off
+the actor and lands the opened buffer through the inbound seam into the pane
+that asked for it, without a keypress, so all three use it. Needs its own
+design note (the pane a result lands in may have changed since it asked)
+before it is built.
 
 ## LY.5a — One placement vocabulary, one entry point, rule table
 

@@ -2384,6 +2384,7 @@ impl Editor {
                 return false;
             }
             c.publish_pending = false;
+            c.published += 1;
         }
         // L4a.2: recompute the inline cursor-line diagnostic gate
         // before `build_render_state` reads `inline_diag_visible` /
@@ -7462,7 +7463,7 @@ impl Editor {
     /// new `BufferId`. The buffer-creation half of [`Self::do_edit`]'s Opened
     /// path, minus the disk read + active-document swap — the caller activates it
     /// into a pane via [`Self::activate_buffer`].
-    fn create_inmemory_document(
+    pub(crate) fn create_inmemory_document(
         &mut self,
         content: &str,
         path: Option<std::path::PathBuf>,
@@ -8098,10 +8099,10 @@ impl Editor {
             return signals;
         }
 
-        // Equal-area the layout so claude | baseline | proposed each get a
-        // third (the two 0.5 `split_active`s would otherwise leave the claude
-        // pane at 50% and the two diff panes at 25% each — the unequal-widths
-        // complaint). Leaf-weighted `equalize_ratios` makes every pane equal.
+        // Equalize so claude | baseline | proposed each get a third: the two
+        // 0.5 `split_active`s would otherwise leave the claude pane at 50% and
+        // the two diff panes at 25% each. Three panes side by side span three
+        // columns, so `equalize_ratios` gives each one of them.
         self.pane_tree.equalize_ratios();
 
         // Bind the completion oneshot to the session (primary = the right /
@@ -33481,7 +33482,7 @@ impl Editor {
 
     /// Internal: switch from `self.active_tab` to `target`.
     /// `target` must be a valid tab index and != active_tab.
-    fn do_switch_to_tab(&mut self, target: usize) {
+    pub(crate) fn do_switch_to_tab(&mut self, target: usize) {
         debug_assert!(target < self.tabs.len());
         debug_assert!(target != self.active_tab);
         self.snapshot_active_pane();

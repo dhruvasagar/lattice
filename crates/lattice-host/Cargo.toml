@@ -326,6 +326,12 @@ harness = false
 name = "pane_group"
 harness = false
 
+# Applying a 12-pane, 3-tab layout of open buffers: once per layout
+# command, never per keystroke. See `benches/layout_apply.rs`.
+[[bench]]
+name = "layout_apply"
+harness = false
+
 # ML.1a-render: modeline build cost stays O(elements). See
 # `benches/modeline.rs`.
 [[bench]]

@@ -1,0 +1,309 @@
+//! Applying a layout to the window, and reading the window back as one.
+//!
+//! Two generic pane-tree primitives on [`Editor`]: [`Editor::apply_layout`]
+//! and [`Editor::layout_snapshot`]. They know nothing of layout files,
+//! presets, rules or history, which belong to the layout plugin; they are
+//! what that plugin, and later session restore, build on. Design:
+//! `docs/dev/architecture/layout.md` §5.1 and §5.4.
+//!
+//! The data they exchange lives in `lattice_core::ui::layout`, so that it
+//! can cross the plugin boundary as it stands.
+
+use std::collections::HashSet;
+
+use lattice_core::BufferId;
+use lattice_core::ui::layout::{
+    ApplyReport, ApplyTarget, BufferRef, LayoutError, LayoutSnapshot, LeafProblem, Lowered,
+    PaneCommand, PaneContent, PaneInfo, TabSnapshot, capture, lower,
+};
+use lattice_core::ui::pane::{PaneId, PaneState, PaneTree};
+use lattice_core::ui::tab::TabSlot;
+
+use crate::dispatch::{DoEditOutcome, normalize_user_path_with_cwd};
+use crate::editor::Editor;
+
+/// What a pane still has to be given once its tab's tree exists.
+enum Fill {
+    Buffer(BufferRef),
+    File(std::path::PathBuf),
+    Empty,
+}
+
+impl Editor {
+    /// Replace the panes of the current tab, or open new tabs, with `spec`.
+    ///
+    /// The whole layout is built, every pane given its buffer and focus set
+    /// before anything is published, so no frame shows it half-built. A
+    /// buffer that loses its pane stays open, as `:only` leaves it: applying
+    /// a layout never closes anything. A pane whose content cannot be had (a
+    /// missing file, an unknown buffer, a failing command) shows a new empty
+    /// buffer and is listed in the report; the rest of the layout applies.
+    ///
+    /// `File` panes open as `:e` opens them, so on this thread, before the
+    /// publish. `Command` panes show an empty buffer and come back in
+    /// [`ApplyReport::commands`] for the caller to run once the layout is on
+    /// screen. Focus ends on the spec's focused pane of its first tab.
+    ///
+    /// An invalid spec is refused whole, before anything changes.
+    pub fn apply_layout(
+        &mut self,
+        spec: &lattice_core::ui::layout::LayoutSpec,
+        target: ApplyTarget,
+    ) -> Result<ApplyReport, LayoutError> {
+        spec.validate()?;
+        let area = self.buffer_area_rect();
+        let lowered = spec
+            .tabs
+            .iter()
+            .map(|tab| lower(&tab.root, area))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        self.publish_cache
+            .lock()
+            .expect("publish_cache mutex poisoned")
+            .publish_batch_depth += 1;
+        self.snapshot_active_pane();
+        // `Existing` panes are named against the tab the apply started from.
+        let origin: Vec<PaneState> = self.pane_tree.leaves().to_vec();
+        let mut report = ApplyReport::default();
+        let mut first_tab = None;
+        for (tab, (tab_spec, lowered)) in spec.tabs.iter().zip(lowered).enumerate() {
+            let replace = tab == 0 && target == ApplyTarget::CurrentTab;
+            self.install_tab(
+                tab,
+                tab_spec.label.clone(),
+                lowered,
+                replace,
+                &origin,
+                &mut report,
+            );
+            first_tab.get_or_insert(self.active_tab);
+        }
+        if let Some(first) = first_tab
+            && first != self.active_tab
+        {
+            self.do_switch_to_tab(first);
+        }
+        self.reconcile_pane_history();
+        self.publish_cache
+            .lock()
+            .expect("publish_cache mutex poisoned")
+            .publish_batch_depth -= 1;
+        self.publish_render_state();
+        Ok(report)
+    }
+
+    /// Every tab's layout, with what each pane shows.
+    pub fn layout_snapshot(&self) -> LayoutSnapshot {
+        let tabs = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| {
+                let tree = if i == self.active_tab {
+                    &*self.pane_tree
+                } else {
+                    &slot.panes
+                };
+                TabSnapshot {
+                    label: slot.label.clone(),
+                    root: capture(tree),
+                    panes: self.pane_infos(tree),
+                }
+            })
+            .collect();
+        LayoutSnapshot {
+            tabs,
+            active_tab: self.active_tab,
+            area: self.buffer_area_rect(),
+        }
+    }
+
+    fn pane_infos(&self, tree: &PaneTree) -> Vec<PaneInfo> {
+        let active = tree.active_index();
+        tree.leaves()
+            .iter()
+            .enumerate()
+            .map(|(i, pane)| PaneInfo {
+                id: pane.id,
+                buffer: pane.buffer_id,
+                name: self.buffers.name_of(pane.buffer_id),
+                path: self.buffers.document_path(pane.buffer_id),
+                major: self
+                    .active_modes
+                    .get(&pane.buffer_id)
+                    .and_then(|modes| modes.major())
+                    .map(|id| id.as_str().to_owned()),
+                active: i == active,
+            })
+            .collect()
+    }
+
+    /// Build one tab's tree, make it the live one, and give each pane its
+    /// content.
+    fn install_tab(
+        &mut self,
+        tab: usize,
+        label: Option<String>,
+        lowered: Lowered,
+        replace: bool,
+        origin: &[PaneState],
+        report: &mut ApplyReport,
+    ) {
+        // A pane still to be filled shows the active pane's buffer until it
+        // is, as a split does; nothing is published in between.
+        let placeholder = PaneState {
+            id: PaneId::next(),
+            cursor: Default::default(),
+            scroll: 0,
+            leftcol: 0,
+            committed_buffer_id: None,
+            scroll_lines: None,
+            ..*self.pane_tree.active()
+        };
+        let mut reused = HashSet::new();
+        let mut fills = Vec::new();
+        let mut states = Vec::with_capacity(lowered.panes.len());
+        for (pane, spec) in lowered.panes.iter().enumerate() {
+            let fresh = PaneState {
+                id: PaneId::next(),
+                ..placeholder
+            };
+            let state = match &spec.content {
+                PaneContent::Existing(id) => match origin.iter().find(|p| p.id == *id) {
+                    // The pane itself, with its cursor, scroll and history,
+                    // when it stays in its own tab; a copy of its view
+                    // anywhere else, since one pane cannot be in two places.
+                    Some(found) if replace && reused.insert(*id) => *found,
+                    Some(found) => PaneState {
+                        id: PaneId::next(),
+                        ..*found
+                    },
+                    None => {
+                        report.problems.push(LeafProblem {
+                            tab,
+                            pane,
+                            reason: format!("no pane {id:?} in the current tab"),
+                        });
+                        fills.push((pane, Fill::Empty));
+                        fresh
+                    }
+                },
+                PaneContent::Buffer(buffer) => {
+                    fills.push((pane, Fill::Buffer(buffer.clone())));
+                    fresh
+                }
+                PaneContent::File(path) => {
+                    fills.push((pane, Fill::File(path.clone())));
+                    fresh
+                }
+                PaneContent::Command(line) => {
+                    report.commands.push(PaneCommand {
+                        pane: fresh.id,
+                        line: line.clone(),
+                    });
+                    fills.push((pane, Fill::Empty));
+                    fresh
+                }
+                PaneContent::Empty => {
+                    fills.push((pane, Fill::Empty));
+                    fresh
+                }
+            };
+            states.push(state);
+        }
+        let Some(tree) = PaneTree::from_parts(lowered.root, states, lowered.focus) else {
+            // `lower` names every pane exactly once, so this is unreachable;
+            // refusing the tab beats installing a tree that cannot be drawn.
+            report.problems.push(LeafProblem {
+                tab,
+                pane: 0,
+                reason: "the layout's tree does not match its panes".to_owned(),
+            });
+            return;
+        };
+
+        if replace {
+            *self.pane_tree = tree;
+            let active = self.active_tab;
+            self.tabs[active].label = label;
+        } else {
+            let active = self.active_tab;
+            std::mem::swap(&mut *self.pane_tree, &mut self.tabs[active].panes);
+            let mut slot = TabSlot::new();
+            slot.label = label;
+            self.tabs.insert(active + 1, slot);
+            self.active_tab = active + 1;
+            *self.pane_tree = tree;
+        }
+        self.load_active_pane();
+
+        for (pane, fill) in fills {
+            self.activate_pane(pane);
+            if let Err(reason) = self.fill_pane(fill) {
+                report.problems.push(LeafProblem { tab, pane, reason });
+                self.show_empty_buffer();
+            }
+        }
+        self.activate_pane(lowered.focus);
+    }
+
+    /// Give the active pane what `fill` names.
+    fn fill_pane(&mut self, fill: Fill) -> Result<(), String> {
+        match fill {
+            Fill::Empty => {
+                self.show_empty_buffer();
+                Ok(())
+            }
+            Fill::Buffer(BufferRef::Id(id)) => self.show_buffer(id, || format!("{id:?}")),
+            Fill::Buffer(BufferRef::Name(name)) => match self.buffers.by_name(&name) {
+                Some(id) => self.show_buffer(id, || name.clone()),
+                None => Err(format!("no buffer named {name}")),
+            },
+            Fill::File(path) => self.show_file(path),
+        }
+    }
+
+    fn show_buffer(&mut self, id: BufferId, name: impl Fn() -> String) -> Result<(), String> {
+        if !self.buffers.contains(id) {
+            return Err(format!("no buffer {}", name()));
+        }
+        if self.activate_buffer(id) {
+            Ok(())
+        } else {
+            Err(format!("cannot show buffer {}", name()))
+        }
+    }
+
+    /// Open `path` in the active pane as `:e` would, except that a file
+    /// already open is shown rather than reloaded.
+    fn show_file(&mut self, path: std::path::PathBuf) -> Result<(), String> {
+        let target = normalize_user_path_with_cwd(&path, self.current_dir.as_deref());
+        if let Some(id) = self.find_document_by_path(&target) {
+            return self.show_buffer(id, || target.display().to_string());
+        }
+        match self.do_edit(Some(target.clone()), false) {
+            DoEditOutcome::Opened(signals)
+            | DoEditOutcome::Activated(signals)
+            | DoEditOutcome::Reloaded(signals) => {
+                self.enqueue_renderer_signals(signals);
+                Ok(())
+            }
+            DoEditOutcome::Directory(dir) => {
+                let signals = self.do_open_oil(Some(dir));
+                self.enqueue_renderer_signals(signals);
+                Ok(())
+            }
+            DoEditOutcome::NotText(_) => Err(format!("{} is not a text file", target.display())),
+            DoEditOutcome::NoFileName | DoEditOutcome::Failed => {
+                Err(format!("cannot open {}", target.display()))
+            }
+        }
+    }
+
+    /// Show a new empty, unnamed buffer in the active pane, as `:new` does.
+    fn show_empty_buffer(&mut self) {
+        let id = self.create_inmemory_document("", None, None);
+        self.activate_buffer(id);
+    }
+}

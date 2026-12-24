@@ -2132,6 +2132,11 @@ pub struct PublishCache {
     /// starts at 0 and the first publish (revision rarely 0) paints — a
     /// harmless extra first frame.
     pub last_paint_revision: u64,
+    /// How many real (un-suppressed) publishes have run. Nothing in the
+    /// editor reads it; a test reads it before and after a batch to prove
+    /// the batch published exactly once, which no other observable shows,
+    /// because each publish replaces the last one's render state.
+    pub published: u64,
 }
 
 impl PublishCache {

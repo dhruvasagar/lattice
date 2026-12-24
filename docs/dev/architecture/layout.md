@@ -249,12 +249,33 @@ the `ApplyReport`. The rest of the layout applies. The plugin echoes the
 report once (`info!`: the user asked for this layout and is owed the reason
 part of it did not come up).
 
-**Async leaves.** `File` leaves that are not open load off-thread and land
-through `SubsystemBoot::inbound`, the same path session restore uses, so a
-layout with ten files paints at once and fills in without a keypress.
-`Command` leaves run in leaf order after the tree exists, each with its own
-pane focused, then focus moves to the `focus` leaf (the first leaf when none
-is marked).
+**File leaves open as `:e` opens them**, on the editor actor, before the
+layout is published. The actor is not the UI thread, so the renderer keeps
+painting the old frame while the files are read, and the layout then appears
+whole in one frame with every pane filled. An empty pane that fills in a
+moment later would be the half-built layout this primitive exists to avoid.
+The cost is the one `:e` already pays: while a large file is read the actor
+does not take keystrokes. Opening files off the actor is a host primitive of
+its own, wanted equally by `:e`, layouts and session restore, and is planned
+as one mechanism for all three rather than as a layout feature (slice plan
+LY.4b).
+
+**`Command` leaves fill in just after.** Most commands that open a buffer
+(`terminal`, `file-tree`, `:e` itself) do it through effects a renderer
+completes after the host returns. Run inside the apply, such a command would
+open its buffer in whichever pane had focus once the renderer got to it, not
+in its own. So the apply gives a `Command` pane an empty buffer and hands
+the command back in `ApplyReport::commands`, with the pane's id; the caller
+runs each one through the normal effect pipeline with its pane focused, once
+the layout is on screen. A command pane therefore fills in a frame or so
+after the rest, as syntax colour catches up after an edit; no other pane
+changes when it does. Moving those effects into the host, so that a command
+could complete inside the apply, is the larger alternative, and it was
+declined for this.
+
+Focus ends on the `focus` leaf (the first leaf when none is marked). An
+`Empty` leaf, and any leaf whose content failed, gets a new unnamed empty
+buffer, as vim's `:new` does.
 
 **Zoom** is cleared on the target tab first; a layout is a statement about
 what is on screen.
@@ -640,10 +661,11 @@ the editor is usable while they land.
   apply shows a partial tree.
 - **Nothing closed:** a dirty buffer pushed out of view stays listed and
   dirty.
-- **Degradation:** a missing file and a failing command each leave their own
+- **Degradation:** an unknown buffer and an unknown pane each leave their own
   pane empty, the rest applies, the report names both.
-- **Async, tested the way it fails:** file panes are visible without
-  dispatching another key.
+- **Command panes, tested the way they fail:** the apply hands each command
+  back with its pane and runs none of them; once they are run, the pane holds
+  what its command opened and no other pane changed.
 - **Existing panes keep state:** a preset re-tile keeps every pane's cursor,
   scroll and pane-buffer history.
 - **One mechanism:** with no user rules, every one of the ten sources lands

@@ -163,16 +163,13 @@ impl Editor {
         }
     }
 
-    /// Run an ex line to completion in the active pane, including the parts
-    /// a keystroke would leave to the renderer.
+    /// Run a command pane's command to completion in the active pane.
     ///
-    /// A keystroke's command hands some of its work back to the peer: `:e`
-    /// an `OpenBuffer` for its `do_edit`, `:terminal` an action to
-    /// re-dispatch. The peer applies those after the host returns, in
-    /// whichever pane has focus by then, which for a layout's command panes
-    /// is the layout's focused pane, not theirs. So both halves run here,
-    /// while the pane is active: the host bodies the peers' arms call. An
-    /// effect with no host body left is handed on to the peer as usual.
+    /// Its opens are host-applied, so they land here. What it hands back
+    /// for later, the actions it re-dispatches (`:terminal`) and the display
+    /// requests it signals (`:help`), the peer would run after the host
+    /// returns, in whichever pane has focus by then; so both are finished
+    /// here too, while the pane is active.
     fn run_command_here(&mut self, line: &str, out: &mut crate::dispatch::DispatchOutcome) {
         let mut inner = crate::dispatch::DispatchOutcome::default();
         // The name runs THAT command, as `invoke-command` does: a plugin's
@@ -199,35 +196,20 @@ impl Editor {
             }
         }
         out.next_actions.append(&mut inner.next_actions);
-        let mut effects = std::mem::take(&mut inner.effects);
-        while let Some(at) = effects
-            .iter()
-            .position(|e| matches!(e, lattice_grammar::Effect::Many(_)))
-        {
-            if let lattice_grammar::Effect::Many(parts) = effects.remove(at) {
-                effects.splice(at..at, parts);
-            }
-        }
-        for effect in effects {
-            match effect {
-                lattice_grammar::Effect::OpenBuffer { path, force } => {
-                    use crate::dispatch::DoEditOutcome;
-                    match self.do_edit(path, force) {
-                        DoEditOutcome::Directory(dir) => {
-                            out.renderer_signals.extend(self.do_open_oil(Some(dir)));
-                        }
-                        DoEditOutcome::Reloaded(signals)
-                        | DoEditOutcome::Activated(signals)
-                        | DoEditOutcome::Opened(signals) => out.renderer_signals.extend(signals),
-                        DoEditOutcome::NoFileName
-                        | DoEditOutcome::Failed
-                        | DoEditOutcome::NotText(_) => {}
-                    }
+        // Applied already, in this pane; the record is the peers', whose arms
+        // for an open are no-ops.
+        out.effects.append(&mut inner.effects);
+        // A display request (`:help`, `:describe-key`) comes back as a signal
+        // the peers answer with `Editor::display`, after the host returns;
+        // answered here instead, it opens in this pane, pinned like the rest.
+        for signal in std::mem::take(&mut inner.renderer_signals) {
+            match signal {
+                crate::dispatch::RendererSignal::DisplayBuffer(request) => {
+                    out.renderer_signals.extend(self.display(*request));
                 }
-                other => out.effects.push(other),
+                other => out.renderer_signals.push(other),
             }
         }
-        out.renderer_signals.append(&mut inner.renderer_signals);
     }
 
     /// Make the pane `id` active, in whichever tab holds it. `false` when

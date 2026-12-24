@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅, LY.7 ✅, LY.8a ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅, LY.7 ✅, LY.8a ✅, LY.4c ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -21,7 +21,7 @@ would notice it.
 | LY.2 | `<C-w>=` sizes by span, as vim does | core | ✅ |
 | LY.3 | Pinned sizes | core, both peers verified | ✅ |
 | LY.4 | Apply + snapshot | host | ✅ |
-| LY.4c | Command panes fill their own pane: host-applied opens | host, both peers | 📝 |
+| LY.4c | Command panes fill their own pane: host-applied opens | host, both peers | ✅ |
 | LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
@@ -143,6 +143,20 @@ peers would still land in the focused pane, so:
   panes fills each in its own pane, focus ends on the marked one, and a
   rule for the command's buffer does not move it; both peers' effect tails
   leave the moved arms to the host (no double open).
+
+**Landed.** Host-applied in `handle_effect`, peers' arms no-ops:
+`OpenBuffer`, `OpenBufferAt`, `OpenInTarget` (both of which the audit added:
+the same shape, one host body each), `OpenMessages`, `OpenFileTree`,
+`OpenOil`, `OpenHelpTopic`, `OpenLspLog`, `OpenLspTraceLog`, `OpenAiLog`,
+`Tutor`. `Editor::finish_do_edit` is the one place an open's outcome becomes
+signals (a directory → oil). The off-renderer drain's own `OpenBufferAt`
+arm went with it: `handle_effect` has run by then, and a second open would
+have repeated it. A display request a command signals (`:help`,
+`:describe-*`) is answered in the command's pane by `run_command_here`,
+since its producers hand it to the peers as a `RendererSignal` rather than
+an effect. Both peers' queued-effect tests now queue a prompt, which the
+peers still own. The TUI wrappers left with no caller (`do_open_help_topic`,
+`do_open_lsp_trace_log`) are gone; those tests still call stay.
 
 ## LY.4b — Open files off the actor
 
@@ -354,7 +368,7 @@ pane checked by the command gate under its name (`command_parts`), and the
 host runs exactly that name (`parse_named`), so a command pane is a name
 plus arguments, not a `:` line. Nesting through command panes stops at four
 levels; a tab's splits at 32 deep; a layout at 64 tabs. **Open for LY.9/10:**
-`terminal`, `file-tree` and the other buffer-opening natives are closed to
+`terminal`, `Tree` and the other buffer-opening natives are closed to
 plugins (`allow_plugin_invocation`), so the plugin's presets and the user's
 layout files cannot use them as command panes until each is opened. They
 only open a buffer, which is the test for opening one. `apply-layout` is an

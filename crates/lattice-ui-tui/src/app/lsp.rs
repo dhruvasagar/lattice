@@ -1199,12 +1199,6 @@ impl App {
         self.mutate_editor(move |e| e.do_open_lsp_log(server_id.as_deref()));
     }
 
-    /// `:lsp-trace-log [server]`. Phase 5.8.AD.2: migrated.
-    pub fn do_open_lsp_trace_log(&mut self, server_id: Option<&str>) {
-        let server_id = server_id.map(|s| s.to_string());
-        self.mutate_editor(move |e| e.do_open_lsp_trace_log(server_id.as_deref()));
-    }
-
     /// `:lsp-trace <name>`. Phase 5.8.AD.2: migrated.
     pub fn do_toggle_lsp_trace(&mut self, name: &str) {
         let name = name.to_string();

@@ -12,6 +12,7 @@
 - **`<C-w>=` sizes panes as vim does when splits are mixed.** It gave every pane an equal area, so with a pane beside a column of two, the lone pane got a third of the width. It now makes panes equal width across each row of columns and equal height down each column of rows, so the lone pane gets half, and the two in the column split it evenly. Panes split one way only are equal as before.
 
 ### Fixed
+- **Opening a buffer completes as the command runs, not after it.** `:e`, `:messages`, `:Tree`, `:help`, `:lsp-log`, `:ai-log`, `:tutor` and the opens behind pickers and links used to finish in the window once the command had returned, in whichever pane had focus by then. A command or plugin that opened a buffer and then acted on it in the same step acted on the buffer it started in. Now the open happens in order, in the pane focused at that moment, which is also what lets each command pane of a layout show its own buffer.
 - **One `<C-w>>`, `<C-w><`, `<C-w>+` or `<C-w>-` moves one border.** In three or more columns (or rows), resizing a pane also moved the border of every split around it of the same kind, so one press could widen a pane twice over and shift a pane you were not resizing. It now moves only the border nearest the pane.
 
 ## 0.10.15 — 2026-12-18

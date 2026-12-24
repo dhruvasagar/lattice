@@ -151,7 +151,7 @@ pub enum PaneContent {
 	/// A file, opened as `:e` opens it.
 	File(PathBuf),
 	/// An ex-command run with this pane focused: `terminal cargo watch`,
-	/// `file-tree`, `magit-status`. Whatever buffer it opens is the pane's.
+	/// `Tree`, `magit-status`. Whatever buffer it opens is the pane's.
 	Command(String),
 	/// The scratch buffer.
 	Empty,
@@ -278,7 +278,7 @@ which is also what lets a posted open land at all. The plugin cannot run the
 commands itself: it never learns the ids of the panes the apply makes.
 
 A command pane holds a command NAME and its arguments (`terminal cargo
-watch`, `file-tree`), not a whole `:` line: no range, and `!cmd` is
+watch`, `Tree`), not a whole `:` line: no range, and `!cmd` is
 `shell-command cmd`. The name runs the command it names, as
 `invoke-command`'s does, and a plugin's layout is checked against the
 command gate by that name, pane by pane; one refused pane refuses the

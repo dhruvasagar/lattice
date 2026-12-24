@@ -3763,9 +3763,9 @@ fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchO
         // document), produces an `Effect`, and flushes it through
         // `apply_effect_host` (recursive `Effect::Many` flatten +
         // host migrated-arm pass + `out.effects` push for the
-        // renderer-coupled tail). The renderer-coupled tail still
-        // runs through `App::apply_effect_app_arms` (drained by the
-        // dispatch wrapper after `editor.dispatch` returns).
+        // renderer-coupled tail). What is left for a renderer runs in
+        // the peers' arms (`App::apply_effect_app_arms`,
+        // `apply_effect_gpui`) after `editor.dispatch` returns.
         Action::Invoke(inv) => editor.dispatch_invocation(inv, _out),
         // 5.5.G.23.insert: Insert-mode text input. Host applies the
         // edit + drives insert-completion / sigHelp / onTypeFormatting
@@ -4042,6 +4042,56 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                 }));
         }
         Effect::ApplyLayout { spec, target } => editor.apply_layout_and_run(&spec, target, out),
+        // The opens that name a buffer and nothing else about the screen.
+        // Host-applied, in effect order, so what opens lands in the pane
+        // focused when the effect is applied: a layout's command pane, the
+        // second step of a `Many`, a posted open with no renderer to hand it
+        // to. The peers' arms for these are no-ops.
+        Effect::OpenBuffer { path, force } => {
+            let outcome = editor.do_edit(path, force);
+            out.renderer_signals.extend(editor.finish_do_edit(outcome));
+        }
+        Effect::OpenBufferAt {
+            path,
+            position,
+            force,
+            content,
+            activate_minor,
+        } => {
+            let outcome = editor.open_buffer_at(
+                path,
+                position,
+                force,
+                content.as_deref(),
+                activate_minor.as_deref(),
+            );
+            out.renderer_signals.extend(editor.finish_do_edit(outcome));
+        }
+        Effect::OpenInTarget {
+            path,
+            position,
+            target,
+        } => {
+            out.renderer_signals
+                .extend(editor.prepare_open_target_pane(target));
+            let outcome = editor.open_buffer_at(path, position, false, None, None);
+            out.renderer_signals.extend(editor.finish_do_edit(outcome));
+        }
+        Effect::OpenMessages => out.renderer_signals.extend(editor.do_open_messages()),
+        Effect::OpenFileTree { root } => {
+            out.renderer_signals.extend(editor.do_open_file_tree(root));
+        }
+        Effect::OpenOil { dir } => out.renderer_signals.extend(editor.do_open_oil(dir)),
+        Effect::OpenHelpTopic { topic } => {
+            out.renderer_signals
+                .extend(editor.do_open_help_topic(topic.as_deref()));
+        }
+        Effect::OpenLspLog { server_id } => editor.do_open_lsp_log(server_id.as_deref()),
+        Effect::OpenLspTraceLog { server_id } => {
+            editor.do_open_lsp_trace_log(server_id.as_deref());
+        }
+        Effect::OpenAiLog { session } => editor.do_open_ai_log(session.as_deref()),
+        Effect::Tutor { lesson } => out.renderer_signals.extend(editor.do_tutor(lesson)),
         Effect::ReloadConfig => editor.start_config_reload(),
         // MG.50: open, THEN position against the now-active buffer.
         Effect::OpenSyntheticBufferAt {
@@ -17124,27 +17174,6 @@ impl Editor {
             } => {
                 signals.extend(self.open_picker_for_effect(source, args, root, fill_action, query));
             }
-            Effect::OpenBufferAt {
-                path,
-                position,
-                force,
-                content,
-                activate_minor,
-            } => {
-                let outcome = self.open_buffer_at(
-                    path,
-                    position,
-                    force,
-                    content.as_deref(),
-                    activate_minor.as_deref(),
-                );
-                if let DoEditOutcome::Opened(s)
-                | DoEditOutcome::Activated(s)
-                | DoEditOutcome::Reloaded(s) = outcome
-                {
-                    signals.extend(s);
-                }
-            }
             // OR.7c: a link resolved by the picker and applied at the caret.
             //
             // Applied INLINE rather than deferred onto `next_actions` the way
@@ -18120,15 +18149,23 @@ impl Editor {
         signals
     }
 
-    /// Outcome of [`Editor::do_edit`]. Renderer peers act on:
-    ///   - `Directory(path)` → open the file-tree (oil) view —
-    ///     caller-side because the oil-view machinery is still
-    ///     App-resident.
-    ///   - `Activated(signals)` / `Reloaded(signals)` /
-    ///     `Opened(signals)` → fan signals through the peer's
-    ///     `handle_renderer_signal`.
-    ///   - `Failed` / `NoFileName` → host already echoed via
-    ///     `set_message`; nothing else to do.
+    /// The signals an open's outcome leaves for the renderer: a directory
+    /// opens as an oil listing, as `:e dir/` does in vim with netrw.
+    pub fn finish_do_edit(&mut self, outcome: DoEditOutcome) -> Vec<RendererSignal> {
+        match outcome {
+            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {
+                Vec::new()
+            }
+            DoEditOutcome::Directory(dir) => self.do_open_oil(Some(dir)),
+            DoEditOutcome::Reloaded(signals)
+            | DoEditOutcome::Activated(signals)
+            | DoEditOutcome::Opened(signals) => signals,
+        }
+    }
+
+    /// `:e [path]`. A directory, an activation and a fresh open each come
+    /// back as a [`DoEditOutcome`]; [`Self::finish_do_edit`] turns one into
+    /// the signals the renderer needs. A failure has already been echoed.
     pub fn do_edit(&mut self, path: Option<std::path::PathBuf>, force: bool) -> DoEditOutcome {
         self.do_edit_seeded(path, force, None)
     }

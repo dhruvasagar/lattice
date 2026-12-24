@@ -43,23 +43,6 @@ use super::App;
 // scope — every content builder + display path is host-side.
 
 impl App {
-    /// `:help [topic]` (DESIGN.md §5.11). With no topic the index
-    /// is rendered (the topic registered as `index`); with a
-    /// topic name the registry is queried and the topic body is
-    /// rendered into a help buffer through the same markdown-
-    /// highlighting path `:describe-command` uses. Unknown topic
-    /// surfaces as a clear echo error so completion + typo
-    /// recovery work.
-    pub(super) fn do_open_help_topic(&mut self, topic: Option<&str>) {
-        // Slice 3c.final.E.3: clone to owned for the `Send + 'static`
-        // closure, then route through `mutate_editor_with`.
-        let topic = topic.map(|s| s.to_string());
-        let signals = self.mutate_editor_with(move |e| e.do_open_help_topic(topic.as_deref()));
-        for s in signals {
-            self.handle_renderer_signal(s);
-        }
-    }
-
     // 5.5.F.1: `:describe-buffer` content builder relocated to
     // [`lattice_host::dispatch::Editor::build_describe_buffer_content`]
     // and the `Effect::DescribeBuffer` arm now lives in
@@ -239,8 +222,6 @@ impl App {
             self.handle_renderer_signal(s);
         }
     }
-
-    // Phase 5.8.AD.5: legacy do_tutor body removed.
 
     /// Follow the help link under the cursor (`<CR>` in help mode).
     ///

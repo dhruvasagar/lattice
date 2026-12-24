@@ -82,6 +82,43 @@ async fn each_command_fills_its_own_pane() {
     assert_eq!(e.pane_tree.active_index(), 1, "focus is the layout's");
 }
 
+/// Commands whose opens the peers used to finish, after the host returned
+/// and in whichever pane had focus, now each fill their own pane.
+#[tokio::test]
+async fn every_kind_of_open_command_fills_its_own_pane() {
+    let mut e = editor();
+    apply(
+        &mut e,
+        columns(vec![
+            pane(PaneContent::Command("messages".into()), false),
+            pane(PaneContent::Command("Tree".into()), false),
+            pane(PaneContent::Command("help".into()), false),
+            pane(PaneContent::Empty, true),
+        ]),
+    );
+    let leaves: Vec<_> = e.pane_tree.leaves().to_vec();
+    assert_eq!(leaves.len(), 4, "{leaves:?}");
+    assert_eq!(
+        e.buffers.name_of(leaves[0].buffer_id).as_deref(),
+        Some("*messages*")
+    );
+    assert_eq!(
+        e.buffers.kind_of(leaves[1].buffer_id),
+        Some(BufferKind::FileTree)
+    );
+    assert_eq!(
+        e.buffers.kind_of(leaves[2].buffer_id),
+        Some(BufferKind::Help)
+    );
+    let empty = e.buffers.kind_of(leaves[3].buffer_id);
+    assert_eq!(
+        empty,
+        Some(BufferKind::Document),
+        "the marked pane kept its own"
+    );
+    assert_eq!(e.pane_tree.active_index(), 3, "focus is the layout's");
+}
+
 /// A placement rule for what a command opens does not move it out of the
 /// pane the layout gave it.
 #[tokio::test]

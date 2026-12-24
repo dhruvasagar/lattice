@@ -108,7 +108,7 @@ pub enum PaneContent {
     /// A file, opened as `:e` opens it.
     File(PathBuf),
     /// A command run with this pane focused (`terminal cargo watch`,
-    /// `file-tree`). Whatever buffer it opens is the pane's. This is what
+    /// `Tree`). Whatever buffer it opens is the pane's. This is what
     /// keeps layouts free of buffer kinds: any command that opens a buffer
     /// can fill a pane.
     ///

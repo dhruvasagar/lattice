@@ -494,30 +494,55 @@ pub fn a_tutor_exercise_costs_its_par<P: PeerUnderTest>() {
 /// shows the result when the user next presses something. Tested the way it
 /// fails: nothing is dispatched between the queueing and the assertion.
 pub fn a_queued_renderer_effect_is_applied_on_an_idle_wake<P: PeerUnderTest>() {
-    let path = temp_path("idle-effect");
-    std::fs::write(&path, "opened while idle\n").expect("temp file writes");
-
     let mut peer = boot::<P>("origin\n");
+    // A prompt: the peers still own opening one, where the opens of a
+    // buffer are host-applied before anything is queued.
     peer.editor_mut()
         .pending_renderer_effects
-        .push(lattice_grammar::Effect::OpenBuffer {
-            path: Some(path.clone()),
-            force: false,
+        .push(lattice_grammar::Effect::OpenPrompt {
+            prompt: "Decision: ".to_string(),
+            initial: String::new(),
+            on_submit_action: "queued-answer".to_string(),
+            buffer_name: None,
+            completion: None,
         });
     peer.republish();
 
     peer.idle_wake();
 
-    let _ = std::fs::remove_file(&path);
     assert_eq!(
-        text(&peer),
-        "opened while idle\n",
-        "the queued open ran, with no action dispatched"
+        peer.editor().pending_prompt_submit_action.as_deref(),
+        Some("queued-answer"),
+        "the queued prompt opened, with no action dispatched"
     );
+    assert_eq!(peer.editor().modal, lattice_grammar::ModalState::Prompt);
     assert!(
         peer.editor().pending_renderer_effects.is_empty(),
         "and the queue is drained"
     );
+}
+
+/// A typed command that opens a buffer opens it through the peer's keystroke
+/// path. The opens are host-applied and both peers' arms for them are
+/// no-ops, so this is the test that the open is not lost between the two.
+pub fn a_typed_open_command_opens_its_buffer<P: PeerUnderTest>() {
+    let path = temp_path("typed-open");
+    std::fs::write(&path, "opened by :e\n").expect("temp file writes");
+
+    let mut peer = boot::<P>("origin\n");
+    press(&mut peer, &format!(":e {}<CR>", path.display()));
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(text(&peer), "opened by :e\n", "`:e` opened the file");
+
+    press(&mut peer, ":messages<CR>");
+    let editor = peer.editor();
+    let active = editor.pane_tree.active().buffer_id;
+    assert_eq!(
+        editor.buffers.name_of(active).as_deref(),
+        Some(crate::messages::MESSAGES_BUFFER_NAME),
+        "`:messages` opened `*messages*` in the pane"
+    );
+    assert_eq!(editor.pane_tree.leaves().len(), 1, "in the same pane, once");
 }
 
 /// `:q` on a clean buffer asks the peer to quit.
@@ -593,6 +618,7 @@ macro_rules! peer_conformance_tests {
             a_replayed_macro_types_into_the_buffer_it_opened,
             a_tutor_exercise_costs_its_par,
             a_queued_renderer_effect_is_applied_on_an_idle_wake,
+            a_typed_open_command_opens_its_buffer,
             quitting_is_published,
             a_declined_chord_falls_through_to_the_layer_below,
             conflict_keys_walk_conflicts_only,

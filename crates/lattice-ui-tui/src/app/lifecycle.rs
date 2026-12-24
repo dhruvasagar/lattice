@@ -149,36 +149,19 @@ impl App {
     /// buffer's path (force-reload from disk; `!` required when
     /// dirty).
     pub(super) fn do_edit(&mut self, path: Option<std::path::PathBuf>, force: bool) {
-        // 5.8.AA.k: body migrated to
-        // `lattice_host::dispatch::Editor::do_edit`. This wrapper
-        // routes the host's `DoEditOutcome` through App-side
-        // helpers that aren't host-resident yet:
-        //   - `Directory(path)` → `do_open_oil(Some(path))` (oil
-        //     view is App-only)
-        //   - `Activated`/`Reloaded`/`Opened(signals)` → fan
-        //     signals through `handle_renderer_signal`
-        //   - `Failed`/`NoFileName` → host already echoed
         let outcome = self.mutate_editor_with(move |e| e.do_edit(path, force));
         self.handle_do_edit_outcome(outcome);
     }
 
-    /// Route a host `DoEditOutcome` through the App-side follow-ups — shared
-    /// by `:e` and `Effect::OpenBufferAt`.
+    /// Fan an open's outcome, as [`lattice_host::dispatch::Editor::finish_do_edit`]
+    /// turns it into signals, through the renderer.
     pub(super) fn handle_do_edit_outcome(
         &mut self,
         outcome: lattice_host::dispatch::DoEditOutcome,
     ) {
-        use lattice_host::dispatch::DoEditOutcome;
-        match outcome {
-            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
-            DoEditOutcome::Directory(dir) => self.do_open_oil(Some(dir)),
-            DoEditOutcome::Reloaded(signals)
-            | DoEditOutcome::Activated(signals)
-            | DoEditOutcome::Opened(signals) => {
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
+        let signals = self.mutate_editor_with(move |e| e.finish_do_edit(outcome));
+        for s in signals {
+            self.handle_renderer_signal(s);
         }
     }
 

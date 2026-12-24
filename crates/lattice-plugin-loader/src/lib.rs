@@ -2000,6 +2000,7 @@ impl PluginLoader {
         // locks held at once is how a deadlock gets written, and the build
         // task takes `building` while the view takes `loaded`.
         let activity = self.building.lock().map(|m| m.clone()).unwrap_or_default();
+        let project_root = self.host.current_project_root();
         let mut rows: Vec<PluginStatus> = self
             .loaded
             .lock()
@@ -2012,6 +2013,7 @@ impl PluginLoader {
                 granted: r.granted.clone(),
                 denied: r.denied.clone(),
                 option_bound: r.option_bound.clone(),
+                project_root: project_root.clone(),
                 health: r.health.clone(),
                 source: r.source.clone(),
                 declared_by: self.declared_by(&r.name),

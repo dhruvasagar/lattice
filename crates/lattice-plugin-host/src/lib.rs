@@ -4844,6 +4844,13 @@ impl PluginHost {
         let _ = self.project.set(ProjectCtx { resolver, buffers });
     }
 
+    /// The root of the project the editor's working directory is in, or
+    /// `None` when it is in no project or no resolver is wired. What `:plugins`
+    /// expands a `{project}/<dir>` grant against.
+    pub fn current_project_root(&self) -> Option<PathBuf> {
+        self.project_roots().root_of(Path::new(""))
+    }
+
     /// CG.4: hand the host the foreground-cancel registry, so a running
     /// guest call can be interrupted by `<C-g>`.
     ///
@@ -5229,6 +5236,12 @@ impl PluginHost {
         // only for internal callers with no manifest (they register no options).
         name: Option<&str>,
     ) -> Result<Store<PluginState>, PluginHostError> {
+        // Grants from `grant_for` carry the resolver already; one built any
+        // other way gets it here, so no store reads projects without it.
+        let mut grant = grant;
+        if grant.projects.0.is_none() {
+            grant.projects = self.project_roots();
+        }
         let state = PluginState {
             wasi,
             table: ResourceTable::new(),
@@ -5410,7 +5423,7 @@ impl PluginHost {
             .remembered
             .clone();
         let live = std::cell::RefCell::new(Vec::new());
-        let outcome = crate::capability::grant_with(manifest, tier, &|name, authorship| {
+        let mut outcome = crate::capability::grant_with(manifest, tier, &|name, authorship| {
             match registry.as_ref().and_then(|r| r.lookup(name)) {
                 // OB.2: a value still at the default the PLUGIN registered is
                 // not the user's, so a process grant does not follow it. The
@@ -5451,7 +5464,16 @@ impl PluginHost {
                 .bound
                 .insert(manifest.id.clone(), outcome.option_bound.clone());
         }
+        outcome.grant.projects = self.project_roots();
         outcome
+    }
+
+    /// The resolver a `{project}` grant is read with: the one the `project`
+    /// seam answers from. Stamped on every grant this host computes, so a
+    /// host-side check made with a grant that never reaches a store (a
+    /// multibuffer view's excerpts) reads the same projects as one that does.
+    fn project_roots(&self) -> crate::capability::ProjectRoots {
+        crate::capability::ProjectRoots(self.project.get().map(|ctx| ctx.resolver.clone()))
     }
 
     /// PMF.5: name the plugin that is the user's `init.rs` — the one plugin

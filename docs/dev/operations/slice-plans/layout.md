@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅, LY.7 ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -27,7 +27,7 @@ would notice it.
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
 | LY.6 | `layout-changed` event | protocol, host | ✅ |
-| LY.7 | `{project}` grant template | plugin-host | 📝 |
+| LY.7 | `{project}` grant template | plugin-host, plugin-loader, plugin-manager | ✅ |
 | LY.8 | WIT for the whole feature | wit, plugin-host, plugin-api | 📝 |
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | 📝 |
 | LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
@@ -308,6 +308,24 @@ or written (project resolution's `root-for-path`).
   `<root>/.lattice/llm.toml` refuse; a path in no project refuses; `..`
   traversal and symlinks out refuse.
 - `plugin-manifest.md` §2 gains the template.
+
+**Landed.** `Capability::FsReadProject` / `FsWriteProject` carry the
+directory below the root; the parser refuses `{project}` alone and any
+component that is not a plain name. The grant carries `project_fs` and the
+editor's resolver (`ProjectRoots`, stamped in `new_store` from the same
+context the `project` seam answers from), and `CapabilityGrant::project_permits`
+is the one check: `grant_permits_walk` (so read, write, delete, walk, watch,
+extract) and `EffectAuthorizer`'s open and write gates call it on the
+canonical path. Not a preopen, by construction. "Expanded per known project"
+became "expanded against the project the editor is in now": the host knows
+no list of projects (the `project` plugin keeps that), so `:plugins` reads
+the current root live per render (`PluginStatus::project_root`) and says the
+grant is the same in each. After review: the resolver is stamped in
+`PluginHost::grant_for`, not only in `new_store`, because a multibuffer
+view's excerpt check uses a grant that never reaches a store. The granted
+directory is deliberately not canonicalized (a repo's `.lattice/layouts ->
+~/.ssh` must not widen the grant); a user-symlinked `.lattice` is refused as
+the price, pinned by `a_linked_layouts_or_lattice_directory_is_not_followed_out`.
 
 ## LY.8 — WIT for the whole feature
 

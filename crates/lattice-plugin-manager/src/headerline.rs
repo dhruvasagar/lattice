@@ -397,6 +397,7 @@ mod tests {
             granted: Vec::new(),
             denied: Vec::new(),
             option_bound: Vec::new(),
+            project_root: None,
             health,
             source: SourceRecord::Unknown,
             declared_by: None,

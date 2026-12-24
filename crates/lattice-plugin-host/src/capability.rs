@@ -99,6 +99,105 @@ pub struct CapabilityGrant {
     /// Deliberately not an entry in `fs`: that list is also the preopen list,
     /// and the directory is already mounted.
     pub data_dir: Option<PathBuf>,
+    /// The directories `{project}/<dir>` grants reach in each project. Not
+    /// preopened: which project a path is in is known only when the path is
+    /// asked about, so the host-side seams check these per call.
+    pub project_fs: Vec<ProjectFsGrant>,
+    /// What answers "which project is this path in?" for `project_fs`. Set by
+    /// the host when it builds the plugin's store; with none, a project grant
+    /// reaches nothing.
+    pub projects: ProjectRoots,
+}
+
+/// One `{project}/<dir>` grant: `within` is `<dir>`, relative to a root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFsGrant {
+    /// The directory under each project's root the grant reaches.
+    pub within: PathBuf,
+    /// Whether the plugin may mutate there (`fs:write`) or only read.
+    pub write: bool,
+}
+
+/// The editor's project resolver, as a grant carries it. Two are equal when
+/// they are the same resolver, which is all a grant comparison needs: every
+/// store the host builds is handed the one it was booted with.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectRoots(pub Option<lattice_core::ProjectResolverHandle>);
+
+impl PartialEq for ProjectRoots {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ProjectRoots {}
+
+impl ProjectRoots {
+    /// The root of the project `path` is in, canonicalized, or `None` when it
+    /// is in no project (only the working directory stands in for one) or no
+    /// resolver is wired. `path` should already be canonical, so a symlink
+    /// into a project does not borrow that project's grant.
+    pub fn root_of(&self, path: &Path) -> Option<PathBuf> {
+        let project = self.0.as_ref()?.for_path(path);
+        match project.kind {
+            lattice_core::ProjectKind::Pwd => None,
+            lattice_core::ProjectKind::Marker(_) => {
+                Some(std::fs::canonicalize(&project.root).unwrap_or(project.root))
+            }
+        }
+    }
+}
+
+impl CapabilityGrant {
+    /// Does a `{project}` grant reach `canonical` (already resolved, symlinks
+    /// followed)? Only `write` grants count when `write` is asked.
+    ///
+    /// The granted directory is `<canonical root>/<within>` as written, NOT
+    /// canonicalized, and that is the security property: the directory is in
+    /// a repository someone else may have written, and following a
+    /// `.lattice/layouts -> ~/.ssh` link would hand the plugin whatever it
+    /// points at. Since `canonical` has no links left, it can only start
+    /// with that directory when every component of it is a real directory.
+    /// The price is that a `.lattice` the user symlinked elsewhere is refused.
+    /// A link to another project's `.lattice/layouts` is followed to that
+    /// project, which is still only a layouts directory.
+    pub fn project_permits(&self, canonical: &Path, write: bool) -> bool {
+        if self.project_fs.is_empty() {
+            return false;
+        }
+        let Some(root) = self.projects.root_of(canonical) else {
+            return false;
+        };
+        self.project_fs
+            .iter()
+            .filter(|g| g.write || !write)
+            .any(|g| canonical.starts_with(root.join(&g.within)))
+    }
+
+    /// Why a `{project}` grant did not reach `path`, for a refusal to name:
+    /// the directory it does reach in that path's project, or that the path
+    /// is in no project. `None` when the plugin has no project grant.
+    pub fn project_refusal(&self, path: &Path) -> Option<String> {
+        let first = self.project_fs.first()?;
+        let canonical = crate::effect_authorizer::resolve_for_compare(path);
+        Some(match self.projects.root_of(&canonical) {
+            Some(root) => format!(
+                "its `{}/{}` grant reaches {} in this project",
+                crate::manifest::PROJECT_TEMPLATE,
+                first.within.display(),
+                lattice_core::home::contract_tilde(&root.join(&first.within))
+            ),
+            None => format!(
+                "its `{}/{}` grant reaches nothing here: the path is in no project",
+                crate::manifest::PROJECT_TEMPLATE,
+                first.within.display()
+            ),
+        })
+    }
 }
 
 impl CapabilityGrant {
@@ -231,6 +330,12 @@ pub fn grant_with(
                     from_default,
                     write,
                 }));
+            }
+            Capability::FsReadProject(within) | Capability::FsWriteProject(within) => {
+                g.project_fs.push(ProjectFsGrant {
+                    within: within.clone(),
+                    write: matches!(cap, Capability::FsWriteProject(_)),
+                });
             }
             Capability::NetHttp(h) => g.net_http.push(h.clone()),
             // OR.1: granted at either tier. The store reaches only the

@@ -119,6 +119,9 @@ pub struct PluginStatus {
     /// PMF.6: how each grant that follows an option resolved — what `:plugins`
     /// shows in place of the `{option|default}` template.
     pub option_bound: Vec<lattice_plugin_host::capability::OptionBoundGrant>,
+    /// The root of the project the editor is in now, which `:plugins` expands
+    /// a `{project}/<dir>` grant against. `None` outside any project.
+    pub project_root: Option<std::path::PathBuf>,
     /// Whether the plugin is running or quarantined after a crash.
     pub health: PluginHealth,
     /// PM.8a: where the plugin came from, read from its on-disk `.source`

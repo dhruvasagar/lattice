@@ -155,7 +155,19 @@ pub(crate) fn grant_permits_walk(grant: &CapabilityGrant, root: &Path) -> bool {
     };
     // LH.0.6: the plugin's own data dir is always within reach — it is
     // mounted writable for the guest already (see `CapabilityGrant::data_dir`).
-    grant.fs.iter().any(|g| within(&g.prefix)) || grant.data_dir.as_deref().is_some_and(within)
+    grant.fs.iter().any(|g| within(&g.prefix))
+        || grant.data_dir.as_deref().is_some_and(within)
+        || grant.project_permits(&canon_root, false)
+}
+
+/// What a refusal of `path` adds after "outside the plugin's ... paths": the
+/// directory its `{project}` grant reaches in that path's project, or that
+/// the path is in none. Empty for a plugin with no project grant.
+fn project_hint(grant: &CapabilityGrant, path: &Path) -> String {
+    grant
+        .project_refusal(path)
+        .map(|why| format!("; {why}"))
+        .unwrap_or_default()
 }
 
 /// The same check for a FILE — on the file itself when it exists, on its parent
@@ -207,6 +219,13 @@ pub fn grant_permits_write(grant: &CapabilityGrant, file: &Path) -> bool {
         fs: grant.fs.iter().filter(|g| g.write).cloned().collect(),
         // Writable by construction: WASI mounts it read-write.
         data_dir: grant.data_dir.clone(),
+        project_fs: grant
+            .project_fs
+            .iter()
+            .filter(|g| g.write)
+            .cloned()
+            .collect(),
+        projects: grant.projects.clone(),
         ..Default::default()
     };
     grant_permits_read(&writable, file)
@@ -227,7 +246,8 @@ pub(crate) fn delete_within_grant(grant: &CapabilityGrant, path: &str) -> Result
             "host-services delete denied: outside the plugin's writable fs grant"
         );
         return Err(format!(
-            "fs delete denied: '{path}' is outside the plugin's writable paths"
+            "fs delete denied: '{path}' is outside the plugin's writable paths{}",
+            project_hint(grant, &file)
         ));
     }
     match std::fs::symlink_metadata(&file) {
@@ -269,7 +289,8 @@ pub(crate) fn write_within_grant(
             "host-services write denied: outside the plugin's writable fs grant"
         );
         return Err(format!(
-            "fs write denied: '{path}' is outside the plugin's writable paths"
+            "fs write denied: '{path}' is outside the plugin's writable paths{}",
+            project_hint(grant, &file)
         ));
     }
     match std::fs::metadata(&file) {
@@ -357,7 +378,8 @@ pub(crate) fn read_within_grant(grant: &CapabilityGrant, path: &str) -> Result<S
             "host-services read denied: outside the plugin's fs grant"
         );
         return Err(format!(
-            "fs read denied: '{path}' is outside the plugin's granted paths"
+            "fs read denied: '{path}' is outside the plugin's granted paths{}",
+            project_hint(grant, &file)
         ));
     }
     match std::fs::read(&file) {
@@ -396,7 +418,8 @@ pub(crate) fn walk_within_grant(
             "host-services walk denied: outside the plugin's fs grant"
         );
         return Err(format!(
-            "fs walk denied: '{root}' is outside the plugin's granted paths"
+            "fs walk denied: '{root}' is outside the plugin's granted paths{}",
+            project_hint(grant, &root_path)
         ));
     }
     let paths = lattice_picker::picker_sources::walk_files_for_picker(&root_path);
@@ -1050,5 +1073,258 @@ mod tests {
         let grant = read_grant(dir.path().to_path_buf());
         let out = walk_within_grant(&grant, dir.path().join("src").to_str().unwrap()).unwrap();
         assert!(out.iter().any(|p| Path::new(p).ends_with("src/main.rs")));
+    }
+
+    /// A project at `<tmp>/proj` (a `.git` marker), a layout and two files a
+    /// layout grant must not reach inside it, and a directory in no project,
+    /// which is also the resolver's working directory.
+    struct ProjectFixture {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+        loose: PathBuf,
+    }
+
+    fn project_fixture() -> ProjectFixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = base.join("proj");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".lattice/layouts")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".lattice/layouts/work.toml"), "name = 'work'\n").unwrap();
+        std::fs::write(root.join(".lattice/llm.toml"), "key = 'secret'\n").unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let loose = base.join("loose");
+        std::fs::create_dir_all(&loose).unwrap();
+        std::fs::write(loose.join("notes.toml"), "x = 1\n").unwrap();
+        ProjectFixture {
+            _tmp: tmp,
+            root,
+            loose,
+        }
+    }
+
+    fn project_grant(fx: &ProjectFixture, write: bool) -> CapabilityGrant {
+        let resolver: lattice_core::ProjectResolverHandle = std::sync::Arc::new(
+            lattice_core::MarkerResolver::new(vec![".git".to_string()], fx.loose.clone()),
+        );
+        CapabilityGrant {
+            project_fs: vec![crate::capability::ProjectFsGrant {
+                within: PathBuf::from(".lattice/layouts"),
+                write,
+            }],
+            projects: crate::capability::ProjectRoots(Some(resolver)),
+            ..Default::default()
+        }
+    }
+
+    fn s(p: &Path) -> &str {
+        p.to_str().unwrap()
+    }
+
+    #[test]
+    fn a_project_grant_reads_the_projects_layouts() {
+        let fx = project_fixture();
+        let grant = project_grant(&fx, false);
+        let layout = fx.root.join(".lattice/layouts/work.toml");
+        assert_eq!(
+            read_within_grant(&grant, s(&layout)).unwrap(),
+            "name = 'work'\n"
+        );
+        let dir = fx.root.join(".lattice/layouts");
+        let listed = walk_within_grant(&grant, s(&dir));
+        assert!(
+            listed.is_ok(),
+            "the directory itself is in reach: {listed:?}"
+        );
+    }
+
+    #[test]
+    fn a_project_grant_reaches_nothing_else_in_the_project() {
+        let fx = project_fixture();
+        let grant = project_grant(&fx, true);
+        for path in [
+            fx.root.join("src/main.rs"),
+            fx.root.join(".lattice/llm.toml"),
+            fx.root.clone(),
+        ] {
+            let err = read_within_grant(&grant, s(&path)).unwrap_err();
+            assert!(
+                err.contains("{project}/.lattice/layouts")
+                    && err.contains("proj/.lattice/layouts in this project"),
+                "the refusal names the grant and where it reaches: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_in_no_project_is_refused() {
+        let fx = project_fixture();
+        let grant = project_grant(&fx, true);
+        let err = read_within_grant(&grant, s(&fx.loose.join("notes.toml"))).unwrap_err();
+        assert!(err.contains("the path is in no project"), "{err}");
+    }
+
+    /// Under the default markers `.lattice` is one, so a directory holding a
+    /// `.lattice/layouts` is a project of its own and the grant reaches it:
+    /// "whichever project a path is in", read literally.
+    #[test]
+    fn a_lattice_directory_is_a_project_under_the_default_markers() {
+        let fx = project_fixture();
+        let resolver: lattice_core::ProjectResolverHandle = std::sync::Arc::new(
+            lattice_core::MarkerResolver::with_default_markers(fx.loose.clone()),
+        );
+        let grant = CapabilityGrant {
+            projects: crate::capability::ProjectRoots(Some(resolver)),
+            ..project_grant(&fx, false)
+        };
+        let dir = fx.loose.join(".lattice/layouts");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.toml"), "").unwrap();
+        assert!(read_within_grant(&grant, s(&dir.join("a.toml"))).is_ok());
+        assert!(read_within_grant(&grant, s(&fx.loose.join("notes.toml"))).is_err());
+    }
+
+    /// The project's `.lattice` is someone else's content: a link out of it is
+    /// refused whether it is the file, the layouts directory or `.lattice`.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_layouts_or_lattice_directory_is_not_followed_out() {
+        use std::os::unix::fs::symlink;
+        let fx = project_fixture();
+        let grant = project_grant(&fx, true);
+        let outside = fx.loose.join("ssh");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("id_ed25519"), "key").unwrap();
+
+        let layouts = fx.root.join(".lattice/layouts");
+        std::fs::remove_dir_all(&layouts).unwrap();
+        symlink(&outside, &layouts).unwrap();
+        let through = layouts.join("id_ed25519");
+        assert!(
+            read_within_grant(&grant, s(&through)).is_err(),
+            "layouts -> out"
+        );
+        assert!(write_within_grant(&grant, s(&layouts.join("new")), "x", |_| None).is_err());
+        assert!(!outside.join("new").exists());
+
+        let lattice = fx.root.join(".lattice");
+        std::fs::remove_dir_all(&lattice).unwrap();
+        let elsewhere = fx.loose.join("dotfiles");
+        std::fs::create_dir_all(elsewhere.join("layouts")).unwrap();
+        std::fs::write(elsewhere.join("layouts/a.toml"), "").unwrap();
+        symlink(&elsewhere, &lattice).unwrap();
+        assert!(
+            read_within_grant(&grant, s(&lattice.join("layouts/a.toml"))).is_err(),
+            ".lattice -> out, even to a directory that looks like one"
+        );
+    }
+
+    /// A link to another project's layouts reaches that project's: still only
+    /// a layouts directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_projects_layouts_reaches_that_project() {
+        let fx = project_fixture();
+        let grant = project_grant(&fx, false);
+        let other = fx.loose.parent().unwrap().join("other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        std::fs::create_dir_all(other.join(".lattice/layouts")).unwrap();
+        std::fs::write(other.join(".lattice/layouts/b.toml"), "b").unwrap();
+        std::fs::write(other.join("secret"), "s").unwrap();
+        let link = fx.root.join(".lattice/layouts/b.toml");
+        std::os::unix::fs::symlink(other.join(".lattice/layouts/b.toml"), &link).unwrap();
+        assert_eq!(read_within_grant(&grant, s(&link)).unwrap(), "b");
+        let link = fx.root.join(".lattice/layouts/secret");
+        std::os::unix::fs::symlink(other.join("secret"), &link).unwrap();
+        assert!(read_within_grant(&grant, s(&link)).is_err());
+    }
+
+    #[test]
+    fn a_watch_uses_the_project_grant() {
+        let fx = project_fixture();
+        let grant = project_grant(&fx, false);
+        let bus = std::sync::Arc::new(lattice_runtime::EventBus::new());
+        let dir = fx.root.join(".lattice/layouts");
+        assert!(crate::watch_host::watch_within_grant(&grant, bus.clone(), 1, s(&dir)).is_ok());
+        let err = crate::watch_host::watch_within_grant(&grant, bus, 1, s(&fx.root.join("src")))
+            .err()
+            .unwrap();
+        assert!(err.contains("{project}/.lattice/layouts"), "{err}");
+    }
+
+    #[test]
+    fn a_posted_open_uses_the_project_grant() {
+        let fx = project_fixture();
+        let auth =
+            crate::effect_authorizer::EffectAuthorizer::new(&project_grant(&fx, false), "layout");
+        let layout = fx.root.join(".lattice/layouts/work.toml");
+        assert!(auth.posted_path(layout.clone()).is_ok());
+        assert!(auth.posted_path(fx.root.join("src/main.rs")).is_err());
+    }
+
+    #[test]
+    fn traversal_and_symlinks_out_of_the_layouts_are_refused() {
+        let fx = project_fixture();
+        let grant = project_grant(&fx, true);
+        let layouts = fx.root.join(".lattice/layouts");
+        let up = layouts.join("../llm.toml");
+        assert!(
+            read_within_grant(&grant, s(&up)).is_err(),
+            "`..` out of the grant"
+        );
+        #[cfg(unix)]
+        {
+            let to_secret = layouts.join("secret.toml");
+            std::os::unix::fs::symlink(fx.root.join(".lattice/llm.toml"), &to_secret).unwrap();
+            assert!(
+                read_within_grant(&grant, s(&to_secret)).is_err(),
+                "a link to the project's secrets"
+            );
+            let to_loose = layouts.join("loose.toml");
+            std::os::unix::fs::symlink(fx.loose.join("notes.toml"), &to_loose).unwrap();
+            assert!(
+                read_within_grant(&grant, s(&to_loose)).is_err(),
+                "a link out of the project"
+            );
+            let dangling = layouts.join("dangling.toml");
+            std::os::unix::fs::symlink(fx.loose.join("absent.toml"), &dangling).unwrap();
+            assert!(
+                write_within_grant(&grant, s(&dangling), "x", |_| None).is_err(),
+                "a write must not follow a link and create its target"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_write_project_grant_writes() {
+        let fx = project_fixture();
+        let new = fx.root.join(".lattice/layouts/new.toml");
+        let read_only = project_grant(&fx, false);
+        assert!(write_within_grant(&read_only, s(&new), "x", |_| None).is_err());
+        assert!(
+            delete_within_grant(&read_only, s(&fx.root.join(".lattice/layouts/work.toml")))
+                .is_err()
+        );
+        let writable = project_grant(&fx, true);
+        write_within_grant(&writable, s(&new), "name = 'new'\n", |_| None).unwrap();
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "name = 'new'\n");
+        delete_within_grant(&writable, s(&new)).unwrap();
+        assert!(!new.exists());
+        let auth = crate::effect_authorizer::EffectAuthorizer::new(&writable, "layout");
+        assert!(auth.permits_write(&new));
+        assert!(!auth.permits_write(&fx.root.join("src/main.rs")));
+        let auth = crate::effect_authorizer::EffectAuthorizer::new(&read_only, "layout");
+        assert!(!auth.permits_write(&new));
+    }
+
+    #[test]
+    fn a_project_grant_with_no_resolver_reaches_nothing() {
+        let fx = project_fixture();
+        let grant = CapabilityGrant {
+            projects: crate::capability::ProjectRoots(None),
+            ..project_grant(&fx, true)
+        };
+        assert!(read_within_grant(&grant, s(&fx.root.join(".lattice/layouts/work.toml"))).is_err());
     }
 }

@@ -77,6 +77,9 @@ pub struct EffectAuthorizer {
     /// Every `fs` prefix, read or write: what a posted open may reach. A
     /// plugin may open in the editor only what it could already read.
     fs_prefixes: Vec<PathBuf>,
+    /// The plugin's `{project}` grants and the resolver they are read with,
+    /// checked per path as the prefixes are.
+    project: crate::capability::CapabilityGrant,
     plugin: String,
     /// PMF.6: the option-bound write grants, for naming the option in a refusal.
     option_bound: Vec<crate::capability::OptionBoundGrant>,
@@ -396,6 +399,11 @@ impl EffectAuthorizer {
                 .map(|g| g.prefix.clone())
                 .collect(),
             fs_prefixes: grant.fs.iter().map(|g| g.prefix.clone()).collect(),
+            project: crate::capability::CapabilityGrant {
+                project_fs: grant.project_fs.clone(),
+                projects: grant.projects.clone(),
+                ..crate::capability::CapabilityGrant::default()
+            },
             plugin: plugin.into(),
             option_bound: Vec::new(),
             range_space: UNASSIGNED_RANGE_SPACE,
@@ -487,7 +495,7 @@ impl EffectAuthorizer {
         self.fs_prefixes.iter().any(|prefix| {
             let canon_prefix = std::fs::canonicalize(prefix).unwrap_or_else(|_| prefix.clone());
             real.starts_with(&canon_prefix)
-        })
+        }) || self.project.project_permits(&real, false)
     }
 
     /// A posted open of `path`: the host-applied open when the plugin may
@@ -526,7 +534,7 @@ impl EffectAuthorizer {
     /// relative one against the editor's working directory, which is not
     /// what the grant was compared against; and inside the plugin's `fs`
     /// grants, so it shows only what the plugin could already have written.
-    fn posted_path(&self, path: PathBuf) -> Result<PathBuf, String> {
+    pub(crate) fn posted_path(&self, path: PathBuf) -> Result<PathBuf, String> {
         if !path.is_absolute() {
             return Err(format!(
                 "{}: refused to open {} — a posted open needs an absolute path",
@@ -612,14 +620,14 @@ impl EffectAuthorizer {
     /// requires a literal prefix match — so it can only ever deny more, never
     /// widen. Failing safe.
     pub fn permits_write(&self, path: &Path) -> bool {
-        if self.write_prefixes.is_empty() {
+        if self.write_prefixes.is_empty() && self.project.project_fs.is_empty() {
             return false;
         }
         let real = resolve_for_compare(path);
         self.write_prefixes.iter().any(|prefix| {
             let canon_prefix = std::fs::canonicalize(prefix).unwrap_or_else(|_| prefix.clone());
             real.starts_with(&canon_prefix)
-        })
+        }) || self.project.project_permits(&real, true)
     }
 
     /// Authorise an effect, replacing any unpermitted `WriteToFile` with an

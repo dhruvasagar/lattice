@@ -94,6 +94,14 @@ pub enum Capability {
     /// PMF.3: read + write access to the path one of the plugin's own options
     /// names (`fs:write:{org.directory|~/org}`). See [`OptionPath`].
     FsWriteOption(OptionPath),
+    /// Read access to one directory inside whichever project a path is in
+    /// (`fs:read:{project}/.lattice/layouts`), resolved per call against the
+    /// project root of the path asked for. Carries the part after
+    /// `{project}/`. A path in no project is refused, and so is anything in
+    /// the project outside that directory.
+    FsReadProject(PathBuf),
+    /// Read and write access the same way (`fs:write:{project}/...`).
+    FsWriteProject(PathBuf),
     /// OB.2: spawn exactly the programs an option of the plugin's own names
     /// (`proc:spawn:{org.babel.languages:command}`). Unlike the unbound
     /// [`Capability::ProcSpawn`] it is granted at either tier: what it permits
@@ -197,10 +205,26 @@ impl std::fmt::Display for OptionPath {
     }
 }
 
+/// The reserved template a filesystem grant names a project's root with.
+pub const PROJECT_TEMPLATE: &str = "{project}";
+
+/// The directory a `{project}/<dir>` grant reaches, relative to the root.
+/// It must name one: `{project}` alone would hand a plugin the whole of a
+/// repository someone else may have written, and a `..` or an absolute
+/// component would reach out of it.
+fn project_suffix(p: &str) -> Option<PathBuf> {
+    let rest = p.strip_prefix(PROJECT_TEMPLATE)?.strip_prefix('/')?;
+    let within = PathBuf::from(rest.trim_end_matches('/'));
+    let plain = within
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    (plain && within.components().next().is_some()).then_some(within)
+}
+
 /// The string `s` was not a recognised capability form.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "unrecognised capability `{0}` (expected `fs:read:<p>` / `fs:write:<p>` (a path, or `{{<option>|<default>}}`) / `net:http:<host>` / `proc:spawn` (or `proc:spawn:{{<option>[:<field>]}}`) / `state:write` / `grammar:chord`)"
+    "unrecognised capability `{0}` (expected `fs:read:<p>` / `fs:write:<p>` (a path, `{{<option>|<default>}}`, or `{{project}}/<dir>`) / `net:http:<host>` / `proc:spawn` (or `proc:spawn:{{<option>[:<field>]}}`) / `state:write` / `grammar:chord`)"
 )]
 pub struct CapabilityParseError(pub String);
 
@@ -221,6 +245,19 @@ impl FromStr for Capability {
             // PMF.3: `{option|default}` names an option instead of a path. A
             // `{` that does not parse as one is an error, not a path that
             // happens to start with a brace.
+            // `{project}` is reserved: not an option, but the root of the
+            // project each path is in.
+            (Some("fs"), Some(kind @ ("read" | "write")), Some(p))
+                if p.starts_with(PROJECT_TEMPLATE) =>
+            {
+                let within =
+                    project_suffix(p).ok_or_else(|| CapabilityParseError(s.to_string()))?;
+                Ok(if kind == "read" {
+                    Capability::FsReadProject(within)
+                } else {
+                    Capability::FsWriteProject(within)
+                })
+            }
             (Some("fs"), Some(kind @ ("read" | "write")), Some(p)) if p.starts_with('{') => {
                 let op = OptionPath::parse(p).ok_or_else(|| CapabilityParseError(s.to_string()))?;
                 Ok(if kind == "read" {
@@ -261,6 +298,10 @@ impl std::fmt::Display for Capability {
             Capability::FsReadOption(op) => write!(f, "fs:read:{op}"),
             Capability::FsWriteOption(op) => write!(f, "fs:write:{op}"),
             Capability::ProcSpawnOption(op) => write!(f, "proc:spawn:{op}"),
+            Capability::FsReadProject(p) => write!(f, "fs:read:{PROJECT_TEMPLATE}/{}", p.display()),
+            Capability::FsWriteProject(p) => {
+                write!(f, "fs:write:{PROJECT_TEMPLATE}/{}", p.display())
+            }
         }
     }
 }
@@ -1841,5 +1882,42 @@ mod tilde_grant_tests {
             "fs:read:~alice/org".parse::<Capability>().unwrap(),
             Capability::FsRead(PathBuf::from("~alice/org"))
         );
+    }
+
+    #[test]
+    fn a_project_grant_parses_and_round_trips() {
+        let layouts = PathBuf::from(".lattice/layouts");
+        for (text, expected) in [
+            (
+                "fs:read:{project}/.lattice/layouts",
+                Capability::FsReadProject(layouts.clone()),
+            ),
+            (
+                "fs:write:{project}/.lattice/layouts/",
+                Capability::FsWriteProject(layouts.clone()),
+            ),
+        ] {
+            let cap: Capability = text.parse().unwrap();
+            assert_eq!(cap, expected, "{text}");
+            assert_eq!(cap.to_string().parse::<Capability>().unwrap(), cap);
+        }
+    }
+
+    #[test]
+    fn a_project_grant_must_name_a_directory_inside_the_project() {
+        for text in [
+            "fs:read:{project}",
+            "fs:read:{project}/",
+            "fs:read:{project}/../secrets",
+            "fs:read:{project}/.lattice/../../x",
+            "fs:read:{project}//etc",
+            "fs:read:{project}/./layouts",
+            "fs:write:{project}x/layouts",
+        ] {
+            assert!(
+                text.parse::<Capability>().is_err(),
+                "{text} must be refused"
+            );
+        }
     }
 }

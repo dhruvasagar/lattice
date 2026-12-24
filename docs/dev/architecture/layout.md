@@ -705,6 +705,15 @@ pane holds a synthetic buffer that `layout-mode` owns (major
 `file`, `buffer` and `empty` panes, and every rule, apply from a project
 without asking, because none of them runs anything.
 
+**What a command pane may run** is what the plugin's command gate allows
+(`plugin-host.md`, command gate), checked under the name as the host resolves
+it, aliases included, so a layout file's `terminal` or `Tree` is checked as
+the command that runs. The viewers (`Tree`, `oil`, `messages`, `help`, the
+logs) are open to every plugin: each opens a buffer a plugin can already ask
+for. `terminal` is open bare, the user's own shell; `terminal <cmd>` runs a
+program and takes `proc:spawn`, which the `layout` plugin declares, because
+running the user's watcher beside the code is what a layout is for.
+
 **Reading the project's directory** needs a grant the manifest cannot express
 today. Templated grants name a plugin option (`fs:read:{org.directory|~/org}`);
 a project root is not an option. This design adds one reserved template,

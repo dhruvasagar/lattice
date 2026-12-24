@@ -289,11 +289,11 @@ pub enum LspRequest {
 /// command id because a plugin cannot hold a host id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandRef {
-    /// A registered command name; an action is dispatched with `args`, any
-    /// other registered command with `args` parsed as its arguments. A name
-    /// that is not registered (an alias, `w`) runs as an ex line — for native
-    /// callers only: a plugin's name must be registered, and open to plugins
-    /// (OB.3a).
+    /// A command name, resolved as `CommandRegistry::resolve` does (an ex
+    /// alias such as `w` included); an action is dispatched with `args`, any
+    /// other command with `args` parsed as its arguments. A name that
+    /// resolves to nothing runs as an ex line, for native callers only: a
+    /// plugin's name must resolve, to a command open to plugins.
     pub id: String,
     /// The command's arguments.
     pub args: crate::Args,

@@ -153,10 +153,16 @@ impl FormScope {
 /// nothing else — a native command that forgets to say is refused, visibly,
 /// rather than reachable by every plugin.
 ///
-/// The name must be the registered name exactly. No alias, no `ex:` guess,
-/// no ex-line syntax: the host dispatches a registered name as that command
-/// and nothing else (`Editor::invoke_command_named`), so the command checked
-/// is the command run.
+/// The name is resolved as the host resolves it before running it
+/// ([`lattice_grammar::CommandRegistry::resolve`]: the registered name, else
+/// an ex alias such as `terminal`), and never as ex-line syntax: the host
+/// dispatches the resolved command and nothing else
+/// (`Editor::invoke_command_named`), so the command checked is the command
+/// run.
+///
+/// A native command opened as [`lattice_grammar::PluginAccess::SpawnsWithArgs`]
+/// is open bare, but its arguments are a program, so with them it takes
+/// `proc:spawn`, as `spawn-terminal` with a command line does.
 ///
 /// The user's `init.rs` (the config authority, PMF.15) is exempt: it is the
 /// user's own code.
@@ -229,19 +235,34 @@ impl CommandGate {
         })
     }
 
-    /// May the plugin name command `name`? `Err` is the refusal, for the user.
+    /// May the plugin name command `name`, with arguments it does not
+    /// control or does not say (a prompt's answer, a picker row's)? `Err` is
+    /// the refusal, for the user.
     pub fn check_command(&self, name: &str) -> Result<(), String> {
+        self.check_invocation(name, false)
+    }
+
+    /// May the plugin name command `name`, `bare` when it passes no
+    /// arguments at all? `Err` is the refusal, for the user.
+    pub fn check_invocation(&self, name: &str, bare: bool) -> Result<(), String> {
         if self.is_authority() {
             return Ok(());
         }
         let permitted = self.commands.as_ref().and_then(|commands| {
             let commands = commands.load();
-            let id = commands.id_by_name(name)?;
-            commands.lookup(id).map(|spec| self.permits(spec))
+            let id = commands.resolve(name)?;
+            commands
+                .lookup(id)
+                .map(|spec| (self.permits_with(spec, bare), spec.plugin_access))
         });
         match permitted {
-            Some(true) => Ok(()),
-            Some(false) => Err(self.refusal(name)),
+            Some((true, _)) => Ok(()),
+            Some((false, lattice_grammar::PluginAccess::SpawnsWithArgs)) => Err(format!(
+                "{}: refused to run `{name}` with arguments — they are a program to run, \
+                 which needs the `proc:spawn` capability",
+                self.plugin
+            )),
+            Some((false, _)) => Err(self.refusal(name)),
             None => Err(format!(
                 "{}: refused to run `{name}` — no command is registered under that name",
                 self.plugin
@@ -258,9 +279,22 @@ impl CommandGate {
     /// in `exported_commands`. Any plugin's command used to pass, so one
     /// plugin could run another's (org's babel runner, a picker's delete
     /// verb) with the user's whole authority.
+    ///
+    /// The arguments are taken as unknown, so a command whose arguments are a
+    /// program needs `proc:spawn` here; see [`Self::check_invocation`].
     pub fn permits(&self, spec: &lattice_grammar::CommandSpec) -> bool {
-        if self.is_authority() || spec.plugin_invokable {
+        self.permits_with(spec, false)
+    }
+
+    fn permits_with(&self, spec: &lattice_grammar::CommandSpec, bare: bool) -> bool {
+        use lattice_grammar::PluginAccess;
+        if self.is_authority() {
             return true;
+        }
+        match spec.plugin_access {
+            PluginAccess::Open => return true,
+            PluginAccess::SpawnsWithArgs => return bare || self.proc_spawn,
+            PluginAccess::Closed => {}
         }
         let lattice_grammar::source::SourceLayer::Plugin(instance) = spec.source.layer else {
             return false;
@@ -294,7 +328,7 @@ impl CommandGate {
         };
         let commands = commands.load();
         commands
-            .id_by_name(name)
+            .resolve(name)
             .and_then(|id| commands.lookup(id))
             .is_some_and(|spec| !self.permits(spec))
     }
@@ -612,8 +646,8 @@ impl EffectAuthorizer {
             }
         }
         let mut check = |line: &str| {
-            let (name, _) = lattice_core::ui::layout::command_parts(line);
-            self.gate.check_command(name)
+            let (name, args) = lattice_core::ui::layout::command_parts(line);
+            self.gate.check_invocation(name, args.is_empty())
         };
         spec.tabs
             .iter()
@@ -880,14 +914,29 @@ impl EffectAuthorizer {
     }
 }
 
+/// Does `args` pass nothing at all? `Args::None`, or an empty string or
+/// list. Strict: a string of spaces is passed on as one, so it is arguments.
+fn args_are_empty(args: &lattice_grammar::Args) -> bool {
+    match args {
+        lattice_grammar::Args::None => true,
+        lattice_grammar::Args::String(s) => s.is_empty(),
+        lattice_grammar::Args::List(items) => items.is_empty(),
+        lattice_grammar::Args::Char(_) | lattice_grammar::Args::Bytes(_) => false,
+    }
+}
+
 impl EffectAuthorizer {
     /// OB.3a: the gate's verdict on an effect that names a command, an option
     /// or a program.
     fn check_named(&self, effect: &NativeEffect) -> Result<(), String> {
         let gate = &self.gate;
         match effect {
-            NativeEffect::InvokeCommand { id, .. } => gate.check_command(id),
-            NativeEffect::Confirm { yes_action, .. } => gate.check_command(yes_action),
+            NativeEffect::InvokeCommand { id, args } => {
+                gate.check_invocation(id, args_are_empty(args))
+            }
+            NativeEffect::Confirm {
+                yes_action, args, ..
+            } => gate.check_invocation(yes_action, args_are_empty(args)),
             NativeEffect::OpenPrompt {
                 on_submit_action, ..
             } => gate.check_command(on_submit_action),
@@ -898,7 +947,7 @@ impl EffectAuthorizer {
             NativeEffect::Lsp(lattice_grammar::LspRequest::CodeActions {
                 otherwise: Some(fallback),
                 ..
-            }) => gate.check_command(&fallback.id),
+            }) => gate.check_invocation(&fallback.id, args_are_empty(&fallback.args)),
             NativeEffect::SetOption { spec }
             | NativeEffect::SetLocalOption { spec }
             | NativeEffect::SetGlobalOption { spec } => gate.check_set_option(spec),
@@ -2034,13 +2083,19 @@ mod tests {
     }
 
     /// An editor with a native `shell-command` (closed), a native `llm`
-    /// (opened), org's `org-capture-cleanup` (instance 7), and two of a
-    /// second plugin's (instance 9): one it exports and one it does not.
+    /// (opened), `ex:filetree` (opened) and `ex:terminal` (opened bare, its
+    /// arguments a program), org's `org-capture-cleanup` (instance 7), and
+    /// two of a second plugin's (instance 9): one it exports and one it does
+    /// not.
     fn commands() -> lattice_grammar::CommandRegistryHandle {
         let mut reg = lattice_grammar::CommandRegistry::new();
         reg.register_action("shell-command", "runs a program", noop_action());
         reg.register_action("llm", "asks a model", noop_action());
         assert!(reg.allow_plugin_invocation("llm"));
+        reg.register_action("ex:filetree", "a file tree", noop_action());
+        assert!(reg.allow_plugin_invocation("ex:filetree"));
+        reg.register_action("ex:terminal", "a terminal", noop_action());
+        assert!(reg.allow_plugin_invocation_spawning("ex:terminal"));
         reg.register_plugin_action(7, "org-capture-cleanup", "org's own", noop_action());
         reg.register_plugin_action(9, "notes-open", "exported", noop_action());
         reg.register_plugin_action(9, "notes-delete-all", "private", noop_action());
@@ -2187,8 +2242,9 @@ mod tests {
         }
     }
 
-    /// No alias, no ex-line syntax: only a registered name. `!sh` and a
-    /// range are not names; nor is an alias the host would expand.
+    /// No ex-line syntax: only a registered name or an alias of one. `!sh`
+    /// and a range are not names; `w` is an alias, of a command this editor
+    /// does not have.
     #[test]
     fn a_name_that_is_not_registered_is_refused() {
         let auth = gated("org", &CapabilityGrant::default());
@@ -2244,6 +2300,109 @@ mod tests {
                 "{line}: {out:?}"
             );
         }
+    }
+
+    /// An alias is checked as the command it stands for, the one the host
+    /// will run: `terminal` is `ex:terminal`, `Tree` is `ex:filetree`.
+    #[test]
+    fn an_alias_is_checked_as_the_command_it_stands_for() {
+        let auth = gated("org", &CapabilityGrant::default());
+        for name in ["terminal", "Tree", "ex:filetree"] {
+            let out = auth.authorize(invoke(name, ""));
+            assert!(
+                matches!(&out, NativeEffect::InvokeCommand { id, .. } if id == name),
+                "{name}: {out:?}"
+            );
+        }
+        assert!(refused(&auth.authorize(invoke("filetree-close", ""))).is_some());
+    }
+
+    /// `:terminal` is open bare, the user's own shell; with arguments it
+    /// runs them, so it takes `proc:spawn`, by `invoke-command` and by a
+    /// layout's command pane alike. Where the plugin does not say what the
+    /// arguments will be (a prompt's answer), they are taken to be some.
+    #[test]
+    fn a_terminal_running_a_command_needs_proc_spawn() {
+        use lattice_core::ui::layout::{
+            ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, TabSpec,
+        };
+        let layout = |line: &str| NativeEffect::ApplyLayout {
+            if_unchanged: None,
+            spec: Box::new(LayoutSpec {
+                tabs: vec![TabSpec {
+                    label: None,
+                    root: NodeSpec::Pane(PaneSpec::new(PaneContent::Command(line.to_string()))),
+                }],
+            }),
+            target: ApplyTarget::CurrentTab,
+        };
+        let without = gated("layout", &CapabilityGrant::default());
+        for bare in [
+            invoke("terminal", ""),
+            NativeEffect::InvokeCommand {
+                id: "terminal".into(),
+                args: lattice_grammar::Args::None,
+            },
+            layout("terminal"),
+        ] {
+            assert!(
+                refused(&without.authorize(bare.clone())).is_none(),
+                "{bare:?}"
+            );
+        }
+        for running in [
+            invoke("terminal", "cargo watch"),
+            invoke("ex:terminal", " "),
+            layout("terminal cargo watch"),
+        ] {
+            let out = without.authorize(running.clone());
+            assert!(
+                refused(&out).is_some_and(|text| text.contains("proc:spawn")),
+                "{running:?}: {out:?}"
+            );
+        }
+        let gate = CommandGate::new(
+            "layout",
+            &CapabilityGrant::default(),
+            Some(commands()),
+            guard(),
+            Some(options()),
+        );
+        assert!(gate.check_invocation("terminal", true).is_ok());
+        assert!(gate.check_command("terminal").is_err(), "arguments unknown");
+
+        let grant = CapabilityGrant {
+            proc_spawn: true,
+            ..CapabilityGrant::default()
+        };
+        let with = gated("layout", &grant);
+        for running in [
+            invoke("terminal", "cargo watch"),
+            layout("terminal cargo watch"),
+        ] {
+            let out = with.authorize(running.clone());
+            assert!(refused(&out).is_none(), "{running:?}: {out:?}");
+        }
+    }
+
+    /// A confirm runs its action with the confirm's own arguments, so they
+    /// are what decides whether `terminal` is bare.
+    #[test]
+    fn a_confirms_arguments_decide_a_terminal() {
+        let confirm = |args: lattice_grammar::Args| NativeEffect::Confirm {
+            prompt: "open a shell?".into(),
+            yes_action: "terminal".into(),
+            no_action: None,
+            args,
+        };
+        let auth = gated("layout", &CapabilityGrant::default());
+        let out = auth.authorize(confirm(lattice_grammar::Args::None));
+        assert!(refused(&out).is_none(), "{out:?}");
+        let out = auth.authorize(confirm(lattice_grammar::Args::String("cargo watch".into())));
+        assert!(
+            refused(&out).is_some_and(|text| text.contains("proc:spawn")),
+            "{out:?}"
+        );
     }
 
     /// Unwired, nothing a plugin names can be found, so nothing is run.

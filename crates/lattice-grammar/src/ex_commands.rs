@@ -2678,6 +2678,28 @@ pub fn populate(registry: &mut CommandRegistry) -> ExBuiltins {
             surface_form: SurfaceForm::Keyword,
         },
     );
+    // Opened to plugins. Each opens a buffer a plugin could already ask for
+    // by effect (`open-file-tree`, `open-oil`, `open-messages`,
+    // `open-help-topic`, `open-lsp-log`, `open-lsp-trace-log`), so naming the
+    // command adds nothing a plugin could not do; it is what lets a layout's
+    // command pane hold one of these views.
+    for name in [
+        "ex:filetree",
+        "ex:oil",
+        "ex:messages",
+        "ex:help",
+        "ex:lsp-log",
+        "ex:lsp-trace-log",
+    ] {
+        registry.allow_plugin_invocation(name);
+    }
+    // Bare, `:terminal` is the user's own shell, in front of them, which a
+    // plugin may already open (`spawn-terminal` with no command). Its
+    // arguments are a program to run, so with them the plugin host asks for
+    // `proc:spawn`, as it does for `spawn-terminal` with a command line.
+    registry.allow_plugin_invocation_spawning("ex:terminal");
+    registry.allow_plugin_invocation_spawning("ex:tabterminal");
+
     ExBuiltins {
         write,
         quit,

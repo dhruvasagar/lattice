@@ -31,6 +31,7 @@ would notice it.
 | LY.8a | WIT: placement, source, `apply-layout`, `layout-changed` | wit, grammar, host, plugin-host | ✅ |
 | LY.8b | WIT: the `layout` interface (snapshot, rules) | wit, host, plugin-host | ✅ |
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | ✅ |
+| LY.10a | Command panes a plugin may run: aliases, viewers, `terminal <cmd>` | lattice-grammar, plugin-host | ✅ |
 | LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
 | LY.12 | Rules from files | plugins/layout | 📝 |
@@ -367,11 +368,9 @@ command panes, and must open a new tab. A returned one has each command
 pane checked by the command gate under its name (`command_parts`), and the
 host runs exactly that name (`parse_named`), so a command pane is a name
 plus arguments, not a `:` line. Nesting through command panes stops at four
-levels; a tab's splits at 32 deep; a layout at 64 tabs. **Open for LY.9/10:**
-`terminal`, `Tree` and the other buffer-opening natives are closed to
-plugins (`allow_plugin_invocation`), so the plugin's presets and the user's
-layout files cannot use them as command panes until each is opened. They
-only open a buffer, which is the test for opening one. `apply-layout` is an
+levels; a tab's splits at 32 deep; a layout at 64 tabs. The
+buffer-opening natives a command pane needs were closed to plugins; LY.10a
+opens them. `apply-layout` is an
 `effect` variant rather than an
 `app-effect` one: it is host-applied, as `display-buffer` is, so a posted
 layout applies.
@@ -442,6 +441,31 @@ the presets. TUI end-to-end tests (`lattice-ui-tui` `app/layout_plugin.rs`)
 load the shipped component: re-tiling keeps every pane's view, `<C-w><Space>`
 and `:layout-prev` step from the last layout, an unknown name is refused, and
 the key goes with the mode.
+
+## LY.10a — Command panes a plugin may run
+
+Decided 2026-12-25 (Dhruva, option A): the viewers and a bare `terminal` are
+opened to every plugin; `terminal <cmd>` takes `proc:spawn`, which `layout`
+declares. Rejected: refusing `terminal <cmd>` panes outright (the common
+"editor beside a watcher" layout could not be written), and a
+`layout:commands` grant (a second, broader authority path beside the
+command gate).
+
+- The ex alias table moves from `lattice-host` into `lattice-grammar`
+  (`ex_aliases`), and `CommandRegistry::resolve` reads it. The gate,
+  `parse_named` and `invoke_command_named` all resolve through it, so a
+  user's `terminal` / `Tree` in a layout file is checked as the command that
+  runs.
+- `PluginAccess { Closed, Open, SpawnsWithArgs }` replaces the
+  `plugin_invokable` bool; `allow_plugin_invocation_spawning` opens a
+  command bare. The gate's `check_invocation(name, bare)` asks for
+  `proc:spawn` when a `SpawnsWithArgs` command has arguments, or when they
+  are unknown.
+- Opened: `ex:filetree`, `ex:oil`, `ex:messages`, `ex:help`, `ex:lsp-log`,
+  `ex:lsp-trace-log`, `ai-log`; spawning: `ex:terminal`, `ex:tabterminal`.
+- Tests: aliases resolve (registered wins); the builtins' access table;
+  the gate on `terminal` bare / with a command / with `proc:spawn`, by
+  `invoke-command` and by a layout pane; `Tree` through `invoke-command`.
 
 ## LY.10 — Layout files, picker, suspended panes
 

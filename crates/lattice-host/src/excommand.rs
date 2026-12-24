@@ -269,15 +269,9 @@ fn parse_invocation(
     // tab-completion's accepted candidates submit correctly
     // regardless of whether the candidate text was the canonical
     // form or the alias.
-    let id = if let Some(id) = registry.id_by_name(cmd) {
-        id
-    } else if let Some(canonical) = expand_alias(cmd) {
-        registry
-            .id_by_name(canonical)
-            .ok_or_else(|| ExCommandError::Unknown(raw_cmd.to_string()))?
-    } else {
-        return Err(ExCommandError::Unknown(raw_cmd.to_string()));
-    };
+    let id = registry
+        .resolve(cmd)
+        .ok_or_else(|| ExCommandError::Unknown(raw_cmd.to_string()))?;
 
     let entry = registry
         .lookup(id)
@@ -306,10 +300,11 @@ fn parse_invocation(
     }
 }
 
-/// OB.3a: parse `rest` as the arguments of the command registered under
-/// exactly `name` — never as a line of its own.
+/// Parse `rest` as the arguments of the command `name` resolves to
+/// ([`CommandRegistry::resolve`]: registered under it, or an alias of one),
+/// never as a line of its own.
 ///
-/// `None` when no command is registered under `name`; the caller then decides
+/// `None` when `name` resolves to no command; the caller then decides
 /// whether a full ex line is acceptable. What this guarantees is that the
 /// command that runs is the one `name` names. [`parse`] gives no such
 /// guarantee: it reads the line's front-end syntax first, so a line starting
@@ -322,7 +317,7 @@ pub fn parse_named(
     rest: &str,
     registry: &CommandRegistry,
 ) -> Option<Result<CommandInvocation, ExCommandError>> {
-    let id = registry.id_by_name(name)?;
+    let id = registry.resolve(name)?;
     let entry = registry.lookup(id)?;
     Some(match entry.kind {
         CommandKind::ExCommand => parse_ex_command(registry, id, entry, name, rest, false),
@@ -558,329 +553,23 @@ fn ex_spec_for(
     registry.ex_command_spec(id)
 }
 
-/// Map a user-typed command word to the canonical name registered in
-/// the `CommandRegistry`. Aliases live here -- not as duplicate registry
-/// entries -- so that `:describe-command` and the command palette show
-/// one row per command, not five.
-fn expand_alias(cmd: &str) -> Option<&'static str> {
-    ALIAS_TABLE
-        .iter()
-        .find_map(|(short, canon)| (*short == cmd).then_some(*canon))
-}
-
-/// Single source of truth for the alias table. `aliases()` exposes it
-/// as a HashMap for tests and any future `:describe-aliases` view; the
-/// hot path uses the slice directly via `expand_alias`.
-static ALIAS_TABLE: &[(&str, &str)] = &[
-    ("w", "ex:write"),
-    ("write", "ex:write"),
-    ("q", "ex:quit"),
-    ("quit", "ex:quit"),
-    ("wq", "ex:write-quit"),
-    // WE.4: vim's `:wa` / `:wall`.
-    ("wa", "ex:write-all"),
-    ("wall", "ex:write-all"),
-    ("x", "ex:write-quit"),
-    // `:qa` quits the whole editor (every pane + tab), distinct from
-    // `:q` which closes a single pane unless it's the last one.
-    ("qa", "ex:quit-all"),
-    ("qall", "ex:quit-all"),
-    ("quitall", "ex:quit-all"),
-    // `:only` / `:on` -- close every pane except the active one
-    // (vim's `<C-w>o`). Pane axis of `:tabonly`.
-    ("only", "ex:only"),
-    ("on", "ex:only"),
-    // Pane splits + close (vim `:sp` / `:vs` / `:clo`).
-    ("split", "ex:split"),
-    ("sp", "ex:split"),
-    ("vsplit", "ex:vsplit"),
-    ("vsp", "ex:vsplit"),
-    ("vs", "ex:vsplit"),
-    ("close", "ex:close"),
-    ("clo", "ex:close"),
-    // ZP.2: `:zoom-pane` -- the non-destructive `:only`. One alias,
-    // the dashed namespaced form: no vim-tradition short, because
-    // the 1-2 letter slots are scarce and reserved for
-    // vim-canonical commands, and no bare `:zoom`, which a future
-    // font/UI scale command in the GPUI peer has the better claim on.
-    ("zoom-pane", "ex:zoom-pane"),
-    // `:redr[aw][!]` -- vim's ex form of `<C-l>`. `redr` is vim's own
-    // abbreviation, so it is a vim-canonical short, not a new one.
-    ("redraw", "ex:redraw"),
-    ("redr", "ex:redraw"),
-    ("noh", "ex:nohlsearch"),
-    ("nohl", "ex:nohlsearch"),
-    ("nohlsearch", "ex:nohlsearch"),
-    ("reg", "ex:registers"),
-    ("registers", "ex:registers"),
-    ("marks", "ex:marks"),
-    ("d", "ex:delete"),
-    ("delete", "ex:delete"),
-    ("pu", "ex:put"),
-    ("put", "ex:put"),
-    ("set", "ex:set"),
-    // T.9.b (2026-06-18): `:colorscheme` + the vim short `:colo`.
-    ("colorscheme", "ex:colorscheme"),
-    ("colo", "ex:colorscheme"),
-    ("setlocal", "ex:setlocal"),
-    ("sl", "ex:setlocal"),
-    ("setglobal", "ex:setglobal"),
-    ("sg", "ex:setglobal"),
-    ("e", "ex:edit"),
-    ("edit", "ex:edit"),
-    ("describe-command", "ex:describe-command"),
-    ("describe-buffer", "ex:describe-buffer"),
-    ("apropos", "ex:apropos"),
-    ("describe-key", "ex:describe-key"),
-    ("keymap", "ex:keymap"),
-    ("bn", "ex:bnext"),
-    ("bnext", "ex:bnext"),
-    ("bp", "ex:bprev"),
-    ("bprev", "ex:bprev"),
-    // Issue #29 (2026-05-22): tab management.
-    ("tabn", "ex:tabnext"),
-    ("tabnext", "ex:tabnext"),
-    ("tabp", "ex:tabprev"),
-    ("tabprev", "ex:tabprev"),
-    ("tabprevious", "ex:tabprev"),
-    ("tabN", "ex:tabprev"),
-    ("tabnew", "ex:tabnew"),
-    ("tabe", "ex:tabnew"),
-    ("tabedit", "ex:tabnew"),
-    ("tabc", "ex:tabclose"),
-    ("tabclose", "ex:tabclose"),
-    // Issue #40 / Terminal-mode T1 (2026-05-22).
-    ("term", "ex:terminal"),
-    ("terminal", "ex:terminal"),
-    ("tnew", "ex:terminal"),
-    // T4 (2026-05-25): `:tabterminal [cmd]` opens a fresh tab
-    // and lands a terminal in it. Sugar for `:tabnew | :terminal`.
-    ("tabterminal", "ex:tabterminal"),
-    ("tabterm", "ex:tabterminal"),
-    ("tabo", "ex:tabonly"),
-    ("tabonly", "ex:tabonly"),
-    ("tabm", "ex:tabmove"),
-    ("tabmove", "ex:tabmove"),
-    // `:ls` keeps vim/emacs's static text listing (`list-buffers`,
-    // `<C-x><C-b>`). `:buffers` and `:b` open the fuzzy buffer picker —
-    // consistent with `:files` opening the file picker; the picker is the
-    // interesting, actionable surface.
-    ("ls", "ex:buffers"),
-    ("buffers", "ex:buffer-picker"),
-    ("bd", "ex:bdelete"),
-    ("bdelete", "ex:bdelete"),
-    ("b", "ex:buffer-picker"),
-    // Picker entry points (Phase 4.x picker work). `:picker
-    // <source>` is the canonical surface; the per-source
-    // aliases (`:files`, `:recent`) ship for vim muscle
-    // memory and route through their dedicated effect.
-    ("picker", "ex:picker"),
-    ("files", "ex:files"),
-    ("files-refresh", "ex:files-refresh"),
-    ("recent", "ex:recent"),
-    ("history", "ex:history"),
-    ("Tree", "ex:filetree"),
-    ("tree", "ex:filetree"),
-    ("Filetree", "ex:filetree"),
-    ("filetree", "ex:filetree"),
-    ("TreeClose", "ex:filetree-close"),
-    ("FiletreeClose", "ex:filetree-close"),
-    ("filetree-close", "ex:filetree-close"),
-    // `:Oil` is oil.nvim's spelling; `:oil` matches `:tree` beside it.
-    ("Oil", "ex:oil"),
-    ("oil", "ex:oil"),
-    // IN.8b's LSP-independent formatter, so the generic name is honest.
-    ("format", "ex:format"),
-    ("reload-snippets", "ex:reload-snippets"),
-    ("describe-option", "ex:describe-option"),
-    // T.9.d (2026-06-18): theme-element / face introspection. Both the
-    // element-name and the emacs `face` framing route to the one
-    // command.
-    ("describe-element", "ex:describe-element"),
-    ("describe-face", "ex:describe-element"),
-    ("options", "ex:options"),
-    // PI.2: plugin-API introspection.
-    ("describe-plugin-api", "ex:describe-plugin-api"),
-    ("list-plugin-apis", "ex:list-plugin-apis"),
-    ("export-plugin-api", "ex:export-plugin-api"),
-    ("list-commands", "ex:list-commands"),
-    ("describe-plugin", "ex:describe-plugin"),
-    ("list-plugins", "ex:list-plugins"),
-    ("describe-events", "ex:describe-events"),
-    ("describe-event", "ex:describe-event"),
-    // CR.6 (2026-06-24): the diff/hunk commands no longer need aliases —
-    // `lattice_diff::install()` registers them under their plain canonical
-    // names (`diff`, `diffsplit`, `hunk-next`, …), so `:diff` resolves
-    // directly (the multibuffer pattern). No host `ex:diff*` shim remains.
-    ("list-modes", "ex:list-modes"),
-    ("describe-mode", "ex:describe-mode"),
-    // DAM.1: `describe-active-modes`, deliberately NOT
-    // `describe-modes` — the shorter name is a prefix-sibling of
-    // `describe-mode` and would break its `<Tab>` completion.
-    ("describe-active-modes", "ex:describe-active-modes"),
-    ("describe-bindings", "ex:describe-bindings"),
-    (
-        "describe-option-resolution",
-        "ex:describe-option-resolution",
-    ),
-    ("tutor", "ex:tutor"),
-    ("Tutor", "ex:tutor"),
-    ("tutor-next", "ex:tutor-next"),
-    ("tutor-next-section", "ex:tutor-next-section"),
-    ("tutor-prev-section", "ex:tutor-prev-section"),
-    ("tutor-fireworks", "ex:tutor-fireworks"),
-    ("tutor-prev", "ex:tutor-prev"),
-    ("hover", "ex:hover"),
-    ("HoverClose", "ex:hover-close"),
-    ("h", "ex:help"),
-    ("help", "ex:help"),
-    // K.3.1 (2026-06-02): emacs-style canonical name for the
-    // help-for-help entry point. Same effect as `:help` — the
-    // <C-h>-prefix bindings (`<C-h><C-h>` / `<C-h>?`) wire here
-    // per the K.3 help-prefix slice plan.
-    ("help-for-help", "ex:help"),
-    ("diagnostics", "ex:diagnostics"),
-    ("diag", "ex:diagnostics"),
-    ("diag-next", "ex:diag-next"),
-    ("dnext", "ex:diag-next"),
-    ("diag-prev", "ex:diag-prev"),
-    ("dprev", "ex:diag-prev"),
-    // CM.2 / CM.7 (2026-07-22): `:cnext`/`:cn`/`:cprev`/`:cp` repointed
-    // from `ex:diag-*` to the error-list family. Error-list commands touch
-    // ONLY the error list (no diagnostic fallback — dedicated
-    // `]d`/`[d` + `:diag-*` own diagnostics); an empty list echoes
-    // `no error list`, matching vim's `E42: No Errors`.
-    // naming-2026-07-22: readable canonical names (`next-error`, emacs
-    // vocabulary) lead; the vim `:c*` spellings are aliases onto them.
-    ("cnext", "next-error"),
-    ("cn", "next-error"),
-    ("cprev", "previous-error"),
-    ("cp", "previous-error"),
-    ("cc", "error"),
-    // The error picker (`:error`; parallel to `:diagnostics`).
-    ("clist", "error-list"),
-    ("cl", "error-list"),
-    ("cfirst", "first-error"),
-    ("crewind", "first-error"),
-    ("cr", "first-error"),
-    ("clast", "last-error"),
-    // File-level traversal.
-    ("cnextfile", "next-error-file"),
-    ("cnf", "next-error-file"),
-    ("cprevfile", "previous-error-file"),
-    ("cpf", "previous-error-file"),
-    // The grouped *problems* multibuffer (`:problems`; vim `:copen`/`:cclose`).
-    ("copen", "problems"),
-    ("cclose", "problems-close"),
-    // LSP commands. Naming convention:
-    //
-    // 1. Dashed canonical only. Every LSP-coupled command has
-    //    exactly one user-facing form -- the explicit `lsp-*`
-    //    dashed name that tracks the canonical `ex:lsp-*` id.
-    //    Generic names (`format`, `rename`, `complete`,
-    //    `signature-help`, `code-actions`, `format-range`) are
-    //    NOT registered as LSP aliases. They imply genericness
-    //    -- a non-LSP `:format` could come from rustfmt-direct,
-    //    a project formatter, treesitter, etc. -- and silently
-    //    no-op when no LSP server (or no server with the
-    //    relevant capability) is attached. The explicit
-    //    `lsp-` prefix makes the dependency visible at the
-    //    cmdline and reserves the generic names for future
-    //    non-LSP implementations.
-    //
-    // 2. No collapsed forms (`lspformat`, `lspcodeaction`,
-    //    `signaturehelp`, ...). They duplicate the dashed
-    //    canonical with no visual benefit.
-    //
-    // 3. No vim-style 1-2 letter shortcuts for LSP commands.
-    //    Vim shorts (`cn`, `cp`, `bn`, `bp`, etc.) come from
-    //    decades of vim tradition tied to specific commands
-    //    (`:cnext` etc.). LSP didn't exist when those were
-    //    canonised, so any 1-2 letter LSP shortcut would be
-    //    novel -- and `fmt` / `rn` / `ca` are too generic to
-    //    earn that scarcity. If the user-config alias
-    //    mechanism eventually lands (slice 8.h's WIT-shaped
-    //    plugin / init.rs API), users / plugins can add their
-    //    own personal shortcuts.
-    ("messages", "ex:messages"),
-    ("msg", "ex:messages"),
-    ("lsp-log", "ex:lsp-log"),
-    ("lsp-trace", "ex:lsp-trace"),
-    ("lsp-trace-log", "ex:lsp-trace-log"),
-    ("lsp-status", "ex:lsp-status"),
-    // LR.2: the editable references view (the picker stays on `gr`).
-    ("lsp-references", "ex:lsp-references"),
-    // EP.6: references into the error list, on demand.
-    (
-        "lsp-references-to-error-list",
-        "ex:lsp-references-to-error-list",
-    ),
-    // EP.4: exactly one alias — dashed + `lsp-` namespaced. No
-    // collapsed form, no generic `diagnostics` alias.
-    (
-        "lsp-diagnostics-to-error-list",
-        "ex:lsp-diagnostics-to-error-list",
-    ),
-    ("lsp-server-log", "ex:lsp-server-log"),
-    ("lsp-restart", "ex:lsp-restart"),
-    ("lsp-progress-cancel", "ex:lsp-progress-cancel"),
-    ("lsp-expand-region", "ex:lsp-expand-region"),
-    ("lsp-shrink-region", "ex:lsp-shrink-region"),
-    ("lsp-log-level", "ex:lsp-log-level"),
-    ("lsp-log-clear", "ex:lsp-log-clear"),
-    // Navigation pickers (Phase 4.2.e / 4.2.f).
-    ("lsp-symbols", "ex:lsp-symbols"),
-    ("lsp-workspace-symbol", "ex:lsp-workspace-symbol"),
-    // 4.5.a -- call hierarchy.
-    ("lsp-incoming-calls", "ex:lsp-incoming-calls"),
-    ("lsp-outgoing-calls", "ex:lsp-outgoing-calls"),
-    // 4.5.b -- type hierarchy.
-    ("lsp-supertypes", "ex:lsp-supertypes"),
-    ("lsp-subtypes", "ex:lsp-subtypes"),
-    // 4.5.g -- moniker (cross-project symbol id).
-    ("lsp-moniker", "ex:lsp-moniker"),
-    // 4.5.d -- code lens picker.
-    ("lsp-code-lens", "ex:lsp-code-lens"),
-    // 4.5.e -- color presentation picker.
-    ("lsp-color-presentation", "ex:lsp-color-presentation"),
-    // Phase 4.3 edits.
-    ("lsp-format", "ex:lsp-format"),
-    ("lsp-format-range", "ex:lsp-format-range"),
-    ("lsp-signature-help", "ex:lsp-signature-help"),
-    ("lsp-complete", "ex:lsp-complete"),
-    ("lsp-rename", "ex:lsp-rename"),
-    ("lsp-code-action", "ex:lsp-code-action"),
-    ("cd", "ex:cd"),
-    ("chdir", "ex:cd"),
-    ("pwd", "ex:pwd"),
-    // PR.2. Dashed, not collapsed, and no 1-2 letter short: those slots
-    // are scarce and reserved for vim-canonical commands.
-    ("project-root", "ex:project-root"),
-];
-
 /// Built-in aliases as a `(short, canonical)` map. Exposed for tests
 /// and any future `:describe-aliases` view.
 pub fn aliases() -> HashMap<&'static str, &'static str> {
-    ALIAS_TABLE.iter().copied().collect()
+    lattice_grammar::ex_aliases::table()
+        .iter()
+        .copied()
+        .collect()
 }
 
-/// Resolve a user-typed command spelling against the registry,
-/// trying the canonical form first then falling back to the alias
-/// table. Mirrors [`parse`]'s two-stage resolution so introspection
-/// (`:describe-command`, `:apropos`) accepts both forms a user can
-/// type at `:` (canonical `ex:write` or alias `w` / `write`).
-///
-/// Relocated to `lattice-host` in 5.5.F.2 alongside the
-/// `:describe-command` builder that depends on it.
+/// Resolve a user-typed command spelling against the registry: the
+/// canonical form (`ex:write`) or an alias (`w`, `write`), as [`parse`]
+/// does, so introspection (`:describe-command`, `:apropos`) accepts both.
 pub fn resolve_command_name_or_alias(
     registry: &lattice_grammar::CommandRegistry,
     name: &str,
 ) -> Option<lattice_grammar::CommandId> {
-    if let Some(id) = registry.id_by_name(name) {
-        return Some(id);
-    }
-    let canonical = aliases().get(name).copied()?;
-    registry.id_by_name(canonical)
+    registry.resolve(name)
 }
 
 /// Reverse map of the alias table: for each canonical name, the
@@ -894,11 +583,7 @@ pub fn resolve_command_name_or_alias(
 /// any alias map to themselves -- the canonical IS the user-facing
 /// form.
 pub fn preferred_alias_for(canonical: &str) -> Option<&'static str> {
-    ALIAS_TABLE
-        .iter()
-        .filter(|(_, c)| *c == canonical)
-        .map(|(short, _)| *short)
-        .max_by_key(|s| s.len())
+    lattice_grammar::ex_aliases::preferred_alias_for(canonical)
 }
 
 /// `:g/pattern/body` and `:v/pattern/body`. Produces a registered-

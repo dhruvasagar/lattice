@@ -442,10 +442,12 @@ record command-ref {
 
 A command for the host to run, by name, with its arguments.
 
-OB.3a: `id` must be a command's registered name, exactly — no alias, no
-ex-line syntax — and one a plugin may run: a command a plugin
-registered, or an editor command opened to plugins. Anything else is
-refused with a warning to the user. The same holds wherever a plugin
+`id` must be a command's registered name or an ex alias of one
+(`terminal` for `ex:terminal`; never ex-line syntax), and one a plugin
+may run: a command a plugin registered, or an editor command opened to
+plugins. `terminal` is open bare; with arguments it runs them, which
+takes `proc:spawn`. Anything else is refused with a warning to the
+user. The same holds wherever a plugin
 names a command: `confirm`'s `yes-action`, `open-prompt`'s
 `on-submit-action`, `open-picker`'s `fill-action`, a picker row's
 routing or `delete-command`, a transient row. The user's `init.rs` is

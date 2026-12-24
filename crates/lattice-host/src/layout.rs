@@ -209,10 +209,11 @@ impl Editor {
     fn run_command_here(&mut self, line: &str, out: &mut crate::dispatch::DispatchOutcome) {
         let mut inner = crate::dispatch::DispatchOutcome::default();
         // The name runs THAT command, as `invoke-command` does: a plugin's
-        // layout was checked by this name, so the line's own syntax must not
-        // choose another (a `g` read as `:global`). A name that is not
-        // registered (an alias such as `e`) never comes from a plugin, whose
-        // boundary refuses one, and is parsed as a line.
+        // layout was checked by this name, resolved as `parse_named`
+        // resolves it (an alias such as `Tree` included), so the line's own
+        // syntax must not choose another (a `g` read as `:global`). A name
+        // that resolves to nothing never comes from a plugin, whose boundary
+        // refuses one, and is parsed as a line.
         let (name, rest) = lattice_core::ui::layout::command_parts(line);
         let registry = self.registry.load_full();
         match crate::excommand::parse_named(name, rest, &registry) {

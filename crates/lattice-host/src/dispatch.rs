@@ -10935,7 +10935,7 @@ impl Editor {
             );
             return;
         };
-        let Some(cmd_id) = cmd_reg.load().id_by_name(&on_submit_action) else {
+        let Some(cmd_id) = cmd_reg.load().resolve(&on_submit_action) else {
             self.set_message(
                 EchoLevel::Error,
                 format!("prompt: unknown action `{on_submit_action}`"),
@@ -11278,7 +11278,7 @@ impl Editor {
                     );
                     return;
                 };
-                let Some(cmd_id) = cmd_reg.load().id_by_name(&command) else {
+                let Some(cmd_id) = cmd_reg.load().resolve(&command) else {
                     // Named, not silent. A picked value that vanishes with no
                     // message is indistinguishable from a picker that did
                     // nothing, and the fix — a command that is not registered
@@ -11846,7 +11846,7 @@ impl Editor {
         let query = picker.query.clone();
         let selected = picker.selected;
 
-        let Some(cmd_id) = self.registry.load().id_by_name(&command) else {
+        let Some(cmd_id) = self.registry.load().resolve(&command) else {
             // Named, not silent. A declared verb that is not registered is a
             // plugin that failed to load, and only this message can point at
             // it — the row simply staying put is indistinguishable from a key
@@ -39588,7 +39588,7 @@ impl Editor {
             );
             return Vec::new();
         };
-        let Some(cmd_id) = cmd_reg.load().id_by_name(&yes_action) else {
+        let Some(cmd_id) = cmd_reg.load().resolve(&yes_action) else {
             self.set_message(
                 EchoLevel::Error,
                 format!("confirm: unknown action `{yes_action}`"),
@@ -39597,7 +39597,7 @@ impl Editor {
         };
         let no_id = match no_action {
             None => None,
-            Some(name) => match cmd_reg.load().id_by_name(&name) {
+            Some(name) => match cmd_reg.load().resolve(&name) {
                 Some(id) => Some(id),
                 // A question whose no cannot be answered is not asked: `n`
                 // would do nothing where the asker expects it to act.
@@ -45535,7 +45535,7 @@ impl Editor {
         id: &str,
         args: lattice_grammar::Args,
     ) -> DispatchOutcome {
-        let action = self.registry.load().id_by_name(id).filter(|cid| {
+        let action = self.registry.load().resolve(id).filter(|cid| {
             self.registry
                 .load()
                 .lookup(*cid)
@@ -45558,9 +45558,10 @@ impl Editor {
         match crate::excommand::parse_named(id, rest.trim(), &registry) {
             Some(Ok(inv)) => self.dispatch_invocation(inv, &mut inner),
             Some(Err(err)) => self.set_message(EchoLevel::Error, err.to_string()),
-            // Not a registered name: an alias (`w`) from a native caller, which
-            // the full line parser resolves. A plugin's never arrives here —
-            // the boundary refuses a name that is not registered.
+            // Neither a registered name nor an alias of one: a native
+            // caller's line (`w!`), which the full line parser reads. A
+            // plugin's never arrives here: the boundary resolves its name as
+            // `resolve` does, and refuses one that resolves to nothing.
             None => self.execute_ex_line(&ex_line_with_args(id, &args), &mut inner),
         }
         inner

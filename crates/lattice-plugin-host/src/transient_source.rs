@@ -102,7 +102,7 @@ pub fn spec_from_wit(
                             source: None,
                         },
                         WitItemKind::Action(action) => {
-                            let Some(command) = commands.id_by_name(&action.command) else {
+                            let Some(command) = commands.resolve(&action.command) else {
                                 // `debug!` and not `warn!`: this fires per row
                                 // of a menu the user just opened, and the row
                                 // simply not being there is the visible signal.

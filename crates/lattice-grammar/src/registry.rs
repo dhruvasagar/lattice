@@ -1520,7 +1520,7 @@ impl CommandRegistry {
                 args_schema,
                 source,
                 latency_class: crate::command::LatencyClass::Reflex,
-                plugin_invokable: false,
+                plugin_access: crate::command::PluginAccess::Closed,
             },
             registration: CommandRegistration::Motion(spec),
         });
@@ -1553,7 +1553,7 @@ impl CommandRegistry {
                 args_schema,
                 source,
                 latency_class: crate::command::LatencyClass::Reflex,
-                plugin_invokable: false,
+                plugin_access: crate::command::PluginAccess::Closed,
             },
             registration: CommandRegistration::Operator(spec),
         });
@@ -1591,7 +1591,7 @@ impl CommandRegistry {
                 args_schema,
                 source,
                 latency_class: crate::command::LatencyClass::Reflex,
-                plugin_invokable: false,
+                plugin_access: crate::command::PluginAccess::Closed,
             },
             registration: CommandRegistration::TextObject(spec),
         });
@@ -1630,7 +1630,7 @@ impl CommandRegistry {
                 args_schema,
                 source,
                 latency_class: spec.latency_class,
-                plugin_invokable: false,
+                plugin_access: crate::command::PluginAccess::Closed,
             },
             registration: CommandRegistration::ExCommand(spec),
         });
@@ -1667,7 +1667,7 @@ impl CommandRegistry {
                 args_schema,
                 source,
                 latency_class: crate::command::LatencyClass::Reflex,
-                plugin_invokable: false,
+                plugin_access: crate::command::PluginAccess::Closed,
             },
             registration: CommandRegistration::Action(spec),
         });
@@ -1832,12 +1832,26 @@ impl CommandRegistry {
     ///
     /// `false` when no command is registered under `name`.
     pub fn allow_plugin_invocation(&mut self, name: &str) -> bool {
+        self.set_plugin_access(name, crate::command::PluginAccess::Open)
+    }
+
+    /// Open `name` to plugins bare, for a command whose arguments are a
+    /// program it runs (`:terminal`). Bare, it does what a plugin could
+    /// already ask for (the user's own shell); with arguments the plugin host
+    /// asks for the right to spawn a process, as it does for any other.
+    ///
+    /// `false` when no command is registered under `name`.
+    pub fn allow_plugin_invocation_spawning(&mut self, name: &str) -> bool {
+        self.set_plugin_access(name, crate::command::PluginAccess::SpawnsWithArgs)
+    }
+
+    fn set_plugin_access(&mut self, name: &str, access: crate::command::PluginAccess) -> bool {
         let Some(id) = self.by_name.get(name).copied() else {
             return false;
         };
         self.by_id
             .get_mut(&id)
-            .map(|entry| entry.spec.plugin_invokable = true)
+            .map(|entry| entry.spec.plugin_access = access)
             .is_some()
     }
 
@@ -1858,6 +1872,15 @@ impl CommandRegistry {
     /// `id_by_name("action:…")` at mode activation).
     pub fn id_by_name(&self, name: &str) -> Option<CommandId> {
         self.by_name.get(name).copied()
+    }
+
+    /// The command a user-typed `name` runs: the one registered under it,
+    /// else the one its ex alias stands for (`w`, `terminal`, `Tree`; see
+    /// [`crate::ex_aliases`]). Every reader that takes a name from outside
+    /// resolves it here, so a name checked is the name run.
+    pub fn resolve(&self, name: &str) -> Option<CommandId> {
+        self.id_by_name(name)
+            .or_else(|| self.id_by_name(crate::ex_aliases::canonical(name)?))
     }
 
     pub(crate) fn entry(&self, id: CommandId) -> Option<&CommandEntry> {
@@ -2085,6 +2108,52 @@ mod tests {
             !reg.lookup(native).unwrap().plugin_may_invoke(),
             "still closed"
         );
+    }
+
+    /// A user-typed name resolves as registered, else through its ex alias:
+    /// the one resolution every reader of a name shares.
+    #[test]
+    fn a_name_resolves_as_registered_then_as_an_alias() {
+        let mut reg = CommandRegistry::new();
+        let terminal = reg.register_action("ex:terminal", "", noop_action());
+        let shadow = reg.register_action("tnew", "", noop_action());
+        assert_eq!(reg.resolve("ex:terminal"), Some(terminal));
+        assert_eq!(reg.resolve("terminal"), Some(terminal), "an alias");
+        assert_eq!(reg.resolve("tnew"), Some(shadow), "registered wins");
+        assert_eq!(reg.resolve("w"), None, "an alias of nothing registered");
+        assert_eq!(reg.resolve("nope"), None);
+    }
+
+    /// The natives the builtins open: the viewers, open with any
+    /// arguments; `:terminal`, open bare; the rest closed.
+    #[test]
+    fn the_builtins_open_the_viewers_and_a_bare_terminal() {
+        use crate::command::PluginAccess;
+        let mut reg = CommandRegistry::new();
+        let _ = crate::ex_commands::populate(&mut reg);
+        let access = |name: &str| reg.lookup_by_name(name).map(|spec| spec.plugin_access);
+        for name in [
+            "ex:filetree",
+            "ex:oil",
+            "ex:messages",
+            "ex:help",
+            "ex:lsp-log",
+            "ex:lsp-trace-log",
+        ] {
+            assert_eq!(access(name), Some(PluginAccess::Open), "{name}");
+        }
+        for name in ["ex:terminal", "ex:tabterminal"] {
+            assert_eq!(access(name), Some(PluginAccess::SpawnsWithArgs), "{name}");
+        }
+        for name in [
+            "ex:set",
+            "ex:edit",
+            "ex:write",
+            "ex:quit",
+            "ex:filetree-close",
+        ] {
+            assert_eq!(access(name), Some(PluginAccess::Closed), "{name}");
+        }
     }
 
     fn dummy_motion() -> MotionSpec {

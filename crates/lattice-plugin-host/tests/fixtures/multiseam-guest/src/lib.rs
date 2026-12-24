@@ -227,6 +227,14 @@ impl Guest for Component {
             &spec(),
             53,
         );
+        // List a directory from the sync grammar seam. Args `"<dir>"`; echoes
+        // the file names, `,`-joined, or the host's error text.
+        grammar::register_action(
+            "multiseam-list-dir",
+            "list a directory's files from the sync grammar seam",
+            &spec(),
+            55,
+        );
         // Write a file from the sync grammar seam. Args `"<path>\n<text>"`;
         // echoes `wrote` or the host's error text.
         grammar::register_action(
@@ -759,6 +767,28 @@ impl GrammarCallbacks for Component {
                     text,
                 })])
                 // @end-example
+            }
+            55 => {
+                let dir = match &ctx.args {
+                    Args::String(s) => s.clone(),
+                    other => {
+                        return Err(format!("multiseam: list-dir wants a path, got {other:?}"));
+                    }
+                };
+                // @example host-services.list-dir: List the files directly in a directory, by name
+                let text = match host_services::list_dir(&dir) {
+                    Ok(paths) => paths
+                        .iter()
+                        .filter_map(|p| p.rsplit(['/', '\\']).next())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    Err(e) => format!("error: {e}"),
+                };
+                // @end-example
+                Ok(vec![Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text,
+                })])
             }
             50 => {
                 let path = match &ctx.args {

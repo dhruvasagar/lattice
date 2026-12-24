@@ -1617,6 +1617,12 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
         host_services::walk_within_grant(&self.grant, &root)
     }
 
+    /// `list-dir`: one directory's files, `walk`'s gate without its picker
+    /// policy. Gate + logic in [`host_services::list_within_grant`].
+    fn list_dir(&mut self, dir: String) -> Result<Vec<String>, String> {
+        host_services::list_within_grant(&self.grant, &dir)
+    }
+
     /// OC.5a `read-file`: the read that works on every seam, including the
     /// synchronous grammar dispatch path where the guest's own WASI view
     /// panics rather than reads. Gate + logic in

@@ -163,3 +163,49 @@ fn a_write_the_boundary_would_deny_is_reported_before_it_is_tried() {
     };
     assert!(text.starts_with("error: write denied"), "{text}");
 }
+
+fn list_via_guest(caps: Vec<Capability>, dir: &Path) -> Option<String> {
+    run_via_guest("multiseam-list-dir", caps, dir)
+}
+
+/// `list-dir` names a directory's own files: a dotfile and a linked file
+/// included, a subdirectory and what is under it not, and an ignore file
+/// not consulted.
+#[test]
+fn list_dir_names_a_directorys_own_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let layouts = dir.path().join("layouts");
+    std::fs::create_dir_all(layouts.join("sub")).unwrap();
+    std::fs::write(layouts.join("b.toml"), "").unwrap();
+    std::fs::write(layouts.join(".a.toml"), "").unwrap();
+    std::fs::write(layouts.join("sub").join("c.toml"), "").unwrap();
+    std::fs::write(layouts.join(".gitignore"), "*\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(layouts.join("b.toml"), layouts.join("d.toml")).unwrap();
+    let caps = vec![Capability::FsRead(dir.path().to_path_buf())];
+    let Some(text) = list_via_guest(caps, &layouts) else {
+        eprintln!("SKIP: multiseam fixture not built");
+        return;
+    };
+    let expected = if cfg!(unix) {
+        ".a.toml,.gitignore,b.toml,d.toml"
+    } else {
+        ".a.toml,.gitignore,b.toml"
+    };
+    assert_eq!(text, expected);
+}
+
+/// A directory that is not there holds no files; one outside the grant is
+/// refused, whether or not it exists.
+#[test]
+fn list_dir_is_empty_for_a_missing_directory_and_refused_outside_the_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = || vec![Capability::FsRead(dir.path().join("granted"))];
+    let Some(text) = list_via_guest(caps(), &dir.path().join("granted").join("none")) else {
+        eprintln!("SKIP: multiseam fixture not built");
+        return;
+    };
+    assert_eq!(text, "");
+    let text = list_via_guest(caps(), dir.path()).unwrap();
+    assert!(text.starts_with("error: fs list denied"), "{text}");
+}

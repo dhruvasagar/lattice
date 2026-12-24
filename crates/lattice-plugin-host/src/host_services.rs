@@ -395,6 +395,39 @@ pub(crate) fn read_within_grant(grant: &CapabilityGrant, path: &str) -> Result<S
     }
 }
 
+/// The most files [`list_within_grant`] returns.
+const LIST_DIR_LIMIT: usize = 1000;
+
+/// Capability-gated listing of one directory's files: `walk`'s gate, none of
+/// its picker policy, and no descent. A missing directory is an empty list.
+pub(crate) fn list_within_grant(grant: &CapabilityGrant, dir: &str) -> Result<Vec<String>, String> {
+    let dir_path = PathBuf::from(dir);
+    if !grant_permits_walk(grant, &dir_path) {
+        tracing::info!(
+            path = %dir_path.display(),
+            "host-services list-dir denied: outside the plugin's fs grant"
+        );
+        return Err(format!(
+            "fs list denied: '{dir}' is outside the plugin's granted paths{}",
+            project_hint(grant, &dir_path)
+        ));
+    }
+    let entries = match std::fs::read_dir(&dir_path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("fs list failed: '{dir}': {e}")),
+    };
+    let mut files: Vec<String> = entries
+        .filter_map(Result::ok)
+        // `Path::is_file` follows a link, so a linked file is listed.
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.path().to_str().map(str::to_string))
+        .take(LIST_DIR_LIMIT)
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
 /// Capability-gated workspace walk (host-side, §5). Returns absolute UTF-8 paths
 /// under `root`, applying the native file-picker policy (bounded entry count;
 /// skips `.git`/`target`/`node_modules`/`dist`/`.cache` and dotfiles) so a plugin

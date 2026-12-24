@@ -2281,6 +2281,31 @@
           ]
         },
         {
+          "name": "list-dir",
+          "display_name": "list-dir",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "dir",
+              "type": "string"
+            }
+          ],
+          "result": "result<list<string>, string>",
+          "signature": "list-dir: func(dir: string) -> result<list<string>, string>",
+          "doc": "The files directly in `dir`, as absolute UTF-8 paths, sorted: a\ndirectory's own entries, for a plugin that keeps a few files of its\nown there (its layouts, its templates) rather than searching a tree.\n\nUnlike `walk`, no picker policy applies: a dotfile is listed, an\nignore file is not consulted, and a symbolic link is listed when what\nit points at is a file (reading it is still checked against the grant\nby where it leads). Subdirectories are not listed or entered. A\ndirectory that is not there holds no files, so it answers an empty\nlist; at most 1000 files are listed.\n\nCapability-gated as `walk` is: `dir` must lie within one of the\nplugin's `fs:read` (or `fs:write`) grants, else `err`.",
+          "examples": [
+            {
+              "id": "multiseam-guest:host-services.list-dir",
+              "caption": "List the files directly in a directory, by name",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let text = match host_services::list_dir(&dir) {\n    Ok(paths) => paths\n        .iter()\n        .filter_map(|p| p.rsplit(['/', '\\\\']).next())\n        .collect::<Vec<_>>()\n        .join(\",\"),\n    Err(e) => format!(\"error: {e}\"),\n};"
+            }
+          ]
+        },
+        {
           "name": "local-utc-offset-seconds",
           "display_name": "local-utc-offset-seconds",
           "kind": "freestanding",

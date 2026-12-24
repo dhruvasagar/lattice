@@ -107,6 +107,21 @@ interface host-services {
     /// the guest's WASI view, has ambient authority the grant must bound.
     walk: func(root: string) -> result<list<string>, string>;
 
+    /// The files directly in `dir`, as absolute UTF-8 paths, sorted: a
+    /// directory's own entries, for a plugin that keeps a few files of its
+    /// own there (its layouts, its templates) rather than searching a tree.
+    ///
+    /// Unlike `walk`, no picker policy applies: a dotfile is listed, an
+    /// ignore file is not consulted, and a symbolic link is listed when what
+    /// it points at is a file (reading it is still checked against the grant
+    /// by where it leads). Subdirectories are not listed or entered. A
+    /// directory that is not there holds no files, so it answers an empty
+    /// list; at most 1000 files are listed.
+    ///
+    /// Capability-gated as `walk` is: `dir` must lie within one of the
+    /// plugin's `fs:read` (or `fs:write`) grants, else `err`.
+    list-dir: func(dir: string) -> result<list<string>, string>;
+
     /// OA.23: where a line of a MULTIBUFFER came from.
     ///
     /// A multibuffer composes excerpts of other files, so a guest acting on a

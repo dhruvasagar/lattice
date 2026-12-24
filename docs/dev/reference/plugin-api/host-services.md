@@ -29,7 +29,7 @@ does — a bounded `walk` covers the fuzzy-finder.
 - [`position`](types.md#record-position) from [`types`](types.md)
 - [`effect`](types.md#variant-effect) from [`types`](types.md)
 
-## Functions (39)
+## Functions (40)
 
 ### `buffer-text`
 
@@ -470,6 +470,39 @@ let outcome = match host_services::http_download(url, sha256, dest) {
     Err(e) => format!("download:err({e})"),
 };
 record(&outcome);
+```
+
+### `list-dir`
+
+```wit
+list-dir: func(dir: string) -> result<list<string>, string>
+```
+
+The files directly in `dir`, as absolute UTF-8 paths, sorted: a
+directory's own entries, for a plugin that keeps a few files of its
+own there (its layouts, its templates) rather than searching a tree.
+
+Unlike `walk`, no picker policy applies: a dotfile is listed, an
+ignore file is not consulted, and a symbolic link is listed when what
+it points at is a file (reading it is still checked against the grant
+by where it leads). Subdirectories are not listed or entered. A
+directory that is not there holds no files, so it answers an empty
+list; at most 1000 files are listed.
+
+Capability-gated as `walk` is: `dir` must lie within one of the
+plugin's `fs:read` (or `fs:write`) grants, else `err`.
+
+**Example — List the files directly in a directory, by name** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let text = match host_services::list_dir(&dir) {
+    Ok(paths) => paths
+        .iter()
+        .filter_map(|p| p.rsplit(['/', '\\']).next())
+        .collect::<Vec<_>>()
+        .join(","),
+    Err(e) => format!("error: {e}"),
+};
 ```
 
 ### `local-utc-offset-seconds`

@@ -8025,7 +8025,7 @@
           "name": "pane-content",
           "kind": "variant",
           "doc": "What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.",
-          "definition": "variant pane-content {\n    existing(u32),\n    buffer(buffer-ref),\n    file(string),\n    command(string),\n    empty,\n}",
+          "definition": "variant pane-content {\n    existing(u32),\n    buffer(buffer-ref),\n    file(string),\n    command(string),\n    synthetic(open-synthetic-buffer-payload),\n    empty,\n}",
           "members": [
             {
               "name": "existing",
@@ -8046,6 +8046,11 @@
               "name": "command",
               "type": "string",
               "doc": "An ex-command run with the pane focused once the layout is on\nscreen: whatever buffer it opens is the pane's."
+            },
+            {
+              "name": "synthetic",
+              "type": "open-synthetic-buffer-payload",
+              "doc": "A named synthetic buffer, with `open-synthetic-buffer`'s fields\nand meaning: made and seeded if it is not there, shown if it is.\nA mode's own view in a pane the layout chose for it."
             },
             {
               "name": "empty",

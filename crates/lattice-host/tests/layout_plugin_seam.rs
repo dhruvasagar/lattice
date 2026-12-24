@@ -20,13 +20,15 @@ fn editor() -> Editor {
 /// only a rule can put it anywhere else.
 fn show(e: &mut Editor, name: &str, source: &str) {
     e.handle_effect(Effect::DisplayBuffer {
-        content: Box::new(DisplayContent::Synthetic {
-            name: name.to_string(),
-            mode_id: "text-mode".to_string(),
-            content: Some(format!("{name}\n")),
-            cursor: None,
-            activate_minor: None,
-        }),
+        content: Box::new(DisplayContent::Synthetic(
+            lattice_core::ui::display::SyntheticBuffer {
+                name: name.to_string(),
+                mode_id: "text-mode".to_string(),
+                content: Some(format!("{name}\n")),
+                cursor: None,
+                activate_minor: None,
+            },
+        )),
         source: DisplaySource::new(source),
         placement: Placement::ActivePane,
     });

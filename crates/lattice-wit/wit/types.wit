@@ -1191,6 +1191,10 @@ interface types {
         /// An ex-command run with the pane focused once the layout is on
         /// screen: whatever buffer it opens is the pane's.
         command(string),
+        /// A named synthetic buffer, with `open-synthetic-buffer`'s fields
+        /// and meaning: made and seeded if it is not there, shown if it is.
+        /// A mode's own view in a pane the layout chose for it.
+        synthetic(open-synthetic-buffer-payload),
         /// An empty buffer, as `:new` makes.
         empty,
     }

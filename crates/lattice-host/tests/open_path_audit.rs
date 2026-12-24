@@ -278,13 +278,15 @@ async fn a_producers_output_elsewhere_is_host_chosen() {
     let mut ruled = editor();
     send_to_a_tab(&mut ruled, by_source("llm.chat"));
     ruled.handle_effect(Effect::DisplayBuffer {
-        content: Box::new(lattice_core::ui::display::DisplayContent::Synthetic {
-            name: "*chat*".to_string(),
-            mode_id: MODE.to_string(),
-            content: Some("hi\n".to_string()),
-            cursor: None,
-            activate_minor: None,
-        }),
+        content: Box::new(lattice_core::ui::display::DisplayContent::Synthetic(
+            lattice_core::ui::display::SyntheticBuffer {
+                name: "*chat*".to_string(),
+                mode_id: MODE.to_string(),
+                content: Some("hi\n".to_string()),
+                cursor: None,
+                activate_minor: None,
+            },
+        )),
         source: lattice_core::ui::display::DisplaySource::new("llm.chat"),
         placement: Placement::Split {
             orientation: lattice_core::ui::pane::SplitOrientation::Vertical,

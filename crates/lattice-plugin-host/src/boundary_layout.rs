@@ -191,6 +191,9 @@ fn content_to_wit(c: &PaneContent) -> Result<WitPaneContent, String> {
                 .to_string(),
         ),
         PaneContent::Command(line) => WitPaneContent::Command(line.clone()),
+        PaneContent::Synthetic(buffer) => {
+            WitPaneContent::Synthetic(crate::boundary_effect::synthetic_to_wit(buffer))
+        }
         PaneContent::Empty => WitPaneContent::Empty,
     })
 }
@@ -206,6 +209,9 @@ fn content_from_wit(c: WitPaneContent) -> PaneContent {
         }
         WitPaneContent::File(path) => PaneContent::File(path.into()),
         WitPaneContent::Command(line) => PaneContent::Command(line),
+        WitPaneContent::Synthetic(payload) => {
+            PaneContent::Synthetic(crate::boundary_effect::synthetic_from_wit(payload))
+        }
         WitPaneContent::Empty => PaneContent::Empty,
     }
 }
@@ -491,6 +497,18 @@ mod tests {
                             size: None,
                             node: NodeSpec::Pane(PaneSpec::new(PaneContent::Existing(PaneId(4)))),
                         },
+                        SizedNode {
+                            size: None,
+                            node: NodeSpec::Pane(PaneSpec::new(PaneContent::Synthetic(
+                                lattice_core::ui::display::SyntheticBuffer {
+                                    name: "*held*".into(),
+                                    mode_id: "held-mode".into(),
+                                    content: Some("text\n".into()),
+                                    cursor: Some(lattice_protocol::position::Position::new(1, 0)),
+                                    activate_minor: Some("minor-mode".into()),
+                                },
+                            ))),
+                        },
                     ],
                 },
             }],
@@ -498,8 +516,8 @@ mod tests {
         let wit = layout_to_wit(&spec).unwrap();
         assert_eq!(
             wit[0].nodes.len(),
-            6,
-            "root, tree, inner split, two panes, existing"
+            7,
+            "root, tree, inner split, two panes, existing, synthetic"
         );
         assert_eq!(layout_from_wit(wit).unwrap(), spec);
     }

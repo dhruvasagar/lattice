@@ -279,6 +279,57 @@ async fn a_pane_may_name_the_buffer_already_showing() {
     assert!(!text.contains("cannot show"), "{text}");
 }
 
+fn synthetic(name: &str, content: &str) -> PaneContent {
+    PaneContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
+        name: name.to_string(),
+        mode_id: "plugin-output-mode".to_string(),
+        content: Some(content.to_string()),
+        cursor: Some(lattice_protocol::position::Position::new(1, 2)),
+        activate_minor: None,
+    })
+}
+
+fn text_of(e: &Editor, name: &str) -> String {
+    let id = e.buffers.by_name(name).expect("buffer exists");
+    e.buffers
+        .document_handle(id)
+        .expect("a document")
+        .snapshot()
+        .text()
+        .to_string()
+}
+
+/// A synthetic pane makes its buffer, seeded and with its caret placed, in
+/// the pane the layout gave it; applied again it shows the buffer it made
+/// rather than a second one, and does not seed over it.
+#[tokio::test]
+async fn a_synthetic_pane_makes_its_buffer_once() {
+    let mut e = editor();
+    apply(
+        &mut e,
+        columns(vec![
+            pane(PaneContent::Empty, false),
+            pane(synthetic("*held*", "one\ntwo\n"), true),
+        ]),
+    );
+    let id = e.buffers.by_name("*held*").expect("made");
+    assert_eq!(e.active_pane_buffer_id(), id, "in its own pane");
+    assert_eq!(e.pane_tree.active_index(), 1);
+    assert_eq!(text_of(&e, "*held*"), "one\ntwo\n");
+    assert_eq!(e.cursor, lattice_protocol::position::Position::new(1, 2));
+
+    apply(
+        &mut e,
+        columns(vec![
+            pane(synthetic("*held*", "other\n"), true),
+            pane(PaneContent::Empty, false),
+        ]),
+    );
+    assert_eq!(e.buffers.by_name("*held*"), Some(id), "the same buffer");
+    assert_eq!(e.active_pane_buffer_id(), id);
+    assert_eq!(text_of(&e, "*held*"), "one\ntwo\n", "not seeded over");
+}
+
 /// A command that opens a tab moves the tab indices; focus still comes back
 /// to the layout's pane, found by its id.
 #[tokio::test]

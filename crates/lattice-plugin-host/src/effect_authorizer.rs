@@ -594,7 +594,7 @@ impl EffectAuthorizer {
         use lattice_core::ui::display::DisplayContent;
         let content = match content {
             DisplayContent::File(path) => DisplayContent::File(self.posted_path(path)?),
-            synthetic @ DisplayContent::Synthetic { .. } => synthetic,
+            synthetic @ DisplayContent::Synthetic(_) => synthetic,
         };
         Ok(NativeEffect::DisplayBuffer {
             content: Box::new(content),
@@ -704,7 +704,12 @@ impl EffectAuthorizer {
                      command from the background",
                     self.plugin
                 )),
-                PaneContent::Existing(_) | PaneContent::Buffer(_) | PaneContent::Empty => Ok(()),
+                // A synthetic buffer is the plugin's own, as in a posted
+                // `display-buffer`.
+                PaneContent::Existing(_)
+                | PaneContent::Buffer(_)
+                | PaneContent::Synthetic(_)
+                | PaneContent::Empty => Ok(()),
             },
         }
     }
@@ -1927,13 +1932,13 @@ mod tests {
             &auth.restrict_posted(display(DisplayContent::File(PathBuf::from("notes.html")))),
         );
         assert!(text.contains("absolute path"), "{text}");
-        let synthetic = DisplayContent::Synthetic {
+        let synthetic = DisplayContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
             name: "*Org HTML Export*".to_string(),
             mode_id: "html-mode".to_string(),
             content: None,
             cursor: None,
             activate_minor: None,
-        };
+        });
         let out = auth.restrict_posted(display(synthetic));
         assert!(matches!(out, NativeEffect::DisplayBuffer { .. }), "{out:?}");
     }

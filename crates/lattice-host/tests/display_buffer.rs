@@ -33,13 +33,13 @@ fn display_effect(content: DisplayContent, placement: Placement) -> Effect {
 }
 
 fn synthetic(name: &str, mode: &str, content: &str) -> DisplayContent {
-    DisplayContent::Synthetic {
+    DisplayContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
         name: name.to_string(),
         mode_id: mode.to_string(),
         content: Some(content.to_string()),
         cursor: None,
         activate_minor: None,
-    }
+    })
 }
 
 fn display(editor: &mut Editor, name: &str, mode: &str) {

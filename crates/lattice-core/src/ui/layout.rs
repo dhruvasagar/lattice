@@ -117,6 +117,10 @@ pub enum PaneContent {
     /// The command that runs is the one the name names, which is what lets
     /// a plugin's layout be checked by that name.
     Command(String),
+    /// A named buffer a mode owns, made (and seeded) if it is not there, as
+    /// a display request's synthetic buffer is: a mode's own view in a pane
+    /// of its choosing.
+    Synthetic(crate::ui::display::SyntheticBuffer),
     /// The scratch buffer.
     Empty,
 }

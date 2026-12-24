@@ -1648,6 +1648,7 @@ variant pane-content {
     buffer(buffer-ref),
     file(string),
     command(string),
+    synthetic(open-synthetic-buffer-payload),
     empty,
 }
 ```
@@ -1665,6 +1666,9 @@ What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.
   names, as that command would.
 - `command`: `string` — An ex-command run with the pane focused once the layout is on
   screen: whatever buffer it opens is the pane's.
+- `synthetic`: [`open-synthetic-buffer-payload`](#record-open-synthetic-buffer-payload) — A named synthetic buffer, with `open-synthetic-buffer`'s fields
+  and meaning: made and seeded if it is not there, shown if it is.
+  A mode's own view in a pane the layout chose for it.
 - `empty` — An empty buffer, as `:new` makes.
 
 ### record `layout-pane`

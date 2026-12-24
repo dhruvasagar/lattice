@@ -22,7 +22,7 @@ use std::path::Path;
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use lattice_core::BufferId;
 use lattice_core::ui::display::{
-    DisplayContent, DisplaySource, Placement, PlacementRule, RuleMatch, RuleTier,
+    DisplayContent, DisplaySource, Placement, PlacementRule, RuleMatch, RuleTier, SyntheticBuffer,
 };
 use lattice_core::ui::pane::{PaneId, PaneState, SplitOrientation};
 use lattice_core::ui::tab::TabSlot;
@@ -473,36 +473,15 @@ impl Editor {
         };
         let mut signals = Vec::new();
         match content {
-            DisplayContent::Synthetic {
-                name,
-                mode_id,
-                content,
-                cursor,
-                activate_minor,
-            } => {
-                let reused = self.buffers.by_name(&name).is_some();
+            DisplayContent::Synthetic(buffer) => {
+                let (id, reused) = self.ensure_synthetic(&buffer, &mut signals);
+                let SyntheticBuffer {
+                    name,
+                    mode_id,
+                    cursor,
+                    ..
+                } = buffer;
                 let mode = ModeId::new(&mode_id);
-                let id = self.ensure_named_synthetic_document(
-                    &name,
-                    mode,
-                    crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
-                );
-                // A view opened by name, so `q` (`Effect::BuryBuffer`) can
-                // hand its pane back rather than quit the editor.
-                self.in_pane_views.insert(id);
-                // Seeded and given its minor before it shows, so the first
-                // frame is the finished buffer and its keys are live on the
-                // first keystroke. Never over a buffer that exists: the same
-                // name is reused (`*org-capture*`), and its text may be a
-                // note the user is part-way through.
-                if let Some(text) = content
-                    && !reused
-                {
-                    self.replace_owned_buffer(id, &text);
-                }
-                if let Some(minor) = activate_minor {
-                    signals.extend(self.activate_mode_by_id(id, ModeId::new(&minor)));
-                }
                 let query = RuleQuery {
                     source: source.as_str(),
                     major: Some(&mode_id),
@@ -546,6 +525,37 @@ impl Editor {
             }
         }
         signals
+    }
+
+    /// The buffer `buffer` names, made, seeded and given its minor if it
+    /// was not there, and whether it already was. Seeded and given its
+    /// minor before anything shows it, so the first frame is the finished
+    /// buffer and its keys are live on the first keystroke. Never seeded
+    /// over a buffer that exists: the same name is reused (`*org-capture*`),
+    /// and its text may be a note the user is part-way through.
+    pub(crate) fn ensure_synthetic(
+        &mut self,
+        buffer: &SyntheticBuffer,
+        signals: &mut Vec<RendererSignal>,
+    ) -> (BufferId, bool) {
+        let reused = self.buffers.by_name(&buffer.name).is_some();
+        let id = self.ensure_named_synthetic_document(
+            &buffer.name,
+            ModeId::new(&buffer.mode_id),
+            crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
+        );
+        // A view opened by name, so `q` (`Effect::BuryBuffer`) can hand its
+        // pane back rather than quit the editor.
+        self.in_pane_views.insert(id);
+        if let Some(text) = &buffer.content
+            && !reused
+        {
+            self.replace_owned_buffer(id, text);
+        }
+        if let Some(minor) = &buffer.activate_minor {
+            signals.extend(self.activate_mode_by_id(id, ModeId::new(minor)));
+        }
+        (id, reused)
     }
 
     /// Show the buffer `id`, which exists, as `source`: in the active pane

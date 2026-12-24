@@ -26,6 +26,7 @@ use crate::editor::Editor;
 enum Fill {
     Buffer(BufferRef),
     File(std::path::PathBuf),
+    Synthetic(lattice_core::ui::display::SyntheticBuffer),
     Empty,
 }
 
@@ -421,6 +422,10 @@ impl Editor {
                     fills.push((pane, Fill::Empty));
                     fresh
                 }
+                PaneContent::Synthetic(buffer) => {
+                    fills.push((pane, Fill::Synthetic(buffer.clone())));
+                    fresh
+                }
                 PaneContent::Empty => {
                     fills.push((pane, Fill::Empty));
                     fresh
@@ -480,6 +485,16 @@ impl Editor {
                 None => Err(format!("no buffer named {name}")),
             },
             Fill::File(path) => self.show_file(path),
+            Fill::Synthetic(buffer) => {
+                let mut signals = Vec::new();
+                let (id, reused) = self.ensure_synthetic(&buffer, &mut signals);
+                self.enqueue_renderer_signals(signals);
+                self.show_buffer(id, || buffer.name.clone())?;
+                if let Some(pos) = buffer.cursor.filter(|_| !reused) {
+                    self.set_cursor_clamped(pos);
+                }
+                Ok(())
+            }
         }
     }
 

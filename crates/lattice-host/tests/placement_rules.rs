@@ -32,13 +32,13 @@ fn working_editor() -> Editor {
 }
 
 fn answer(name: &str) -> DisplayContent {
-    DisplayContent::Synthetic {
+    DisplayContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
         name: name.to_string(),
         mode_id: MODE.to_string(),
         content: Some(format!("{name} body\n")),
         cursor: None,
         activate_minor: None,
-    }
+    })
 }
 
 fn request(content: DisplayContent, source: &str) -> DisplayRequest {

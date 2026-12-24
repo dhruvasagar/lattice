@@ -90,21 +90,26 @@ impl Placement {
 pub enum DisplayContent {
     /// A file, opened as `:e` opens it (or found, when already open).
     File(std::path::PathBuf),
-    /// A named synthetic buffer. `content` seeds a fresh buffer only,
-    /// `cursor` places a fresh buffer's caret, and `activate_minor` joins the
-    /// major.
-    Synthetic {
-        /// Buffer name; an existing buffer of that name is shown, not made.
-        name: String,
-        /// Major mode id; must be registered at boot.
-        mode_id: String,
-        /// Seed text for a fresh buffer.
-        content: Option<String>,
-        /// Where a fresh buffer's caret starts.
-        cursor: Option<lattice_protocol::position::Position>,
-        /// A minor activated beside the major.
-        activate_minor: Option<String>,
-    },
+    /// A named synthetic buffer.
+    Synthetic(SyntheticBuffer),
+}
+
+/// A named buffer a mode owns, shown wherever it is asked for: a display
+/// request's or a layout pane's. `content` seeds a fresh buffer only,
+/// `cursor` places a fresh buffer's caret, and `activate_minor` joins the
+/// major.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyntheticBuffer {
+    /// Buffer name; an existing buffer of that name is shown, not made.
+    pub name: String,
+    /// Major mode id; must be registered at boot.
+    pub mode_id: String,
+    /// Seed text for a fresh buffer.
+    pub content: Option<String>,
+    /// Where a fresh buffer's caret starts.
+    pub cursor: Option<lattice_protocol::position::Position>,
+    /// A minor activated beside the major.
+    pub activate_minor: Option<String>,
 }
 
 /// What kind of output a display request is, for rules to match on:

@@ -38279,13 +38279,15 @@ impl Editor {
         activate_minor: Option<&str>,
     ) {
         let request = crate::placement::DisplayRequest {
-            content: lattice_core::ui::display::DisplayContent::Synthetic {
-                name: name.to_owned(),
-                mode_id: mode_id.to_owned(),
-                content: content.map(str::to_owned),
-                cursor,
-                activate_minor: activate_minor.map(str::to_owned),
-            }
+            content: lattice_core::ui::display::DisplayContent::Synthetic(
+                lattice_core::ui::display::SyntheticBuffer {
+                    name: name.to_owned(),
+                    mode_id: mode_id.to_owned(),
+                    content: content.map(str::to_owned),
+                    cursor,
+                    activate_minor: activate_minor.map(str::to_owned),
+                },
+            )
             .into(),
             source: lattice_core::ui::display::DisplaySource::new(
                 crate::placement::source::COMMAND,

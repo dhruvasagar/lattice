@@ -153,6 +153,9 @@ pub enum PaneContent {
 	/// An ex-command run with this pane focused: `terminal cargo watch`,
 	/// `Tree`, `magit-status`. Whatever buffer it opens is the pane's.
 	Command(String),
+	/// A named buffer a mode owns, made and seeded if it is not there:
+	/// `display-buffer`'s synthetic content, in a pane the layout chose.
+	Synthetic(SyntheticBuffer),
 	/// The scratch buffer.
 	Empty,
 }
@@ -161,6 +164,14 @@ pub enum PaneContent {
 `Command` is what keeps the feature free of buffer kinds. The plugin never
 learns that a file tree or a terminal is special: any command that opens a
 buffer can fill a pane, including plugin commands that do not exist yet.
+
+`Synthetic` is the one way a mode puts its own view in a chosen pane. It
+is `display-buffer`'s synthetic content, one struct (`SyntheticBuffer`)
+shared by both, rather than a buffer the plugin makes first and names by
+`Buffer`: making it first would show it somewhere, through placement,
+before the layout put it where it belongs. It is the plugin's own buffer,
+so a posted layout's synthetic pane needs no grant, as a posted
+`display-buffer`'s does not.
 
 **Across WIT** the tree is a flat node list with child indices, root first,
 because WIT has no recursive types. The host validates it (indices in range,

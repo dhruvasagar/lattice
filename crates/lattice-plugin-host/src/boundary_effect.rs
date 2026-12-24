@@ -70,6 +70,39 @@ use lattice_protocol::selection::{
     VisualMode as NativeVisualMode,
 };
 
+/// A synthetic buffer across the boundary, as `display-buffer` and a layout
+/// pane both carry one.
+pub(crate) fn synthetic_to_wit(
+    buffer: &lattice_core::ui::display::SyntheticBuffer,
+) -> WitOpenSyntheticBufferPayload {
+    WitOpenSyntheticBufferPayload {
+        name: buffer.name.clone(),
+        mode_id: buffer.mode_id.clone(),
+        content: buffer.content.clone(),
+        cursor: buffer.cursor.map(|p| WitPosition {
+            line: p.line,
+            byte: p.byte,
+        }),
+        activate_minor: buffer.activate_minor.clone(),
+    }
+}
+
+/// [`synthetic_to_wit`]'s inverse.
+pub(crate) fn synthetic_from_wit(
+    payload: WitOpenSyntheticBufferPayload,
+) -> lattice_core::ui::display::SyntheticBuffer {
+    lattice_core::ui::display::SyntheticBuffer {
+        name: payload.name,
+        mode_id: payload.mode_id,
+        content: payload.content,
+        cursor: payload.cursor.map(|p| NativePosition {
+            line: p.line,
+            byte: p.byte,
+        }),
+        activate_minor: payload.activate_minor,
+    }
+}
+
 impl WitBoundary for NativePosition {
     type Wit = WitPosition;
     fn to_wit(&self) -> Result<WitPosition, String> {
@@ -1168,19 +1201,9 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                 lattice_core::ui::display::DisplayContent::File(path) => {
                     WitDisplayContent::File(path.to_string_lossy().into_owned())
                 }
-                lattice_core::ui::display::DisplayContent::Synthetic {
-                    name,
-                    mode_id,
-                    content,
-                    cursor,
-                    activate_minor,
-                } => WitDisplayContent::Synthetic(WitOpenSyntheticBufferPayload {
-                    name: name.clone(),
-                    mode_id: mode_id.clone(),
-                    content: content.clone(),
-                    cursor: cursor.as_ref().map(NativePosition::to_wit).transpose()?,
-                    activate_minor: activate_minor.clone(),
-                }),
+                lattice_core::ui::display::DisplayContent::Synthetic(buffer) => {
+                    WitDisplayContent::Synthetic(synthetic_to_wit(buffer))
+                }
             },
             placement: crate::boundary_layout::placement_to_wit(*placement)?,
             source: (source.as_str() != PLUGIN_DISPLAY_SOURCE).then(|| source.as_str().to_string()),
@@ -1579,13 +1602,7 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
                     lattice_core::ui::display::DisplayContent::File(std::path::PathBuf::from(path))
                 }
                 WitDisplayContent::Synthetic(s) => {
-                    lattice_core::ui::display::DisplayContent::Synthetic {
-                        name: s.name,
-                        mode_id: s.mode_id,
-                        content: s.content,
-                        cursor: s.cursor.map(NativePosition::from_wit).transpose()?,
-                        activate_minor: s.activate_minor,
-                    }
+                    lattice_core::ui::display::DisplayContent::Synthetic(synthetic_from_wit(s))
                 }
             }),
             source: lattice_core::ui::display::DisplaySource::new(
@@ -1764,13 +1781,13 @@ mod tests {
                 },
             ),
             (
-                DisplayContent::Synthetic {
+                DisplayContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
                     name: "*Org HTML Export*".to_string(),
                     mode_id: "html-mode".to_string(),
                     content: Some("<p>hi</p>".to_string()),
                     cursor: Some(NativePosition { line: 0, byte: 3 }),
                     activate_minor: Some("org-export-html-output-mode".to_string()),
-                },
+                }),
                 Placement::Tab,
             ),
             (

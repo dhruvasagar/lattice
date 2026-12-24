@@ -33,7 +33,9 @@ would notice it.
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | ✅ |
 | LY.10a | Command panes a plugin may run: aliases, viewers, `terminal <cmd>` | lattice-grammar, plugin-host | ✅ |
 | LY.10b | `{config}` grant template and `host-services.config-dir` | plugin-host, lattice-config | ✅ |
-| LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
+| LY.10c | Layout files: read, apply, `:layout-tab` | plugins/layout | ✅ |
+| LY.10d | Suspended project command panes | plugins/layout | 📝 |
+| LY.10e | `:layout` picker | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
 | LY.12 | Rules from files | plugins/layout | 📝 |
 | LY.13 | Layout history | plugins/layout | 📝 |
@@ -483,7 +485,44 @@ prefix, `config-dir` through a real guest (`host_info_seam`).
 
 ## LY.10 — Layout files, picker, suspended panes
 
-Design §4.3–4.4, §10.
+Design §4.3–4.4, §10. Carved into LY.10a–e: the gate and grant work it
+needed landed first (10a, 10b), then the files (10c), suspended panes
+(10d) and the picker (10e).
+
+**Landed (LY.10c).** `files.rs` parses a layout file into the presets'
+`Node`, now generic over what a pane holds, so one `flatten` lowers both;
+serde with `deny_unknown_fields` and `Spanned` nodes, so every error names
+its line. Files are read on each command rather than watched (design §4.4):
+always current, nothing to go stale, and a few small reads on an explicit
+command. A name resolves project file, then user file, then preset.
+`:layout-tab` opens a file in new tabs and refuses a preset. Until 10d, a
+project layout's command panes come up empty with a warning naming them.
+The world gains `host-services` and `project` (not `logging`: the grammar
+linker does not carry it). Review fixes, landed with it or just before:
+- `host-services.list-dir` (own commit): `walk` is the picker's walk, which
+  skips dotfiles and symlinked files, honours ignore files (a dotfiles repo
+  ignoring `*` hid every user layout) and recurses 5000 entries deep on a
+  keystroke; a layouts directory wants its own files and nothing else.
+- Filling a layout's panes no longer echoes each buffer switch (own
+  commit), which buried the held-commands warning.
+- The cycle steps over a file that does not read instead of retrying it on
+  every press, and gives a multi-tab file's first tab only, so stepping
+  through it again does not open its other tabs again.
+- The parser checks the host's caps (64 tabs, 1024 nodes, depth 32) and
+  `size` shares over 100%, so those errors name a line too.
+- Windows paths: names are taken after either separator, and `C:\x` /
+  `\\server` count as absolute.
+- A layouts directory that cannot be listed (a grant refusal) is named in
+  the listing and in "no layout called", not swallowed.
+- Precedence and lowering are pure (`merge`, `lower`) and tested natively,
+  which covers the user-layout path (its commands run, a project's file
+  wins its name) that the TUI tests cannot reach hermetically. Tests: the parser natively (every error path,
+the design example, names, path resolution); TUI end to end with a hermetic
+project (`.lattice` is a root marker), covering a file pane, focus, the
+held-back command, precedence over a preset, read-when-asked, a bad file
+naming its file and line, the bare listing, and `:layout-tab`. The user's
+directory is not driven end to end, since it follows the process's
+`$XDG_CONFIG_HOME`; the `{config}` grant is tested in the plugin host.
 
 - Read `~/.config/lattice/layouts/*.toml` and
   `<project>/.lattice/layouts/*.toml` (project wins on a clash); watch both.

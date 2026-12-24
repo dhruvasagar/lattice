@@ -1183,8 +1183,10 @@ interface types {
         existing(u32),
         /// An open buffer.
         buffer(buffer-ref),
-        /// A file, by absolute path, opened as `:e` opens it. Must be inside
-        /// the plugin's `fs` grants, as a posted open must.
+        /// A file, opened as `:e` opens it. In a posted layout it must be an
+        /// absolute path inside the plugin's `fs` grants, as a posted open
+        /// must; a layout returned from a command the user ran opens what it
+        /// names, as that command would.
         file(string),
         /// An ex-command run with the pane focused once the layout is on
         /// screen: whatever buffer it opens is the pane's.

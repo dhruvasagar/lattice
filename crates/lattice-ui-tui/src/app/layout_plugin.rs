@@ -36,12 +36,26 @@ mod tests {
     /// An `App` with the shipped layout plugin loaded and `layout-mode`
     /// active through its own `default_modes`. `None` when not built.
     async fn app_with_layout() -> Option<App> {
+        app_with_layouts(&[]).await
+    }
+
+    /// [`app_with_layout`], editing `main.rs` in a project whose
+    /// `.lattice/layouts/` holds `layouts` (`(name, toml)`), beside a
+    /// `notes.txt`. `.lattice` is a root marker, so the project is the
+    /// temporary directory and nothing outside it.
+    async fn app_with_layouts(layouts: &[(&str, &str)]) -> Option<App> {
         let Some(wasm) = layout_wasm() else {
             eprintln!("SKIP: layout plugin not built (cargo xtask build-core-plugins)");
             return None;
         };
         lattice_host::disable_autoload();
         let base = unique_tempdir();
+        let dir = base.join(".lattice").join("layouts");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, toml) in layouts {
+            std::fs::write(dir.join(format!("{name}.toml")), toml).unwrap();
+        }
+        std::fs::write(base.join("notes.txt"), "hello\n").unwrap();
         let plugin_dir = base.join("plugins").join("layout");
         std::fs::create_dir_all(&plugin_dir).unwrap();
         std::fs::write(plugin_dir.join("component.wasm"), wasm).unwrap();
@@ -54,6 +68,14 @@ mod tests {
         );
         if let Some(query) = ed.services.get::<lattice_mode::LayoutQueryHandle>() {
             host.set_layout_query((*query).clone());
+        }
+        // As production's `install` wires it: the `{project}` grant and the
+        // `project` seam both resolve through it.
+        if let (Some(resolver), Some(buffers)) = (
+            ed.services.get::<lattice_core::ProjectResolverHandle>(),
+            ed.services.get::<lattice_mode::BufferStoreHandle>(),
+        ) {
+            host.set_project_context((*resolver).clone(), (*buffers).clone());
         }
         let loader = Arc::new(PluginLoader::with_services(
             host,
@@ -206,6 +228,43 @@ mod tests {
         assert_eq!(columns_and_rows(&app), (1, 3));
     }
 
+    /// A layout in the cycle that does not read is stepped over with a
+    /// warning naming it, both ways, rather than holding the cycle in place.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_cycle_steps_over_a_file_that_does_not_read() {
+        let bad = "[root]\nsplit = \"sideways\"\nchildren = [{}, {}]\n";
+        let Some(mut app) = app_with_layouts(&[("main-left", bad)]).await else {
+            return;
+        };
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        ctrl_w(&mut app);
+        press_chars(&mut app, "s");
+        ex(&mut app, "layout even-vertical");
+        assert_eq!(columns_and_rows(&app), (1, 3));
+
+        ctrl_w(&mut app);
+        press_chars(&mut app, " ");
+        let text = message(&app);
+        assert!(
+            text.contains("main-left.toml") && text.contains("line 1"),
+            "{text}"
+        );
+        assert_eq!(columns_and_rows(&app), (2, 2), "on to main-top");
+
+        ex(&mut app, "layout-prev");
+        assert!(
+            message(&app).contains("main-left.toml"),
+            "{}",
+            message(&app)
+        );
+        assert_eq!(
+            columns_and_rows(&app),
+            (1, 3),
+            "back past it to even-vertical"
+        );
+    }
+
     /// An unknown name changes nothing and names the presets.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unknown_layout_is_refused_by_name() {
@@ -249,6 +308,126 @@ mod tests {
         assert_eq!(columns_and_rows(&app), (2, 1), "nothing re-tiled");
         assert!(
             message(&app).contains("layout-mode is off"),
+            "{}",
+            message(&app)
+        );
+    }
+
+    /// The file each pane shows, left to right, by name; `None` for a pane
+    /// with no file.
+    fn pane_files(app: &App) -> Vec<Option<String>> {
+        app.editor
+            .pane_tree
+            .leaves()
+            .iter()
+            .map(|p| {
+                app.editor
+                    .buffers
+                    .document_path(p.buffer_id)
+                    .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+            })
+            .collect()
+    }
+
+    const DEV: &str = r#"
+[root]
+split = "vertical"
+children = [
+    { file = "notes.txt" },
+    { focus = true },
+    { size = 30, command = "Tree" },
+]
+"#;
+
+    /// A project's layout file opens what it names, relative to the
+    /// project, and focuses its `focus` pane. Its command pane stays empty:
+    /// a project's files may come from anyone, and the message says what
+    /// was held back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_project_layout_opens_what_it_names_and_holds_back_its_commands() {
+        let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
+            return;
+        };
+        ex(&mut app, "layout dev");
+        assert_eq!(columns_and_rows(&app), (3, 1), "{}", message(&app));
+        let files = pane_files(&app);
+        assert_eq!(files[0].as_deref(), Some("notes.txt"), "{files:?}");
+        assert_eq!(app.editor.pane_tree.active_index(), 1, "the `focus` pane");
+        let leaves = app.editor.pane_tree.leaves().to_vec();
+        assert_ne!(
+            app.editor.buffers.kind_of(leaves[2].buffer_id),
+            Some(lattice_core::buffers::BufferKind::FileTree),
+            "a project's command pane does not run"
+        );
+        assert!(
+            message(&app).contains("left empty") && message(&app).contains("`Tree`"),
+            "{}",
+            message(&app)
+        );
+    }
+
+    /// A layout file takes the name from a preset, and the project's file
+    /// is read when asked: no reload, no watch.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_layout_file_wins_a_presets_name_and_is_read_when_asked() {
+        let Some(mut app) = app_with_layouts(&[]).await else {
+            return;
+        };
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        let dir = app
+            .editor
+            .buffers
+            .document_path(app.editor.pane_tree.active().buffer_id)
+            .and_then(|p| p.parent().map(|d| d.join(".lattice").join("layouts")))
+            .unwrap();
+        std::fs::write(dir.join("grid.toml"), "[root]\nfile = \"notes.txt\"\n").unwrap();
+        ex(&mut app, "layout grid");
+        assert_eq!(columns_and_rows(&app), (1, 1), "{}", message(&app));
+        assert_eq!(pane_files(&app), vec![Some("notes.txt".to_string())]);
+    }
+
+    /// A file that does not read changes nothing, and says which file and
+    /// which line; a bare `:layout` still lists it, beside the presets.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_does_not_read_names_its_file_and_line() {
+        let bad = "[root]\nsplit = \"vertical\"\nchildren = [{}]\n";
+        let Some(mut app) = app_with_layouts(&[("bad", bad), ("dev", DEV)]).await else {
+            return;
+        };
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        ex(&mut app, "layout bad");
+        assert_eq!(columns_and_rows(&app), (2, 1));
+        let text = message(&app);
+        assert!(
+            text.contains("bad.toml") && text.contains("line 1") && text.contains("two children"),
+            "{text}"
+        );
+        ex(&mut app, "layout");
+        // Not the whole list: the user's own layouts directory may add to it.
+        let text = message(&app);
+        assert!(
+            text.contains("files: ") && text.contains("bad") && text.contains("dev"),
+            "{text}"
+        );
+    }
+
+    /// `:layout-tab` opens a layout file in a new tab, leaving this one; a
+    /// preset arranges a tab's own panes, so it is refused there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn layout_tab_opens_a_file_in_a_new_tab() {
+        let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
+            return;
+        };
+        let tabs = app.editor.tabs.len();
+        ex(&mut app, "layout-tab dev");
+        assert_eq!(app.editor.tabs.len(), tabs + 1, "{}", message(&app));
+        assert_eq!(columns_and_rows(&app), (3, 1));
+        ex(&mut app, "layout-tab main-left");
+        assert_eq!(app.editor.tabs.len(), tabs + 1);
+        assert!(
+            message(&app).contains("a new tab has none"),
             "{}",
             message(&app)
         );

@@ -17,6 +17,10 @@ crate-type = ["cdylib"]
 wit-bindgen = "0.58"
 # For `manifest!` only.
 lattice-plugin-sdk = { path = "../../crates/lattice-plugin-sdk" }
+# Layout files. `parse` only: the plugin reads TOML, it never writes it with
+# formatting to keep (`:layout-save` writes what it captured).
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [profile.release]
 opt-level = "s"

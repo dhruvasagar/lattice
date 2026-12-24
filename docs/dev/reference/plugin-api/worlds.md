@@ -380,8 +380,8 @@ register-languages: func()
 
 The `layout` bundled plugin's world.
 
-Arranges a tab's panes: presets that re-tile the panes a tab has, and
-cycling through them. Design: `docs/dev/architecture/layout.md`.
+Arranges a tab's panes: presets that re-tile the panes a tab has, layout
+files, and cycling through them. Design: `docs/dev/architecture/layout.md`.
 
 The seams, and why each is here:
   - **grammar**: the `:layout*` ex-commands, whose effects (an
@@ -392,8 +392,12 @@ The seams, and why each is here:
   - **layout**: `snapshot`, the tabs and panes a preset re-tiles.
   - **modes / config / help**: `layout-mode`, which owns the commands'
     key, the `layout.*` options, and `:help layout`.
+  - **host-services / project**: reading layout files (`config-dir`,
+    `list-dir`, `read-file`), and the active buffer's project for its
+    `.lattice/layouts`. No `logging`: the plugin's commands run on the
+    synchronous grammar linker, which does not carry it.
 
-**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`grammar`](grammar.md), [`help`](help.md), [`layout`](layout.md), [`modes`](modes.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`layout`](layout.md), [`modes`](modes.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
 **Exports:** [`grammar-callbacks`](grammar-callbacks.md)
 
 **Entry points it exports**

@@ -8040,7 +8040,7 @@
             {
               "name": "file",
               "type": "string",
-              "doc": "A file, by absolute path, opened as `:e` opens it. Must be inside\nthe plugin's `fs` grants, as a posted open must."
+              "doc": "A file, opened as `:e` opens it. In a posted layout it must be an\nabsolute path inside the plugin's `fs` grants, as a posted open\nmust; a layout returned from a command the user ran opens what it\nnames, as that command would."
             },
             {
               "name": "command",
@@ -12922,14 +12922,16 @@
     },
     {
       "name": "layout-plugin",
-      "doc": "The `layout` bundled plugin's world.\n\nArranges a tab's panes: presets that re-tile the panes a tab has, and\ncycling through them. Design: `docs/dev/architecture/layout.md`.\n\nThe seams, and why each is here:\n  - **grammar**: the `:layout*` ex-commands, whose effects (an\n    `apply-layout`) are returned rather than posted. `apply-ex-command`\n    takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so\n    `buffer` and `tree-sitter` are imported for the signature; the plugin\n    reads neither.\n  - **layout**: `snapshot`, the tabs and panes a preset re-tiles.\n  - **modes / config / help**: `layout-mode`, which owns the commands'\n    key, the `layout.*` options, and `:help layout`.",
+      "doc": "The `layout` bundled plugin's world.\n\nArranges a tab's panes: presets that re-tile the panes a tab has, layout\nfiles, and cycling through them. Design: `docs/dev/architecture/layout.md`.\n\nThe seams, and why each is here:\n  - **grammar**: the `:layout*` ex-commands, whose effects (an\n    `apply-layout`) are returned rather than posted. `apply-ex-command`\n    takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so\n    `buffer` and `tree-sitter` are imported for the signature; the plugin\n    reads neither.\n  - **layout**: `snapshot`, the tabs and panes a preset re-tiles.\n  - **modes / config / help**: `layout-mode`, which owns the commands'\n    key, the `layout.*` options, and `:help layout`.\n  - **host-services / project**: reading layout files (`config-dir`,\n    `list-dir`, `read-file`), and the active buffer's project for its\n    `.lattice/layouts`. No `logging`: the plugin's commands run on the\n    synchronous grammar linker, which does not carry it.",
       "imports": [
         "buffer",
         "config",
         "grammar",
         "help",
+        "host-services",
         "layout",
         "modes",
+        "project",
         "tree-sitter",
         "types"
       ],

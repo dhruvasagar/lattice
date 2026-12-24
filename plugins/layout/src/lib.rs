@@ -1,22 +1,31 @@
 //! `layout`: arrange a tab's panes.
 //!
-//! Presets re-tile the panes a tab already has (`:layout main-left`), and
-//! `:layout-next` / `<C-w><Space>` cycle through them. Everything hangs off
-//! `layout-mode`, so `:set layout.enabled=false` and `:plugin-unload layout`
-//! each take the whole surface with them.
+//! Presets re-tile the panes a tab already has (`:layout main-left`);
+//! layout files (`<name>.toml`, the user's and the project's) say what each
+//! pane shows; `:layout-next` / `<C-w><Space>` cycle through them.
+//! Everything hangs off `layout-mode`, so `:set layout.enabled=false` and
+//! `:plugin-unload layout` each take the whole surface with them.
 //!
 //! The plugin reads the tab from `layout.snapshot` and hands back an
-//! `apply-layout` naming the same panes in a new shape; the host owns the
-//! pane tree and applies it. Design: `docs/dev/architecture/layout.md`.
+//! `apply-layout`; the host owns the pane tree and applies it. Design:
+//! `docs/dev/architecture/layout.md`.
 
 // The manifest is embedded in the component, so there is no `plugin.toml`.
-// No capabilities: the plugin reads the editor's own panes and returns a
-// layout, which the host checks on its own; it touches no file.
+//   - `fs:read:{config}/layouts` and `fs:read:{project}/.lattice/layouts`:
+//     the two layouts directories, and nothing else of either.
+//   - `proc:spawn`: a layout's `terminal cargo watch` pane runs a program.
+//     Only the user's own layouts run one; a project's command panes are
+//     held back, since a project's files can arrive in a cloned repository.
 lattice_plugin_sdk::manifest!(
     r#"
 id = "layout"
 provides = ["grammar", "modes", "config", "help"]
 default_modes = ["layout-mode"]
+capabilities = [
+    "fs:read:{config}/layouts",
+    "fs:read:{project}/.lattice/layouts",
+    "proc:spawn",
+]
 "#
 );
 
@@ -35,17 +44,21 @@ use lattice::plugin_host::layout::{self as host_layout, TabSnapshot};
 use lattice::plugin_host::modes::{
     ActivationPolicy, BindingMode, ModeCapabilities, ModeDeclaration, ModeKeymapBinding, ModeKind,
 };
+use lattice::plugin_host::project::{self, ProjectKind};
 use lattice::plugin_host::tree_sitter::TreeSnapshot;
 use lattice::plugin_host::types::{
-    ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, Args, EchoLevel,
-    EchoPayload, Effect, ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode, LayoutNodeKind,
-    LayoutPane, LayoutSplit, LayoutTab, MotionContext, MotionResult, OperatorContext, PaneContent,
-    Range, Size as WitSize, SplitOrientation, SurfaceForm, TabVersion, TextObjectContext,
+    ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, Args, BufferRef,
+    EchoLevel, EchoPayload, Effect, ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode,
+    LayoutNodeKind, LayoutPane, LayoutSplit, LayoutTab, MotionContext, MotionResult,
+    OperatorContext, PaneContent, Range, Size as WitSize, SplitOrientation, SurfaceForm,
+    TabVersion, TextObjectContext,
 };
-use lattice::plugin_host::{config, grammar, help, modes};
+use lattice::plugin_host::{config, grammar, help, host_services, modes};
 
+mod files;
 mod presets;
 
+use files::{Content, LayoutFile};
 use presets::{Given, Node, Preset, Size};
 
 const MODE_ID: &str = "layout-mode";
@@ -60,6 +73,28 @@ const CB_PARSE_NONE: u32 = 2;
 const CB_LAYOUT: u32 = 10;
 const CB_NEXT: u32 = 11;
 const CB_PREV: u32 = 12;
+const CB_LAYOUT_TAB: u32 = 13;
+
+/// Which layouts directory a file came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The user's own, `<config>/layouts`.
+    User,
+    /// The project's, `<project>/.lattice/layouts`: its files may have
+    /// arrived in a cloned repository, so its command panes do not run.
+    Project,
+}
+
+/// A layout file in one of the layouts directories.
+#[derive(Debug, Clone)]
+struct Found {
+    name: String,
+    path: String,
+    origin: Origin,
+    /// What a relative `file` in it resolves against: its own project for a
+    /// project layout, the active buffer's project for the user's.
+    base: String,
+}
 
 thread_local! {
     /// What each tab was last given, by tab id: where `:layout-next` steps
@@ -86,6 +121,91 @@ fn off_echo() -> Effect {
         EchoLevel::Info,
         "layout: layout-mode is off (`:set layout.enabled=true` turns it on)",
     )
+}
+
+/// The layout files in `dir`, by name: its own `.toml` files. A directory
+/// that is not there holds none.
+fn files_in(dir: &str) -> Result<Vec<(String, String)>, String> {
+    let paths = host_services::list_dir(dir)?;
+    Ok(paths
+        .into_iter()
+        .filter_map(|path| {
+            let file = path.rsplit(['/', '\\']).next()?;
+            let name = files::layout_name(file)?.to_string();
+            Some((name, path))
+        })
+        .collect())
+}
+
+/// The layout files a tab can use, and why a layouts directory could not be
+/// listed, for the messages that list layouts.
+#[derive(Debug, Default)]
+struct Listing {
+    found: Vec<Found>,
+    unread: Vec<String>,
+}
+
+/// Every layout file `tab` can use: the user's, and those of the active
+/// buffer's project. Read when asked, so an edited file is current the next
+/// time without a reload.
+fn found_layouts(tab: &TabSnapshot) -> Listing {
+    let active = tab.panes.iter().find(|p| p.active).or(tab.panes.first());
+    let project = active.and_then(|pane| project::root_for_buffer(u64::from(pane.buffer)));
+    let base = project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
+    let mut unread = Vec::new();
+    let mut list = |dir: String| match files_in(&dir) {
+        Ok(files) => files,
+        Err(err) => {
+            unread.push(err);
+            Vec::new()
+        }
+    };
+    let user = host_services::config_dir()
+        .map(|dir| list(format!("{dir}/layouts")))
+        .unwrap_or_default();
+    // Only a project found by its marker: a directory the editor merely
+    // started in is not a project whose `.lattice/` should apply.
+    let project = project.filter(|p| p.kind == ProjectKind::Marker).map(|p| {
+        let files = list(format!("{}/.lattice/layouts", p.root));
+        (p.root, files)
+    });
+    Listing {
+        found: merge(user, project, &base),
+        unread,
+    }
+}
+
+/// The user's layout files and the project's, as one list by name: the
+/// project's wins a name both have, since it is the more specific. A user
+/// layout's relative files resolve against `base`, the project the user is
+/// in; a project layout's against its own root.
+fn merge(
+    user: Vec<(String, String)>,
+    project: Option<(String, Vec<(String, String)>)>,
+    base: &str,
+) -> Vec<Found> {
+    let mut out: Vec<Found> = user
+        .into_iter()
+        .map(|(name, path)| Found {
+            name,
+            path,
+            origin: Origin::User,
+            base: base.to_string(),
+        })
+        .collect();
+    if let Some((root, files)) = project {
+        for (name, path) in files {
+            out.retain(|found| found.name != name);
+            out.push(Found {
+                name,
+                path,
+                origin: Origin::Project,
+                base: root.clone(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 fn echo(level: EchoLevel, text: impl Into<String>) -> Effect {
@@ -128,8 +248,9 @@ fn main_size() -> (Size, Option<Effect>) {
     }
 }
 
-/// `layout.cycle`'s names that name a preset, and a warning naming the rest.
-fn cycle() -> (Vec<String>, Option<Effect>) {
+/// `layout.cycle`'s names that name a layout (a preset or one of `found`),
+/// and a warning naming the rest.
+fn cycle(found: &[Found]) -> (Vec<String>, Option<Effect>) {
     let names: Vec<String> = match config::get_option_value(CYCLE) {
         Some(value) => match value.nodes.get(value.root as usize) {
             Some(ValueNode::List(items)) => items
@@ -150,8 +271,9 @@ fn cycle() -> (Vec<String>, Option<Effect>) {
         .into_iter()
         .filter(|n| seen.insert(n.clone()))
         .collect();
-    let (known, unknown): (Vec<String>, Vec<String>) =
-        names.into_iter().partition(|n| Preset::named(n).is_some());
+    let (known, unknown): (Vec<String>, Vec<String>) = names
+        .into_iter()
+        .partition(|n| Preset::named(n).is_some() || found.iter().any(|f| &f.name == n));
     let warning = (!unknown.is_empty()).then(|| {
         echo(
             EchoLevel::Warn,
@@ -172,49 +294,87 @@ fn default_cycle() -> Vec<String> {
     Preset::ALL.iter().map(|p| p.name().to_string()).collect()
 }
 
-/// Every preset's name, for messages.
-fn preset_list() -> String {
-    Preset::ALL
+/// Every layout's name, for messages: the presets, then the files, then any
+/// layouts directory that could not be listed.
+fn layout_list(listing: &Listing) -> String {
+    let presets = Preset::ALL
         .iter()
         .map(|p| p.name())
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", ");
+    let mut text = format!("presets: {presets}");
+    if !listing.found.is_empty() {
+        let files = listing
+            .found
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!("; files: {files}"));
+    }
+    for err in &listing.unread {
+        text.push_str(&format!("; {err}"));
+    }
+    text
 }
 
-/// Re-tile the active tab as `name`, and remember it as the tab's.
-fn apply(name: &str) -> Vec<Effect> {
-    let Some(preset) = Preset::named(name) else {
-        return vec![echo(
-            EchoLevel::Warn,
-            format!(
-                "layout: no layout called `{name}` (presets: {})",
-                preset_list()
-            ),
-        )];
-    };
+/// `:layout <name>` and `:layout-tab <name>`: [`apply_named`] on the active
+/// tab, a refusal as a warning.
+fn apply(name: &str, target: ApplyTarget) -> Vec<Effect> {
     let tab = match active_tab() {
         Ok(tab) => tab,
         Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
     };
+    let listing = found_layouts(&tab);
+    apply_named(name, &tab, &listing, target, false)
+        .unwrap_or_else(|reason| vec![echo(EchoLevel::Warn, reason)])
+}
+
+/// Apply the layout called `name`: a layout file, which wins the name, or a
+/// preset, which re-tiles the panes the tab already has and so applies to
+/// the current tab only. `first_tab_only` keeps a file to its first tab.
+/// `Err` says why nothing was applied.
+fn apply_named(
+    name: &str,
+    tab: &TabSnapshot,
+    listing: &Listing,
+    target: ApplyTarget,
+    first_tab_only: bool,
+) -> Result<Vec<Effect>, String> {
+    if let Some(file) = listing.found.iter().find(|f| f.name == name) {
+        return apply_file(file, tab, target, first_tab_only);
+    }
+    let Some(preset) = Preset::named(name) else {
+        return Err(format!(
+            "layout: no layout called `{name}` ({})",
+            layout_list(listing)
+        ));
+    };
+    if matches!(target, ApplyTarget::NewTab) {
+        return Err(format!(
+            "layout: `{name}` arranges the panes a tab has; a new tab has none \
+             (`:layout {name}` arranges this one)"
+        ));
+    }
     let (main, warning) = main_size();
     let ids: Vec<u32> = tab.panes.iter().map(|p| p.id).collect();
     if ids.is_empty() {
-        return vec![echo(EchoLevel::Warn, "layout: this tab has no panes")];
+        return Err("layout: this tab has no panes".to_string());
     }
     let active = tab.panes.iter().position(|p| p.active).unwrap_or(0);
     let mut nodes = Vec::new();
-    flatten(&preset.arrange(&ids, active, main), None, &mut nodes);
-    let given = Given {
-        name: name.to_string(),
-        over: tab.shape,
-        before: current_layout(&tab),
-    };
-    LAST.with(|last| last.borrow_mut().insert(tab.id, given));
+    flatten(
+        &preset.arrange(&ids, active, main),
+        None,
+        &mut nodes,
+        &mut |id: &u32| PaneContent::Existing(*id),
+    );
+    remember(tab, name);
     let mut effects: Vec<Effect> = warning.into_iter().collect();
     effects.push(Effect::ApplyLayout(ApplyLayoutPayload {
         tabs: vec![LayoutTab {
             // Kept: re-tiling a tab is not renaming it.
-            label: tab.label,
+            label: tab.label.clone(),
             nodes,
         }],
         target: ApplyTarget::CurrentTab,
@@ -226,30 +386,143 @@ fn apply(name: &str) -> Vec<Effect> {
             shape: tab.shape,
         }),
     }));
-    effects
+    Ok(effects)
 }
 
-/// Step the active tab through `layout.cycle`, naming where it landed.
+/// Record `name` as the layout `tab` was given, for the cycle to step from.
+fn remember(tab: &TabSnapshot, name: &str) {
+    let given = Given {
+        name: name.to_string(),
+        over: tab.shape,
+        before: current_layout(tab),
+    };
+    LAST.with(|last| last.borrow_mut().insert(tab.id, given));
+}
+
+/// Apply the layout file `file`: its panes open what they name, replacing
+/// the current tab's (the first of its tabs; the rest open after it), or in
+/// new tabs. `Err` names the file and, for one that does not read, the line
+/// at fault; nothing changes.
+fn apply_file(
+    file: &Found,
+    tab: &TabSnapshot,
+    target: ApplyTarget,
+    first_tab_only: bool,
+) -> Result<Vec<Effect>, String> {
+    let refused = |err: String| format!("layout: {}: {err}", file.path);
+    let text = host_services::read_file(&file.path).map_err(refused)?;
+    let mut layout = files::parse(&text).map_err(refused)?;
+    if first_tab_only {
+        layout.tabs.truncate(1);
+    }
+    let home = std::env::var("HOME").ok();
+    let (tabs, held) = lower(&layout, file, home.as_deref());
+    if matches!(target, ApplyTarget::CurrentTab) {
+        remember(tab, &file.name);
+    }
+    let mut effects = Vec::new();
+    // Before the layout, so a refusal from the host is the message left.
+    if !held.is_empty() {
+        effects.push(echo(
+            EchoLevel::Warn,
+            format!(
+                "layout: `{}` is this project's, so its command panes were left empty: {}",
+                file.name,
+                held.iter()
+                    .map(|c| format!("`{c}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    effects.push(Effect::ApplyLayout(ApplyLayoutPayload {
+        tabs,
+        target,
+        // The layout names no pane the tab has, so a tab that changed since
+        // the snapshot loses nothing to it.
+        if_unchanged: None,
+    }));
+    Ok(effects)
+}
+
+/// `layout`'s tabs as `apply-layout`'s, each pane showing what it names,
+/// and the commands held back: a project layout's command panes come up
+/// empty, since its files may have arrived in a cloned repository.
+fn lower(layout: &LayoutFile, file: &Found, home: Option<&str>) -> (Vec<LayoutTab>, Vec<String>) {
+    let mut held = Vec::new();
+    let tabs = layout
+        .tabs
+        .iter()
+        .map(|t| {
+            let mut nodes = Vec::new();
+            flatten(
+                &t.root,
+                None,
+                &mut nodes,
+                &mut |content: &Content| match content {
+                    Content::File(path) => {
+                        PaneContent::File(files::resolve_file(path, &file.base, home))
+                    }
+                    Content::Buffer(name) => PaneContent::Buffer(BufferRef::Name(name.clone())),
+                    Content::Command(line) if file.origin == Origin::Project => {
+                        held.push(line.clone());
+                        PaneContent::Empty
+                    }
+                    Content::Command(line) => PaneContent::Command(line.clone()),
+                    Content::Empty => PaneContent::Empty,
+                },
+            );
+            LayoutTab {
+                label: t.label.clone(),
+                nodes,
+            }
+        })
+        .collect();
+    (tabs, held)
+}
+
+/// Step the active tab through `layout.cycle`, naming where it landed. A
+/// layout that cannot be applied (a file that does not read) is stepped over
+/// with a warning, so one broken file does not hold the cycle in place. A
+/// file arranges the current tab only: its first tab, so stepping through
+/// it again does not open its others again.
 fn cycle_step(forward: bool) -> Vec<Effect> {
-    let (names, warning) = cycle();
     let tab = match active_tab() {
         Ok(tab) => tab,
         Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
     };
-    let last = current_layout(&tab);
-    let Some(next) = presets::step(&names, last.as_deref(), forward).map(str::to_string) else {
-        let mut effects: Vec<Effect> = warning.into_iter().collect();
+    let listing = found_layouts(&tab);
+    let (names, warning) = cycle(&listing.found);
+    let mut effects: Vec<Effect> = warning.into_iter().collect();
+    let mut from = current_layout(&tab);
+    let mut skipped = Vec::new();
+    for _ in 0..names.len() {
+        let Some(next) = presets::step(&names, from.as_deref(), forward) else {
+            break;
+        };
+        match apply_named(next, &tab, &listing, ApplyTarget::CurrentTab, true) {
+            Ok(applied) => {
+                // Named first, so a warning after it (the options, a skipped
+                // file, or the host refusing the layout) is the message the
+                // user is left with.
+                effects.insert(0, echo(EchoLevel::Info, format!("layout: {next}")));
+                effects.extend(skipped.into_iter().map(|s| echo(EchoLevel::Warn, s)));
+                effects.extend(applied);
+                return effects;
+            }
+            Err(reason) => {
+                skipped.push(reason);
+                from = Some(next.to_string());
+            }
+        }
+    }
+    effects.extend(skipped.into_iter().map(|s| echo(EchoLevel::Warn, s)));
+    if names.is_empty() {
         effects.push(echo(
             EchoLevel::Warn,
             "layout: layout.cycle names no layout to cycle through",
         ));
-        return effects;
-    };
-    // Named first, so a warning after it (the options, or the host
-    // refusing the layout) is the message the user is left with.
-    let mut effects = vec![echo(EchoLevel::Info, format!("layout: {next}"))];
-    effects.extend(warning);
-    effects.extend(apply(&next));
+    }
     effects
 }
 
@@ -261,8 +534,14 @@ fn size_to_wit(size: Size) -> WitSize {
 }
 
 /// Push `node` and its subtree as `apply-layout`'s flat nodes, root first,
-/// each split naming its children by index. Returns `node`'s index.
-fn flatten(node: &Node, size: Option<Size>, out: &mut Vec<LayoutNode>) -> u32 {
+/// each split naming its children by index, each pane's content from
+/// `leaf`. Returns `node`'s index.
+fn flatten<P>(
+    node: &Node<P>,
+    size: Option<Size>,
+    out: &mut Vec<LayoutNode>,
+    leaf: &mut dyn FnMut(&P) -> PaneContent,
+) -> u32 {
     let at = out.len();
     out.push(LayoutNode {
         kind: LayoutNodeKind::Pane(LayoutPane {
@@ -272,14 +551,14 @@ fn flatten(node: &Node, size: Option<Size>, out: &mut Vec<LayoutNode>) -> u32 {
         size: None,
     });
     let kind = match node {
-        Node::Pane { id, focus } => LayoutNodeKind::Pane(LayoutPane {
-            content: PaneContent::Existing(*id),
+        Node::Pane { pane, focus } => LayoutNodeKind::Pane(LayoutPane {
+            content: leaf(pane),
             focus: *focus,
         }),
         Node::Split { across, children } => {
             let children = children
                 .iter()
-                .map(|(size, child)| flatten(child, *size, out))
+                .map(|(size, child)| flatten(child, *size, out, leaf))
                 .collect();
             LayoutNodeKind::Split(LayoutSplit {
                 // `vertical` is a `<C-w>v` split: side by side.
@@ -326,13 +605,25 @@ impl GrammarCallbacks for Component {
             return Ok(vec![off_echo()]);
         }
         Ok(match callback {
-            CB_LAYOUT => match &ctx.args {
-                Args::String(name) => apply(name),
-                _ => vec![echo(
-                    EchoLevel::Info,
-                    format!("layout: name a layout (presets: {})", preset_list()),
-                )],
-            },
+            CB_LAYOUT | CB_LAYOUT_TAB => {
+                let target = if callback == CB_LAYOUT {
+                    ApplyTarget::CurrentTab
+                } else {
+                    ApplyTarget::NewTab
+                };
+                match &ctx.args {
+                    Args::String(name) => apply(name, target),
+                    _ => {
+                        let listing = active_tab()
+                            .map(|tab| found_layouts(&tab))
+                            .unwrap_or_default();
+                        vec![echo(
+                            EchoLevel::Info,
+                            format!("layout: name a layout ({})", layout_list(&listing)),
+                        )]
+                    }
+                }
+            }
             CB_NEXT => cycle_step(true),
             CB_PREV => cycle_step(false),
             other => return Err(format!("layout: unknown ex-command callback {other}")),
@@ -397,8 +688,8 @@ impl Guest for Component {
         );
         grammar::register_ex_command(
             "layout",
-            "Arrange this tab's panes as the named layout: even-horizontal, even-vertical, \
-             main-left, main-top or grid. Every pane keeps its buffer, cursor and scroll.",
+            "Arrange this tab as the named layout: a preset (even-horizontal, even-vertical, \
+             main-left, main-top, grid), which keeps every pane, or a layout file.",
             &spec(vec![ArgSpec {
                 name: "name".to_string(),
                 kind: ArgKind::String,
@@ -410,6 +701,21 @@ impl Guest for Component {
             }]),
             CB_PARSE_NAME,
             CB_LAYOUT,
+        );
+        grammar::register_ex_command(
+            "layout-tab",
+            "Open the named layout file in new tabs, after this one.",
+            &spec(vec![ArgSpec {
+                name: "name".to_string(),
+                kind: ArgKind::String,
+                doc: "the layout file to open".to_string(),
+                prompt: "Layout: ".to_string(),
+                default: ArgDefault::None,
+                completion: None,
+                picker: None,
+            }]),
+            CB_PARSE_NAME,
+            CB_LAYOUT_TAB,
         );
         grammar::register_ex_command(
             "layout-next",
@@ -490,3 +796,95 @@ impl Guest for Component {
 }
 
 export!(Component);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(names: &[&str], dir: &str) -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|n| (n.to_string(), format!("{dir}/{n}.toml")))
+            .collect()
+    }
+
+    /// The project's file wins a name it shares with the user's; each
+    /// resolves files against its own base.
+    #[test]
+    fn a_projects_file_wins_a_name_the_users_has() {
+        let found = merge(
+            named(&["dev", "notes"], "/cfg/layouts"),
+            Some(("/p".to_string(), named(&["dev"], "/p/.lattice/layouts"))),
+            "/here",
+        );
+        let by = |name: &str| found.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(by("dev").origin, Origin::Project);
+        assert_eq!(by("dev").path, "/p/.lattice/layouts/dev.toml");
+        assert_eq!(by("dev").base, "/p");
+        assert_eq!(by("notes").origin, Origin::User);
+        assert_eq!(by("notes").base, "/here");
+    }
+
+    fn found(origin: Origin) -> Found {
+        Found {
+            name: "dev".to_string(),
+            path: "/x/dev.toml".to_string(),
+            origin,
+            base: "/p".to_string(),
+        }
+    }
+
+    const PANES: &str = r#"
+[root]
+split = "vertical"
+children = [
+    { command = "terminal cargo test" },
+    { file = "src/a.rs" },
+    { buffer = "*compilation*" },
+]
+"#;
+
+    fn contents(tabs: &[LayoutTab]) -> Vec<PaneContent> {
+        tabs[0]
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.kind {
+                LayoutNodeKind::Pane(p) => Some(p.content.clone()),
+                LayoutNodeKind::Split(_) => None,
+            })
+            .collect()
+    }
+
+    /// The user's own layout runs its commands.
+    #[test]
+    fn a_users_layout_runs_its_commands() {
+        let layout = files::parse(PANES).unwrap();
+        let (tabs, held) = lower(&layout, &found(Origin::User), None);
+        assert!(held.is_empty());
+        assert!(matches!(
+            contents(&tabs).as_slice(),
+            [
+                PaneContent::Command(c),
+                PaneContent::File(f),
+                PaneContent::Buffer(BufferRef::Name(b)),
+            ] if c == "terminal cargo test" && f == "/p/src/a.rs" && b == "*compilation*"
+        ));
+    }
+
+    /// A project's layout holds its commands back, and says which.
+    #[test]
+    fn a_projects_layout_holds_its_commands_back() {
+        let layout = files::parse(PANES).unwrap();
+        let (tabs, held) = lower(&layout, &found(Origin::Project), None);
+        assert_eq!(held, vec!["terminal cargo test".to_string()]);
+        assert!(matches!(
+            contents(&tabs).as_slice(),
+            [
+                PaneContent::Empty,
+                PaneContent::File(_),
+                PaneContent::Buffer(_)
+            ]
+        ));
+    }
+}

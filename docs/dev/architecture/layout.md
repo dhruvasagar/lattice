@@ -218,9 +218,15 @@ The plugin parses its own files, as `lighthouse` parses its registry (the
 <project>/.lattice/layouts/rules.toml
 ```
 
-`rules` is reserved and is not a layout name. The plugin watches both
-directories (`watch`, delivered as `files-changed`), so an edited layout is
-current at the next `:layout` without a reload.
+`rules` is reserved and is not a layout name. The plugin reads both
+directories when a command needs them, rather than watching them: a
+handful of small files, read on an explicit command as `:e` reads one, so an
+edited layout is current at the next `:layout` with no watcher, no cache and
+nothing to go stale.
+
+A name resolves to the project's file, then the user's, then a preset: the
+most specific wins, so a file may take a preset's name (a `grid.toml` the
+user prefers to the preset).
 
 ## 5. Host primitives
 

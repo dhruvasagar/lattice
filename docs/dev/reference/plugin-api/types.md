@@ -1659,8 +1659,10 @@ What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.
 - `existing`: `u32` — A pane that exists now, by its id from `layout.snapshot`, kept with
   its cursor, scroll and history.
 - `buffer`: [`buffer-ref`](#variant-buffer-ref) — An open buffer.
-- `file`: `string` — A file, by absolute path, opened as `:e` opens it. Must be inside
-  the plugin's `fs` grants, as a posted open must.
+- `file`: `string` — A file, opened as `:e` opens it. In a posted layout it must be an
+  absolute path inside the plugin's `fs` grants, as a posted open
+  must; a layout returned from a command the user ran opens what it
+  names, as that command would.
 - `command`: `string` — An ex-command run with the pane focused once the layout is on
   screen: whatever buffer it opens is the pane's.
 - `empty` — An empty buffer, as `:new` makes.

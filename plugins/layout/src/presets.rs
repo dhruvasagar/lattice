@@ -18,16 +18,17 @@ pub enum Size {
     Cells(u16),
 }
 
-/// A tree of existing panes.
+/// A tree of panes, each holding a `P`: an existing pane's id for a preset,
+/// what a pane shows for a layout file.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Node {
-    /// An existing pane, by id; `focus` on the active one.
-    Pane { id: u32, focus: bool },
+pub enum Node<P = u32> {
+    /// A pane; `focus` on the one that ends up focused.
+    Pane { pane: P, focus: bool },
     /// Children side by side (`across`) or stacked; a child with no size
     /// shares what the sized ones leave.
     Split {
         across: bool,
-        children: Vec<(Option<Size>, Node)>,
+        children: Vec<(Option<Size>, Node<P>)>,
     },
 }
 
@@ -77,7 +78,7 @@ impl Preset {
     pub fn arrange(self, panes: &[u32], active: usize, main: Size) -> Node {
         let active = active.min(panes.len().saturating_sub(1));
         let leaf = |i: usize| Node::Pane {
-            id: panes[i],
+            pane: panes[i],
             focus: i == active,
         };
         if panes.len() <= 1 {
@@ -204,7 +205,7 @@ mod tests {
     /// split of fewer than two children anywhere.
     fn leaves(node: &Node, out: &mut Vec<u32>, focused: &mut Vec<u32>) {
         match node {
-            Node::Pane { id, focus } => {
+            Node::Pane { pane: id, focus } => {
                 out.push(*id);
                 if *focus {
                     focused.push(*id);
@@ -256,14 +257,17 @@ mod tests {
         for preset in Preset::ALL {
             assert_eq!(
                 preset.arrange(&[7], 0, MAIN),
-                Node::Pane { id: 7, focus: true }
+                Node::Pane {
+                    pane: 7,
+                    focus: true
+                }
             );
         }
     }
 
     #[test]
     fn the_even_presets_are_one_split_in_pane_order() {
-        let leaf = |id, focus| (None, Node::Pane { id, focus });
+        let leaf = |id, focus| (None, Node::Pane { pane: id, focus });
         assert_eq!(
             Preset::EvenHorizontal.arrange(&ids(3), 1, MAIN),
             Node::Split {
@@ -284,7 +288,15 @@ mod tests {
     /// their order on the other side.
     #[test]
     fn the_main_presets_put_the_active_pane_first_at_its_size() {
-        let leaf = |id| (None, Node::Pane { id, focus: false });
+        let leaf = |id| {
+            (
+                None,
+                Node::Pane {
+                    pane: id,
+                    focus: false,
+                },
+            )
+        };
         assert_eq!(
             Preset::MainLeft.arrange(&ids(4), 2, MAIN),
             Node::Split {
@@ -293,7 +305,7 @@ mod tests {
                     (
                         Some(MAIN),
                         Node::Pane {
-                            id: 30,
+                            pane: 30,
                             focus: true
                         }
                     ),
@@ -315,7 +327,7 @@ mod tests {
                     (
                         Some(Size::Cells(30)),
                         Node::Pane {
-                            id: 10,
+                            pane: 10,
                             focus: true
                         }
                     ),

@@ -1487,26 +1487,15 @@ impl App {
             RendererSignal::LspConfigChanged(server_id) => {
                 self.fan_out_did_change_configuration(&server_id);
             }
-            // 5.5.F.1: a host-side `do_*` arm built a HelpContent
-            // and wants the renderer to surface it under a given
-            // category. Route through `display_buffer` (the
-            // renderer's existing dispatch: resolve category to a
-            // `BufferDisplay` preference, then route popup / pane
-            // / split). `display_buffer` returns the registered
-            // BufferId for `ActivePane` / `Split` displays so
-            // future host slices can mirror it back through a
-            // dedicated signal; today's callers (ListBuffers,
-            // DescribeBuffer) don't need the id back so we discard.
-            RendererSignal::DisplayBuffer(req) => {
-                let lattice_host::dispatch::DisplayBufferRequest { content, category } = *req;
-                self.display_buffer(content, category);
-            } // 5.5.F.5.5: `BufferActivated` retired. The Bucket-A
-              // `visible_highlights` / `pane_highlights` cache clear
-              // lives on `Editor` as plain field writes, so the
-              // post-activation tail (`activate_buffer_state`) runs
-              // entirely host-side; cascading mode-lifecycle signals
-              // stream into the `handle_effect` outcome and fan out
-              // through this same match.
+            // A host-side producer wants output shown where the host
+            // chooses; the host places it by the placement rules.
+            RendererSignal::DisplayBuffer(req) => self.display(*req), // 5.5.F.5.5: `BufferActivated` retired. The Bucket-A
+                                                                      // `visible_highlights` / `pane_highlights` cache clear
+                                                                      // lives on `Editor` as plain field writes, so the
+                                                                      // post-activation tail (`activate_buffer_state`) runs
+                                                                      // entirely host-side; cascading mode-lifecycle signals
+                                                                      // stream into the `handle_effect` outcome and fan out
+                                                                      // through this same match.
         }
     }
 

@@ -11,13 +11,12 @@
 
 use lattice_core::Document as CoreDocument;
 use lattice_core::ui::display::{
-    DisplayContent, DisplayRequest, DisplaySource, Edge, Placement, PlacementRule, RuleMatch,
-    RuleTier,
+    DisplayContent, DisplaySource, Edge, Placement, PlacementRule, RuleMatch, RuleTier,
 };
 use lattice_core::ui::layout::Size;
 use lattice_core::ui::pane::{PaneNode, SplitChild, SplitOrientation, SplitSize};
 use lattice_host::editor::Editor;
-use lattice_host::placement::{PlacementRules, RuleQuery};
+use lattice_host::placement::{DisplayRequest, PlacementRules, RuleQuery};
 use lattice_protocol::position::Position;
 
 const MODE: &str = "plugin-output-mode";
@@ -44,7 +43,7 @@ fn answer(name: &str) -> DisplayContent {
 
 fn request(content: DisplayContent, source: &str) -> DisplayRequest {
     DisplayRequest {
-        content,
+        content: content.into(),
         source: DisplaySource::new(source),
         fallback: VSPLIT,
         focus: false,
@@ -269,7 +268,7 @@ fn query(source: &str) -> RuleQuery<'_> {
 /// were published in; within the first tier that matches, the first rule.
 #[test]
 fn the_first_match_in_tier_order_wins() {
-    let mut rules = PlacementRules::default();
+    let mut rules = PlacementRules::empty();
     rules
         .publish(
             RuleTier::Host,
@@ -317,7 +316,7 @@ fn the_first_match_in_tier_order_wins() {
 /// of another major, and a name glob needs a name.
 #[test]
 fn every_given_field_must_match() {
-    let mut rules = PlacementRules::default();
+    let mut rules = PlacementRules::empty();
     rules
         .publish(
             RuleTier::User,
@@ -334,7 +333,7 @@ fn every_given_field_must_match() {
         .unwrap();
     assert!(rules.find(&query("build")).is_none(), "major differs");
 
-    let mut rules = PlacementRules::default();
+    let mut rules = PlacementRules::empty();
     rules
         .publish(
             RuleTier::User,
@@ -358,7 +357,7 @@ fn every_given_field_must_match() {
 /// `*` in a path glob stays in one directory; `**` crosses them.
 #[test]
 fn a_path_star_stays_in_one_directory() {
-    let mut rules = PlacementRules::default();
+    let mut rules = PlacementRules::empty();
     rules
         .publish(
             RuleTier::User,
@@ -386,7 +385,7 @@ fn a_path_star_stays_in_one_directory() {
 /// refused whole, naming the rule, and the publisher's previous set stays.
 #[test]
 fn a_bad_rule_set_is_refused_whole() {
-    let mut rules = PlacementRules::default();
+    let mut rules = PlacementRules::empty();
     rules
         .publish(
             RuleTier::User,
@@ -429,4 +428,89 @@ fn a_bad_rule_set_is_refused_whole() {
         Placement::Tab,
         "the old set stays"
     );
+}
+
+fn user_rule(editor: &mut Editor, source: &str, place: Placement) {
+    editor
+        .placement_rules
+        .publish(RuleTier::User, "user", vec![rule(by_source(source), place)])
+        .unwrap();
+}
+
+/// A user's rule beats the host's default for the same source: a describe
+/// view goes to a side pane at the right edge, focused, and no popup opens.
+#[tokio::test]
+async fn a_rule_moves_help_out_of_its_popup() {
+    let mut editor = working_editor();
+    user_rule(
+        &mut editor,
+        lattice_host::placement::source::HELP_DESCRIBE,
+        Placement::Side {
+            edge: Edge::Right,
+            size: None,
+        },
+    );
+    let mut out = lattice_host::dispatch::DispatchOutcome::default();
+    editor.execute_ex_line("describe-buffer", &mut out);
+    let _ = editor.absorb_async_display_signals(out.renderer_signals);
+
+    assert!(!editor.popup_focused, "no popup took focus");
+    let PaneNode::VerticalSplit { right, .. } = editor.pane_tree.root() else {
+        panic!("expected a side split, got {:?}", editor.pane_tree.root());
+    };
+    let PaneNode::Leaf(side) = **right else {
+        panic!("the side pane is the right child: {right:?}");
+    };
+    assert_eq!(editor.pane_tree.active_index(), side, "help is focused");
+    assert_eq!(
+        editor.pane_tree.active().buffer,
+        lattice_core::BufferKind::Help
+    );
+}
+
+/// A rule for `picker.result` readies a split before the picked file opens.
+#[tokio::test]
+async fn a_rule_splits_for_a_picker_result() {
+    let mut editor = working_editor();
+    user_rule(
+        &mut editor,
+        lattice_host::placement::source::PICKER_RESULT,
+        Placement::Split {
+            orientation: SplitOrientation::Horizontal,
+        },
+    );
+    let origin = editor.pane_tree.active().id;
+
+    editor.prepare_pane_for_picker_result();
+
+    assert_eq!(editor.pane_tree.leaves().len(), 2);
+    assert_ne!(
+        editor.pane_tree.active().id,
+        origin,
+        "the new pane is ready"
+    );
+}
+
+/// For a buffer, an overlay rule is passed over and the next matching rule
+/// applies, rather than the overlay rule shadowing it.
+#[tokio::test]
+async fn an_overlay_rule_does_not_shadow_a_later_pane_rule() {
+    let mut editor = working_editor();
+    user_rule(
+        &mut editor,
+        "llm.chat",
+        Placement::Floating(lattice_core::ui::popup::PopupPlacement::CursorAnchored),
+    );
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::Init,
+            "init",
+            vec![rule(by_source("llm.chat"), Placement::Tab)],
+        )
+        .unwrap();
+
+    editor.display(request(answer("*chat*"), "llm.chat"));
+
+    assert_eq!(editor.tabs.len(), 2, "the later rule's tab");
 }

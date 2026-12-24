@@ -236,6 +236,11 @@ pub enum ConfigError {
     /// option registered without a `TypeId` (it cannot be layered).
     #[error("E518: Unknown option: {0}")]
     UnknownOption(String),
+    /// The name was an option once and is retired; the second field says
+    /// what replaced it. Raised wherever [`Self::UnknownOption`] would be,
+    /// so a retired name is never reported as a typo.
+    #[error("E518: `{0}` is retired: {1}")]
+    Retired(String, &'static str),
     /// [`ConfigRegistry::try_register`] found this name or alias
     /// already taken. Nothing was registered.
     #[error("E448: option `{0}` already registered")]
@@ -1385,7 +1390,7 @@ impl ConfigRegistry {
         if let Some(name) = touched {
             match &outcome {
                 Ok(_) => self.clear_failed_assignment(&name),
-                Err(ConfigError::UnknownOption(_)) => {}
+                Err(ConfigError::UnknownOption(_) | ConfigError::Retired(..)) => {}
                 Err(err) => self.record_failed_assignment(&name, err.to_string(), None),
             }
         }
@@ -1395,9 +1400,7 @@ impl ConfigRegistry {
     fn parse_and_set_command_inner(&self, parsed: ParsedSet) -> Result<String, ConfigError> {
         match parsed {
             ParsedSet::NameOnly(name) => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 if opt.is_bool() {
                     let canonical = opt.name();
                     let old = opt.get_formatted();
@@ -1409,9 +1412,7 @@ impl ConfigRegistry {
                 Ok(format!("{}={}", opt.name(), opt.get_formatted()))
             }
             ParsedSet::Negate(name) => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 if !opt.is_bool() {
                     // Surface the legacy vim wording (`E474: not a
                     // boolean option`) directly. The bare
@@ -1428,9 +1429,7 @@ impl ConfigRegistry {
                 Ok(format!("{}={}", opt.name(), opt.get_formatted()))
             }
             ParsedSet::Assign { name, value } => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 let canonical = opt.name();
                 let old = opt.get_formatted();
                 opt.parse_and_set(&value).map_err(ConfigError::Validation)?;
@@ -1438,15 +1437,11 @@ impl ConfigRegistry {
                 Ok(format!("{}={}", opt.name(), opt.get_formatted()))
             }
             ParsedSet::Query(name) => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 Ok(format!("{}={}", opt.name(), opt.get_formatted()))
             }
             ParsedSet::Reset(name) => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 let canonical = opt.name();
                 let old = opt.get_formatted();
                 // Reset to the registered default (the string stored at
@@ -1510,9 +1505,7 @@ impl ConfigRegistry {
         let parsed = parse_set(input).map_err(ConfigError::Parse)?;
         match parsed {
             ParsedSet::NameOnly(name) => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 if !opt.is_bool() {
                     return Err(ConfigError::Parse(format!(
                         "E474: use :setlocal {name}=value to set a non-boolean option"
@@ -1525,9 +1518,7 @@ impl ConfigRegistry {
                 Ok((key, erased, opt.name().to_string()))
             }
             ParsedSet::Negate(name) => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 if !opt.is_bool() {
                     return Err(ConfigError::NotBoolean(name));
                 }
@@ -1538,9 +1529,7 @@ impl ConfigRegistry {
                 Ok((key, erased, opt.name().to_string()))
             }
             ParsedSet::Assign { name, value } => {
-                let opt = self
-                    .lookup(&name)
-                    .ok_or(ConfigError::UnknownOption(name.clone()))?;
+                let opt = self.lookup(&name).ok_or_else(|| missing_option(&name))?;
                 let key = self.key_for(opt.name())?;
                 let erased = opt
                     .parse_to_erased(&value)
@@ -1584,7 +1573,7 @@ impl ConfigRegistry {
         let &idx = inner
             .by_name
             .get(name)
-            .ok_or_else(|| ConfigError::UnknownOption(name.to_string()))?;
+            .ok_or_else(|| missing_option(name))?;
         if let Some((tid, _)) = inner.by_typeid.iter().find(|(_, i)| **i == idx) {
             return Ok(crate::OptionKey::Native(*tid));
         }
@@ -1660,10 +1649,41 @@ pub fn plugin_option_groups(
     out
 }
 
+/// The error for `name`, which no option answers to: retired, naming what
+/// replaced it, or unknown.
+fn missing_option(name: &str) -> ConfigError {
+    match crate::retired::retired_option(name) {
+        Some(replacement) => ConfigError::Retired(name.to_owned(), replacement),
+        None => ConfigError::UnknownOption(name.to_owned()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
+
+    /// A retired option is refused naming what replaced it, by `:set` and
+    /// `:set name?` alike, and is not recorded as a failed assignment: there
+    /// is no option for the diagnostic to be about.
+    #[test]
+    fn a_retired_option_names_its_replacement() {
+        let reg = ConfigRegistry::new();
+        reg.init_from_linkme();
+        for input in ["hover.display=split-v", "hover.display?", "hover.display"] {
+            let err = reg.parse_and_set_command(input).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Retired(ref name, _) if name == "hover.display"),
+                "{input}: {err:?}"
+            );
+            assert!(err.to_string().contains("source = \"hover\""), "{err}");
+        }
+        assert!(reg.failed_assignment("hover.display").is_none());
+        assert!(matches!(
+            reg.parse_and_set_command("hoverdisplay=1"),
+            Err(ConfigError::UnknownOption(_))
+        ));
+    }
 
     /// A structured `list<string>` option, the shape of `org.agenda-files`.
     fn list_option(r: &ConfigRegistry, name: &str) {

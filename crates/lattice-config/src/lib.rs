@@ -186,6 +186,7 @@ mod registry;
 mod reload_event;
 mod resolved;
 mod resolver;
+mod retired;
 
 // Re-export `linkme` so the proc macros can reference
 // `::lattice_config::linkme::distributed_slice` reliably when
@@ -212,15 +213,13 @@ pub use core_options::{
     CompletionSourceSnippetPriority, CompletionSourceTreeSitterPriority, CursorLine,
     DiagnosticsInlineOption, DiagnosticsMinSeverityOption, ElectricIndent, ExpandTab, FoldEnable,
     FoldMethodOption, FormatIndentChain, FormatOnSave, FormatPrg, FormatReflowChain,
-    FormatReformatChain, HelpAproposDisplay, HelpDescribeDisplay, HelpListDisplay,
-    HelpTopicDisplay, HoverDisplay, IgnoreCase, IndentMethodOption, LspLogDisplay,
-    LspStatusDisplay, MessagesDisplay, MessagesFilter, ModelineCenter, ModelineLeft,
-    ModelinePadding, ModelinePositionFormat, ModelineRight, ModelineSeparator, MouseEnabled,
-    NoFile, Number, PickerResultDisplay, ProjectRootMarkers, ReadOnly, RelativeNumber, Scroll,
-    Scrollbind, Scrolloff, Shiftwidth, Sidescroll, Sidescrolloff, SignColumnOption,
-    SignatureDisplay, StartOfLine, TablineShowOption, Tabstop, TerminalEscExits,
-    TerminalScrollbackLines, TextWidth, TransientMaxRows, UiDimInactive, Whitespace, WhitespaceEol,
-    WhitespaceLeading, WhitespaceSpace, WhitespaceTab, WhitespaceTrailing, Wrap,
+    FormatReformatChain, IgnoreCase, IndentMethodOption, MessagesFilter, ModelineCenter,
+    ModelineLeft, ModelinePadding, ModelinePositionFormat, ModelineRight, ModelineSeparator,
+    MouseEnabled, NoFile, Number, ProjectRootMarkers, ReadOnly, RelativeNumber, Scroll, Scrollbind,
+    Scrolloff, Shiftwidth, Sidescroll, Sidescrolloff, SignColumnOption, StartOfLine,
+    TablineShowOption, Tabstop, TerminalEscExits, TerminalScrollbackLines, TextWidth,
+    TransientMaxRows, UiDimInactive, Whitespace, WhitespaceEol, WhitespaceLeading, WhitespaceSpace,
+    WhitespaceTab, WhitespaceTrailing, Wrap,
 };
 pub use erased::ErasedOption;
 pub use group::{
@@ -234,6 +233,7 @@ pub use loader::{
     config_home, default_user_config_path, load_default_paths, load_file, load_paths,
     lookup_dotted_path, migrate_path, project_config_path,
 };
+pub use retired::retired_option;
 // ML.5: the modeline zone-layout value type (`ui.modeline.{left,center,
 // right}`). The first list-valued option; see `modeline_zone`.
 pub use modeline_zone::ModelineZone;

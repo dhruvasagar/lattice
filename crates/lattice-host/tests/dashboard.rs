@@ -195,16 +195,13 @@ mod link_following {
 
         let outcome = editor.dispatch(Action::FollowLink);
 
-        // Opening a help topic emits a `DisplayBuffer` signal categorised as
-        // a help topic — the renderer turns that into the visible help page.
+        // Opening a help topic emits a `DisplayBuffer` signal sourced as a
+        // help topic — the renderer turns that into the visible help page.
         let opened_help_topic = outcome.renderer_signals.iter().any(|s| {
             matches!(
                 s,
                 RendererSignal::DisplayBuffer(req)
-                    if matches!(
-                        req.category,
-                        lattice_core::ui::display::BufferDisplayCategory::HelpTopic
-                    )
+                    if req.source.as_str() == lattice_host::placement::source::HELP_TOPIC
             )
         });
         assert!(

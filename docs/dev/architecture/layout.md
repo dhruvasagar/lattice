@@ -456,14 +456,20 @@ A buffer is always shown in a pane. A rule that would put one in an overlay
 over and the next step applies, rather than the buffer being dropped or the
 rule partly obeyed.
 
-**`source`** is the request's identity, a string id: `help.topic`,
-`help.describe`, `help.apropos`, `help.list`, `lsp.status`, `lsp.log`,
-`messages`, `hover`, `signature`, `picker.result` are today's ten
-categories, kept as ids because nothing else tells them apart. Help, describe
-and apropos content shows as an overlay, not a named buffer with its own
-major, so matching on `major` or `name` cannot see them. A plugin's display
-requests carry their own ids (`org.export`). `source` is data, not a closed
-enum, so adding one is not a host change.
+**`source`** is the request's identity, a string id. The host's are
+`help.topic`, `help.describe`, `help.apropos`, `help.list`, `lsp.status`,
+`hover`, `signature`, `diagnostics.line` (`gl`) and `picker.result`, kept as
+ids because nothing else tells them apart. Help, describe and apropos content
+shows as an overlay, not a named buffer with its own major, so matching on
+`major` or `name` cannot see them. Signature help and `gl` used to share
+hover's category, so one setting moved all three; each has its own id now. A
+plugin's display requests carry their own ids (`org.export`). `source` is
+data, not a closed enum, so adding one is not a host change.
+
+A request's content is a buffer (a file or a named synthetic buffer) or help
+content, which has no buffer until it is shown. Help placed in a pane takes
+focus there, as `:help` in vim does; in a popup it takes focus, floating it
+leaves it. A buffer's focus is the request's, or its rule's.
 
 ### 8.3 Rules
 
@@ -513,10 +519,12 @@ is nothing to refuse (§10).
 ### 8.4 Defaults are rules
 
 The host seeds the rule table, as its lowest-priority publisher, with
-today's defaults for the ten sources (help topics a centred popup, hover a
-floating popup at the cursor, `messages` the active pane, and so on, exactly
-as `BufferDisplayPreference::resolve` gives them now). Out of the box nothing
-moves.
+the defaults the categories had: help, describe, apropos, listings and
+`:lsp-status` a focused centred popup; hover, signature help and `gl` a
+floating popup at the cursor; a picker's result the active pane. Out of the
+box nothing moves. The rules are the defaults, not a copy of them: a help
+request's own fallback (a centred popup) is only reached by a source the host
+has no rule for.
 
 **The ten `*.display` options are retired** (`lsp.status.display`,
 `lsp.log.display`, `messages.display`, `help.topic.display`,
@@ -524,8 +532,12 @@ moves.
 `hover.display`, `signature.display`, `picker.result.display`). Keeping them
 as a layer beneath rules would leave two ways to say one thing, and the
 second is where a user's setting would silently lose to a rule they forgot.
-Setting a retired option is refused with a message naming the rule that
-replaces it, with the TOML to paste; it is never silently ignored.
+Setting a retired option, by `:set` or in `lattice.toml`, is refused with a
+message naming the source its rule matches; it is never silently ignored, and
+a file's retired key is not held as some unloaded plugin's option. Three of
+them were already dead: `:lsp-log` and `:messages` open in the current pane
+whatever their option said, and signature help read hover's. Those two say so
+rather than naming a rule that would not move them.
 
 The cost, named: configuring help placement now takes a rule in
 `rules.toml` (read by the bundled `layout` plugin, which is on by default) or

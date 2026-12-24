@@ -1,16 +1,14 @@
 //! Buffer-backed help model (DESIGN.md §5.11).
 //!
 //! Help is a *buffer* with introspection-collected content -- the
-//! same underlying type that holds source code. The popup overlay we
-//! render today is just one display strategy for this buffer; when
-//! multi-buffer support lands the same content can be shown in a
-//! split, tab, or window per a user preference (see
-//! `lattice_core::ui::display::BufferDisplay`). This is the emacs model: `*Help*` is a
+//! same underlying type that holds source code. A popup is one place
+//! to show it; a placement rule may put the same content in a split,
+//! a side pane, the active pane or a tab (see
+//! `lattice_core::ui::display::Placement`). This is the emacs model: `*Help*` is a
 //! buffer; its content is queryable, navigable with normal motions,
 //! and its links are followable.
 //!
-//! Three architectural commitments are baked in here even though the
-//! v1 surface only renders the popup:
+//! Three architectural commitments are baked in here:
 //!
 //! 1. **Content is a `lattice_core::Buffer`** -- rope-backed, the
 //!    same shape as a code buffer. When the help-major-mode + tree-
@@ -26,10 +24,10 @@
 //!    docs.rs, this editor's markdown highlighter); navigation
 //!    inside the editor dispatches on the URL's scheme.
 //!
-//! 3. **Display target is a user preference** -- `BufferDisplay`
-//!    enumerates the surfaces a help buffer can be shown in. v1
-//!    implements `Popup` only; `Split` / `Tab` / `Window` arrive
-//!    behind multi-buffer.
+//! 3. **Where it is shown is the user's call** -- each help view
+//!    carries a source id (`help.topic`, `help.describe`, ...) that
+//!    placement rules match, so moving help out of the popup is a
+//!    rule, not a change here.
 //!
 //! Markup convention for links inside a help body
 //! (`[label](url)` -- standard markdown):
@@ -52,13 +50,10 @@ use lattice_core::BufferId;
 
 pub mod topics;
 
-// Display strategy for help-flavoured buffers (popup / split /
-// active-pane / ...) lives in `lattice_core::ui::display` as
-// [`BufferDisplay`] / [`BufferDisplayCategory`] -- one enum
-// covers every dedicated-buffer producer (LSP status, hover,
-// signature, the various help / describe / apropos surfaces),
-// not just help. Callers in the App route through
-// [`App::display_buffer`].
+// Where help content is shown (popup, split, active pane, ...) is a
+// placement rule's call, not this crate's: the vocabulary is
+// `lattice_core::ui::display::Placement`, and the host places each view
+// by its source id through `Editor::display`.
 
 // `PopupPlacement` lives in `crate::popup`. The popup is a
 // generic rendering surface (a rect drawn over the buffer area

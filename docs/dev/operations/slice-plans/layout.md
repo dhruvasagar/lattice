@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -24,7 +24,7 @@ would notice it.
 | LY.4c | Run command panes after the layout lands | plugin, both peers | 📝 |
 | LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
-| LY.5b | The ten display categories become sources; options retired | core, host, config, both peers | 📝 |
+| LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | 📝 |
 | LY.6 | `layout-changed` event | protocol, host | 📝 |
 | LY.7 | `{project}` grant template | plugin-host | 📝 |
@@ -199,6 +199,39 @@ Design §8.2, §8.4.
   for every deleted type.
 - User docs that name the retired options updated; CHANGELOG entry marked
   breaking.
+
+**Landed 2026-12-24.** The parity tests (`display_sources_parity.rs`, eight
+cases) were green on the category code and are green unchanged on the rules.
+What the survey found, and what changed from the plan because of it:
+
+- **Seven categories had producers, not ten.** `LspLog` and `Messages` had
+  none: `:lsp-log` and `:messages` open their synthetic buffers in the
+  current pane whatever the option said. `Signature` had none either:
+  signature help used `Hover`, as did the `gl` line-diagnostics popup. So
+  `lsp.log.display`, `messages.display` and `signature.display` were dead
+  options. The host now has nine sources: the seven, plus `signature` and
+  `diagnostics.line` split off hover. The two dead options' refusal says they
+  had no effect rather than naming a rule that would not move anything.
+- **`DisplayRequest` moved from core to the host.** A request now carries help
+  content (`Displayed::Help`) as well as a buffer, and `lattice-help` sits
+  above `lattice-grammar`, so core cannot name it. Core keeps the plain data
+  that crosses the plugin boundary and the rule files. The signal is
+  `RendererSignal::DisplayBuffer(Box<DisplayRequest>)`, the same variant
+  both peers already matched; each hands it to `Editor::display`.
+- **Host defaults are `PlacementRules::default()`**, so every editor starts
+  with them without boot wiring, and `PlacementRules::empty()` is the
+  table with none.
+- **An overlay rule no longer shadows a later rule for a buffer.** The walk
+  skips a rule that cannot place this content and goes on, where LY.5a
+  stopped at it and took the fallback.
+- **Retired names are refused before a file's value can be held** for a
+  plugin that has not loaded: with the ten gone, `hover.*` and the rest are
+  namespaces nothing registers, which the loader would otherwise have taken
+  for a plugin's.
+- **No TOML-to-paste in the message.** The echo area is one line, so the
+  refusal names the `source` its rule matches. The rule file's syntax is
+  LY.12's, and the user docs for it (LY.14) are where the TOML belongs;
+  the CHANGELOG entry needs saying where rules are written once they can be.
 
 ## LY.5c — Remaining host-chosen opens, `Side`, `reuse`, audit
 

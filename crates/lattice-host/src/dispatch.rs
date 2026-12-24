@@ -459,55 +459,19 @@ pub enum RendererSignal {
     /// can't drive this without owning the LSP actor pool, which
     /// stays renderer-side through 5.5.
     LspConfigChanged(String),
-    /// 5.5.F.1: a host-side `do_*` arm built a [`lattice_help::HelpContent`]
-    /// and wants the renderer to display it under a given category
-    /// (e.g. `Effect::ListBuffers` → `HelpList`,
-    /// `Effect::DescribeBuffer` → `HelpDescribe`). The renderer
-    /// runs its existing `display_buffer` dispatch: resolve the
-    /// category to a [`lattice_core::ui::display::BufferDisplay`]
-    /// preference, then route into the matching surface (popup,
-    /// active-pane swap, split). Boxed because [`lattice_help::HelpContent`]
-    /// is ~6 fields including a parsed markdown highlight cache,
-    /// and most signals don't carry one — keeping the variant
-    /// small keeps the common-case `Vec<RendererSignal>` cheap.
-    /// `PartialEq` / `Eq` derives drop on `RendererSignal` because
-    /// [`lattice_help::HelpContent`] doesn't implement them (the
-    /// syntax-highlight cache is renderer-neutral but not value-
-    /// equatable). Signals are produced at `:` / Effect-arm rate,
-    /// not per-frame, so the `Box` allocation is well below any
-    /// perf gate.
-    DisplayBuffer(Box<DisplayBufferRequest>),
+    /// A host-side producer wants something shown where the host chooses:
+    /// help, hover, a listing. The peer hands it back to
+    /// [`Editor::display`], which places it by the rules; it travels as a
+    /// signal so output produced off a keystroke still lands through the
+    /// peer's apply path. Boxed because help content carries its parsed
+    /// highlight cache and most signals carry nothing like it.
+    DisplayBuffer(Box<crate::placement::DisplayRequest>),
     // 5.5.F.5.5: `BufferActivated` retired. The Bucket-A
     // `visible_highlights` / `pane_highlights` cache clear lives on
     // `Editor` as plain field writes, so the post-activation tail
     // (`activate_buffer_state`) runs entirely host-side; cascading
     // mode-lifecycle signals stream back through the same
     // `Vec<RendererSignal>` the `handle_effect` arm already returns.
-}
-
-/// 5.5.F.1: payload for [`RendererSignal::DisplayBuffer`]. Carries
-/// the [`lattice_help::HelpContent`] the host built + the category
-/// the renderer should dispatch it under. The renderer resolves
-/// the category to a [`lattice_core::ui::display::BufferDisplay`]
-/// (via its existing `resolve_display`) and routes through the
-/// matching surface. Why a struct instead of inline variant
-/// fields: keeps the [`RendererSignal`] variant size constant
-/// when more host-side `do_*` arms migrate over and want to
-/// attach side-channel data (e.g. a buffer-id token the renderer
-/// should mirror into its registry on completion); subsequent
-/// slices can add fields here without churning every
-/// `RendererSignal` match arm in every renderer.
-#[derive(Debug, Clone)]
-pub struct DisplayBufferRequest {
-    /// The help-style content the renderer should surface. Built
-    /// host-side from `editor.*` reads; never includes renderer-
-    /// specific data.
-    pub content: lattice_help::HelpContent,
-    /// The category the renderer dispatches under. The renderer's
-    /// `resolve_display(category)` reads the per-category typed
-    /// option (`:set <category>.display = ...`) to pick the
-    /// concrete surface.
-    pub category: lattice_core::ui::display::BufferDisplayCategory,
 }
 
 /// RF.5: which rung of a `format.reformat` chain actually applies.
@@ -4032,14 +3996,13 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             source,
             placement,
         } => {
-            out.renderer_signals.extend(editor.display(
-                lattice_core::ui::display::DisplayRequest {
-                    content: *content,
+            out.renderer_signals
+                .extend(editor.display(crate::placement::DisplayRequest {
+                    content: crate::placement::Displayed::Buffer(*content),
                     source,
                     fallback: placement,
                     focus: false,
-                },
-            ));
+                }));
         }
         Effect::ReloadConfig => editor.start_config_reload(),
         // MG.50: open, THEN position against the now-active buffer.
@@ -4232,10 +4195,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                 let content = lattice_help::HelpContent::from_lines("diagnostics", texts);
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-                        },
+                            crate::placement::source::DIAGNOSTICS_LINE,
+                        ),
                     )));
             }
         }
@@ -4388,10 +4351,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_buffers_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeBuffer => {
@@ -4402,10 +4365,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_buffer_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                    },
+                        crate::placement::source::HELP_DESCRIBE,
+                    ),
                 )));
         }
         Effect::DescribeCommand { name, anchor } => {
@@ -4415,11 +4378,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_command_content(&name, anchor.as_deref()) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4430,10 +4392,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_apropos_content(&pattern) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category: lattice_core::ui::display::BufferDisplayCategory::HelpApropos,
-                        },
+                            crate::placement::source::HELP_APROPOS,
+                        ),
                     )));
             }
         }
@@ -4443,10 +4405,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_key_content(&chord);
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                    },
+                        crate::placement::source::HELP_DESCRIBE,
+                    ),
                 )));
         }
         Effect::ListKeymap => {
@@ -4455,10 +4417,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_keymap_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeOption { name } => {
@@ -4468,11 +4430,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_option_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4485,11 +4446,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_element_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4500,10 +4460,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_options_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribePluginApi { seam } => {
@@ -4515,11 +4475,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_plugin_api_content(seam.as_deref()) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4529,10 +4488,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_plugin_apis_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::ListCommands => {
@@ -4541,10 +4500,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_commands_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribePlugin { name } => {
@@ -4553,11 +4512,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_plugin_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4566,10 +4524,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_plugins_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeOptionResolution { name } => {
@@ -4581,11 +4539,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_option_resolution_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4596,10 +4553,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_events_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeDiff => {
@@ -4611,10 +4568,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = lattice_help::HelpContent::from_lines("describe-diff", lines);
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DiffOpen => {
@@ -4738,11 +4695,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_event_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4834,10 +4790,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_modes_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeMode { name } => {
@@ -4846,11 +4802,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_mode_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4861,10 +4816,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_active_bindings_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeActiveModes => {
@@ -4874,10 +4829,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_active_modes_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                    },
+                        crate::placement::source::HELP_DESCRIBE,
+                    ),
                 )));
         }
         Effect::ListDiagnostics => {
@@ -12339,11 +12294,10 @@ impl Editor {
             if let Some(content) = self.build_describe_command_content(&name, None) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
             return;
@@ -12365,12 +12319,11 @@ impl Editor {
                     {
                         out.renderer_signals
                             .push(RendererSignal::DisplayBuffer(Box::new(
-                            DisplayBufferRequest {
-                                content,
-                                category:
-                                    lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                            },
-                        )));
+                                crate::placement::DisplayRequest::help(
+                                    content,
+                                    crate::placement::source::HELP_DESCRIBE,
+                                ),
+                            )));
                         return;
                     }
                 }
@@ -12380,11 +12333,10 @@ impl Editor {
                 {
                     out.renderer_signals
                         .push(RendererSignal::DisplayBuffer(Box::new(
-                            DisplayBufferRequest {
+                            crate::placement::DisplayRequest::help(
                                 content,
-                                category:
-                                    lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                            },
+                                crate::placement::source::HELP_DESCRIBE,
+                            ),
                         )));
                 }
             }
@@ -21736,10 +21688,10 @@ impl Editor {
                     let lines: Vec<String> = body.split('\n').map(String::from).collect();
                     let content = lattice_help::HelpContent::from_lines("hover", lines);
                     signals.push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-                        },
+                            crate::placement::source::HOVER,
+                        ),
                     )));
                 }
                 HoverOutcome::NoBody { servers_tried } => {
@@ -21806,19 +21758,15 @@ impl Editor {
             }
             SignatureHelpOutcome::Body(body) => {
                 let lines: Vec<String> = body.split('\n').map(String::from).collect();
-                // Title matches the pre-migration `do_open_hover`
-                // shape — signature help renders into the same
-                // floating-popup surface as hover, so the title
-                // stays consistent with the hover popup. A future
-                // slice could differentiate.
+                // Titled as hover is: by default both float at the
+                // cursor, and a popup that changed its title between
+                // them would read as two different things.
                 let content = lattice_help::HelpContent::from_lines("hover", lines);
                 signals.push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        // Same category as hover — both render as
-                        // cursor-anchored floating popups by default.
-                        category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-                    },
+                        crate::placement::source::SIGNATURE,
+                    ),
                 )));
             }
         }
@@ -35266,22 +35214,43 @@ impl Editor {
         (id, signals)
     }
 
-    /// Open `content` in a fresh split alongside the active pane.
-    /// Phase 5.8.AE.
+    /// Open `content` in a fresh split alongside the active pane, and focus
+    /// it, as vim's `:help` does.
     pub fn open_help_in_split(
         &mut self,
         content: lattice_help::HelpContent,
         orientation: lattice_core::ui::pane::SplitOrientation,
     ) -> (BufferId, Vec<RendererSignal>) {
+        self.open_help_in_new_pane(content, |tree| tree.split_active(orientation))
+    }
+
+    /// Open `content` in a new pane along `edge` of the whole tab, and focus
+    /// it.
+    pub fn open_help_at_edge(
+        &mut self,
+        content: lattice_help::HelpContent,
+        edge: lattice_core::ui::display::Edge,
+        size: Option<lattice_core::ui::layout::Size>,
+    ) -> (BufferId, Vec<RendererSignal>) {
+        self.open_help_in_new_pane(content, |tree| tree.add_at_edge(edge, size))
+    }
+
+    /// Make a pane with `make`, which returns its index, and open `content`
+    /// in it.
+    fn open_help_in_new_pane(
+        &mut self,
+        content: lattice_help::HelpContent,
+        make: impl FnOnce(&mut lattice_core::ui::pane::PaneTree) -> usize,
+    ) -> (BufferId, Vec<RendererSignal>) {
         self.snapshot_active_pane();
-        let new_idx = self.pane_tree.split_active(orientation);
+        let new_idx = make(&mut self.pane_tree);
         self.pane_tree.set_active(new_idx);
-        let split_pane = self.pane_tree.active().id;
+        let made = self.pane_tree.active().id;
         let result = self.open_help_in_pane(content);
         // Mark this pane as help-owned so `<Esc>` CLOSES it (help brought it
         // into being) rather than restoring a buffer into it — set AFTER
         // `open_help_in_pane`, which clears the marker for the active-pane case.
-        self.help_split_pane = Some(split_pane);
+        self.help_split_pane = Some(made);
         result
     }
 
@@ -35580,9 +35549,7 @@ impl Editor {
         Vec::new()
     }
 
-    /// Route a `HelpContent` to the resolved [`BufferDisplay`]
-    /// surface for `category`. Phase 5.8.AE: hoisted from TUI App.
-    /// AW.4: host-apply the popup-opening (`DisplayBuffer`) signals produced by
+    /// Host-apply the popup-opening (`DisplayBuffer`) signals produced by
     /// an async drain (hover / signature-help / async picker) so `popup_buffer`
     /// (and the pane tree, for pane/split displays) becomes host state — both
     /// peers then render the popup from the published `RenderState`. Returns the
@@ -35590,7 +35557,7 @@ impl Editor {
     /// channel. Called from the editor actor's `async_landed` arm, whose signals
     /// the TUI peer never consumes; leaving a `DisplayBuffer` there drops the
     /// popup (`docs/dev/architecture/lsp-architecture.md` §12, AW.4). Idempotent
-    /// with the renderer-side handler: `display_buffer` returns only
+    /// with the renderer-side handler: `display` returns only
     /// mode-activation / theme cascade signals, never a further `DisplayBuffer`,
     /// so there is no recursion.
     pub fn absorb_async_display_signals(
@@ -35600,106 +35567,11 @@ impl Editor {
         let mut forward = Vec::with_capacity(signals.len());
         for sig in signals {
             match sig {
-                RendererSignal::DisplayBuffer(req) => {
-                    let DisplayBufferRequest { content, category } = *req;
-                    let (_id, cascade) = self.display_buffer(content, category);
-                    forward.extend(cascade);
-                }
+                RendererSignal::DisplayBuffer(req) => forward.extend(self.display(*req)),
                 other => forward.push(other),
             }
         }
         forward
-    }
-
-    pub fn display_buffer(
-        &mut self,
-        content: lattice_help::HelpContent,
-        category: lattice_core::ui::display::BufferDisplayCategory,
-    ) -> (Option<BufferId>, Vec<RendererSignal>) {
-        use lattice_core::ui::display::BufferDisplay;
-        let display = self.resolve_display(category);
-        match display {
-            BufferDisplay::Popup(placement) => {
-                let signals = self.open_popup(content, placement);
-                (self.popup_buffer, signals)
-            }
-            BufferDisplay::FloatingPopup(placement) => {
-                let signals = self.open_floating_popup(content, placement);
-                (self.popup_buffer, signals)
-            }
-            BufferDisplay::ActivePane => {
-                let (id, signals) = self.open_help_in_pane(content);
-                (Some(id), signals)
-            }
-            BufferDisplay::Split(orientation) => {
-                let (id, signals) = self.open_help_in_split(content, orientation);
-                (Some(id), signals)
-            }
-        }
-    }
-
-    /// Resolve a `BufferDisplayCategory` to a concrete
-    /// `BufferDisplay`. Reads the per-category typed option;
-    /// falls back to the category's default. Phase 5.8.AD.6:
-    /// hoisted from TUI App.
-    pub fn resolve_display(
-        &self,
-        category: lattice_core::ui::display::BufferDisplayCategory,
-    ) -> lattice_core::ui::display::BufferDisplay {
-        use lattice_core::ui::display::{BufferDisplayCategory, BufferDisplayPreference};
-        let pref: BufferDisplayPreference = match category {
-            BufferDisplayCategory::LspStatus => self
-                .config
-                .get_typed::<lattice_config::LspStatusDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::LspLog => self
-                .config
-                .get_typed::<lattice_config::LspLogDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::Messages => self
-                .config
-                .get_typed::<lattice_config::MessagesDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpTopic => self
-                .config
-                .get_typed::<lattice_config::HelpTopicDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpDescribe => self
-                .config
-                .get_typed::<lattice_config::HelpDescribeDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpApropos => self
-                .config
-                .get_typed::<lattice_config::HelpAproposDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpList => self
-                .config
-                .get_typed::<lattice_config::HelpListDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::Hover => self
-                .config
-                .get_typed::<lattice_config::HoverDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::Signature => self
-                .config
-                .get_typed::<lattice_config::SignatureDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::PickerResult => self
-                .config
-                .get_typed::<lattice_config::PickerResultDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-        };
-        pref.resolve(category)
     }
 
     /// Issue #32 (2026-05-22): set up the destination pane for
@@ -35755,28 +35627,6 @@ impl Editor {
             }
         }
         signals
-    }
-
-    /// Apply the `PickerResult` display preference to the active
-    /// pane *before* a picker jump / buffer-switch runs. Phase 5.8.AD.6.
-    pub fn prepare_pane_for_picker_result(&mut self) {
-        use lattice_core::ui::display::{BufferDisplay, BufferDisplayCategory};
-        let display = self.resolve_display(BufferDisplayCategory::PickerResult);
-        match display {
-            BufferDisplay::Split(orientation) => {
-                // PI.5: no preview-origin restore — the active pane is
-                // committed to its own buffer (preview was a projection,
-                // cleared at accept), so the split already shows
-                // committed | candidate.
-                self.snapshot_active_pane();
-                let new_idx = self.pane_tree.split_active(orientation);
-                self.pane_tree.set_active(new_idx);
-                self.load_active_pane();
-            }
-            BufferDisplay::ActivePane
-            | BufferDisplay::Popup(_)
-            | BufferDisplay::FloatingPopup(_) => {}
-        }
     }
 
     /// Jump to `(path, line, col)` opening the file if needed.
@@ -36067,10 +35917,7 @@ impl Editor {
             content.scroll_to_anchor(&anchor);
         }
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpTopic,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::HELP_TOPIC),
         ))]
     }
 
@@ -36078,10 +35925,10 @@ impl Editor {
     pub fn do_describe_command(&mut self, name: &str, anchor: Option<&str>) -> Vec<RendererSignal> {
         if let Some(content) = self.build_describe_command_content(name, anchor) {
             vec![RendererSignal::DisplayBuffer(Box::new(
-                DisplayBufferRequest {
+                crate::placement::DisplayRequest::help(
                     content,
-                    category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                },
+                    crate::placement::source::HELP_DESCRIBE,
+                ),
             ))]
         } else {
             Vec::new()
@@ -36092,10 +35939,10 @@ impl Editor {
     pub fn do_describe_key(&mut self, chord: &str) -> Vec<RendererSignal> {
         let content = self.build_describe_key_content(chord);
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
+            crate::placement::DisplayRequest::help(
                 content,
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-            },
+                crate::placement::source::HELP_DESCRIBE,
+            ),
         ))]
     }
 
@@ -36104,10 +35951,7 @@ impl Editor {
         let lines: Vec<String> = markdown.split('\n').map(String::from).collect();
         let content = lattice_help::HelpContent::from_lines("hover", lines);
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::HOVER),
         ))]
     }
 
@@ -36115,10 +35959,7 @@ impl Editor {
     pub fn do_describe_events(&mut self) -> Vec<RendererSignal> {
         let content = self.build_describe_events_content();
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::HELP_LIST),
         ))]
     }
 
@@ -36126,10 +35967,10 @@ impl Editor {
     pub fn do_describe_event(&mut self, name: &str) -> Vec<RendererSignal> {
         if let Some(content) = self.build_describe_event_content(name) {
             vec![RendererSignal::DisplayBuffer(Box::new(
-                DisplayBufferRequest {
+                crate::placement::DisplayRequest::help(
                     content,
-                    category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                },
+                    crate::placement::source::HELP_DESCRIBE,
+                ),
             ))]
         } else {
             Vec::new()
@@ -36140,10 +35981,10 @@ impl Editor {
     pub fn do_describe_mode(&mut self, name: &str) -> Vec<RendererSignal> {
         if let Some(content) = self.build_describe_mode_content(name) {
             vec![RendererSignal::DisplayBuffer(Box::new(
-                DisplayBufferRequest {
+                crate::placement::DisplayRequest::help(
                     content,
-                    category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                },
+                    crate::placement::source::HELP_DESCRIBE,
+                ),
             ))]
         } else {
             Vec::new()
@@ -38953,10 +38794,7 @@ impl Editor {
     pub fn do_lsp_status(&mut self) -> Vec<RendererSignal> {
         let content = lattice_lsp::help_views::lsp_status_help(&self.lsp);
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::LspStatus,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::LSP_STATUS),
         ))]
     }
 
@@ -51439,7 +51277,7 @@ mod tests {
     /// caring about Drop semantics). 5.5.E.6 dropped `Copy` because
     /// `LspConfigChanged` (and the now-retired `MirrorOptionToModes`)
     /// carry an owned `String`; 5.5.F.1 dropped `PartialEq` / `Eq`
-    /// because `DisplayBuffer(Box<DisplayBufferRequest>)` carries a
+    /// because `DisplayBuffer(Box<DisplayRequest>)` carries a
     /// `lattice_help::HelpContent` that isn't value-equatable (the
     /// syntax-highlight cache is renderer-neutral but not
     /// `PartialEq`). Signals are produced at `:` / Effect-arm rate,
@@ -51550,10 +51388,10 @@ mod tests {
         assert_clone(RendererSignal::NerdFontsToggled);
         assert_clone(RendererSignal::LspConfigChanged("rust-analyzer".into()));
         assert_clone(RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content: lattice_help::HelpContent::from_lines("test", vec!["x".into()]),
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-            },
+            crate::placement::DisplayRequest::help(
+                lattice_help::HelpContent::from_lines("test", vec!["x".into()]),
+                crate::placement::source::HELP_LIST,
+            ),
         )));
     }
 
@@ -59043,8 +58881,10 @@ mod tests {
         for c in seq {
             let (_action, outcome) = editor.dispatch_chord_with_outcome(c, &mut partial);
             for signal in outcome.renderer_signals {
-                if let RendererSignal::DisplayBuffer(req) = signal {
-                    found = Some(req.content);
+                if let RendererSignal::DisplayBuffer(req) = signal
+                    && let crate::placement::Displayed::Help(content) = req.content
+                {
+                    found = Some(*content);
                 }
             }
         }

@@ -972,32 +972,17 @@ impl GpuiApp {
             RendererSignal::LspConfigChanged(server_id) => {
                 self.mutate_editor(move |e| e.fan_out_did_change_configuration(&server_id));
             }
-            // 5.7.B.10: surface the help content as a centered
-            // popup overlay. Renderer-side state is just
-            // `popup_content`; the binary's render reads the
-            // field each frame and draws the overlay when
-            // `Some`. The user dismisses with `Esc` (binary-
-            // side pre-empt before chord dispatch). Future
-            // refinement: resolve the request's `category` to a
-            // typed `BufferDisplay` preference (popup vs
-            // active-pane vs split) -- today's GPUI peer only
-            // implements the popup surface, so every category
-            // collapses to a popup overlay.
+            // A host-side producer wants output shown where the host
+            // chooses. The host places it by the placement rules (a popup,
+            // a pane, a tab), so the popup and pane state land on the
+            // editor and this peer renders them from the published state,
+            // as the TUI does.
             RendererSignal::DisplayBuffer(req) => {
-                // Phase 5.8.AE: route through host's display_buffer
-                // so the popup state lands on `editor.popup_buffer`.
-                // The binary's render reads `editor.popup_buffer` +
-                // `editor.popup_help()` instead of the now-retired
-                // `popup_content` field — keeping the popup state
-                // unified across both peers.
-                let lattice_host::dispatch::DisplayBufferRequest { content, category } = *req;
                 tracing::debug!(
-                    category = ?category,
-                    title = %content.buffer.title,
-                    "DisplayBuffer signal: routing through editor.display_buffer"
+                    source = req.source.as_str(),
+                    "DisplayBuffer signal: routing through editor.display"
                 );
-                let (_id, mode_signals) =
-                    self.mutate_editor_with(move |e| e.display_buffer(content, category));
+                let mode_signals = self.mutate_editor_with(move |e| e.display(*req));
                 // The cascade from activating the displayed buffer's
                 // modes. These were logged and dropped; a mode whose
                 // activation changes the theme or an LSP setting then
@@ -2342,10 +2327,10 @@ mod tests {
         assert!(!app.esc_dismisses_popup(), "no popup, nothing to dismiss");
 
         app.handle_renderer_signal(RendererSignal::DisplayBuffer(Box::new(
-            lattice_host::dispatch::DisplayBufferRequest {
-                content: lattice_help::HelpContent::from_lines("hover", vec!["text".to_string()]),
-                category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-            },
+            lattice_host::placement::DisplayRequest::help(
+                lattice_help::HelpContent::from_lines("hover", vec!["text".to_string()]),
+                lattice_host::placement::source::HOVER,
+            ),
         )));
         assert!(app.render_state.load().popup.is_open(), "test premise");
         assert!(

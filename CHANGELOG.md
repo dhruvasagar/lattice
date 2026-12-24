@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **Breaking: the ten `*.display` options are retired; placement rules say where output opens.** `lsp.status.display`, `help.topic.display`, `help.describe.display`, `help.apropos.display`, `help.list.display`, `hover.display`, `signature.display` and `picker.result.display` are replaced by a placement rule matching that output's `source` (`lsp.status`, `help.topic`, `help.describe`, `help.apropos`, `help.list`, `hover`, `signature`, `picker.result`). A rule can also put it in a side pane or a tab, which no option could. `lsp.log.display` and `messages.display` are retired too: they had no effect, since `:lsp-log` and `:messages` open in the current pane. Setting any of the ten, with `:set` or in `lattice.toml`, is refused with a message naming the rule that replaces it; it is never ignored. Out of the box nothing moves. Signature help and the `gl` line-diagnostics popup no longer share hover's setting: each has a source of its own (`signature`, `diagnostics.line`).
 - **`<C-w>=` sizes panes as vim does when splits are mixed.** It gave every pane an equal area, so with a pane beside a column of two, the lone pane got a third of the width. It now makes panes equal width across each row of columns and equal height down each column of rows, so the lone pane gets half, and the two in the column split it evenly. Panes split one way only are equal as before.
 
 ### Fixed

@@ -1,11 +1,14 @@
-//! Where the host shows a buffer when it, not the user, picks the pane.
+//! Where the host shows a buffer or a help view when it, not the user,
+//! picks where.
 //!
 //! One entry point, [`Editor::display`], and one rule table,
 //! [`PlacementRules`]. Every host-chosen open resolves the same way: a pane
 //! already showing the buffer is left as it is; else the first placement
 //! rule that matches places it; else the request's own fallback does. The
-//! order lives in this one function, so no caller can place a buffer by a
-//! route the rules do not see.
+//! order lives in this one function, so no caller can place output by a
+//! route the rules do not see. The host's own defaults (help in a centred
+//! popup, hover floating at the cursor, ...) are rules too, the last ones
+//! consulted, so a user's rule for the same source always wins.
 //!
 //! Rules are matched natively, never by calling a plugin: a publisher (the
 //! layout plugin reading rule files, `init.rs`, the host's own defaults)
@@ -17,7 +20,7 @@ use std::path::Path;
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use lattice_core::BufferId;
 use lattice_core::ui::display::{
-    DisplayContent, DisplayRequest, Placement, PlacementRule, RuleTier,
+    DisplayContent, DisplaySource, Placement, PlacementRule, RuleMatch, RuleTier,
 };
 use lattice_core::ui::pane::{PaneId, PaneState, SplitOrientation};
 use lattice_core::ui::tab::TabSlot;
@@ -29,12 +32,125 @@ use crate::buffers::BufferKind;
 use crate::dispatch::{DoEditOutcome, RendererSignal, normalize_user_path_with_cwd};
 use crate::editor::Editor;
 
+/// The [`DisplaySource`] ids of the host's own output.
+pub mod source {
+    /// `:help` pages.
+    pub const HELP_TOPIC: &str = "help.topic";
+    /// `:describe-*` views.
+    pub const HELP_DESCRIBE: &str = "help.describe";
+    /// `:apropos`.
+    pub const HELP_APROPOS: &str = "help.apropos";
+    /// State listings: `:keymap`, `:options`, `:marks`, `:registers`, ...
+    pub const HELP_LIST: &str = "help.list";
+    /// `:lsp-status`.
+    pub const LSP_STATUS: &str = "lsp.status";
+    /// Hover (`K`).
+    pub const HOVER: &str = "hover";
+    /// Signature help.
+    pub const SIGNATURE: &str = "signature";
+    /// The diagnostics on the cursor's line (`gl`).
+    pub const DIAGNOSTICS_LINE: &str = "diagnostics.line";
+    /// The buffer a picker's `<CR>` opens.
+    pub const PICKER_RESULT: &str = "picker.result";
+}
+
+/// The publisher the host's default rules are filed under.
+pub const HOST_PUBLISHER: &str = "host";
+
+/// Where the host's own output goes when no rule of a user's places it.
+///
+/// Help and `:lsp-status` are read and dismissed, so they take focus in a
+/// popup over the buffers; hover, signature help and `gl` describe the code
+/// under the caret while the user keeps typing, so they float beside it and
+/// leave focus there; a picker's result is where the user asked to go.
+pub fn host_default_rules() -> Vec<PlacementRule> {
+    use lattice_core::ui::popup::PopupPlacement;
+    let centred = Placement::Popup(PopupPlacement::Centered);
+    let floating = Placement::Floating(PopupPlacement::CursorAnchored);
+    [
+        (source::HELP_TOPIC, centred),
+        (source::HELP_DESCRIBE, centred),
+        (source::HELP_APROPOS, centred),
+        (source::HELP_LIST, centred),
+        (source::LSP_STATUS, centred),
+        (source::HOVER, floating),
+        (source::SIGNATURE, floating),
+        (source::DIAGNOSTICS_LINE, floating),
+        (source::PICKER_RESULT, Placement::ActivePane),
+    ]
+    .into_iter()
+    .map(|(id, place)| PlacementRule {
+        matches: RuleMatch {
+            source: Some(id.to_owned()),
+            ..RuleMatch::default()
+        },
+        place,
+        focus: None,
+    })
+    .collect()
+}
+
+/// What a display request shows.
+#[derive(Debug, Clone)]
+pub enum Displayed {
+    /// A buffer: a file or a named synthetic buffer.
+    Buffer(DisplayContent),
+    /// A help view, which has no buffer until it is shown. Boxed: help
+    /// content carries its parsed highlight cache.
+    Help(Box<lattice_help::HelpContent>),
+}
+
+impl From<DisplayContent> for Displayed {
+    fn from(content: DisplayContent) -> Self {
+        Self::Buffer(content)
+    }
+}
+
+/// A request to show something where the host chooses.
+#[derive(Debug, Clone)]
+pub struct DisplayRequest {
+    /// What to show.
+    pub content: Displayed,
+    /// What kind of output it is, for rules to match on.
+    pub source: DisplaySource,
+    /// Where the producer would put it, used when no rule places it.
+    pub fallback: Placement,
+    /// Whether focus moves to a buffer shown in a pane. A rule may say
+    /// otherwise. A help view's focus follows its placement instead: a popup
+    /// and a pane take it, a floating overlay leaves it.
+    pub focus: bool,
+}
+
+impl DisplayRequest {
+    /// A request to show help `content` as `source`. The host's default rule
+    /// for each of its sources places it; a centred popup otherwise.
+    pub fn help(content: lattice_help::HelpContent, source: &str) -> Self {
+        Self {
+            content: Displayed::Help(Box::new(content)),
+            source: DisplaySource::new(source),
+            fallback: Placement::Popup(lattice_core::ui::popup::PopupPlacement::Centered),
+            focus: true,
+        }
+    }
+}
+
 /// The placement rules every publisher has handed over, in the order they
 /// are consulted.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PlacementRules {
     /// Sorted by tier; within a tier, in the order they were published.
     sets: Vec<RuleSet>,
+}
+
+impl Default for PlacementRules {
+    /// A table holding the host's defaults, which every editor starts with.
+    fn default() -> Self {
+        let mut rules = Self::empty();
+        rules
+            .publish(RuleTier::Host, HOST_PUBLISHER, host_default_rules())
+            .expect("the host's default rules each match a source");
+        rules
+    }
 }
 
 #[derive(Debug)]
@@ -82,6 +198,11 @@ impl std::fmt::Display for RuleError {
 impl std::error::Error for RuleError {}
 
 impl PlacementRules {
+    /// A table with no rules, not even the host's.
+    pub fn empty() -> Self {
+        Self { sets: Vec::new() }
+    }
+
     /// Replace what `publisher` has published at `tier` with `rules`.
     ///
     /// The set is refused whole if any rule matches nothing or carries a bad
@@ -120,11 +241,23 @@ impl PlacementRules {
 
     /// The first rule that matches `query`.
     pub fn find(&self, query: &RuleQuery<'_>) -> Option<&PlacementRule> {
+        self.find_where(query, |_| true)
+    }
+
+    /// The first rule that matches `query` and passes `usable`, so a rule
+    /// that cannot apply to this content does not shadow a later one that
+    /// can.
+    fn find_where(
+        &self,
+        query: &RuleQuery<'_>,
+        usable: impl Fn(&PlacementRule) -> bool,
+    ) -> Option<&PlacementRule> {
         self.sets
             .iter()
             .flat_map(|set| &set.rules)
-            .find(|rule| rule.matches(query))
+            .filter(|rule| rule.matches(query))
             .map(|rule| &rule.rule)
+            .find(|rule| usable(rule))
     }
 }
 
@@ -193,6 +326,10 @@ impl Editor {
             fallback,
             focus,
         } = request;
+        let content = match content {
+            Displayed::Buffer(content) => content,
+            Displayed::Help(content) => return self.display_help(*content, &source, fallback),
+        };
         let mut signals = Vec::new();
         match content {
             DisplayContent::Synthetic {
@@ -266,6 +403,71 @@ impl Editor {
         signals
     }
 
+    /// Show help `content` where its source's rule, or `fallback`, says.
+    /// Help is shown fresh each time, so there is no pane already showing it
+    /// to find first.
+    fn display_help(
+        &mut self,
+        content: lattice_help::HelpContent,
+        source: &DisplaySource,
+        fallback: Placement,
+    ) -> Vec<RendererSignal> {
+        let query = RuleQuery {
+            source: source.as_str(),
+            major: None,
+            name: None,
+            path: None,
+        };
+        let place = self
+            .placement_rules
+            .find(&query)
+            .map_or(fallback, |rule| rule.place);
+        match place {
+            Placement::Popup(at) => self.open_popup(content, at),
+            Placement::Floating(at) => self.open_floating_popup(content, at),
+            Placement::ActivePane => self.open_help_in_pane(content).1,
+            Placement::Split { orientation } => self.open_help_in_split(content, orientation).1,
+            Placement::Side { edge, size } => self.open_help_at_edge(content, edge, size).1,
+            Placement::Tab => {
+                self.do_new_tab();
+                self.open_help_in_pane(content).1
+            }
+        }
+    }
+
+    /// Ready the pane a picker's result opens in, before the open: split for
+    /// it, add it at an edge or a tab, or leave the active pane to take it,
+    /// as the `picker.result` rule says. The user chose the result, so focus
+    /// goes with it. An overlay cannot hold a file and is passed over.
+    pub fn prepare_pane_for_picker_result(&mut self) {
+        let query = RuleQuery {
+            source: source::PICKER_RESULT,
+            major: None,
+            name: None,
+            path: None,
+        };
+        let (place, _) = self.resolve_placement(&query, Placement::ActivePane, true);
+        match place {
+            Placement::Split { orientation } => {
+                // No preview-origin restore: the active pane is committed to
+                // its own buffer (the preview was cleared at accept), so the
+                // split already shows committed | candidate.
+                self.snapshot_active_pane();
+                let made = self.pane_tree.split_active(orientation);
+                self.pane_tree.set_active(made);
+                self.load_active_pane();
+            }
+            Placement::Side { edge, size } => {
+                self.snapshot_active_pane();
+                let made = self.pane_tree.add_at_edge(edge, size);
+                self.pane_tree.set_active(made);
+                self.load_active_pane();
+            }
+            Placement::Tab => self.do_new_tab(),
+            Placement::ActivePane | Placement::Popup(_) | Placement::Floating(_) => {}
+        }
+    }
+
     /// The placement and focus for `query`: the first matching rule's, else
     /// the request's own. A buffer is always shown in a pane, so an overlay
     /// placement (a rule written for help content, say) is passed over.
@@ -277,8 +479,7 @@ impl Editor {
     ) -> (Placement, bool) {
         let ruled = self
             .placement_rules
-            .find(query)
-            .filter(|rule| !rule.place.is_overlay())
+            .find_where(query, |rule| !rule.place.is_overlay())
             .map(|rule| (rule.place, rule.focus.unwrap_or(focus)));
         let (place, focus) = ruled.unwrap_or((fallback, focus));
         if place.is_overlay() {

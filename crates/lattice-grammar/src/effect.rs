@@ -1005,9 +1005,9 @@ pub enum Effect {
     /// L4b (lsp-architecture.md §15): show a cursor-anchored popup with
     /// the pre-formatted diagnostic lines for the cursor's line. The
     /// owning mode (`lsp-diagnostics-mode`) formats `lines` in its
-    /// `gl` handler; the host renders them through the hover popup
-    /// pipeline (`HelpContent` → `DisplayBufferRequest`,
-    /// `PopupPlacement::CursorAnchored`). Empty `lines` → host echoes
+    /// `gl` handler; the host shows them as help content under the
+    /// `diagnostics.line` placement source, which floats at the cursor
+    /// by default. Empty `lines` → host echoes
     /// "no diagnostics on line" instead of an empty popup. Each line is
     /// `(text, severity_rank)` where rank is Error = 0 … Hint = 3
     /// (matching `lattice_lsp`'s severity_rank); the host colours each

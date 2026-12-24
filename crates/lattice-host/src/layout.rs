@@ -487,7 +487,11 @@ impl Editor {
         if !self.buffers.contains(id) {
             return Err(format!("no buffer {}", name()));
         }
-        if self.activate_buffer(id) {
+        // `activate_buffer`'s `false` is "nothing more to run" (already
+        // active, or a kind with its own activation), not a refusal; what
+        // the pane shows afterwards is the answer.
+        self.activate_buffer(id);
+        if self.active_pane_buffer_id() == id {
             Ok(())
         } else {
             Err(format!("cannot show buffer {}", name()))

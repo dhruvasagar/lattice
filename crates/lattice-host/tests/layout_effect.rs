@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use lattice_core::Document as CoreDocument;
 use lattice_core::ui::display::{Edge, Placement, PlacementRule, RuleMatch, RuleTier};
 use lattice_core::ui::layout::{
-    ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, SizedNode, TabSpec,
+    ApplyTarget, BufferRef, LayoutSpec, NodeSpec, PaneContent, PaneSpec, SizedNode, TabSpec,
 };
 use lattice_core::ui::pane::SplitOrientation;
 use lattice_grammar::Effect;
@@ -247,6 +247,36 @@ async fn filling_the_panes_leaves_the_echo_alone() {
         .map(|m| m.text.clone())
         .unwrap_or_default();
     assert_eq!(text, "held back: `Tree`");
+}
+
+/// A pane may name the buffer that is already showing: the first pane of a
+/// new tree starts on it, and showing it there is not a failure.
+#[tokio::test]
+async fn a_pane_may_name_the_buffer_already_showing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = editor();
+    apply(
+        &mut e,
+        columns(vec![
+            pane(PaneContent::File(file(&dir, "a.txt")), true),
+            pane(PaneContent::Empty, false),
+        ]),
+    );
+    let a = e.active_pane_buffer_id();
+    apply(
+        &mut e,
+        columns(vec![
+            pane(PaneContent::Buffer(BufferRef::Id(a)), true),
+            pane(PaneContent::Empty, false),
+        ]),
+    );
+    assert_eq!(e.active_pane_buffer_id(), a, "still showing it");
+    let text = e
+        .last_message
+        .as_ref()
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
+    assert!(!text.contains("cannot show"), "{text}");
 }
 
 /// A command that opens a tab moves the tab indices; focus still comes back

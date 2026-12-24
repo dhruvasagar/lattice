@@ -43,6 +43,7 @@ fn apply(e: &mut Editor, spec: Box<LayoutSpec>) {
     e.handle_effect(Effect::ApplyLayout {
         spec,
         target: ApplyTarget::CurrentTab,
+        if_unchanged: None,
     });
 }
 
@@ -258,6 +259,7 @@ async fn a_layout_that_applies_itself_stops() {
                         pane(PaneContent::Command(NAME.into()), false),
                     ]),
                     target: ApplyTarget::CurrentTab,
+                    if_unchanged: None,
                 })
             }),
         },

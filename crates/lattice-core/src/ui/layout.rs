@@ -272,6 +272,10 @@ pub struct TabSnapshot {
     /// `layout-changed` names, so a consumer keeps state per tab across
     /// moves and closes.
     pub id: crate::ui::tab::TabId,
+    /// The tab's tree's [`shape_stamp`](crate::ui::pane::PaneTree::shape_stamp):
+    /// with `id`, the [`TabVersion`] a layout computed from this snapshot
+    /// asks to apply over.
+    pub shape: u64,
     /// The tab's own label, `None` when the tabline derives one.
     pub label: Option<String>,
     /// The tab's tree, its panes [`PaneContent::Existing`], the active one
@@ -279,6 +283,20 @@ pub struct TabSnapshot {
     pub root: NodeSpec,
     /// What each pane shows, in pane-tree order.
     pub panes: Vec<PaneInfo>,
+}
+
+/// A tab as a snapshot saw it: which tab, and its tree's shape stamp.
+///
+/// A layout computed from a snapshot names the panes the snapshot held. If
+/// the tab has changed since, a pane split off after it would be left out of
+/// the layout and dropped. A layout that carries the version it was computed
+/// against is refused instead, whole, when the current tab no longer matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabVersion {
+    /// The tab.
+    pub tab: crate::ui::tab::TabId,
+    /// Its tree's shape stamp.
+    pub shape: u64,
 }
 
 /// What one pane of a [`TabSnapshot`] shows.

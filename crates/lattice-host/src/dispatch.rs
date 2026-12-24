@@ -4067,7 +4067,11 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                     focus: false,
                 }));
         }
-        Effect::ApplyLayout { spec, target } => editor.apply_layout_and_run(&spec, target, out),
+        Effect::ApplyLayout {
+            spec,
+            target,
+            if_unchanged,
+        } => editor.apply_layout_and_run(&spec, target, if_unchanged, out),
         Effect::SetPlacementRules {
             publisher,
             tier,

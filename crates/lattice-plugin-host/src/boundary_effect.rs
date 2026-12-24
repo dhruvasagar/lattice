@@ -1185,12 +1185,18 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
             placement: crate::boundary_layout::placement_to_wit(*placement)?,
             source: (source.as_str() != PLUGIN_DISPLAY_SOURCE).then(|| source.as_str().to_string()),
         }),
-        NativeEffect::ApplyLayout { spec, target } => {
-            WitEffect::ApplyLayout(WitApplyLayoutPayload {
-                tabs: crate::boundary_layout::layout_to_wit(spec)?,
-                target: crate::boundary_layout::apply_target_to_wit(*target),
-            })
-        }
+        NativeEffect::ApplyLayout {
+            spec,
+            target,
+            if_unchanged,
+        } => WitEffect::ApplyLayout(WitApplyLayoutPayload {
+            tabs: crate::boundary_layout::layout_to_wit(spec)?,
+            target: crate::boundary_layout::apply_target_to_wit(*target),
+            if_unchanged: if_unchanged.map(|v| crate::lattice::plugin_host::types::TabVersion {
+                tab: v.tab.0,
+                shape: v.shape,
+            }),
+        }),
         NativeEffect::SetPlacementRules { tier, rules, .. } => {
             WitEffect::SetPlacementRules(WitSetPlacementRulesPayload {
                 tier: crate::boundary_layout::rule_tier_to_wit(*tier)?,
@@ -1593,6 +1599,12 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
         WitEffect::ApplyLayout(p) => NativeEffect::ApplyLayout {
             spec: Box::new(crate::boundary_layout::layout_from_wit(p.tabs)?),
             target: crate::boundary_layout::apply_target_from_wit(p.target),
+            if_unchanged: p
+                .if_unchanged
+                .map(|v| lattice_core::ui::layout::TabVersion {
+                    tab: lattice_core::ui::tab::TabId(v.tab),
+                    shape: v.shape,
+                }),
         },
         // The publisher is left for the effect authorizer to set to the
         // plugin's own id; a guest does not say whose rules these are.
@@ -1847,14 +1859,24 @@ mod tests {
                 },
             }],
         };
+        let version = lattice_core::ui::layout::TabVersion {
+            tab: lattice_core::ui::tab::TabId(4),
+            shape: 9,
+        };
         let native = NativeEffect::ApplyLayout {
             spec: Box::new(spec.clone()),
             target: ApplyTarget::NewTab,
+            if_unchanged: Some(version),
         };
         match effect_from_wit(effect_to_wit(&native).unwrap()).unwrap() {
-            NativeEffect::ApplyLayout { spec: s, target } => {
+            NativeEffect::ApplyLayout {
+                spec: s,
+                target,
+                if_unchanged,
+            } => {
                 assert_eq!(*s, spec);
                 assert_eq!(target, ApplyTarget::NewTab);
+                assert_eq!(if_unchanged, Some(version));
             }
             other => panic!("expected ApplyLayout, got {other:?}"),
         }

@@ -1230,10 +1230,22 @@ interface types {
         nodes: list<layout-node>,
     }
 
+    /// A tab as a `layout.snapshot` saw it: its id and shape stamp.
+    /// Mirrors `lattice_core::ui::layout::TabVersion`.
+    record tab-version {
+        tab: u32,
+        shape: u64,
+    }
+
     /// `effect::apply-layout`'s fields.
     record apply-layout-payload {
         tabs: list<layout-tab>,
         target: apply-target,
+        /// Apply only if the current tab is still this one, unchanged. A
+        /// layout that re-arranges the panes a snapshot listed sets it from
+        /// that snapshot: if a pane was split off since, applying would drop
+        /// it, so the host refuses the layout whole and says so instead.
+        if-unchanged: option<tab-version>,
     }
 
     /// Which tier a plugin's placement rules are consulted in. A project's

@@ -371,6 +371,19 @@ which is as of the last keystroke: what the user was looking at when they
 typed the command that asked. It crosses as the flat node list
 `apply-layout` takes, so a snapshot applies back unchanged.
 
+**A layout from a snapshot applies only over the tab it read.** Within one
+dispatch the snapshot can be behind: a mapping that splits and then runs
+`:layout-next` reads the tab from before the split. A preset names the panes
+it saw, and applying it over the current tab would drop the pane it never
+saw. So each tab in a snapshot carries a version, its id and its tree's shape
+stamp, and `apply-layout` takes an optional `if-unchanged` version. A layout
+that carries one is refused whole, with a message, when the current tab no
+longer matches, and nothing moves. It is optimistic concurrency rather than a
+fresher snapshot: making the snapshot current mid-dispatch would mean
+publishing from inside it, and the refusal costs the user one more try in a
+case that is already rare. The same guard covers a layout posted from the
+background after the user has moved on.
+
 ### 5.5 `layout-changed`
 
 Fired when a tab's tree changes shape or a size changes, coalesced to one

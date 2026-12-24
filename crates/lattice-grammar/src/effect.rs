@@ -1624,6 +1624,10 @@ pub enum Effect {
         spec: Box<lattice_core::ui::layout::LayoutSpec>,
         /// Where its tabs go.
         target: lattice_core::ui::layout::ApplyTarget,
+        /// Apply only over the current tab as this version: set by a layout
+        /// computed from a snapshot of it, so one that changed since is
+        /// refused rather than losing the panes the snapshot did not see.
+        if_unchanged: Option<lattice_core::ui::layout::TabVersion>,
     },
     /// Publish `publisher`'s placement rules for one tier, replacing the set
     /// it last published there (`PlacementRules::publish`); an empty list

@@ -629,6 +629,7 @@ impl EffectAuthorizer {
         &self,
         mut spec: lattice_core::ui::layout::LayoutSpec,
         target: lattice_core::ui::layout::ApplyTarget,
+        if_unchanged: Option<lattice_core::ui::layout::TabVersion>,
     ) -> Result<NativeEffect, String> {
         if target == lattice_core::ui::layout::ApplyTarget::CurrentTab {
             return Err(format!(
@@ -643,6 +644,7 @@ impl EffectAuthorizer {
         Ok(NativeEffect::ApplyLayout {
             spec: Box::new(spec),
             target,
+            if_unchanged,
         })
     }
 
@@ -806,8 +808,19 @@ impl EffectAuthorizer {
                     )
                 }
             },
-            NativeEffect::ApplyLayout { spec, target } => match self.check_layout_commands(&spec) {
-                Ok(()) => (NativeEffect::ApplyLayout { spec, target }, false),
+            NativeEffect::ApplyLayout {
+                spec,
+                target,
+                if_unchanged,
+            } => match self.check_layout_commands(&spec) {
+                Ok(()) => (
+                    NativeEffect::ApplyLayout {
+                        spec,
+                        target,
+                        if_unchanged,
+                    },
+                    false,
+                ),
                 Err(text) => {
                     tracing::info!(plugin = %self.plugin, %text, "plugin layout refused");
                     (
@@ -975,9 +988,11 @@ impl EffectAuthorizer {
                 source,
                 placement,
             } => self.posted_or_warn(self.posted_display(*content, source, placement)),
-            NativeEffect::ApplyLayout { spec, target } => {
-                self.posted_or_warn(self.posted_layout(*spec, target))
-            }
+            NativeEffect::ApplyLayout {
+                spec,
+                target,
+                if_unchanged,
+            } => self.posted_or_warn(self.posted_layout(*spec, target, if_unchanged)),
             // Rules only say where later opens go, and a plugin reloads them
             // when its files change, from the background.
             NativeEffect::SetPlacementRules { tier, rules, .. } => {
@@ -1835,6 +1850,7 @@ mod tests {
         let other = tmp("posted-layout-out");
         let auth = EffectAuthorizer::new(&grant(&dir, false), "layout");
         let layout_in = |content: PaneContent, target| NativeEffect::ApplyLayout {
+            if_unchanged: None,
             spec: Box::new(LayoutSpec {
                 tabs: vec![TabSpec {
                     label: None,
@@ -2192,6 +2208,7 @@ mod tests {
             ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, SizedNode, TabSpec,
         };
         let layout = |lines: &[&str]| NativeEffect::ApplyLayout {
+            if_unchanged: None,
             spec: Box::new(LayoutSpec {
                 tabs: vec![TabSpec {
                     label: None,

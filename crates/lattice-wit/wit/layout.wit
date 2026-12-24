@@ -40,6 +40,10 @@ interface layout {
         /// one `event.layout-changed` names. Key per-tab state on it, not on
         /// the tab's position, which moves when a tab before it closes.
         id: u32,
+        /// The tab's shape stamp: it moves whenever the tab's panes change
+        /// shape or size. With `id`, the `tab-version` to hand
+        /// `apply-layout` as `if-unchanged` when re-arranging this tab.
+        shape: u64,
         /// The tab's own label; `none` when the tabline derives one.
         label: option<string>,
         /// The tab's tree as `apply-layout` takes it, root first, every leaf

@@ -22,7 +22,7 @@ command mirror (§4.1) and cross as a typed error until then.
 
 _(none — a shared type interface)_
 
-## Types (189)
+## Types (190)
 
 ### variant `arg-value`
 
@@ -1747,12 +1747,25 @@ One tab of a layout. Mirrors `lattice_core::ui::layout::TabSpec`.
 - `nodes`: `list<layout-node>` — The tree, root first. Every node but the root is some split's child
   exactly once; anything else is refused.
 
+### record `tab-version`
+
+```wit
+record tab-version {
+    tab: u32,
+    shape: u64,
+}
+```
+
+A tab as a `layout.snapshot` saw it: its id and shape stamp.
+Mirrors `lattice_core::ui::layout::TabVersion`.
+
 ### record `apply-layout-payload`
 
 ```wit
 record apply-layout-payload {
     tabs: list<layout-tab>,
     target: apply-target,
+    if-unchanged: option<tab-version>,
 }
 ```
 
@@ -1762,6 +1775,10 @@ record apply-layout-payload {
 
 - `tabs`: `list<layout-tab>`
 - `target`: [`apply-target`](#enum-apply-target)
+- `if-unchanged`: `option<tab-version>` — Apply only if the current tab is still this one, unchanged. A
+  layout that re-arranges the panes a snapshot listed sets it from
+  that snapshot: if a pane was split off since, applying would drop
+  it, so the host refuses the layout whole and says so instead.
 
 ### enum `rule-tier`
 

@@ -208,3 +208,67 @@ async fn a_tab_keeps_its_id_when_one_before_it_closes() {
     assert_eq!(after.tabs.len(), 1);
     assert_eq!(after.tabs[0].id, ids[1], "the second tab, now first");
 }
+
+/// A layout worked out from a snapshot names the panes it held. Once the
+/// tab has changed (a split since), applying it would drop the new pane,
+/// so it is refused whole; worked out again, it applies.
+#[tokio::test]
+async fn a_layout_over_a_tab_that_changed_since_is_refused() {
+    use lattice_core::ui::layout::{
+        ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, SizedNode, TabSpec, TabVersion,
+    };
+    let mut e = editor();
+    let query = e
+        .services
+        .get::<lattice_mode::LayoutQueryHandle>()
+        .expect("registered");
+    e.do_split_pane(SplitOrientation::Vertical);
+    e.publish_render_state();
+    // Both panes, stacked: what a preset hands back.
+    let stacked = |snapshot: &lattice_core::ui::layout::LayoutSnapshot| {
+        let tab = &snapshot.tabs[snapshot.active_tab];
+        let spec = LayoutSpec {
+            tabs: vec![TabSpec {
+                label: None,
+                root: NodeSpec::Split {
+                    orientation: SplitOrientation::Horizontal,
+                    children: tab
+                        .panes
+                        .iter()
+                        .map(|p| SizedNode {
+                            size: None,
+                            node: NodeSpec::Pane(PaneSpec::new(PaneContent::Existing(p.id))),
+                        })
+                        .collect(),
+                },
+            }],
+        };
+        Effect::ApplyLayout {
+            spec: Box::new(spec),
+            target: ApplyTarget::CurrentTab,
+            if_unchanged: Some(TabVersion {
+                tab: tab.id,
+                shape: tab.shape,
+            }),
+        }
+    };
+    let stale = stacked(&query.snapshot().unwrap());
+    e.do_split_pane(SplitOrientation::Vertical);
+    e.handle_effect(stale);
+    assert_eq!(e.pane_tree.leaves().len(), 3, "no pane was dropped");
+    assert!(
+        message(&e).starts_with("layout not applied: the tab's panes changed"),
+        "{}",
+        message(&e)
+    );
+
+    e.publish_render_state();
+    let fresh = stacked(&query.snapshot().unwrap());
+    e.handle_effect(fresh);
+    assert_eq!(e.pane_tree.leaves().len(), 3);
+    let rects = e.pane_tree.compute_rects(e.buffer_area_rect());
+    assert!(
+        rects.windows(2).all(|w| w[0].1.x == w[1].1.x),
+        "worked out again, the three panes stack: {rects:?}"
+    );
+}

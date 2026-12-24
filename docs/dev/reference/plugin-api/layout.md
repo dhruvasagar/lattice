@@ -102,6 +102,7 @@ What one pane shows.
 ```wit
 record tab-snapshot {
     id: u32,
+    shape: u64,
     label: option<string>,
     nodes: list<layout-node>,
     panes: list<pane-info>,
@@ -115,6 +116,9 @@ One tab.
 - `id`: `u32` — The tab's id: stable while the tab lives, never reused, and the
   one `event.layout-changed` names. Key per-tab state on it, not on
   the tab's position, which moves when a tab before it closes.
+- `shape`: `u64` — The tab's shape stamp: it moves whenever the tab's panes change
+  shape or size. With `id`, the `tab-version` to hand
+  `apply-layout` as `if-unchanged` when re-arranging this tab.
 - `label`: `option<string>` — The tab's own label; `none` when the tabline derives one.
 - `nodes`: `list<layout-node>` — The tab's tree as `apply-layout` takes it, root first, every leaf
   an `existing` pane and the active one focused; so applying it

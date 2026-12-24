@@ -109,8 +109,21 @@ impl Editor {
         &mut self,
         spec: &lattice_core::ui::layout::LayoutSpec,
         target: ApplyTarget,
+        if_unchanged: Option<lattice_core::ui::layout::TabVersion>,
         out: &mut crate::dispatch::DispatchOutcome,
     ) {
+        if let Some(seen) = if_unchanged
+            && seen != self.current_tab_version()
+        {
+            // Applying it would drop the panes it did not see. Nothing has
+            // moved, and the next try reads the tab as it is.
+            tracing::info!("layout refused: the tab changed since it was read");
+            self.set_message(
+                crate::action::EchoLevel::Warn,
+                "layout not applied: the tab's panes changed while it was worked out; run it again",
+            );
+            return;
+        }
         // A command pane may itself apply a layout whose command panes do
         // the same; a few levels is a layout calling a preset, more is a
         // loop.
@@ -255,6 +268,17 @@ impl Editor {
         }
     }
 
+    /// The current tab as a snapshot would see it now.
+    pub(crate) fn current_tab_version(&self) -> lattice_core::ui::layout::TabVersion {
+        lattice_core::ui::layout::TabVersion {
+            tab: self
+                .tabs
+                .get(self.active_tab)
+                .map_or_else(lattice_core::ui::tab::TabId::default, |slot| slot.id),
+            shape: self.pane_tree.shape_stamp(),
+        }
+    }
+
     /// Every tab's layout, with what each pane shows.
     pub fn layout_snapshot(&self) -> LayoutSnapshot {
         let tabs = self
@@ -269,6 +293,7 @@ impl Editor {
                 };
                 TabSnapshot {
                     id: slot.id,
+                    shape: tree.shape_stamp(),
                     label: slot.label.clone(),
                     root: capture(tree),
                     panes: self.pane_infos(tree),

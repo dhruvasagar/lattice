@@ -3346,12 +3346,17 @@
           "name": "tab-snapshot",
           "kind": "record",
           "doc": "One tab.",
-          "definition": "record tab-snapshot {\n    id: u32,\n    label: option<string>,\n    nodes: list<layout-node>,\n    panes: list<pane-info>,\n}",
+          "definition": "record tab-snapshot {\n    id: u32,\n    shape: u64,\n    label: option<string>,\n    nodes: list<layout-node>,\n    panes: list<pane-info>,\n}",
           "members": [
             {
               "name": "id",
               "type": "u32",
               "doc": "The tab's id: stable while the tab lives, never reused, and the\none `event.layout-changed` names. Key per-tab state on it, not on\nthe tab's position, which moves when a tab before it closes."
+            },
+            {
+              "name": "shape",
+              "type": "u64",
+              "doc": "The tab's shape stamp: it moves whenever the tab's panes change\nshape or size. With `id`, the `tab-version` to hand\n`apply-layout` as `if-unchanged` when re-arranging this tab."
             },
             {
               "name": "label",
@@ -8101,10 +8106,29 @@
           "examples": []
         },
         {
+          "name": "tab-version",
+          "kind": "record",
+          "doc": "A tab as a `layout.snapshot` saw it: its id and shape stamp.\nMirrors `lattice_core::ui::layout::TabVersion`.",
+          "definition": "record tab-version {\n    tab: u32,\n    shape: u64,\n}",
+          "members": [
+            {
+              "name": "tab",
+              "type": "u32",
+              "doc": null
+            },
+            {
+              "name": "shape",
+              "type": "u64",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
           "name": "apply-layout-payload",
           "kind": "record",
           "doc": "`effect::apply-layout`'s fields.",
-          "definition": "record apply-layout-payload {\n    tabs: list<layout-tab>,\n    target: apply-target,\n}",
+          "definition": "record apply-layout-payload {\n    tabs: list<layout-tab>,\n    target: apply-target,\n    if-unchanged: option<tab-version>,\n}",
           "members": [
             {
               "name": "tabs",
@@ -8115,6 +8139,11 @@
               "name": "target",
               "type": "apply-target",
               "doc": null
+            },
+            {
+              "name": "if-unchanged",
+              "type": "option<tab-version>",
+              "doc": "Apply only if the current tab is still this one, unchanged. A\nlayout that re-arranges the panes a snapshot listed sets it from\nthat snapshot: if a pane was split off since, applying would drop\nit, so the host refuses the layout whole and says so instead."
             }
           ],
           "examples": []

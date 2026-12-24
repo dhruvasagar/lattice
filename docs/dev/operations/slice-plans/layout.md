@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -23,7 +23,7 @@ would notice it.
 | LY.4 | Apply + snapshot | host | ✅ |
 | LY.4c | Run command panes after the layout lands | plugin, both peers | 📝 |
 | LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
-| LY.5a | One placement vocabulary, one entry point, rule table | core, host | 📝 |
+| LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, both peers | 📝 |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | 📝 |
 | LY.6 | `layout-changed` event | protocol, host | 📝 |
@@ -155,6 +155,29 @@ nothing duplicated.
   `display-buffer` tests, which must pass unchanged.
 - Bench: match against 50 rules on open.
 
+**Landed 2026-12-24.** The twelve `display-buffer` tests pass with their
+assertions untouched (only the effect they build changed shape);
+`placement_rules.rs` adds eleven for the rules and the new placements. Bench:
+1.59 µs to walk 50 rules on an open (`benchmarks.md`). What moved from
+neighbouring slices, and why:
+
+- **`DisplayTarget` was deleted here, not in LY.5b.** `Effect::DisplayBuffer`
+  was its only user, so once the effect carried a `Placement` nothing was
+  left to keep it for.
+- **`Side` and `focus` landed here, not in LY.5c.** `display` has to place
+  every `Placement` a rule can name, and a `Side` it could not place would
+  have been a rule that silently did nothing. `PaneTree::add_at_edge` is the
+  core op; a `Cells` size pins the side pane (LY.3). `focus` is a field of
+  the request, so the code had to honour it. `reuse` stays in LY.5c.
+- **`lattice_grammar::DisplaySource` became `lattice_core::ui::display::DisplayContent`**,
+  freeing the name for the string id the design gives it. `lattice-ai`'s
+  four producers carry `llm.chat` or `llm.inspect`.
+- **A plugin's request has source `plugin`** until LY.8 adds a source to
+  the WIT payload. A `Placement` the WIT cannot name (`Side`, `ActivePane`,
+  overlays) is refused at the boundary, never sent as some other placement.
+- **A rule that puts a buffer in an overlay is passed over**, and the
+  request's fallback applies. Overlay content reaches `display` in LY.5b.
+
 ## LY.5b — The ten display categories become sources; options retired
 
 Design §8.2, §8.4.
@@ -168,7 +191,8 @@ Design §8.2, §8.4.
 - Retire the ten `*.display` options; setting one is refused with a message
   naming its replacement rule, with TOML to paste. `picker.display` stays.
 - Delete `Editor::display_buffer`, `resolve_display`, `BufferDisplay`,
-  `BufferDisplayPreference`, `BufferDisplayCategory`, `DisplayTarget`.
+  `BufferDisplayPreference`, `BufferDisplayCategory` (`DisplayTarget` went
+  in LY.5a).
   Done when a grep for each finds nothing.
 - Both peers: the popup and floating signals each renderer consumes keep
   their shapes; grep `crates/lattice-ui-gpui/` and `crates/lattice-ui-tui/`
@@ -182,8 +206,7 @@ Design §8.3, §8.5.
 
 - Synthetic-buffer opens (`OpenSyntheticBuffer` and peers, fallback
   `ActivePane`) and picker `<CR>` go through `display`.
-- `Side` (a new split at the tab's root edge, a `lattice-core` `PaneTree`
-  op, pinned for `Cells`), `reuse`, `focus`.
+- `reuse` (`Side` and `focus` landed in LY.5a).
 - **Open-path audit:** every path that puts a buffer in a pane, classified
   explicit or host-chosen, written into design §8.5 as a table, with one test
   per row (explicit: never redirected; host-chosen: redirected by a matching

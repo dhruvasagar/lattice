@@ -443,28 +443,6 @@ impl FileAnchor {
     }
 }
 
-/// What [`Effect::DisplayBuffer`] shows.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DisplaySource {
-    /// A file, opened as `:e` opens it (or found, when already open).
-    File(PathBuf),
-    /// A named synthetic buffer, with [`Effect::OpenSyntheticBuffer`]'s
-    /// fields and meaning: `content` seeds a fresh buffer only, `cursor`
-    /// places a fresh buffer's caret, and `activate_minor` joins the major.
-    Synthetic {
-        /// Buffer name; an existing buffer of that name is shown, not made.
-        name: String,
-        /// Major mode id; must be registered at boot. Also rule 2's key.
-        mode_id: String,
-        /// Seed text for a fresh buffer.
-        content: Option<String>,
-        /// Where a fresh buffer's caret starts.
-        cursor: Option<lattice_protocol::position::Position>,
-        /// A minor activated beside the major.
-        activate_minor: Option<String>,
-    },
-}
-
 /// What a command asks the host to do. See the [module docs](self) for
 /// the coordinate convention, which buffer an un-addressed variant acts on,
 /// and which variants are host- vs. peer-applied.
@@ -1604,34 +1582,35 @@ pub enum Effect {
         /// reason — the interesting behaviour rides a general-purpose major.
         activate_minor: Option<String>,
     },
-    /// Show a buffer in a pane **other than the active one, leaving focus
-    /// where it is**: emacs's `display-buffer`, where the opens are
-    /// `switch-to-buffer`.
+    /// Show a buffer **without moving focus to it**: emacs's
+    /// `display-buffer`, where the opens are `switch-to-buffer`.
     ///
     /// For output that lands while the user works somewhere else: an LLM
     /// answer about the code under the caret, or an export finishing seconds
-    /// after its chord. A window that moves under the keys loses them. The
-    /// pane is chosen, in order:
+    /// after its chord. A window that moves under the keys loses them.
     ///
-    /// 1. any pane already showing the buffer, the active one included, in
-    ///    this tab or another, left as it is;
-    /// 2. for a synthetic source, a non-active pane in this tab whose
-    ///    buffer's major is the source's `mode_id`, reused, so a second
-    ///    answer replaces the first instead of adding a split per request;
-    /// 3. otherwise a new pane at `target`.
+    /// It is a host-chosen open, so it is placed as every one is
+    /// (`Editor::display`): a pane already showing the buffer, in any tab, is
+    /// left as it is; else the first placement rule matching `source` and the
+    /// buffer places it; else `placement`. A synthetic buffer placed in a new
+    /// pane reuses a non-active pane of this tab whose major is its own, so a
+    /// second answer replaces the first instead of adding a split per
+    /// request.
     ///
-    /// The buffer is opened in that pane through the ordinary open (modes,
-    /// autoread and language servers as for any open), then focus returns
-    /// to the pane and tab it was in, within one application, so nothing is
-    /// drawn in between. A file that cannot be opened leaves the layout as it
-    /// was. Host-applied: posts drain host-side, where peer arms never run.
+    /// The buffer is opened through the ordinary open (modes, autoread and
+    /// language servers as for any open), then focus returns to the pane and
+    /// tab it was in, within one application, so nothing is drawn in between.
+    /// A file that cannot be opened leaves the layout as it was. Host-applied:
+    /// posts drain host-side, where peer arms never run.
     DisplayBuffer {
-        /// What to show. Boxed: a synthetic source carries five fields, and
+        /// What to show. Boxed: a synthetic buffer carries five fields, and
         /// inline it would make this the largest variant and every `Effect`
         /// the size of it.
-        source: Box<DisplaySource>,
-        /// Where, when rule 3 applies.
-        target: lattice_core::ui::pane::DisplayTarget,
+        content: Box<lattice_core::ui::display::DisplayContent>,
+        /// What kind of output it is, for placement rules to match on.
+        source: lattice_core::ui::display::DisplaySource,
+        /// Where, when no pane shows it and no rule places it.
+        placement: lattice_core::ui::display::Placement,
     },
     /// MG.50: [`Effect::OpenSyntheticBuffer`] + cursor placement, in one
     /// step.

@@ -71,7 +71,7 @@ target rather than just a slower number.
 
 ---
 
-## LY.1, LY.3, LY.4 — layout specs, pinned splits and applying a layout (2026-12-24)
+## LY.1, LY.3, LY.4, LY.5a — layout specs, pinned splits, applying a layout, placement rules (2026-12-24)
 
 ⚠️ **AMD Ryzen 7 9700X, WSL2 on Windows, rustc 1.94.0.** `cargo bench -p
 lattice-core --bench pane_layout`. Not the M1 Pro the ZP.5 rows below were
@@ -112,6 +112,17 @@ buffer through `activate_buffer`, the full activation a `:b` does (mode
 activation, the option cache, the live-document swap), and the lowering and
 capture above are a fraction of a microsecond of it. A layout of dozens of
 panes would be the reason to look at it.
+
+| `PlacementRules::find` (`cargo bench -p lattice-host --bench placement`) | time |
+|---|---|
+| 50 rules, every match field, only the last matching | 1.59 µs |
+
+**About 32 ns a rule, once per host-chosen open.** The walk runs when a
+producer shows a buffer (help, an LLM answer, an exported file), never per
+keystroke or frame. Globs are compiled when a rule set is published, so an
+open only runs matchers; the last-rule-matches case is the worst an open
+pays. A rule file of hundreds of entries would still be under a frame by
+three orders of magnitude.
 
 ---
 

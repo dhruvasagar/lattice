@@ -11,15 +11,29 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use lattice_core::Document as CoreDocument;
-use lattice_core::ui::pane::DisplayTarget;
-use lattice_grammar::{DisplaySource, Effect};
+use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+use lattice_core::ui::pane::SplitOrientation;
+use lattice_grammar::Effect;
 use lattice_host::editor::Editor;
 use lattice_protocol::position::Position;
 
 const MODE: &str = "plugin-output-mode";
 
-fn synthetic(name: &str, mode: &str, content: &str) -> DisplaySource {
-    DisplaySource::Synthetic {
+const VSPLIT: Placement = Placement::Split {
+    orientation: SplitOrientation::Vertical,
+};
+
+/// The effect showing `content`, at `placement` when no pane shows it.
+fn display_effect(content: DisplayContent, placement: Placement) -> Effect {
+    Effect::DisplayBuffer {
+        content: Box::new(content),
+        source: DisplaySource::new("test"),
+        placement,
+    }
+}
+
+fn synthetic(name: &str, mode: &str, content: &str) -> DisplayContent {
+    DisplayContent::Synthetic {
         name: name.to_string(),
         mode_id: mode.to_string(),
         content: Some(content.to_string()),
@@ -29,17 +43,17 @@ fn synthetic(name: &str, mode: &str, content: &str) -> DisplaySource {
 }
 
 fn display(editor: &mut Editor, name: &str, mode: &str) {
-    let _ = editor.handle_effect(Effect::DisplayBuffer {
-        source: Box::new(synthetic(name, mode, &format!("{name} body\n"))),
-        target: DisplayTarget::VSplit,
-    });
+    let _ = editor.handle_effect(display_effect(
+        synthetic(name, mode, &format!("{name} body\n")),
+        VSPLIT,
+    ));
 }
 
-fn display_file(editor: &mut Editor, path: &std::path::Path, target: DisplayTarget) {
-    let _ = editor.handle_effect(Effect::DisplayBuffer {
-        source: Box::new(DisplaySource::File(path.to_path_buf())),
+fn display_file(editor: &mut Editor, path: &std::path::Path, target: Placement) {
+    let _ = editor.handle_effect(display_effect(
+        DisplayContent::File(path.to_path_buf()),
         target,
-    });
+    ));
 }
 
 /// Every pane's buffer text, in this tab, in leaf order.
@@ -182,10 +196,10 @@ async fn reusing_a_pane_under_zoom_unzooms() {
 async fn the_seed_fills_a_fresh_buffer_only() {
     let mut editor = working_editor();
     display(&mut editor, "*answer:1*", MODE);
-    let _ = editor.handle_effect(Effect::DisplayBuffer {
-        source: Box::new(synthetic("*answer:1*", MODE, "a different seed\n")),
-        target: DisplayTarget::VSplit,
-    });
+    let _ = editor.handle_effect(display_effect(
+        synthetic("*answer:1*", MODE, "a different seed\n"),
+        VSPLIT,
+    ));
     assert_eq!(text_of(&editor, "*answer:1*"), "*answer:1* body\n");
 }
 
@@ -197,7 +211,7 @@ async fn a_file_opens_beside_and_focus_stays() {
     let (pane, buffer) = (editor.pane_tree.active_index(), editor.active_buffer_id());
     let (_dir, path) = file_with("<p>exported</p>\n");
 
-    display_file(&mut editor, &path, DisplayTarget::VSplit);
+    display_file(&mut editor, &path, VSPLIT);
 
     assert_eq!(editor.pane_tree.leaves().len(), 2, "a split for the file");
     assert_eq!(
@@ -225,8 +239,8 @@ async fn a_file_opens_beside_and_focus_stays() {
 async fn a_file_shown_again_reuses_its_pane() {
     let mut editor = working_editor();
     let (_dir, path) = file_with("<p>exported</p>\n");
-    display_file(&mut editor, &path, DisplayTarget::VSplit);
-    display_file(&mut editor, &path, DisplayTarget::VSplit);
+    display_file(&mut editor, &path, VSPLIT);
+    display_file(&mut editor, &path, VSPLIT);
     assert_eq!(editor.pane_tree.leaves().len(), 2);
 }
 
@@ -238,12 +252,12 @@ async fn a_tab_target_adds_a_tab_in_the_background() {
         let buffer = editor.active_buffer_id();
         let (_dir, path) = file_with("<p>exported</p>\n");
         match source {
-            "file" => display_file(&mut editor, &path, DisplayTarget::Tab),
+            "file" => display_file(&mut editor, &path, Placement::Tab),
             _ => {
-                let _ = editor.handle_effect(Effect::DisplayBuffer {
-                    source: Box::new(synthetic("*Org HTML Export*", MODE, "<p>exported</p>\n")),
-                    target: DisplayTarget::Tab,
-                });
+                let _ = editor.handle_effect(display_effect(
+                    synthetic("*Org HTML Export*", MODE, "<p>exported</p>\n"),
+                    Placement::Tab,
+                ));
             }
         }
         assert_eq!(editor.tabs.len(), 2, "{source}: a second tab");
@@ -264,12 +278,12 @@ async fn a_tab_target_adds_a_tab_in_the_background() {
 
         // Shown again: the tab that has it is enough.
         match source {
-            "file" => display_file(&mut editor, &path, DisplayTarget::Tab),
+            "file" => display_file(&mut editor, &path, Placement::Tab),
             _ => {
-                let _ = editor.handle_effect(Effect::DisplayBuffer {
-                    source: Box::new(synthetic("*Org HTML Export*", MODE, "")),
-                    target: DisplayTarget::Tab,
-                });
+                let _ = editor.handle_effect(display_effect(
+                    synthetic("*Org HTML Export*", MODE, ""),
+                    Placement::Tab,
+                ));
             }
         }
         assert_eq!(editor.tabs.len(), 2, "{source}: not a tab per display");
@@ -296,7 +310,7 @@ async fn a_buffer_in_the_active_pane_is_left_there() {
 async fn a_directory_is_refused_and_nothing_is_split() {
     let mut editor = working_editor();
     let dir = tempfile::tempdir().unwrap();
-    display_file(&mut editor, dir.path(), DisplayTarget::VSplit);
+    display_file(&mut editor, dir.path(), VSPLIT);
     assert_eq!(editor.pane_tree.leaves().len(), 1);
     assert_eq!(editor.tabs.len(), 1);
     assert!(

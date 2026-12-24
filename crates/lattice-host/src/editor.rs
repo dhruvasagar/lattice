@@ -1349,6 +1349,10 @@ pub struct Editor {
     /// which retains only ids still present in the tree rather than
     /// hooking each pane-removal site. See
     /// `docs/dev/architecture/pane-buffer-history.md` §4.
+    /// Where host-chosen opens go: every publisher's placement rules, the
+    /// host's defaults last. Read by [`Editor::display`] and nothing else.
+    /// See `docs/dev/architecture/layout.md` §8.
+    pub placement_rules: crate::placement::PlacementRules,
     pub pane_buffer_history: std::collections::HashMap<
         lattice_core::ui::pane::PaneId,
         crate::pane_history::PaneBufferHistory,

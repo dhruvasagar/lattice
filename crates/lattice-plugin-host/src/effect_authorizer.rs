@@ -545,18 +545,19 @@ impl EffectAuthorizer {
     /// `open-synthetic-buffer` is.
     fn posted_display(
         &self,
-        source: lattice_grammar::DisplaySource,
-        target: lattice_core::ui::pane::DisplayTarget,
+        content: lattice_core::ui::display::DisplayContent,
+        source: lattice_core::ui::display::DisplaySource,
+        placement: lattice_core::ui::display::Placement,
     ) -> Result<NativeEffect, String> {
-        let source = match source {
-            lattice_grammar::DisplaySource::File(path) => {
-                lattice_grammar::DisplaySource::File(self.posted_path(path)?)
-            }
-            synthetic @ lattice_grammar::DisplaySource::Synthetic { .. } => synthetic,
+        use lattice_core::ui::display::DisplayContent;
+        let content = match content {
+            DisplayContent::File(path) => DisplayContent::File(self.posted_path(path)?),
+            synthetic @ DisplayContent::Synthetic { .. } => synthetic,
         };
         Ok(NativeEffect::DisplayBuffer {
-            source: Box::new(source),
-            target,
+            content: Box::new(content),
+            source,
+            placement,
         })
     }
 
@@ -841,9 +842,11 @@ impl EffectAuthorizer {
                 force,
             } => self.posted_or_warn(self.posted_open(path, force)),
             NativeEffect::OpenExternalUri { uri } => self.posted_or_warn(self.posted_external(uri)),
-            NativeEffect::DisplayBuffer { source, target } => {
-                self.posted_or_warn(self.posted_display(*source, target))
-            }
+            NativeEffect::DisplayBuffer {
+                content,
+                source,
+                placement,
+            } => self.posted_or_warn(self.posted_display(*content, source, placement)),
             refused => {
                 let name = match &refused {
                     NativeEffect::WriteToFile { cut: Some(_), .. } => {
@@ -1643,34 +1646,37 @@ mod tests {
     /// a relative path. A synthetic one is the plugin's own buffer, kept.
     #[test]
     fn a_posted_display_is_checked_as_an_open_is() {
-        use lattice_core::ui::pane::DisplayTarget;
-        use lattice_grammar::DisplaySource;
+        use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+        use lattice_core::ui::pane::SplitOrientation;
         let dir = tmp("posted-display-in");
         let other = tmp("posted-display-out");
         let auth = EffectAuthorizer::new(&grant(&dir, true), "org");
-        let display = |source| NativeEffect::DisplayBuffer {
-            source: Box::new(source),
-            target: DisplayTarget::VSplit,
+        let display = |content| NativeEffect::DisplayBuffer {
+            content: Box::new(content),
+            source: DisplaySource::new("plugin"),
+            placement: Placement::Split {
+                orientation: SplitOrientation::Vertical,
+            },
         };
         let inside = dir.join("notes.html");
-        let out = auth.restrict_posted(display(DisplaySource::File(inside.clone())));
+        let out = auth.restrict_posted(display(DisplayContent::File(inside.clone())));
         assert!(
-            matches!(&out, NativeEffect::DisplayBuffer { source, .. }
-                if matches!(source.as_ref(), DisplaySource::File(p) if *p == inside)),
+            matches!(&out, NativeEffect::DisplayBuffer { content, .. }
+                if matches!(content.as_ref(), DisplayContent::File(p) if *p == inside)),
             "{out:?}"
         );
         let text = refused_text(
-            &auth.restrict_posted(display(DisplaySource::File(other.join("secret.txt")))),
+            &auth.restrict_posted(display(DisplayContent::File(other.join("secret.txt")))),
         );
         assert!(
             text.contains("open denied") && text.contains("secret.txt"),
             "{text}"
         );
         let text = refused_text(
-            &auth.restrict_posted(display(DisplaySource::File(PathBuf::from("notes.html")))),
+            &auth.restrict_posted(display(DisplayContent::File(PathBuf::from("notes.html")))),
         );
         assert!(text.contains("absolute path"), "{text}");
-        let synthetic = DisplaySource::Synthetic {
+        let synthetic = DisplayContent::Synthetic {
             name: "*Org HTML Export*".to_string(),
             mode_id: "html-mode".to_string(),
             content: None,

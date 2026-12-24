@@ -197,6 +197,7 @@ pub mod pane_render;
 /// support: compiled only for this crate's tests and for a peer's.
 #[cfg(any(test, feature = "peer-conformance"))]
 pub mod peer_conformance;
+pub mod placement;
 pub mod popup;
 pub mod preview;
 // SI.12: the text ranges active modes tint (snippet placeholders).

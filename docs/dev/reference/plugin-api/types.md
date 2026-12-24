@@ -1336,7 +1336,8 @@ enum display-target {
 ```
 
 Where `display-buffer` makes a pane when none shows the buffer yet.
-Mirrors `lattice_core::ui::pane::DisplayTarget`.
+The two splits and the tab of `lattice_core::ui::display::Placement`;
+the host's placement rules may put the buffer elsewhere.
 
 **Cases**
 

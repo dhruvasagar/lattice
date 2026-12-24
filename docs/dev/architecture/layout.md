@@ -447,9 +447,14 @@ pub struct DisplayRequest {
 ```
 
 Resolution, in order: a pane already showing the buffer (any tab) is left as
-it is; else the first matching rule; else `fallback`. `reuse` (below) sits
-inside the rule step. The order is one function, so it cannot drift between
-callers.
+it is, and focused if the request or its rule asks for focus; else the first
+matching rule; else `fallback`. `reuse` (below) sits inside the rule step. The
+order is one function, so it cannot drift between callers.
+
+A buffer is always shown in a pane. A rule that would put one in an overlay
+(written for help content, say, and matching wider than meant) is passed
+over and the next step applies, rather than the buffer being dropped or the
+rule partly obeyed.
 
 **`source`** is the request's identity, a string id: `help.topic`,
 `help.describe`, `help.apropos`, `help.list`, `lsp.status`, `lsp.log`,

@@ -1157,29 +1157,29 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                         (host-only oil listing from a registered source)"
                 .to_string());
         }
-        NativeEffect::DisplayBuffer { source, target } => {
-            WitEffect::DisplayBuffer(WitDisplayBufferPayload {
-                source: match source.as_ref() {
-                    lattice_grammar::DisplaySource::File(path) => {
-                        WitDisplaySource::File(path.to_string_lossy().into_owned())
-                    }
-                    lattice_grammar::DisplaySource::Synthetic {
-                        name,
-                        mode_id,
-                        content,
-                        cursor,
-                        activate_minor,
-                    } => WitDisplaySource::Synthetic(WitOpenSyntheticBufferPayload {
-                        name: name.clone(),
-                        mode_id: mode_id.clone(),
-                        content: content.clone(),
-                        cursor: cursor.as_ref().map(NativePosition::to_wit).transpose()?,
-                        activate_minor: activate_minor.clone(),
-                    }),
-                },
-                target: display_target_to_wit(*target),
-            })
-        }
+        NativeEffect::DisplayBuffer {
+            content, placement, ..
+        } => WitEffect::DisplayBuffer(WitDisplayBufferPayload {
+            source: match content.as_ref() {
+                lattice_core::ui::display::DisplayContent::File(path) => {
+                    WitDisplaySource::File(path.to_string_lossy().into_owned())
+                }
+                lattice_core::ui::display::DisplayContent::Synthetic {
+                    name,
+                    mode_id,
+                    content,
+                    cursor,
+                    activate_minor,
+                } => WitDisplaySource::Synthetic(WitOpenSyntheticBufferPayload {
+                    name: name.clone(),
+                    mode_id: mode_id.clone(),
+                    content: content.clone(),
+                    cursor: cursor.as_ref().map(NativePosition::to_wit).transpose()?,
+                    activate_minor: activate_minor.clone(),
+                }),
+            },
+            target: display_target_to_wit(*placement)?,
+        }),
         NativeEffect::InTarget { .. } => {
             return Err("Effect::InTarget has no WIT mirror yet \
                         (host-only pane targeting, like OpenInTarget)"
@@ -1541,39 +1541,67 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
             activate_minor: p.activate_minor,
         },
         WitEffect::DisplayBuffer(p) => NativeEffect::DisplayBuffer {
-            source: Box::new(match p.source {
+            content: Box::new(match p.source {
                 WitDisplaySource::File(path) => {
-                    lattice_grammar::DisplaySource::File(std::path::PathBuf::from(path))
+                    lattice_core::ui::display::DisplayContent::File(std::path::PathBuf::from(path))
                 }
-                WitDisplaySource::Synthetic(s) => lattice_grammar::DisplaySource::Synthetic {
-                    name: s.name,
-                    mode_id: s.mode_id,
-                    content: s.content,
-                    cursor: s.cursor.map(NativePosition::from_wit).transpose()?,
-                    activate_minor: s.activate_minor,
-                },
+                WitDisplaySource::Synthetic(s) => {
+                    lattice_core::ui::display::DisplayContent::Synthetic {
+                        name: s.name,
+                        mode_id: s.mode_id,
+                        content: s.content,
+                        cursor: s.cursor.map(NativePosition::from_wit).transpose()?,
+                        activate_minor: s.activate_minor,
+                    }
+                }
             }),
-            target: display_target_from_wit(p.target),
+            source: lattice_core::ui::display::DisplaySource::new(PLUGIN_DISPLAY_SOURCE),
+            placement: display_target_from_wit(p.target),
         },
     })
 }
 
 /// `display-buffer`'s target across the boundary.
-fn display_target_to_wit(t: lattice_core::ui::pane::DisplayTarget) -> WitDisplayTarget {
-    use lattice_core::ui::pane::DisplayTarget as N;
-    match t {
-        N::Split => WitDisplayTarget::Split,
-        N::VSplit => WitDisplayTarget::Vsplit,
-        N::Tab => WitDisplayTarget::Tab,
-    }
+/// The [`DisplaySource`](lattice_core::ui::display::DisplaySource) id of a
+/// display request a plugin posts: the WIT payload names no source yet, so
+/// placement rules see every plugin's output as one.
+pub const PLUGIN_DISPLAY_SOURCE: &str = "plugin";
+
+/// The WIT target for `placement`. The WIT names only the two splits and a
+/// tab, so the other placements have no mirror and are refused.
+fn display_target_to_wit(
+    placement: lattice_core::ui::display::Placement,
+) -> Result<WitDisplayTarget, String> {
+    use lattice_core::ui::display::Placement;
+    use lattice_core::ui::pane::SplitOrientation;
+    Ok(match placement {
+        Placement::Split {
+            orientation: SplitOrientation::Horizontal,
+        } => WitDisplayTarget::Split,
+        Placement::Split {
+            orientation: SplitOrientation::Vertical,
+        } => WitDisplayTarget::Vsplit,
+        Placement::Tab => WitDisplayTarget::Tab,
+        other => {
+            return Err(format!(
+                "Effect::DisplayBuffer at {other:?} has no WIT mirror yet \
+                 (display-target names split, vsplit and tab)"
+            ));
+        }
+    })
 }
 
-fn display_target_from_wit(t: WitDisplayTarget) -> lattice_core::ui::pane::DisplayTarget {
-    use lattice_core::ui::pane::DisplayTarget as N;
+fn display_target_from_wit(t: WitDisplayTarget) -> lattice_core::ui::display::Placement {
+    use lattice_core::ui::display::Placement;
+    use lattice_core::ui::pane::SplitOrientation;
     match t {
-        WitDisplayTarget::Split => N::Split,
-        WitDisplayTarget::Vsplit => N::VSplit,
-        WitDisplayTarget::Tab => N::Tab,
+        WitDisplayTarget::Split => Placement::Split {
+            orientation: SplitOrientation::Horizontal,
+        },
+        WitDisplayTarget::Vsplit => Placement::Split {
+            orientation: SplitOrientation::Vertical,
+        },
+        WitDisplayTarget::Tab => Placement::Tab,
     }
 }
 
@@ -1706,40 +1734,67 @@ mod tests {
     /// `display-buffer` crosses both ways with every field, for either source.
     #[test]
     fn display_buffer_crosses_the_boundary_in_both_directions() {
-        use lattice_core::ui::pane::DisplayTarget;
-        use lattice_grammar::DisplaySource;
-        for (source, target) in [
+        use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+        use lattice_core::ui::pane::SplitOrientation;
+        for (content, placement) in [
             (
-                DisplaySource::File(std::path::PathBuf::from("/notes/plan.html")),
-                DisplayTarget::VSplit,
+                DisplayContent::File(std::path::PathBuf::from("/notes/plan.html")),
+                Placement::Split {
+                    orientation: SplitOrientation::Vertical,
+                },
             ),
             (
-                DisplaySource::Synthetic {
+                DisplayContent::Synthetic {
                     name: "*Org HTML Export*".to_string(),
                     mode_id: "html-mode".to_string(),
                     content: Some("<p>hi</p>".to_string()),
                     cursor: Some(NativePosition { line: 0, byte: 3 }),
                     activate_minor: Some("org-export-html-output-mode".to_string()),
                 },
-                DisplayTarget::Tab,
+                Placement::Tab,
+            ),
+            (
+                DisplayContent::File(std::path::PathBuf::from("/notes/plan.html")),
+                Placement::Split {
+                    orientation: SplitOrientation::Horizontal,
+                },
             ),
         ] {
             let native = NativeEffect::DisplayBuffer {
-                source: Box::new(source.clone()),
-                target,
+                content: Box::new(content.clone()),
+                source: DisplaySource::new(PLUGIN_DISPLAY_SOURCE),
+                placement,
             };
-            let back = effect_from_wit(effect_to_wit(&native).unwrap()).unwrap();
-            match back {
+            match effect_from_wit(effect_to_wit(&native).unwrap()).unwrap() {
                 NativeEffect::DisplayBuffer {
+                    content: c,
                     source: s,
-                    target: t,
+                    placement: p,
                 } => {
-                    assert_eq!(*s, source);
-                    assert_eq!(t, target);
+                    assert_eq!(*c, content);
+                    assert_eq!(s.as_str(), PLUGIN_DISPLAY_SOURCE);
+                    assert_eq!(p, placement);
                 }
                 other => panic!("expected DisplayBuffer, got {other:?}"),
             }
         }
+    }
+
+    /// The WIT names only the splits and a tab; a placement it cannot carry
+    /// is refused on the way out, never sent as some other placement.
+    #[test]
+    fn a_placement_the_wit_cannot_name_is_refused() {
+        use lattice_core::ui::display::{DisplayContent, DisplaySource, Edge, Placement};
+        let native = NativeEffect::DisplayBuffer {
+            content: Box::new(DisplayContent::File("/notes/plan.html".into())),
+            source: DisplaySource::new(PLUGIN_DISPLAY_SOURCE),
+            placement: Placement::Side {
+                edge: Edge::Left,
+                size: None,
+            },
+        };
+        let err = effect_to_wit(&native).unwrap_err();
+        assert!(err.contains("no WIT mirror"), "{err}");
     }
 
     #[test]

@@ -573,14 +573,17 @@ fn inspect_effect(
 pub(crate) fn inspect_view() -> lattice_grammar::Effect {
     use super::modes::context::{INSPECT_BUFFER, LlmInspectMode};
     lattice_grammar::Effect::DisplayBuffer {
-        source: Box::new(lattice_grammar::DisplaySource::Synthetic {
+        content: Box::new(lattice_core::ui::display::DisplayContent::Synthetic {
             name: INSPECT_BUFFER.to_string(),
             mode_id: LlmInspectMode::mode_id().as_str().to_string(),
             content: None,
             cursor: None,
             activate_minor: None,
         }),
-        target: lattice_core::ui::pane::DisplayTarget::VSplit,
+        source: lattice_core::ui::display::DisplaySource::new("llm.inspect"),
+        placement: lattice_core::ui::display::Placement::Split {
+            orientation: lattice_core::ui::pane::SplitOrientation::Vertical,
+        },
     }
 }
 

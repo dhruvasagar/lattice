@@ -7437,7 +7437,7 @@
         {
           "name": "display-target",
           "kind": "enum",
-          "doc": "Where `display-buffer` makes a pane when none shows the buffer yet.\nMirrors `lattice_core::ui::pane::DisplayTarget`.",
+          "doc": "Where `display-buffer` makes a pane when none shows the buffer yet.\nThe two splits and the tab of `lattice_core::ui::display::Placement`;\nthe host's placement rules may put the buffer elsewhere.",
           "definition": "enum display-target {\n    split,\n    vsplit,\n    tab,\n}",
           "members": [
             {

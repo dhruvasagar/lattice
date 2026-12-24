@@ -332,6 +332,10 @@ harness = false
 name = "layout_apply"
 harness = false
 
+[[bench]]
+name = "placement"
+harness = false
+
 # ML.1a-render: modeline build cost stays O(elements). See
 # `benches/modeline.rs`.
 [[bench]]

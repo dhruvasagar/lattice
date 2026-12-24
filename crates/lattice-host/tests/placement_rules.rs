@@ -1,0 +1,432 @@
+//! Placement rules decide where a host-chosen open goes, ahead of the
+//! request's own fallback: matched on the request's source, the buffer's
+//! major, its name or its path, consulted project first and host defaults
+//! last, and refused whole when a rule could not mean anything.
+//!
+//! The unruled behaviour (reuse, focus staying, background tabs) is pinned by
+//! `display_buffer.rs`; this file covers what the rules and the new
+//! placements add.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use lattice_core::Document as CoreDocument;
+use lattice_core::ui::display::{
+    DisplayContent, DisplayRequest, DisplaySource, Edge, Placement, PlacementRule, RuleMatch,
+    RuleTier,
+};
+use lattice_core::ui::layout::Size;
+use lattice_core::ui::pane::{PaneNode, SplitChild, SplitOrientation, SplitSize};
+use lattice_host::editor::Editor;
+use lattice_host::placement::{PlacementRules, RuleQuery};
+use lattice_protocol::position::Position;
+
+const MODE: &str = "plugin-output-mode";
+
+const VSPLIT: Placement = Placement::Split {
+    orientation: SplitOrientation::Vertical,
+};
+
+fn working_editor() -> Editor {
+    let mut editor = Editor::boot(CoreDocument::from_text("fn main() {\n    work();\n}\n"));
+    editor.set_cursor_clamped(Position::new(1, 4));
+    editor
+}
+
+fn answer(name: &str) -> DisplayContent {
+    DisplayContent::Synthetic {
+        name: name.to_string(),
+        mode_id: MODE.to_string(),
+        content: Some(format!("{name} body\n")),
+        cursor: None,
+        activate_minor: None,
+    }
+}
+
+fn request(content: DisplayContent, source: &str) -> DisplayRequest {
+    DisplayRequest {
+        content,
+        source: DisplaySource::new(source),
+        fallback: VSPLIT,
+        focus: false,
+    }
+}
+
+fn rule(matches: RuleMatch, place: Placement) -> PlacementRule {
+    PlacementRule {
+        matches,
+        place,
+        focus: None,
+    }
+}
+
+fn by_source(source: &str) -> RuleMatch {
+    RuleMatch {
+        source: Some(source.to_string()),
+        ..RuleMatch::default()
+    }
+}
+
+fn active_name(editor: &Editor) -> String {
+    editor
+        .buffers
+        .name_of(editor.active_buffer_id())
+        .unwrap_or_default()
+}
+
+/// A rule naming the request's source places it, over the fallback: a side
+/// pane at the left edge, pinned to its cells, wrapping the tab's splits.
+#[tokio::test]
+async fn a_rule_for_the_source_places_it_at_a_side() {
+    let mut editor = working_editor();
+    editor.do_split_pane(SplitOrientation::Horizontal);
+    let buffer = editor.active_buffer_id();
+    let cursor = editor.cursor;
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                by_source("llm.chat"),
+                Placement::Side {
+                    edge: Edge::Left,
+                    size: Some(Size::Cells(40)),
+                },
+            )],
+        )
+        .unwrap();
+
+    editor.display(request(answer("*chat*"), "llm.chat"));
+
+    let PaneNode::VerticalSplit { left, right, size } = editor.pane_tree.root() else {
+        panic!("expected a side split, got {:?}", editor.pane_tree.root());
+    };
+    let PaneNode::Leaf(side) = **left else {
+        panic!("the side pane is the left child: {left:?}");
+    };
+    assert_eq!(
+        editor
+            .buffers
+            .name_of(editor.pane_tree.leaves()[side].buffer_id)
+            .as_deref(),
+        Some("*chat*")
+    );
+    assert!(
+        matches!(**right, PaneNode::HorizontalSplit { .. }),
+        "the user's split is kept whole on the other side: {right:?}"
+    );
+    assert_eq!(
+        *size,
+        SplitSize::Pinned {
+            child: SplitChild::First,
+            cells: 40
+        }
+    );
+    assert_eq!(editor.active_buffer_id(), buffer, "focus stays");
+    assert_eq!(editor.cursor, cursor, "caret unmoved");
+}
+
+/// A rule for another source leaves the request to its fallback.
+#[tokio::test]
+async fn a_rule_for_another_source_does_not_apply() {
+    let mut editor = working_editor();
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(by_source("org.export"), Placement::Tab)],
+        )
+        .unwrap();
+
+    editor.display(request(answer("*chat*"), "llm.chat"));
+
+    assert_eq!(editor.tabs.len(), 1, "no tab");
+    assert_eq!(editor.pane_tree.leaves().len(), 2, "the fallback split");
+}
+
+/// A rule can give focus the request did not ask for, and a file matched by
+/// a path glob goes where its rule says.
+#[tokio::test]
+async fn a_path_rule_places_a_file_and_can_take_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plan_test.go");
+    std::fs::write(&path, "package plan\n").unwrap();
+    let mut editor = working_editor();
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![PlacementRule {
+                matches: RuleMatch {
+                    path: Some("**/*_test.go".to_string()),
+                    ..RuleMatch::default()
+                },
+                place: Placement::Split {
+                    orientation: SplitOrientation::Horizontal,
+                },
+                focus: Some(true),
+            }],
+        )
+        .unwrap();
+
+    editor.display(request(DisplayContent::File(path.clone()), "test"));
+
+    assert!(
+        matches!(editor.pane_tree.root(), PaneNode::HorizontalSplit { .. }),
+        "the rule's split, not the vertical fallback: {:?}",
+        editor.pane_tree.root()
+    );
+    assert_eq!(editor.pane_tree.leaves().len(), 2);
+    let shown = editor
+        .path_for_buffer(editor.active_buffer_id())
+        .map(|p| p.canonicalize().unwrap());
+    assert_eq!(shown, Some(path.canonicalize().unwrap()), "focus moved");
+}
+
+/// A focusing display of a buffer another pane already shows moves to that
+/// pane rather than opening it twice.
+#[tokio::test]
+async fn focus_goes_to_the_pane_already_showing_it() {
+    let mut editor = working_editor();
+    editor.display(request(answer("*chat*"), "llm.chat"));
+    assert_eq!(editor.pane_tree.leaves().len(), 2);
+    assert_ne!(active_name(&editor), "*chat*");
+
+    let mut again = request(answer("*chat*"), "llm.chat");
+    again.focus = true;
+    editor.display(again);
+
+    assert_eq!(editor.pane_tree.leaves().len(), 2, "not opened twice");
+    assert_eq!(active_name(&editor), "*chat*");
+}
+
+/// The active-pane placement shows the buffer where the user is, as `:b`.
+#[tokio::test]
+async fn the_active_pane_placement_replaces_the_active_buffer() {
+    let mut editor = working_editor();
+    let mut req = request(answer("*chat*"), "llm.chat");
+    req.fallback = Placement::ActivePane;
+
+    editor.display(req);
+
+    assert_eq!(editor.pane_tree.leaves().len(), 1, "no split");
+    assert_eq!(active_name(&editor), "*chat*");
+}
+
+/// A focusing tab placement switches to the tab it adds.
+#[tokio::test]
+async fn a_focusing_tab_placement_switches_to_it() {
+    let mut editor = working_editor();
+    let mut req = request(answer("*chat*"), "llm.chat");
+    req.fallback = Placement::Tab;
+    req.focus = true;
+
+    editor.display(req);
+
+    assert_eq!(editor.tabs.len(), 2);
+    assert_eq!(editor.active_tab, 1);
+    assert_eq!(active_name(&editor), "*chat*");
+}
+
+/// A buffer is always shown in a pane: a rule placing matches in an overlay
+/// is passed over and the request's fallback applies.
+#[tokio::test]
+async fn an_overlay_rule_is_passed_over_for_a_buffer() {
+    let mut editor = working_editor();
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                by_source("llm.chat"),
+                Placement::Popup(lattice_core::ui::popup::PopupPlacement::Centered),
+            )],
+        )
+        .unwrap();
+
+    editor.display(request(answer("*chat*"), "llm.chat"));
+
+    assert!(
+        matches!(editor.pane_tree.root(), PaneNode::VerticalSplit { .. }),
+        "the fallback split: {:?}",
+        editor.pane_tree.root()
+    );
+}
+
+fn query(source: &str) -> RuleQuery<'_> {
+    RuleQuery {
+        source,
+        major: Some(MODE),
+        name: Some("*compilation*"),
+        path: None,
+    }
+}
+
+/// Tiers are consulted project, user, `init.rs`, host, whatever order they
+/// were published in; within the first tier that matches, the first rule.
+#[test]
+fn the_first_match_in_tier_order_wins() {
+    let mut rules = PlacementRules::default();
+    rules
+        .publish(
+            RuleTier::Host,
+            "host",
+            vec![rule(by_source("build"), Placement::ActivePane)],
+        )
+        .unwrap();
+    rules
+        .publish(
+            RuleTier::Project,
+            "layout",
+            vec![
+                rule(
+                    RuleMatch {
+                        name: Some("*compil*".to_string()),
+                        ..RuleMatch::default()
+                    },
+                    Placement::Tab,
+                ),
+                rule(by_source("build"), VSPLIT),
+            ],
+        )
+        .unwrap();
+    rules
+        .publish(
+            RuleTier::User,
+            "layout",
+            vec![rule(by_source("build"), VSPLIT)],
+        )
+        .unwrap();
+
+    assert_eq!(rules.find(&query("build")).unwrap().place, Placement::Tab);
+    assert_eq!(rules.find(&query("other")).unwrap().place, Placement::Tab);
+
+    rules.withdraw("layout");
+    assert_eq!(
+        rules.find(&query("build")).unwrap().place,
+        Placement::ActivePane,
+        "a withdrawn publisher's rules go, at every tier"
+    );
+    assert!(rules.find(&query("other")).is_none());
+}
+
+/// Every field a rule gives must match: a major rule does not catch a buffer
+/// of another major, and a name glob needs a name.
+#[test]
+fn every_given_field_must_match() {
+    let mut rules = PlacementRules::default();
+    rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                RuleMatch {
+                    source: Some("build".to_string()),
+                    major: Some("compilation-mode".to_string()),
+                    ..RuleMatch::default()
+                },
+                Placement::Tab,
+            )],
+        )
+        .unwrap();
+    assert!(rules.find(&query("build")).is_none(), "major differs");
+
+    let mut rules = PlacementRules::default();
+    rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                RuleMatch {
+                    name: Some("*compilation*".to_string()),
+                    ..RuleMatch::default()
+                },
+                Placement::Tab,
+            )],
+        )
+        .unwrap();
+    let unnamed = RuleQuery {
+        name: None,
+        ..query("build")
+    };
+    assert!(rules.find(&unnamed).is_none(), "no name to match");
+}
+
+/// `*` in a path glob stays in one directory; `**` crosses them.
+#[test]
+fn a_path_star_stays_in_one_directory() {
+    let mut rules = PlacementRules::default();
+    rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                RuleMatch {
+                    path: Some("/src/*.rs".to_string()),
+                    ..RuleMatch::default()
+                },
+                Placement::Tab,
+            )],
+        )
+        .unwrap();
+    let at = |path: &'static str| RuleQuery {
+        source: "test",
+        major: None,
+        name: None,
+        path: Some(std::path::Path::new(path)),
+    };
+    assert!(rules.find(&at("/src/main.rs")).is_some());
+    assert!(rules.find(&at("/src/deep/main.rs")).is_none());
+}
+
+/// A set with a rule that matches nothing, or a glob that does not parse, is
+/// refused whole, naming the rule, and the publisher's previous set stays.
+#[test]
+fn a_bad_rule_set_is_refused_whole() {
+    let mut rules = PlacementRules::default();
+    rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(by_source("build"), Placement::Tab)],
+        )
+        .unwrap();
+
+    let err = rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![
+                rule(by_source("build"), VSPLIT),
+                rule(RuleMatch::default(), VSPLIT),
+            ],
+        )
+        .unwrap_err();
+    assert_eq!(err.index, 1);
+    assert!(err.to_string().contains("rule 2"), "{err}");
+    assert!(err.reason.contains("matches nothing"), "{err}");
+
+    let err = rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                RuleMatch {
+                    name: Some("*[".to_string()),
+                    ..RuleMatch::default()
+                },
+                VSPLIT,
+            )],
+        )
+        .unwrap_err();
+    assert!(err.reason.contains("bad name glob"), "{err}");
+
+    assert_eq!(
+        rules.find(&query("build")).unwrap().place,
+        Placement::Tab,
+        "the old set stays"
+    );
+}

@@ -506,19 +506,6 @@ pub enum OpenTarget {
     Tab,
 }
 
-/// Where a buffer is displayed when no pane shows it yet: a pane made for
-/// it, never the active one, since a display leaves focus where it is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum DisplayTarget {
-    /// A new pane below the active one.
-    Split,
-    /// A new pane to the right of the active one.
-    #[default]
-    VSplit,
-    /// A new tab after the active one, not switched to.
-    Tab,
-}
-
 /// `<C-w>h/j/k/l` cardinal navigation. Geometry-aware: walks the
 /// tree to find the spatial neighbour of the active pane.
 ///
@@ -814,6 +801,68 @@ impl PaneTree {
         };
         let replaced = self.root.replace_leaf(active_idx, split);
         debug_assert!(replaced, "active leaf must exist in root");
+        new_idx
+    }
+
+    /// Add a pane along `edge` of the whole tree, however the rest is split:
+    /// the tree becomes one split of the new pane and everything that was
+    /// there. The new pane shows what the active pane shows, as a split's
+    /// does, and the active pane stays active. Returns the new pane's index.
+    ///
+    /// `size` is the new pane's share across the edge, or its cells, which
+    /// it then keeps as the window resizes; with none it takes
+    /// [`crate::ui::display::DEFAULT_SIDE_SHARE`].
+    pub fn add_at_edge(
+        &mut self,
+        edge: crate::ui::display::Edge,
+        size: Option<crate::ui::layout::Size>,
+    ) -> usize {
+        use crate::ui::layout::Size;
+        self.zoomed = None;
+        let new_state = PaneState {
+            id: PaneId::next(),
+            ..self.leaves[self.active]
+        };
+        self.leaves.push(new_state);
+        let new_idx = self.leaves.len() - 1;
+        let side_child = if edge.is_first() {
+            SplitChild::First
+        } else {
+            SplitChild::Second
+        };
+        let size = match size {
+            Some(Size::Cells(cells)) => SplitSize::Pinned {
+                child: side_child,
+                cells,
+            },
+            fraction => {
+                let side = match fraction {
+                    Some(Size::Fraction(f)) => f,
+                    _ => crate::ui::display::DEFAULT_SIDE_SHARE,
+                };
+                let first = if edge.is_first() { side } else { 1.0 - side };
+                SplitSize::Ratio(first.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO))
+            }
+        };
+        let rest = Box::new(std::mem::replace(&mut self.root, PaneNode::Leaf(new_idx)));
+        let side = Box::new(PaneNode::Leaf(new_idx));
+        let (first, second) = if edge.is_first() {
+            (side, rest)
+        } else {
+            (rest, side)
+        };
+        self.root = match edge.orientation() {
+            SplitOrientation::Vertical => PaneNode::VerticalSplit {
+                left: first,
+                right: second,
+                size,
+            },
+            SplitOrientation::Horizontal => PaneNode::HorizontalSplit {
+                top: first,
+                bottom: second,
+                size,
+            },
+        };
         new_idx
     }
 
@@ -1452,6 +1501,68 @@ mod tests {
             (ratio - 1.0 / 3.0).abs() < 1e-4,
             "A is a third, got {ratio}"
         );
+    }
+
+    /// A side pane wraps the whole tree, however it was split, keeps the
+    /// active pane active, and takes the default share when given no size.
+    #[test]
+    fn a_pane_at_an_edge_wraps_the_whole_tree() {
+        use crate::ui::display::{DEFAULT_SIDE_SHARE, Edge};
+        let mut t = PaneTree::single(PaneState::default());
+        t.split_active(SplitOrientation::Horizontal);
+        let active = t.active().id;
+        let made = t.add_at_edge(Edge::Left, None);
+        assert_eq!(t.active().id, active, "focus stays");
+        let PaneNode::VerticalSplit { left, right, size } = t.root() else {
+            panic!("expected a VerticalSplit root, got {:?}", t.root());
+        };
+        assert_eq!(**left, PaneNode::Leaf(made), "the side pane is first");
+        assert!(
+            matches!(**right, PaneNode::HorizontalSplit { .. }),
+            "the old tree is the other half: {right:?}"
+        );
+        assert_eq!(*size, SplitSize::Ratio(DEFAULT_SIDE_SHARE));
+    }
+
+    /// At a trailing edge the side pane is the second child, so its share
+    /// becomes the complement; a cell size pins that child instead.
+    #[test]
+    fn a_trailing_edge_sizes_the_second_child() {
+        use crate::ui::display::Edge;
+        use crate::ui::layout::Size;
+        let mut t = PaneTree::single(PaneState::default());
+        let made = t.add_at_edge(Edge::Bottom, Some(Size::Fraction(0.25)));
+        let PaneNode::HorizontalSplit { bottom, size, .. } = t.root() else {
+            panic!("expected a HorizontalSplit root, got {:?}", t.root());
+        };
+        assert_eq!(**bottom, PaneNode::Leaf(made));
+        let SplitSize::Ratio(first) = size else {
+            panic!("expected a ratio, got {size:?}");
+        };
+        assert!((first - 0.75).abs() < 1e-6, "got {first}");
+
+        let mut t = PaneTree::single(PaneState::default());
+        t.add_at_edge(Edge::Right, Some(Size::Cells(30)));
+        let PaneNode::VerticalSplit { size, .. } = t.root() else {
+            panic!("expected a VerticalSplit root, got {:?}", t.root());
+        };
+        assert_eq!(
+            *size,
+            SplitSize::Pinned {
+                child: SplitChild::Second,
+                cells: 30
+            }
+        );
+    }
+
+    /// The side pane is drawn, so a zoom that would hide it is cleared.
+    #[test]
+    fn a_pane_at_an_edge_clears_zoom() {
+        let mut t = PaneTree::single(PaneState::default());
+        t.split_active(SplitOrientation::Vertical);
+        assert!(t.toggle_zoom());
+        t.add_at_edge(crate::ui::display::Edge::Top, None);
+        assert!(t.zoomed().is_none());
     }
 
     /// One resize press moves one border: the nearest split of that

@@ -346,7 +346,21 @@ size in cells. Capture, presets and history all start here.
 
 Fired when a tab's tree changes shape or a size changes, coalesced to one
 per dispatch. Not fired for a buffer switch inside a pane (pane-buffer
-history's business) or for scroll. Its consumer is layout history (§9).
+history's business), for scroll, for focus moving between panes or for zoom,
+which leaves the tree as it is. Its consumer is layout history (§9). The
+payload is the tab's stable `TabId`, which outlives the tabs before it
+closing, as an index would not. A new tab is not a change to a tab.
+
+How it stays off the keystroke's cost: every `PaneTree` mutation that changes
+shape or a size stamps the tree from one process-wide counter
+(`pane::shape_clock`), and installing an applied layout stamps the new tree.
+The host's real render-state publish, which runs once per outermost dispatch,
+compares the counter with the reading it took last time. Equal (nearly
+every keystroke) costs one atomic load; moved, it publishes for each tab
+whose tree carries a later stamp, once. The event is conservative: a change undone in
+the same dispatch (a split made for a file that then failed to open, and
+closed again) still reports, so a consumer that keeps snapshots skips one
+equal to the last.
 
 ## 6. Presets
 

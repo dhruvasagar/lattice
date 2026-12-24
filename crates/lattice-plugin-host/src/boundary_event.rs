@@ -118,6 +118,10 @@ impl WitBoundary for NativeEventKind {
                         .to_string(),
                 );
             }
+            // Refused, typed, until the WIT names the event.
+            NativeEventKind::LayoutChanged => {
+                return Err("event-kind `layout-changed` is not yet mirrored in WIT".to_string());
+            }
             // MG.41g: host-internal FOR NOW. The design intends plugins
             // to both publish and receive this (a plugin's async work
             // should get completion reporting for free), which needs a
@@ -270,6 +274,10 @@ impl WitBoundary for NativeEvent {
                     name: name.clone(),
                     id: *id,
                 })
+            }
+            // See the `EventKind` arm above.
+            NativeEvent::LayoutChanged { .. } => {
+                return Err("event `layout-changed` is not yet mirrored in WIT".to_string());
             }
             // CI.4: host-internal — never routed to a guest.
             NativeEvent::BufferOptionOverrideRequested { .. } => {

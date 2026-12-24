@@ -699,6 +699,37 @@ impl Editor {
         out
     }
 
+    /// Publish `Event::LayoutChanged` for each tab whose panes changed shape
+    /// or size since the last call. Run on the real publish, once per
+    /// outermost dispatch, so a dispatch that splits and then resizes tells
+    /// the tab once. One atomic load when no tree changed, which is nearly
+    /// every keystroke.
+    fn publish_layout_changes(&mut self) {
+        let now = lattice_core::ui::pane::shape_clock();
+        if now == self.layout_clock_seen {
+            return;
+        }
+        let seen = std::mem::replace(&mut self.layout_clock_seen, now);
+        let active = self.active_tab;
+        let changed: Vec<u32> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, tab)| {
+                let tree = if *i == active {
+                    &*self.pane_tree
+                } else {
+                    &tab.panes
+                };
+                tree.shape_stamp() > seen
+            })
+            .map(|(_, tab)| tab.id.0)
+            .collect();
+        for tab in changed {
+            self.event_bus.publish(Event::LayoutChanged { tab });
+        }
+    }
+
     /// AW.2: cancel every in-flight *position-anchored* LSP lookup — the
     /// one-shot browse/nav/hover requests whose result is meaningful only
     /// while the cursor sits on the symbol they were fired from. Called from
@@ -2350,6 +2381,7 @@ impl Editor {
             c.publish_pending = false;
             c.published += 1;
         }
+        self.publish_layout_changes();
         // L4a.2: recompute the inline cursor-line diagnostic gate
         // before `build_render_state` reads `inline_diag_visible` /
         // `inline_diag_line` to emit the summary. Runs on the real

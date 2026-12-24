@@ -224,6 +224,9 @@ impl Editor {
         };
 
         if replace {
+            // A new tree in the tab's place is a change to the tab's layout.
+            let mut tree = tree;
+            tree.mark_shape_changed();
             *self.pane_tree = tree;
             let active = self.active_tab;
             self.tabs[active].label = label;

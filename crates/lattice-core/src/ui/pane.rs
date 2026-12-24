@@ -595,6 +595,23 @@ pub struct PaneTree {
     /// list has exactly one entry and it is theirs. See
     /// `docs/dev/architecture/pane-zoom.md` §4.
     zoomed: Option<PaneId>,
+    /// The [`shape_clock`] reading at this tree's last change of shape or
+    /// size; 0 for a tree never changed since it was built.
+    shape_stamp: u64,
+}
+
+/// Advanced on every change to a pane tree's shape or sizes, in any tree.
+static SHAPE_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The latest change of shape or size to any pane tree, as a count.
+///
+/// A dispatch tail that read it before running can tell, by one load, that
+/// no tree changed, which is nearly every keystroke; only when it has moved
+/// does it look at which trees carry a later [`PaneTree::shape_stamp`].
+/// A pane's buffer, cursor or scroll is not shape and does not advance it,
+/// nor does zoom, which leaves the tree as it is.
+pub fn shape_clock() -> u64 {
+    SHAPE_CLOCK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// `Default` builds a single-pane tree with a placeholder
@@ -615,7 +632,22 @@ impl PaneTree {
             root: PaneNode::leaf(0),
             active: 0,
             zoomed: None,
+            shape_stamp: 0,
         }
+    }
+
+    /// The [`shape_clock`] reading at this tree's last change of shape or
+    /// size, or 0 if it has not changed since it was built.
+    pub fn shape_stamp(&self) -> u64 {
+        self.shape_stamp
+    }
+
+    /// Record that this tree's shape or sizes changed. Its own mutators
+    /// call it; a caller that installs a whole new tree in place of an old
+    /// one (applying a layout) calls it on the new one, which is a change
+    /// to the tab that holds it.
+    pub fn mark_shape_changed(&mut self) {
+        self.shape_stamp = SHAPE_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     }
 
     /// Build a tree from a geometry and its leaves, with `active` focused.
@@ -639,6 +671,7 @@ impl PaneTree {
             root,
             active,
             zoomed: None,
+            shape_stamp: 0,
         })
     }
 
@@ -801,6 +834,7 @@ impl PaneTree {
         };
         let replaced = self.root.replace_leaf(active_idx, split);
         debug_assert!(replaced, "active leaf must exist in root");
+        self.mark_shape_changed();
         new_idx
     }
 
@@ -863,6 +897,7 @@ impl PaneTree {
                 size,
             },
         };
+        self.mark_shape_changed();
         new_idx
     }
 
@@ -892,6 +927,7 @@ impl PaneTree {
         // would pick the geometrically-adjacent pane; we'll add
         // that polish in a follow-up.
         self.active = 0;
+        self.mark_shape_changed();
         true
     }
 
@@ -913,6 +949,7 @@ impl PaneTree {
         self.leaves = vec![survivor];
         self.root = PaneNode::leaf(0);
         self.active = 0;
+        self.mark_shape_changed();
         true
     }
 
@@ -933,7 +970,11 @@ impl PaneTree {
         if self.zoomed.is_some() {
             return false;
         }
-        equalize_recursive(&mut self.root)
+        let changed = equalize_recursive(&mut self.root);
+        if changed {
+            self.mark_shape_changed();
+        }
+        changed
     }
 
     /// Adjust the ratio of the nearest split-of-the-
@@ -957,7 +998,12 @@ impl PaneTree {
             return false;
         }
         let active = self.active;
-        resize_active_recursive(&mut self.root, active, orientation, delta) == ResizeSearch::Applied
+        let applied = resize_active_recursive(&mut self.root, active, orientation, delta)
+            == ResizeSearch::Applied;
+        if applied {
+            self.mark_shape_changed();
+        }
+        applied
     }
 
     /// Navigate cardinally from the active pane. Returns the new
@@ -1907,6 +1953,46 @@ mod tests {
         let indices: Vec<usize> = rects.iter().map(|(i, _)| *i).collect();
         assert!(indices.contains(&0));
         assert!(indices.contains(&1));
+    }
+
+    /// Shape and size changes stamp the tree from the shared clock; a
+    /// buffer, a caret, focus or zoom do not.
+    #[test]
+    fn only_shape_and_size_changes_stamp_the_tree() {
+        let mut tree = PaneTree::single(PaneState::default());
+        assert_eq!(tree.shape_stamp(), 0, "a tree as built");
+
+        let before = shape_clock();
+        tree.active_mut().cursor = lattice_protocol::position::Position::new(3, 1);
+        tree.leaves_mut()[0].scroll = 4;
+        assert_eq!(tree.shape_stamp(), 0, "contents are not shape");
+
+        let made = tree.split_active(SplitOrientation::Vertical);
+        let split = tree.shape_stamp();
+        assert!(split > before && shape_clock() >= split, "a split");
+
+        tree.set_active(made);
+        assert!(tree.toggle_zoom());
+        assert!(tree.toggle_zoom());
+        assert_eq!(tree.shape_stamp(), split, "focus and zoom are not shape");
+
+        assert!(tree.resize_active_split(SplitOrientation::Vertical, 0.1));
+        let resized = tree.shape_stamp();
+        assert!(resized > split, "a resize");
+        assert!(!tree.resize_active_split(SplitOrientation::Horizontal, 0.1));
+        assert_eq!(tree.shape_stamp(), resized, "a resize that found no split");
+
+        assert!(tree.equalize_ratios());
+        assert!(
+            tree.shape_stamp() > resized,
+            "an equalize that moved a ratio"
+        );
+        let even = tree.shape_stamp();
+        assert!(!tree.equalize_ratios());
+        assert_eq!(tree.shape_stamp(), even, "one that moved none");
+
+        assert!(tree.close_active());
+        assert!(tree.shape_stamp() > even, "a close");
     }
 
     #[test]

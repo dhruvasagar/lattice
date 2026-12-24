@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -26,7 +26,7 @@ would notice it.
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
-| LY.6 | `layout-changed` event | protocol, host | 📝 |
+| LY.6 | `layout-changed` event | protocol, host | ✅ |
 | LY.7 | `{project}` grant template | plugin-host | 📝 |
 | LY.8 | WIT for the whole feature | wit, plugin-host, plugin-api | 📝 |
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | 📝 |
@@ -285,6 +285,16 @@ Design §5.5. A typed event on the bus, fired on tree shape or size change,
 coalesced to one per dispatch; not on in-pane buffer switch or scroll.
 Tests: one event for `<C-w>v`, one for `<C-w>>`, one for an apply, none for
 `:bn` or `<C-e>`.
+
+**Landed 2026-12-24.** `Event::LayoutChanged { tab }` carries the tab's
+`TabId`. Coalescing comes from a shape clock in `lattice-core`
+(`pane::shape_clock`, a tree's `shape_stamp`) read by the host's real
+publish, so the unchanged case is one atomic load (design §5.5).
+`layout_changed_event.rs` has eight tests: split, resize, close and apply
+are one event each; several changes in one dispatch are one; `:bn`, scroll,
+motion, `<C-w>w` and zoom are none; a change in another tab names that tab,
+and a new tab is no event. The plugin boundary refuses the event, typed,
+until LY.8 adds `event-kind::layout-changed`.
 
 ## LY.7 — `{project}` grant template
 

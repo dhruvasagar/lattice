@@ -862,7 +862,8 @@ fn event_path(event: &Event) -> Option<&Path> {
         // a `path_glob` subscription is about buffers.
         | Event::JobProgress { .. }
         | Event::JobOutput { .. }
-        | Event::JobFinished { .. } => None,
+        | Event::JobFinished { .. }
+        | Event::LayoutChanged { .. } => None,
     }
 }
 
@@ -930,7 +931,8 @@ fn event_major_mode(event: &Event) -> Option<&str> {
         // LH.0: not buffer-scoped either.
         | Event::JobProgress { .. }
         | Event::JobOutput { .. }
-        | Event::JobFinished { .. } => None,
+        | Event::JobFinished { .. }
+        | Event::LayoutChanged { .. } => None,
     }
 }
 

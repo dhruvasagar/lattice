@@ -1356,6 +1356,9 @@ pub struct Editor {
     /// Set while an open runs in a pane the user chose
     /// ([`Editor::in_explicit_pane`]); displays then skip the rules.
     pub(crate) placement_pinned: bool,
+    /// The pane-tree shape clock as the last dispatch tail read it; a tree
+    /// stamped later has changed since, and its tab is told so.
+    pub(crate) layout_clock_seen: u64,
     pub pane_buffer_history: std::collections::HashMap<
         lattice_core::ui::pane::PaneId,
         crate::pane_history::PaneBufferHistory,

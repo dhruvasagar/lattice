@@ -506,6 +506,18 @@ pub enum Event {
         /// words a user can act on.
         result: Result<(), String>,
     },
+
+    /// Fired when a tab's panes change shape or size: a split, a close, a
+    /// resize, `<C-w>=`, a layout applied over the tab. Not for a buffer
+    /// shown in a pane, a caret moving, scrolling, focus moving between
+    /// panes or zoom, none of which change the layout. Coalesced: one per
+    /// tab per dispatch, however many changes the dispatch made. Published
+    /// by the host's dispatch tail; layout history is its consumer.
+    LayoutChanged {
+        /// The tab's stable id (`TabId`), which survives tabs before it
+        /// closing, as its index would not.
+        tab: u32,
+    },
 }
 
 /// MG.41g: how a [`Event::BackgroundTaskFinished`] ended.
@@ -575,6 +587,7 @@ impl Event {
             Event::JobProgress { .. } => EventKind::JobProgress,
             Event::JobOutput { .. } => EventKind::JobOutput,
             Event::JobFinished { .. } => EventKind::JobFinished,
+            Event::LayoutChanged { .. } => EventKind::LayoutChanged,
         }
     }
 }
@@ -647,6 +660,8 @@ pub enum EventKind {
     JobOutput,
     /// Discriminator for [`Event::JobFinished`] (LH.0).
     JobFinished,
+    /// Discriminator for [`Event::LayoutChanged`].
+    LayoutChanged,
 }
 
 /// An edit as actually applied to the buffer (the original `Edit` plus the

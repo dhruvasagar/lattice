@@ -763,6 +763,12 @@ impl EffectAuthorizer {
         if self.write_prefixes.is_empty() && self.project.project_fs.is_empty() {
             return false;
         }
+        // A dangling link resolves to nowhere, so the path would be checked
+        // as if it were the link's own name, inside the grant; the write
+        // then follows it and creates its target wherever it points.
+        if has_dangling_link(path) {
+            return false;
+        }
         let real = resolve_for_compare(path);
         self.write_prefixes.iter().any(|prefix| {
             let canon_prefix = std::fs::canonicalize(prefix).unwrap_or_else(|_| prefix.clone());
@@ -1157,6 +1163,21 @@ fn file_uri_path_text(rest: &str, windows: bool) -> &str {
 /// path at or below a real directory, and `..` inside the tail is normalised
 /// away rather than followed, so a tail cannot climb back out of the prefix
 /// that was just resolved.
+/// Is any part of `path` that does not exist yet a symlink? Walks up from
+/// the path itself to the first ancestor that exists; a link met on the way
+/// points at something missing, which a write would create.
+fn has_dangling_link(path: &Path) -> bool {
+    for part in path.ancestors() {
+        if part.as_os_str().is_empty() || part.exists() {
+            return false;
+        }
+        if part.symlink_metadata().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn resolve_for_compare(path: &Path) -> PathBuf {
     if let Ok(real) = std::fs::canonicalize(path) {
         return real;
@@ -1442,6 +1463,25 @@ mod tests {
         let other = tmp("create-other");
         let auth = EffectAuthorizer::new(&grant(&granted, true), "org");
         assert!(!auth.permits_write(&other.join("capture.org")));
+    }
+
+    /// A dangling link inside the grant pointing out of it is refused, as a
+    /// link to a file or as a directory on the way to one: the write would
+    /// follow it and create what it names.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_out_of_the_grant_is_refused() {
+        let granted = tmp("dangling-granted");
+        let other = tmp("dangling-other");
+        std::os::unix::fs::symlink(other.join("init.rs"), granted.join("x")).unwrap();
+        std::os::unix::fs::symlink(other.join("missing-dir"), granted.join("d")).unwrap();
+        let auth = EffectAuthorizer::new(&grant(&granted, true), "org");
+        assert!(!auth.permits_write(&granted.join("x")));
+        assert!(!auth.permits_write(&granted.join("d").join("f.org")));
+        assert!(
+            auth.permits_write(&granted.join("new.org")),
+            "a plain new file still is"
+        );
     }
 
     #[test]

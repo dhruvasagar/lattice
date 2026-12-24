@@ -241,6 +241,7 @@ pub fn snapshot_to_wit(
             let mut nodes = Vec::new();
             flatten(&tab.root, None, &mut nodes)?;
             Ok(WitTabSnapshot {
+                id: tab.id.0,
                 label: tab.label.clone(),
                 nodes,
                 panes: tab
@@ -629,6 +630,7 @@ mod tests {
         };
         let snapshot = LayoutSnapshot {
             tabs: vec![TabSnapshot {
+                id: lattice_core::ui::tab::TabId(7),
                 label: Some("work".into()),
                 root: root.clone(),
                 panes: vec![info(3, false), info(4, true)],
@@ -644,6 +646,7 @@ mod tests {
         let wire = snapshot_to_wit(&snapshot).unwrap();
         assert_eq!((wire.width, wire.height, wire.active_tab), (120, 40, 0));
         let tab = &wire.tabs[0];
+        assert_eq!(tab.id, 7);
         assert_eq!(tab.panes.len(), 2);
         assert_eq!(tab.panes[1].id, 4);
         assert!(tab.panes[1].active);

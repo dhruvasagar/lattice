@@ -268,6 +268,7 @@ impl Editor {
                     &slot.panes
                 };
                 TabSnapshot {
+                    id: slot.id,
                     label: slot.label.clone(),
                     root: capture(tree),
                     panes: self.pane_infos(tree),

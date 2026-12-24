@@ -3346,8 +3346,13 @@
           "name": "tab-snapshot",
           "kind": "record",
           "doc": "One tab.",
-          "definition": "record tab-snapshot {\n    label: option<string>,\n    nodes: list<layout-node>,\n    panes: list<pane-info>,\n}",
+          "definition": "record tab-snapshot {\n    id: u32,\n    label: option<string>,\n    nodes: list<layout-node>,\n    panes: list<pane-info>,\n}",
           "members": [
+            {
+              "name": "id",
+              "type": "u32",
+              "doc": "The tab's id: stable while the tab lives, never reused, and the\none `event.layout-changed` names. Key per-tab state on it, not on\nthe tab's position, which moves when a tab before it closes."
+            },
             {
               "name": "label",
               "type": "option<string>",

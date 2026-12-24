@@ -52,11 +52,13 @@ fn two_tabs() -> LayoutSnapshot {
     LayoutSnapshot {
         tabs: vec![
             TabSnapshot {
+                id: lattice_core::ui::tab::TabId(1),
                 label: None,
                 root: NodeSpec::Pane(PaneSpec::new(PaneContent::Existing(PaneId(1)))),
                 panes: vec![info(1, "/w/one.rs", true)],
             },
             TabSnapshot {
+                id: lattice_core::ui::tab::TabId(2),
                 label: Some("work".into()),
                 root: NodeSpec::Split {
                     orientation: SplitOrientation::Vertical,

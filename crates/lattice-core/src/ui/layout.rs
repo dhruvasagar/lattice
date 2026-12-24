@@ -268,6 +268,10 @@ pub struct LayoutSnapshot {
 /// One tab of a [`LayoutSnapshot`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabSnapshot {
+    /// The tab's id, stable while the tab lives and the one
+    /// `layout-changed` names, so a consumer keeps state per tab across
+    /// moves and closes.
+    pub id: crate::ui::tab::TabId,
     /// The tab's own label, `None` when the tabline derives one.
     pub label: Option<String>,
     /// The tab's tree, its panes [`PaneContent::Existing`], the active one

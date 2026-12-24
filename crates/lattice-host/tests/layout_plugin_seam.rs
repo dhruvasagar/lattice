@@ -179,3 +179,32 @@ fn naming_a_buffer_by_writing_it_reaches_the_snapshot() {
         Some(std::fs::canonicalize(&out).unwrap())
     );
 }
+
+/// A tab keeps its id when a tab before it closes, so per-tab state a
+/// plugin keys on it follows the tab, not its position.
+#[tokio::test]
+async fn a_tab_keeps_its_id_when_one_before_it_closes() {
+    let mut e = editor();
+    let query = e
+        .services
+        .get::<lattice_mode::LayoutQueryHandle>()
+        .expect("registered");
+    e.do_new_tab();
+    e.publish_render_state();
+    let ids: Vec<_> = query
+        .snapshot()
+        .unwrap()
+        .tabs
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+
+    e.do_goto_tab(1);
+    e.do_close_tab();
+    e.publish_render_state();
+    let after = query.snapshot().unwrap();
+    assert_eq!(after.tabs.len(), 1);
+    assert_eq!(after.tabs[0].id, ids[1], "the second tab, now first");
+}

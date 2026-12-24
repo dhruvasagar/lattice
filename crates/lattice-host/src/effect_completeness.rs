@@ -133,6 +133,8 @@ pub fn effect_is_host_complete(effect: &Effect) -> bool {
         | Effect::ReloadConfig
         | Effect::DisplayBuffer { .. }
         | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         | Effect::OpenMessages
         | Effect::OpenDashboard
         | Effect::ToggleLspTrace { .. }

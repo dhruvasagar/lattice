@@ -23,6 +23,7 @@ pub(crate) mod bindings {
             "lattice:plugin-host/host-services": crate::lattice::plugin_host::host_services,
             "lattice:plugin-host/logging": crate::lattice::plugin_host::logging,
             "lattice:plugin-host/project": crate::lattice::plugin_host::project,
+            "lattice:plugin-host/layout": crate::lattice::plugin_host::layout,
         },
     });
 }

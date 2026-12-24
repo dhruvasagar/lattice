@@ -1498,7 +1498,24 @@ impl PluginLoader {
 
     /// [`load_discovered`](Self::load_discovered) past the requirements check:
     /// compile, drain, record.
+    ///
+    /// A plugin that fails part-way may already have posted placement rules
+    /// from a seam that ran; it is never recorded, so no unload would take
+    /// them, and they are withdrawn here. Not when a plugin of the same id is
+    /// loaded: those rules are the live one's.
     async fn load_ready(
+        &self,
+        plugin: &DiscoveredPlugin,
+        tier: TrustTier,
+    ) -> Result<PluginId, PluginLoaderError> {
+        let loaded = self.load_ready_inner(plugin, tier).await;
+        if loaded.is_err() && !self.is_loaded(&plugin.manifest.id) {
+            self.host.withdraw_placement_rules(&plugin.manifest.id);
+        }
+        loaded
+    }
+
+    async fn load_ready_inner(
         &self,
         plugin: &DiscoveredPlugin,
         tier: TrustTier,
@@ -3421,6 +3438,8 @@ impl PluginLoader {
         // LH.0.5: and its output buffers, which are owned by NAME — a plugin
         // that is gone must not keep a name another could use.
         self.host.forget_plugin_output(&record.name);
+        // And its placement rules, which it published under that name.
+        self.host.withdraw_placement_rules(&record.name);
         // CI.1: announce the unload AFTER teardown reversed every contribution, so
         // a handler tears down its own dependent setup against a plugin that's
         // already gone from the registries.

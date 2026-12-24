@@ -1071,6 +1071,24 @@ pub type GrantGuardHandle = Arc<std::sync::RwLock<GrantGuard>>;
 /// than one). The editor wires an inbound bus here; a test, a collector.
 pub type PluginEffectSinkHandle = Arc<dyn Fn(lattice_grammar::Effect) + Send + Sync>;
 
+/// Each plugin's posting generation, by name, shared by the host and every
+/// store. An unload moves it on, so a store made before the unload can no
+/// longer post; a reload's stores take the new one.
+#[derive(Debug, Clone, Default)]
+struct PostGenerationsHandle(Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>);
+
+impl PostGenerationsHandle {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, u64>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn current(&self, name: &str) -> u64 {
+        self.lock().get(name).copied().unwrap_or(0)
+    }
+}
+
 /// OB.3c: mode id → the id of the plugin that registered it.
 ///
 /// The mode registry keeps no provenance, and `buffer-text` needs exactly one
@@ -1281,6 +1299,10 @@ struct PluginState {
     /// inbound path. `None` in a harness that wired no editor, where the call
     /// refuses so the plugin knows its effects went nowhere.
     effect_sink: Option<PluginEffectSinkHandle>,
+    /// The plugin's posting generation when this store was made, and the
+    /// host's current ones. A post sends only while the two agree, so a call
+    /// still running when its plugin unloads posts nothing after the unload.
+    post_generation: (PostGenerationsHandle, u64),
     /// OB.3a: the editor's commands, for the command gate
     /// ([`effect_authorizer::CommandGate`]) — a plugin may name only one a
     /// plugin registered or one opened to plugins. `None` in a harness that
@@ -1292,6 +1314,9 @@ struct PluginState {
     /// OB.3c: which modes are active on a buffer, for `buffer-text`'s gate.
     /// `None` in a harness that wired no editor, where every read is refused.
     active_modes: Option<lattice_mode::ActiveModesQueryHandle>,
+    /// The tabs and panes, for `layout.snapshot`. `None` in a harness that
+    /// wired no editor, where every snapshot is `none`.
+    layout: Option<lattice_mode::LayoutQueryHandle>,
     /// OB.3c: which plugin registered each mode, shared by every store of
     /// every plugin ([`PluginHost::mode_owners`]).
     mode_owners: ModeOwnersHandle,
@@ -1719,7 +1744,18 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
             format!("post-effects: {e}")
         })?;
         // OB.3a: and then held to what a background post may carry.
-        sink(authorizer.restrict_posted(native));
+        let effect = authorizer.restrict_posted(native);
+        // Sent under the generations lock, which an unload takes to move the
+        // generation on and send the withdraw: so this post lands either
+        // before the withdraw or not at all.
+        let (generations, mine) = &self.post_generation;
+        let current = generations.lock();
+        if current.get(&plugin).copied().unwrap_or(0) != *mine {
+            tracing::debug!(plugin = %plugin, "post-effects dropped: the plugin has unloaded");
+            return Ok(());
+        }
+        sink(effect);
+        drop(current);
         Ok(())
     }
 
@@ -2434,6 +2470,22 @@ impl crate::lattice::plugin_host::project::Host for PluginState {
     ) -> Option<crate::lattice::plugin_host::project::ProjectInfo> {
         let ctx = self.project.as_ref()?;
         Some(to_wire(ctx.resolver.for_path(std::path::Path::new(&path))))
+    }
+}
+
+/// The `layout` guest→host seam: the tabs and panes as the last publish
+/// left them. A sync read of a shared snapshot, so it never waits on the
+/// editor; `none` where no editor is wired or nothing has been published.
+impl crate::lattice::plugin_host::layout::Host for PluginState {
+    fn snapshot(&mut self) -> Option<crate::lattice::plugin_host::layout::LayoutSnapshot> {
+        let snapshot = self.layout.as_ref()?.snapshot()?;
+        match crate::boundary_layout::snapshot_to_wit(&snapshot) {
+            Ok(wire) => Some(wire),
+            Err(err) => {
+                tracing::warn!(plugin = ?self.plugin_name, %err, "layout snapshot did not cross");
+                None
+            }
+        }
     }
 }
 
@@ -4250,12 +4302,17 @@ pub struct PluginHost {
     decoration_epoch: std::sync::OnceLock<lattice_mode::DecorationEpochHandle>,
     /// OB.3: see [`PluginHost::set_effect_sink`].
     effect_sink: std::sync::OnceLock<PluginEffectSinkHandle>,
+    /// Each plugin's posting generation, by name; see
+    /// [`PluginHost::withdraw_placement_rules`].
+    post_generations: PostGenerationsHandle,
     /// OB.3a: see [`PluginHost::set_command_registry`].
     commands: std::sync::OnceLock<lattice_grammar::CommandRegistryHandle>,
     /// CD.6b: the buffer store, for `clamp-position`.
     buffers: std::sync::OnceLock<lattice_mode::BufferStoreHandle>,
     /// OB.3c: see [`PluginHost::set_active_modes_query`].
     active_modes: std::sync::OnceLock<lattice_mode::ActiveModesQueryHandle>,
+    /// See [`PluginHost::set_layout_query`].
+    layout: std::sync::OnceLock<lattice_mode::LayoutQueryHandle>,
     /// OB.3c: mode id → the plugin that registered it, recorded by
     /// `spawn_mode_plugin` for each mode the registry accepted.
     mode_owners: ModeOwnersHandle,
@@ -4468,6 +4525,13 @@ impl PluginHost {
             |state: &mut PluginState| state,
         )
         .map_err(|e| PluginHostError::Linker(e.into()))?;
+        // The `layout` seam: a sync read of the published snapshot, inert for
+        // worlds that don't import it.
+        crate::lattice::plugin_host::layout::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state: &mut PluginState| state,
+        )
+        .map_err(|e| PluginHostError::Linker(e.into()))?;
         // OC.3 / ML.6: the `ui` modeline-contribution seam. Sync host funcs (a
         // registry write and a bus publish), wired here beside `logging` /
         // `project` and inert for worlds that don't import it.
@@ -4655,6 +4719,13 @@ impl PluginHost {
             |state: &mut PluginState| state,
         )
         .map_err(|e| PluginHostError::Linker(e.into()))?;
+        // `layout`, for the same reason: a grammar plugin that also contributes
+        // through another world may read the panes.
+        crate::lattice::plugin_host::layout::add_to_linker::<_, HasSelf<_>>(
+            &mut grammar_linker,
+            |state: &mut PluginState| state,
+        )
+        .map_err(|e| PluginHostError::Linker(e.into()))?;
         // OM.11, for the same TC.6 reason: org provides BOTH `grammar` and
         // `picker-source` (refile's target list), and a picker source needs
         // `walk`. Instantiation must satisfy every import the world declares,
@@ -4743,9 +4814,11 @@ impl PluginHost {
             view_args: std::sync::OnceLock::new(),
             decoration_epoch: std::sync::OnceLock::new(),
             effect_sink: std::sync::OnceLock::new(),
+            post_generations: PostGenerationsHandle::default(),
             commands: std::sync::OnceLock::new(),
             buffers: std::sync::OnceLock::new(),
             active_modes: std::sync::OnceLock::new(),
+            layout: std::sync::OnceLock::new(),
             mode_owners: ModeOwnersHandle::default(),
             language_servers: std::sync::OnceLock::new(),
             output: std::sync::OnceLock::new(),
@@ -4996,6 +5069,30 @@ impl PluginHost {
     /// `buffer-text`. Unset, every `buffer-text` is `none`.
     pub fn set_active_modes_query(&self, query: lattice_mode::ActiveModesQueryHandle) {
         let _ = self.active_modes.set(query);
+    }
+
+    /// Hand the host the editor's layout query, which answers
+    /// `layout.snapshot`. Unset, every snapshot is `none`.
+    pub fn set_layout_query(&self, query: lattice_mode::LayoutQueryHandle) {
+        let _ = self.layout.set(query);
+    }
+
+    /// Withdraw every placement rule set `plugin` published, as it unloads or
+    /// fails to load. Sent through the posted-effect path, the one a plugin's
+    /// own posted rules take, so a plugin reloaded straight after sees its new
+    /// rules land after the old ones are gone. The plugin's posting generation
+    /// moves on under the same lock, so a post from a call still running
+    /// cannot land after the withdraw and bring the rules back. A no-op send
+    /// where no effect sink is wired.
+    pub fn withdraw_placement_rules(&self, plugin: &str) {
+        let mut generations = self.post_generations.lock();
+        *generations.entry(plugin.to_string()).or_insert(0) += 1;
+        if let Some(sink) = self.effect_sink.get() {
+            sink(lattice_grammar::Effect::WithdrawPlacementRules {
+                publisher: plugin.to_string(),
+            });
+        }
+        drop(generations);
     }
 
     /// OB.3c: whether [`Self::set_active_modes_query`] ran.
@@ -5306,6 +5403,10 @@ impl PluginHost {
             // needs it — `on-event` returns nothing — but a grammar store
             // posting is harmless and refusing it there would be a trap.
             effect_sink: self.effect_sink.get().cloned(),
+            post_generation: (
+                self.post_generations.clone(),
+                name.map_or(0, |name| self.post_generations.current(name)),
+            ),
             // OB.3a: every store, since every seam that hands the host a
             // command name is checked against it.
             command_registry: self.commands.get().cloned(),
@@ -5317,6 +5418,7 @@ impl PluginHost {
             // buffer back — a job's result lands there — but the gate is the
             // same wherever the call comes from.
             active_modes: self.active_modes.get().cloned(),
+            layout: self.layout.get().cloned(),
             mode_owners: self.mode_owners.clone(),
             language_servers: self.language_servers.get().cloned(),
             output: self.output.get().cloned(),

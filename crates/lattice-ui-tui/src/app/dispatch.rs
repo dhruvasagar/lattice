@@ -1305,6 +1305,8 @@ impl App {
             | Effect::ReloadConfig
             | Effect::DisplayBuffer { .. }
             | Effect::ApplyLayout { .. }
+            | Effect::SetPlacementRules { .. }
+            | Effect::WithdrawPlacementRules { .. }
             // Host-applied in `handle_effect`, in effect order, so each lands
             // in the pane focused when it is applied.
             | Effect::OpenBuffer { .. }
@@ -1644,6 +1646,8 @@ fn effect_mutates_or_yanks(effect: &Effect) -> bool {
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
         | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         | Effect::ChangeDir(_)
         | Effect::PrintWorkingDir
         | Effect::PrintProjectRoot => false,
@@ -1825,6 +1829,8 @@ fn effect_mutates(effect: &Effect) -> bool {
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
         | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         | Effect::ChangeDir(_)
         | Effect::PrintWorkingDir
         | Effect::PrintProjectRoot => false,

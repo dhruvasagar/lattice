@@ -66,6 +66,7 @@ pub mod decline;
 pub mod diagnostics_query;
 pub mod dispatch;
 pub mod editor;
+pub(crate) mod layout_query;
 // BC.5: `emacs-keys-mode` moved to `lattice-mode` (a builtin). The host keeps
 // only its keymap-layer push (editor_boot keymap block + dispatch `:set`).
 pub mod visual;

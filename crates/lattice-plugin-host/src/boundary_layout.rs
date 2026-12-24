@@ -1,5 +1,6 @@
 //! The layout and placement vocabulary across the WIT boundary: `placement`
-//! for `display-buffer`, and the flat node list a layout crosses as.
+//! for `display-buffer`, placement rules, the flat node list a layout
+//! crosses as, and the `layout.snapshot` answer.
 //!
 //! WIT has no recursive types, so a tab's tree crosses as a list of nodes,
 //! root first, each split naming its children by index. Reading one back is
@@ -9,9 +10,10 @@
 //! broken shape has no sensible partial reading.
 
 use lattice_core::BufferId;
-use lattice_core::ui::display::{Edge, Placement};
+use lattice_core::ui::display::{Edge, Placement, PlacementRule, RuleMatch, RuleTier};
 use lattice_core::ui::layout::{
-    ApplyTarget, BufferRef, LayoutSpec, NodeSpec, PaneContent, PaneSpec, Size, SizedNode, TabSpec,
+    ApplyTarget, BufferRef, LayoutSnapshot, LayoutSpec, NodeSpec, PaneContent, PaneSpec, Size,
+    SizedNode, TabSpec,
 };
 use lattice_core::ui::pane::{PaneId, SplitOrientation};
 
@@ -19,7 +21,8 @@ use crate::lattice::plugin_host::types::{
     ApplyTarget as WitApplyTarget, BufferRef as WitBufferRef, Edge as WitEdge,
     LayoutNode as WitLayoutNode, LayoutNodeKind as WitLayoutNodeKind, LayoutPane as WitLayoutPane,
     LayoutSplit as WitLayoutSplit, LayoutTab as WitLayoutTab, PaneContent as WitPaneContent,
-    Placement as WitPlacement, SidePlacement as WitSidePlacement, Size as WitSize,
+    Placement as WitPlacement, PlacementRule as WitPlacementRule, RuleMatch as WitRuleMatch,
+    RuleTier as WitRuleTier, SidePlacement as WitSidePlacement, Size as WitSize,
     SplitOrientation as WitSplitOrientation,
 };
 
@@ -114,6 +117,53 @@ pub fn placement_from_wit(p: WitPlacement) -> Placement {
     }
 }
 
+/// The tiers a plugin may name. `init.rs`'s own and the host's are set by
+/// the host, never crossed.
+pub(crate) fn rule_tier_to_wit(t: RuleTier) -> Result<WitRuleTier, String> {
+    match t {
+        RuleTier::Project => Ok(WitRuleTier::Project),
+        RuleTier::User => Ok(WitRuleTier::User),
+        other => Err(format!("rule tier {other:?} has no WIT mirror")),
+    }
+}
+
+pub(crate) fn rule_tier_from_wit(t: WitRuleTier) -> RuleTier {
+    match t {
+        WitRuleTier::Project => RuleTier::Project,
+        WitRuleTier::User => RuleTier::User,
+    }
+}
+
+pub(crate) fn rule_to_wit(rule: &PlacementRule) -> Result<WitPlacementRule, String> {
+    Ok(WitPlacementRule {
+        matches: WitRuleMatch {
+            source: rule.matches.source.clone(),
+            major: rule.matches.major.clone(),
+            name: rule.matches.name.clone(),
+            path: rule.matches.path.clone(),
+        },
+        place: placement_to_wit(rule.place)?,
+        focus: rule.focus,
+        reuse: rule.reuse,
+    })
+}
+
+/// A guest's rule as it wrote it; the host compiles it, and refuses the set
+/// with the rule's position if it does not.
+pub(crate) fn rule_from_wit(rule: WitPlacementRule) -> PlacementRule {
+    PlacementRule {
+        matches: RuleMatch {
+            source: rule.matches.source,
+            major: rule.matches.major,
+            name: rule.matches.name,
+            path: rule.matches.path,
+        },
+        place: placement_from_wit(rule.place),
+        focus: rule.focus,
+        reuse: rule.reuse,
+    }
+}
+
 pub(crate) fn apply_target_to_wit(t: ApplyTarget) -> WitApplyTarget {
     match t {
         ApplyTarget::CurrentTab => WitApplyTarget::CurrentTab,
@@ -174,6 +224,46 @@ pub fn layout_to_wit(spec: &LayoutSpec) -> Result<Vec<WitLayoutTab>, String> {
             })
         })
         .collect()
+}
+
+/// The host's snapshot as the guest reads it: each tab's tree flattened as
+/// `apply-layout` takes it, so a snapshot applies back unchanged.
+pub fn snapshot_to_wit(
+    snapshot: &LayoutSnapshot,
+) -> Result<crate::lattice::plugin_host::layout::LayoutSnapshot, String> {
+    use crate::lattice::plugin_host::layout::{
+        LayoutSnapshot as WitLayoutSnapshot, PaneInfo as WitPaneInfo, TabSnapshot as WitTabSnapshot,
+    };
+    let tabs = snapshot
+        .tabs
+        .iter()
+        .map(|tab| {
+            let mut nodes = Vec::new();
+            flatten(&tab.root, None, &mut nodes)?;
+            Ok(WitTabSnapshot {
+                label: tab.label.clone(),
+                nodes,
+                panes: tab
+                    .panes
+                    .iter()
+                    .map(|pane| WitPaneInfo {
+                        id: pane.id.0,
+                        buffer: pane.buffer.0,
+                        name: pane.name.clone(),
+                        path: pane.path.as_ref().map(|p| p.display().to_string()),
+                        major: pane.major.clone(),
+                        active: pane.active,
+                    })
+                    .collect(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(WitLayoutSnapshot {
+        tabs,
+        active_tab: u32::try_from(snapshot.active_tab).unwrap_or(u32::MAX),
+        width: snapshot.area.width,
+        height: snapshot.area.height,
+    })
 }
 
 /// Push `node` and its subtree; return its index.
@@ -505,5 +595,92 @@ mod tests {
         }
         let popup = Placement::Popup(Default::default());
         assert!(placement_to_wit(popup).is_err());
+    }
+
+    /// A snapshot crosses as the nodes `apply-layout` takes, so a plugin
+    /// that reads the layout can hand it straight back.
+    #[test]
+    fn a_snapshot_reads_back_as_a_layout() {
+        use lattice_core::ui::layout::{PaneInfo, TabSnapshot};
+        let focused = PaneSpec {
+            focus: true,
+            ..PaneSpec::new(PaneContent::Existing(PaneId(4)))
+        };
+        let root = NodeSpec::Split {
+            orientation: SplitOrientation::Vertical,
+            children: vec![
+                SizedNode {
+                    size: Some(Size::Cells(30)),
+                    node: NodeSpec::Pane(PaneSpec::new(PaneContent::Existing(PaneId(3)))),
+                },
+                SizedNode {
+                    size: None,
+                    node: NodeSpec::Pane(focused),
+                },
+            ],
+        };
+        let info = |id: u32, active| PaneInfo {
+            id: PaneId(id),
+            buffer: BufferId(id + 10),
+            name: None,
+            path: Some(std::path::PathBuf::from(format!("/p/{id}.rs"))),
+            major: Some("rust-mode".into()),
+            active,
+        };
+        let snapshot = LayoutSnapshot {
+            tabs: vec![TabSnapshot {
+                label: Some("work".into()),
+                root: root.clone(),
+                panes: vec![info(3, false), info(4, true)],
+            }],
+            active_tab: 0,
+            area: lattice_core::ui::pane::PaneRect {
+                x: 0,
+                y: 0,
+                width: 120,
+                height: 40,
+            },
+        };
+        let wire = snapshot_to_wit(&snapshot).unwrap();
+        assert_eq!((wire.width, wire.height, wire.active_tab), (120, 40, 0));
+        let tab = &wire.tabs[0];
+        assert_eq!(tab.panes.len(), 2);
+        assert_eq!(tab.panes[1].id, 4);
+        assert!(tab.panes[1].active);
+        assert_eq!(tab.panes[0].path.as_deref(), Some("/p/3.rs"));
+
+        let back = layout_from_wit(vec![WitLayoutTab {
+            label: tab.label.clone(),
+            nodes: tab.nodes.clone(),
+        }])
+        .unwrap();
+        assert_eq!(back.tabs[0].root, root);
+        assert_eq!(back.tabs[0].label.as_deref(), Some("work"));
+    }
+
+    /// A rule crosses as it was written; the tiers the host keeps for itself
+    /// do not cross at all.
+    #[test]
+    fn a_rule_crosses_and_the_host_tiers_do_not() {
+        let rule = PlacementRule {
+            matches: RuleMatch {
+                source: Some("compile.output".into()),
+                major: None,
+                name: Some("\\*compilation\\*".into()),
+                path: None,
+            },
+            place: Placement::Side {
+                edge: Edge::Bottom,
+                size: Some(Size::Fraction(0.3)),
+            },
+            focus: Some(false),
+            reuse: true,
+        };
+        assert_eq!(rule_from_wit(rule_to_wit(&rule).unwrap()), rule);
+        for tier in [RuleTier::Project, RuleTier::User] {
+            assert_eq!(rule_tier_from_wit(rule_tier_to_wit(tier).unwrap()), tier);
+        }
+        assert!(rule_tier_to_wit(RuleTier::Init).is_err());
+        assert!(rule_tier_to_wit(RuleTier::Host).is_err());
     }
 }

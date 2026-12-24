@@ -163,6 +163,29 @@ impl Editor {
         }
     }
 
+    /// Publish `publisher`'s rules for `tier`. A set that does not compile
+    /// leaves the one before it in force and says which rule and why; an
+    /// unnamed publisher, which only a boundary that forgot to stamp one
+    /// could send, is refused, since its set could never be withdrawn.
+    pub(crate) fn set_placement_rules(
+        &mut self,
+        publisher: &str,
+        tier: lattice_core::ui::display::RuleTier,
+        rules: Vec<lattice_core::ui::display::PlacementRule>,
+    ) {
+        if publisher.is_empty() {
+            tracing::warn!("placement rules with no publisher refused");
+            return;
+        }
+        if let Err(err) = self.placement_rules.publish(tier, publisher, rules) {
+            tracing::info!(%publisher, %err, "placement rules refused");
+            self.set_message(
+                crate::action::EchoLevel::Warn,
+                format!("placement rules from {publisher} refused: {err}"),
+            );
+        }
+    }
+
     /// Run a command pane's command to completion in the active pane.
     ///
     /// Its opens are host-applied, so they land here. What it hands back
@@ -255,6 +278,25 @@ impl Editor {
             tabs,
             active_tab: self.active_tab,
             area: self.buffer_area_rect(),
+        }
+    }
+
+    /// Fold every pane's file path, in every tab, into `h`. A path lives on
+    /// the document, which changes it itself (a save-as names an unnamed
+    /// buffer), so no registry version moves when it does; the publish
+    /// hashes the paths to know when a snapshot is stale. One snapshot load
+    /// and a path clone per pane.
+    pub(crate) fn hash_pane_paths(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        for (i, slot) in self.tabs.iter().enumerate() {
+            let tree = if i == self.active_tab {
+                &*self.pane_tree
+            } else {
+                &slot.panes
+            };
+            for pane in tree.leaves() {
+                self.buffers.document_path(pane.buffer_id).hash(h);
+            }
         }
     }
 

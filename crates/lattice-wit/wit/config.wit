@@ -341,5 +341,6 @@ world config-plugin {
     /// the guest asks — so core never depends on a plugin being alive.
     /// Inert for guests that don't call it.
     import project;
+    import layout;
     export register-options: func();
 }

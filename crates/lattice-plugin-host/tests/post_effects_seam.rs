@@ -364,3 +364,75 @@ async fn a_posted_effect_outside_the_background_set_is_refused() {
         assert!(text.contains(name), "{request}: {text}");
     }
 }
+
+/// A plugin's placement rules are withdrawn through the same sink its posted
+/// effects take, so a reload that publishes again lands after the withdraw.
+#[test]
+fn withdrawing_a_plugins_rules_goes_through_the_effect_sink() {
+    let dirs = TempDir::new().unwrap();
+    let host = PluginHost::with_dirs(dirs.path().join("cache"), dirs.path().join("data"))
+        .expect("host builds");
+    host.withdraw_placement_rules("layout"); // unwired: nothing to send to
+    let posted = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&posted);
+    host.set_effect_sink(Arc::new(move |effect| into.lock().unwrap().push(effect)));
+    host.withdraw_placement_rules("layout");
+    let posted = posted.lock().unwrap();
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert!(
+        matches!(&posted[0], Effect::WithdrawPlacementRules { publisher } if publisher == "layout"),
+        "{posted:?}"
+    );
+}
+
+/// A call still running when its plugin unloads posts nothing after the
+/// unload, so it cannot bring back the rules the unload withdrew; the same
+/// plugin loaded again posts as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unloaded_plugin_posts_nothing_and_a_reload_posts_again() {
+    let Some(wasm) = guest_wasm() else {
+        eprintln!("SKIP: events fixture guest not built");
+        return;
+    };
+    let dirs = TempDir::new().unwrap();
+    let data_base = dirs.path().join("data");
+    let host = PluginHost::with_dirs(dirs.path().join("cache"), &data_base).expect("host builds");
+    let posted = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&posted);
+    host.set_effect_sink(Arc::new(move |effect| into.lock().unwrap().push(effect)));
+    let tracked = |posted: &Arc<Mutex<Vec<Effect>>>| {
+        posted
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, Effect::TrackRange { .. }))
+            .count()
+    };
+
+    // Made before the unload, run after it: the post is the in-flight one.
+    let (data_dir, actor) = spawn_on(&host, &data_base, wasm, "fixture", "track 7 1", "").await;
+    host.withdraw_placement_rules("fixture");
+    let stale = tokio::spawn(actor.run());
+    assert!(
+        wait_for(&data_dir, |l| l == "post:ok").await.is_some(),
+        "{:?}",
+        recorded(&data_dir)
+    );
+    assert_eq!(tracked(&posted), 0, "{:?}", posted.lock().unwrap());
+    assert!(
+        matches!(
+            posted.lock().unwrap().as_slice(),
+            [Effect::WithdrawPlacementRules { publisher }] if publisher == "fixture"
+        ),
+        "only the withdraw reached the editor: {:?}",
+        posted.lock().unwrap()
+    );
+    stale.abort();
+
+    std::fs::remove_file(data_dir.join("received.log")).unwrap();
+    let (data_dir, actor) = spawn_on(&host, &data_base, wasm, "fixture", "track 7 1", "").await;
+    let fresh = tokio::spawn(actor.run());
+    assert!(wait_for(&data_dir, |l| l == "post:ok").await.is_some());
+    assert_eq!(tracked(&posted), 1, "the reloaded plugin posts");
+    fresh.abort();
+}

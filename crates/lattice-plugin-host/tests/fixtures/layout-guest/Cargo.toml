@@ -1,0 +1,25 @@
+# Layout fixture guest: a minimal `wasm32-wasip2` component implementing the
+# base `plugin` lifecycle world. From `activate` it calls the imported
+# `layout.snapshot` and reports what came back through `logging.log`, which
+# the host test (`tests/layout_seam.rs`) reads out of the `PluginTracer`.
+#
+# Standalone workspace (`[workspace]` below) so it is NOT part of the parent
+# workspace: it targets wasm32-wasip2 and must not inherit the host
+# toolchain's lints or target.
+[package]
+name = "layout-guest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.58"
+
+[profile.release]
+opt-level = "s"
+strip = true
+
+[workspace]

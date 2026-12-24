@@ -1625,6 +1625,30 @@ pub enum Effect {
         /// Where its tabs go.
         target: lattice_core::ui::layout::ApplyTarget,
     },
+    /// Publish `publisher`'s placement rules for one tier, replacing the set
+    /// it last published there (`PlacementRules::publish`); an empty list
+    /// leaves it none in that tier. A set that does not compile is refused
+    /// whole and echoed, the one before it staying in force. Host-applied:
+    /// rules are matched on the host's open path, never by calling a plugin.
+    SetPlacementRules {
+        /// Whose set this is; for a plugin, its manifest id, set by the
+        /// boundary rather than the guest. A set goes when its publisher
+        /// unloads.
+        publisher: String,
+        /// Which tier it is consulted in.
+        tier: lattice_core::ui::display::RuleTier,
+        /// The rules, in the order they are tried.
+        rules: Vec<lattice_core::ui::display::PlacementRule>,
+    },
+    /// Withdraw every rule set `publisher` published, in every tier but the
+    /// host's. Host-only, with no WIT mirror: the plugin loader sends it
+    /// when a plugin unloads, through the same ordered path as a plugin's
+    /// posted effects, so a reloaded plugin's new rules always land after
+    /// its old ones are gone.
+    WithdrawPlacementRules {
+        /// Whose sets go.
+        publisher: String,
+    },
     /// MG.50: [`Effect::OpenSyntheticBuffer`] + cursor placement, in one
     /// step.
     ///

@@ -310,6 +310,11 @@ impl Editor {
         boot.register_service::<lattice_mode::ActiveModesQueryHandle>(Arc::new(
             crate::active_modes_query::HostActiveModesQuery::new(render_state_arc.clone()),
         ));
+        // The tabs and panes, over the same published state, for a plugin's
+        // `layout.snapshot`. Phase A, so the loader's `install` finds it.
+        boot.register_service::<lattice_mode::LayoutQueryHandle>(Arc::new(
+            crate::layout_query::HostLayoutQuery::new(render_state_arc.clone()),
+        ));
         // CG.2/CG.7/CG.8: the foreground-cancellation slot, registered in
         // Phase A — before ANY subsystem install. Installs capture it (magit
         // and compilation key their tasks on it, `cancellation.md` §9), and

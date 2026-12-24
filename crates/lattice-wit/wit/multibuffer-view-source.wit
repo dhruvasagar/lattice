@@ -126,6 +126,7 @@ world multibuffer-view-plugin {
 
     /// PR.6: guest→host project resolution, as everywhere else.
     import project;
+    import layout;
 
     /// Called once at load. The guest registers each view it owns.
     export register-multibuffer-views: func();

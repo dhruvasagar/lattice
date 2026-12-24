@@ -89,6 +89,7 @@ world events-plugin {
     /// the guest asks — so core never depends on a plugin being alive.
     /// Inert for guests that don't call it.
     import project;
+    import layout;
 
     /// OA.15a: so a handler can act on a view this guest owns.
     ///

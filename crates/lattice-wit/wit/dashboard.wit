@@ -143,6 +143,7 @@ world dashboard-plugin {
     /// chose, not one imposed on a keypress. A "recent projects" section is
     /// the obvious first consumer.
     import project;
+    import layout;
 
     export register-dashboard-sections: func();
 

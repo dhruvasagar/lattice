@@ -203,6 +203,13 @@ pub fn install(boot: &mut impl SubsystemBoot) {
     } else {
         tracing::debug!("buffer-text unwired: no active-modes query at plugin install");
     }
+    // The tabs and panes, for `layout.snapshot`. Unwired, every snapshot is
+    // `none`, and the layout plugin's presets have nothing to re-tile.
+    if let Some(query) = boot.service::<lattice_mode::LayoutQueryHandle>() {
+        host.set_layout_query((*query).clone());
+    } else {
+        tracing::debug!("layout.snapshot unwired: no layout query at plugin install");
+    }
     // OA.23: what answers "which file did this composed line come from".
     //
     // The registry alone: it maps a view's composed line to a source document,

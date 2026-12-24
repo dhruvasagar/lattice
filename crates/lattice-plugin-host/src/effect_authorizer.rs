@@ -218,7 +218,7 @@ impl CommandGate {
     }
 
     /// Is this the user's `init.rs`?
-    fn is_authority(&self) -> bool {
+    pub(crate) fn is_authority(&self) -> bool {
         self.guard.as_ref().is_some_and(|guard| {
             guard
                 .read()
@@ -569,6 +569,26 @@ impl EffectAuthorizer {
         })
     }
 
+    /// A rule set as this plugin's own: published under its id, whatever the
+    /// guest sent, so it can neither replace another publisher's set nor
+    /// outlive its own unload; and `init.rs`'s set in the `init.rs` tier.
+    fn own_rules(
+        &self,
+        tier: lattice_core::ui::display::RuleTier,
+        rules: Vec<lattice_core::ui::display::PlacementRule>,
+    ) -> NativeEffect {
+        let tier = if self.gate.is_authority() {
+            lattice_core::ui::display::RuleTier::Init
+        } else {
+            tier
+        };
+        NativeEffect::SetPlacementRules {
+            publisher: self.plugin.clone(),
+            tier,
+            rules,
+        }
+    }
+
     /// The gate's verdict on every command pane of a layout: each runs the
     /// command its name names (`command_parts`), so each is checked as an
     /// `invoke-command` of that name is.
@@ -799,6 +819,9 @@ impl EffectAuthorizer {
                     )
                 }
             },
+            NativeEffect::SetPlacementRules { tier, rules, .. } => {
+                (self.own_rules(tier, rules), false)
+            }
             NativeEffect::FormSettled { buffer, .. } if !self.forms.permits(buffer) => {
                 tracing::info!(
                     plugin = %self.plugin,
@@ -954,6 +977,11 @@ impl EffectAuthorizer {
             } => self.posted_or_warn(self.posted_display(*content, source, placement)),
             NativeEffect::ApplyLayout { spec, target } => {
                 self.posted_or_warn(self.posted_layout(*spec, target))
+            }
+            // Rules only say where later opens go, and a plugin reloads them
+            // when its files change, from the background.
+            NativeEffect::SetPlacementRules { tier, rules, .. } => {
+                (self.own_rules(tier, rules), false)
             }
             refused => {
                 let name = match &refused {
@@ -2352,5 +2380,33 @@ mod tests {
         );
         assert!(refused(&with.authorize(NativeEffect::TerminalInput(vec![0x1b]))).is_none());
         assert!(refused(&with.authorize(shell_with(bash_env))).is_none());
+    }
+
+    /// A plugin's rules are published as its own whatever it claims, by
+    /// either path, and `init.rs`'s land in the `init.rs` tier.
+    #[test]
+    fn placement_rules_are_stamped_with_the_plugin_that_sent_them() {
+        use lattice_core::ui::display::RuleTier;
+        let rules = || NativeEffect::SetPlacementRules {
+            publisher: "someone-else".into(),
+            tier: RuleTier::User,
+            rules: Vec::new(),
+        };
+        let stamped = |out: NativeEffect| match out {
+            NativeEffect::SetPlacementRules {
+                publisher, tier, ..
+            } => Some((publisher, tier)),
+            _ => None,
+        };
+        let layout = gated("layout", &CapabilityGrant::default());
+        let want = Some(("layout".to_string(), RuleTier::User));
+        assert_eq!(stamped(layout.authorize(rules())), want);
+        assert_eq!(stamped(layout.restrict_posted(rules())), want);
+
+        let init = gated("init", &CapabilityGrant::default());
+        assert_eq!(
+            stamped(init.authorize(rules())),
+            Some(("init".to_string(), RuleTier::Init))
+        );
     }
 }

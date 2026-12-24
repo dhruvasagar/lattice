@@ -37,6 +37,7 @@ use crate::lattice::plugin_host::types::{
     QuitScope as WitQuitScope, Range as WitRange, Register as WitRegister,
     SearchDirection as WitSearchDirection, Selection as WitSelection,
     SelectionSet as WitSelectionSet, SetLspLogLevelPayload as WitSetLspLogLevelPayload,
+    SetPlacementRulesPayload as WitSetPlacementRulesPayload,
     SpawnTerminalPayload as WitSpawnTerminalPayload, SubstitutePayload as WitSubstitutePayload,
     SubstituteScope as WitSubstituteScope, Utf16Pos as WitUtf16Pos, VisualKind as WitVisualKind,
     VisualMode as WitVisualMode, WriteToFilePayload as WitWriteToFilePayload,
@@ -1190,6 +1191,22 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                 target: crate::boundary_layout::apply_target_to_wit(*target),
             })
         }
+        NativeEffect::SetPlacementRules { tier, rules, .. } => {
+            WitEffect::SetPlacementRules(WitSetPlacementRulesPayload {
+                tier: crate::boundary_layout::rule_tier_to_wit(*tier)?,
+                rules: rules
+                    .iter()
+                    .map(crate::boundary_layout::rule_to_wit)
+                    .collect::<Result<_, _>>()?,
+            })
+        }
+        NativeEffect::WithdrawPlacementRules { .. } => {
+            return Err(
+                "Effect::WithdrawPlacementRules is the host's own (a plugin's \
+                        rules go when it unloads)"
+                    .to_string(),
+            );
+        }
         NativeEffect::InTarget { .. } => {
             return Err("Effect::InTarget has no WIT mirror yet \
                         (host-only pane targeting, like OpenInTarget)"
@@ -1577,6 +1594,17 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
             spec: Box::new(crate::boundary_layout::layout_from_wit(p.tabs)?),
             target: crate::boundary_layout::apply_target_from_wit(p.target),
         },
+        // The publisher is left for the effect authorizer to set to the
+        // plugin's own id; a guest does not say whose rules these are.
+        WitEffect::SetPlacementRules(p) => NativeEffect::SetPlacementRules {
+            publisher: String::new(),
+            tier: crate::boundary_layout::rule_tier_from_wit(p.tier),
+            rules: p
+                .rules
+                .into_iter()
+                .map(crate::boundary_layout::rule_from_wit)
+                .collect(),
+        },
     })
 }
 
@@ -1830,6 +1858,45 @@ mod tests {
             }
             other => panic!("expected ApplyLayout, got {other:?}"),
         }
+    }
+
+    /// A rule set crosses without a publisher, which the authorizer sets;
+    /// withdrawing one is the host's own and never crosses.
+    #[test]
+    fn placement_rules_cross_and_withdrawing_them_does_not() {
+        use lattice_core::ui::display::{Placement, PlacementRule, RuleMatch, RuleTier};
+        let rules = vec![PlacementRule {
+            matches: RuleMatch {
+                source: Some("terminal".into()),
+                ..RuleMatch::default()
+            },
+            place: Placement::Tab,
+            focus: None,
+            reuse: false,
+        }];
+        let native = NativeEffect::SetPlacementRules {
+            publisher: "layout".into(),
+            tier: RuleTier::Project,
+            rules: rules.clone(),
+        };
+        let back = effect_from_wit(effect_to_wit(&native).unwrap()).unwrap();
+        assert!(
+            matches!(
+                &back,
+                NativeEffect::SetPlacementRules {
+                    publisher,
+                    tier: RuleTier::Project,
+                    rules: crossed,
+                } if publisher.is_empty() && *crossed == rules
+            ),
+            "the rules cross, and the guest does not say whose they are: {back:?}"
+        );
+        assert!(
+            effect_to_wit(&NativeEffect::WithdrawPlacementRules {
+                publisher: "layout".into()
+            })
+            .is_err()
+        );
     }
 
     /// The overlays are the host's own; a placement the WIT cannot carry is

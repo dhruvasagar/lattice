@@ -29,7 +29,7 @@ would notice it.
 | LY.6 | `layout-changed` event | protocol, host | ✅ |
 | LY.7 | `{project}` grant template | plugin-host, plugin-loader, plugin-manager | ✅ |
 | LY.8a | WIT: placement, source, `apply-layout`, `layout-changed` | wit, grammar, host, plugin-host | ✅ |
-| LY.8b | WIT: the `layout` interface (snapshot, rules) | wit, host, plugin-host | 📝 |
+| LY.8b | WIT: the `layout` interface (snapshot, rules) | wit, host, plugin-host | ✅ |
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | 📝 |
 | LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
@@ -374,7 +374,23 @@ layout files cannot use them as command panes until each is opened. They
 only open a buffer, which is the test for opening one. `apply-layout` is an
 `effect` variant rather than an
 `app-effect` one: it is host-applied, as `display-buffer` is, so a posted
-layout applies. **LY.8b**: the `layout` import interface.
+layout applies.
+
+**Landed (LY.8b).** `layout.wit` (`snapshot`, imported by every world) and
+`effect::set-placement-rules` with `rule-tier`, `rule-match` and
+`placement-rule`. The snapshot is answered from `RenderState.layout`, built
+under its own publish-cache key (the tabs key, the shape clock, buffers,
+modes, the screen size), through `HostLayoutQuery` registered at boot as
+`LayoutQueryHandle`. Rules are an effect, not an import: the authorizer
+stamps the publisher (and `init.rs`'s tier), the host compiles and publishes
+the set (`set_placement_rules`, which echoes a refusal), and the loader's
+unload (and a failed load) sends the host-only `WithdrawPlacementRules`
+through the effect sink, moving the plugin's posting generation on under the
+same lock so an in-flight post cannot land after it. A path lives on the
+document, so the snapshot key hashes each pane's path.
+Walking LY.9–LY.13 found nothing else on the API: suspended panes are an
+`open-synthetic-buffer` plus a buffer pane, and `:layout-rules` shows the
+plugin's own rules, so there is no read-back call.
 
 Design §3, §4.1 (flat node list).
 

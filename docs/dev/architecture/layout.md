@@ -360,6 +360,17 @@ Every tab's tree as a `LayoutSpec` whose leaves are `Existing(PaneId)`, plus
 per pane: buffer id, name, path, major, whether it is active, and the tab's
 size in cells. Capture, presets and history all start here.
 
+**A plugin reads the published snapshot.** `layout.snapshot` is a sync import
+answered from the render state the editor last published, not a round trip to
+the editor: the pane tree sits behind `&mut Editor`, and a plugin call that
+waited on the editor thread would make every preset a queue hop and a frame of
+latency. The publish rebuilds the snapshot only when something it reads has
+changed (a tab, any tree's shape or sizes, a buffer, a major mode, the screen
+size), so a call is one atomic load. The answer is as of the last publish,
+which is as of the last keystroke: what the user was looking at when they
+typed the command that asked. It crosses as the flat node list
+`apply-layout` takes, so a snapshot applies back unchanged.
+
 ### 5.5 `layout-changed`
 
 Fired when a tab's tree changes shape or a size changes, coalesced to one
@@ -564,6 +575,20 @@ files and hands the host the list (`set-placement-rules`); the host holds it
 and matches on the open path. No WASM call happens when a buffer opens. A rule
 set is keyed by its publisher and goes when that publisher unloads. `init.rs`
 publishes through the same call.
+
+`set-placement-rules` is an `effect`, not an import: the editor owns the rule
+table, so publishing is an effect it applies in order with the plugin's other
+effects, and no lock is shared with a plugin task. The host stamps the
+publisher with the plugin's own id, so a plugin can neither replace another's
+set nor leave one behind; `init.rs`'s set goes in the `init.rs` tier whatever
+tier it names. A set with a rule that does not compile is refused whole, with
+the rule's position, and the set before it stays in force. On unload the
+loader withdraws the set through the same ordered path a posted effect takes,
+so a plugin reloaded at once publishes after its old set is gone. The withdraw
+also closes the unloaded instance's posting, under the lock every post sends
+under, so a call still running when the plugin unloads cannot publish the set
+again after it. A plugin that fails part-way through loading has its set
+withdrawn the same way, since no unload will ever find it.
 
 **Order.** Project rules, then the user's, then `init.rs`'s, then the host's
 defaults; the first match wins. A project's rules only place buffers, so there

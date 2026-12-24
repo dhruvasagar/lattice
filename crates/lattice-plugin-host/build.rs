@@ -216,6 +216,13 @@ fn main() -> Result<(), String> {
         "project-guest",
         "PROJECT_GUEST_WASM",
     )?;
+    // The `layout` seam: the guest reads `layout.snapshot` from `activate`
+    // and reports it through `logging.log`.
+    build_guest(
+        &fixtures.join("layout-guest"),
+        "layout-guest",
+        "LAYOUT_GUEST_WASM",
+    )?;
     // AP.1: the first bundled plugin — a multi-seam component (grammar + modes +
     // config). Built here so the loader integration test (loaded by known path,
     // like the mode/config drains) and the eventual bundling (AP.4) have the

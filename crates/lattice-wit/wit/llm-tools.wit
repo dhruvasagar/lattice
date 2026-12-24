@@ -59,5 +59,6 @@ world llm-tools-plugin {
     import host-services;
     import logging;
     import project;
+    import layout;
     export llm-tools;
 }

@@ -59,5 +59,6 @@ world transient-source-plugin {
     /// A builder that varies its rows by project (which repo, which workspace)
     /// asks the host rather than walking the filesystem itself.
     import project;
+    import layout;
     export transient-source;
 }

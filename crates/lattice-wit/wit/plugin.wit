@@ -113,6 +113,7 @@ world plugin {
 	/// the guest asks — so core never depends on a plugin being alive.
 	/// Inert for guests that don't call it.
 	import project;
+	import layout;
 
 	/// OC.3 / ML.6: guest→host UI contribution — a plugin-owned modeline
 	/// element. Imported here so bindgen generates the one `Host` trait +

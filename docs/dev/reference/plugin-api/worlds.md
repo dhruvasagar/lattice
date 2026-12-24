@@ -122,7 +122,7 @@ use (e.g. a path-completion source). A second `bindgen!` reuses the `plugin`
 world's generated `types` + `host-services` via `with:` so the crossed values
 are the SAME Rust types the boundary round-trips.
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`completion-source`](completion-source.md)
 
 
@@ -134,7 +134,7 @@ declaration — the guest invokes the imported `register-option` inside it, the
 `register-events` precedent). Synchronous: registration only records into the
 `ConfigRegistry` (no async, off any hot path).
 
-**Imports:** [`config`](config.md), [`logging`](logging.md), [`project`](project.md)  
+**Imports:** [`config`](config.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -156,7 +156,7 @@ producer is off the render path, so a 7th `bindgen!` reuses the `plugin`
 world's generated `types` + `host-services` via `with:` so crossed values are
 the SAME Rust types the boundary round-trips (`boundary_context.rs`).
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
 **Exports:** [`context`](context.md)
 
 
@@ -168,7 +168,7 @@ The world a dashboard-contributing plugin implements.
 `render-section` runs on every compose, for each id the guest declared.
 Both are synchronous — see the interface docs for why.
 
-**Imports:** [`dashboard`](dashboard.md), [`logging`](logging.md), [`project`](project.md)  
+**Imports:** [`dashboard`](dashboard.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -199,7 +199,7 @@ is off the render path, like picker/completion): a 6th `bindgen!` reuses the
 `plugin` world's generated `types` + `host-services` via `with:` so crossed
 values are the SAME Rust types the boundary round-trips (`boundary_decoration.rs`).
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`decorations`](decorations.md)
 
 
@@ -248,7 +248,7 @@ imported `subscribe` inside it — the grammar `register-grammar` precedent);
 `on-event` is the host→guest delivery. A plugin that observes nothing exports
 an empty `register-events` (and an `on-event` the host never calls).
 
-**Imports:** [`events`](events.md), [`host-services`](host-services.md), [`logging`](logging.md), [`multibuffer-view-registry`](multibuffer-view-registry.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`events`](events.md), [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`multibuffer-view-registry`](multibuffer-view-registry.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -324,7 +324,7 @@ once to drive declaration (the `theme-plugin` / `register-theme-elements`
 precedent, and the `config-plugin` / `register-options` precedent before
 it).
 
-**Imports:** [`help`](help.md), [`logging`](logging.md), [`project`](project.md)  
+**Imports:** [`help`](help.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -345,7 +345,7 @@ the `register-options` / `register-events` precedent). Async (registration is
 off any hot path); the `keymap` host func itself is a synchronous, non-trapping
 `bool` return.
 
-**Imports:** [`keymap`](keymap.md), [`logging`](logging.md), [`project`](project.md)  
+**Imports:** [`keymap`](keymap.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -364,7 +364,7 @@ The world a language-contributing plugin implements. Imports the
 calls once to drive declaration — the `help-plugin` / `register-help-topics`
 precedent, shape for shape.
 
-**Imports:** [`language`](language.md), [`logging`](logging.md), [`project`](project.md)  
+**Imports:** [`language`](language.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -460,7 +460,7 @@ files through the host (`read-file`, `walk`), `project` to know which
 project it is answering for, and `logging`. A plugin that reads its own
 options gets them on this seam's store too.
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`llm-tools`](llm-tools.md)
 
 
@@ -472,7 +472,7 @@ Mirrors `decorations-plugin`: exports the producer, imports the
 capability-gated host services a scan might need. Async, because
 production is off the render path.
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`media`](media.md)
 
 
@@ -483,7 +483,7 @@ API; exports `register-modes` (the host calls it once to drive declaration —
 the guest invokes the imported `register-mode` inside it, the
 `register-grammar` / `register-events` precedent). Synchronous.
 
-**Imports:** [`logging`](logging.md), [`modes`](modes.md), [`project`](project.md)  
+**Imports:** [`layout`](layout.md), [`logging`](logging.md), [`modes`](modes.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -504,7 +504,7 @@ somewhere — a plugin store, a file it reads under its own grant. Nothing
 here requires it: a view computing its excerpts from data it already holds
 calls nothing.
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`multibuffer-view-registry`](multibuffer-view-registry.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`multibuffer-view-registry`](multibuffer-view-registry.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`multibuffer-view-source`](multibuffer-view-source.md)
 
 **Entry points it exports**
@@ -528,7 +528,7 @@ the resource, deferred since PH7.3c) and the capability-gated `host-services`
 `types` + `host-services` via `with:` so the crossed values are the SAME Rust
 types the boundary round-trips.
 
-**Imports:** [`host-services`](host-services.md), [`logging`](logging.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`picker-source`](picker-source.md)
 
 **Entry points it exports**
@@ -565,7 +565,7 @@ The async ABI (design.md §5.5) and the `on-event` lifecycle export land
 with the runtime core (PH7.1) and the event seam (PH7.8) respectively;
 PH7.0 wires the two synchronous exports needed to prove instantiation.
 
-**Imports:** [`buffer`](buffer.md), [`host-services`](host-services.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md), [`ui`](ui.md)  
+**Imports:** [`buffer`](buffer.md), [`host-services`](host-services.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md), [`ui`](ui.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -597,7 +597,7 @@ rather than an extra import on one of them: a plugin that only contributes
 a grammar has no business holding the `require` capability, and worlds are
 how that stays true by construction.
 
-**Imports:** [`logging`](logging.md), [`plugin-manager`](plugin-manager.md), [`project`](project.md)  
+**Imports:** [`layout`](layout.md), [`logging`](logging.md), [`plugin-manager`](plugin-manager.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -646,7 +646,7 @@ of the combined world keeps `log` off the sync grammar linker. A guest that
 calls it makes the component IMPORT it, and an unwired linker then fails the
 WHOLE component rather than that one call.
 
-**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`events`](events.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`modes`](modes.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`events`](events.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`layout`](layout.md), [`modes`](modes.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
 **Exports:** [`grammar-callbacks`](grammar-callbacks.md), [`picker-source`](picker-source.md), [`transient-source`](transient-source.md)
 
 **Entry points it exports**
@@ -759,7 +759,7 @@ The world an scanned-excerpt-source plugin implements.
 `extensions` is called ONCE at load and cached; `begin` then `scan` are
 called per scan, `scan` once per matching file in walk order.
 
-**Imports:** [`config`](config.md), [`logging`](logging.md), [`project`](project.md), [`scanned-excerpt-source`](scanned-excerpt-source.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Imports:** [`config`](config.md), [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`scanned-excerpt-source`](scanned-excerpt-source.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -985,7 +985,7 @@ drive declaration (the `theme-plugin` / `config-plugin` precedent).
 Synchronous work behind an async export: registration only records into the
 registry and is off every hot path.
 
-**Imports:** [`logging`](logging.md), [`project`](project.md), [`signs`](signs.md)  
+**Imports:** [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`signs`](signs.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -1005,7 +1005,7 @@ once to drive declaration (the `config-plugin` / `register-options`
 precedent). Synchronous work behind an async export: registration only
 records into the registry and is off every hot path.
 
-**Imports:** [`logging`](logging.md), [`project`](project.md), [`theme`](theme.md)  
+**Imports:** [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`theme`](theme.md), [`types`](types.md)  
 **Exports:** —
 
 **Entry points it exports**
@@ -1026,7 +1026,7 @@ needs to decide its rows — `config` is absent deliberately: a plugin that
 reads its own options declares the `config` seam separately and both drain
 into the same component.
 
-**Imports:** [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
+**Imports:** [`layout`](layout.md), [`logging`](logging.md), [`project`](project.md), [`types`](types.md)  
 **Exports:** [`transient-source`](transient-source.md)
 
 

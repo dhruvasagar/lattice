@@ -1024,6 +1024,31 @@ impl Editor {
             self.buffers.version().hash(&mut h);
             h.finish()
         };
+        // What a layout snapshot reads beyond the tabs key (which covers
+        // tabs, the active tree, and each buffer's name through the
+        // registry's version): every tree's shape and sizes (the clock is
+        // stamped by each such change, in any tab), each pane's file path,
+        // the major modes, and the screen size.
+        let layout_v = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            tabs_input_v.hash(&mut h);
+            lattice_core::ui::pane::shape_clock().hash(&mut h);
+            self.hash_pane_paths(&mut h);
+            modes_v.hash(&mut h);
+            let area = self.buffer_area_rect();
+            (area.width, area.height).hash(&mut h);
+            h.finish()
+        };
+        let layout_arc = {
+            let mut cache = self
+                .publish_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::render_state::cached_or_build(&mut cache.layout, layout_v, || {
+                std::sync::Arc::new(self.layout_snapshot())
+            })
+        };
         let (panes_arc, modes_arc, buffer_locals_arc, buffers_arc, tabs_arc, resolved_opts_arc) = {
             let mut cache = self
                 .publish_cache
@@ -1605,6 +1630,7 @@ impl Editor {
             // (tabs.version + active_tab + pane_tree.version +
             // buffers.version) is unchanged.
             tabs: tabs_arc,
+            layout: Some(layout_arc),
             // Slice 3b.0/3b.1: clone the per-subsystem cache
             // slot Arcs. Cheap (one Arc bump each) and shares the
             // underlying ArcSwap/PerBufferCache with the editor's
@@ -4042,6 +4068,14 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                 }));
         }
         Effect::ApplyLayout { spec, target } => editor.apply_layout_and_run(&spec, target, out),
+        Effect::SetPlacementRules {
+            publisher,
+            tier,
+            rules,
+        } => editor.set_placement_rules(&publisher, tier, rules),
+        Effect::WithdrawPlacementRules { publisher } => {
+            editor.placement_rules.withdraw(&publisher);
+        }
         // The opens that name a buffer and nothing else about the screen.
         // Host-applied, in effect order, so what opens lands in the pane
         // focused when the effect is applied: a layout's command pane, the
@@ -47217,6 +47251,8 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
         | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         // LM.2: in-place re-list / toggle — like OpenOil, navigation, not a
         // user edit-mutation or yank.
         | Effect::OilNavigate { .. }
@@ -47398,6 +47434,8 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
         | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         // LM.2: in-place re-list / toggle — like OpenOil, navigation, not a
         // user edit-mutation or yank.
         | Effect::OilNavigate { .. }

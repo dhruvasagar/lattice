@@ -1147,6 +1147,15 @@ interface types {
         /// refused whole, with the reason echoed. Appended last so existing
         /// variant indices do not move.
         apply-layout(apply-layout-payload),
+        /// Publish this plugin's placement rules for one tier, replacing the
+        /// set it last published there; an empty list leaves it none. The
+        /// host matches them on every open, natively, never calling the
+        /// plugin. A set with a rule that does not compile (a bad glob, a
+        /// rule matching nothing) is refused whole and echoed, the previous
+        /// set staying in force. The publisher is the plugin itself, and its
+        /// sets go when it unloads. Appended last so existing variant
+        /// indices do not move.
+        set-placement-rules(set-placement-rules-payload),
     }
 
     /// Where `apply-layout` puts its tabs. Mirrors
@@ -1225,6 +1234,50 @@ interface types {
     record apply-layout-payload {
         tabs: list<layout-tab>,
         target: apply-target,
+    }
+
+    /// Which tier a plugin's placement rules are consulted in. A project's
+    /// rules come first, then the user's, then `init.rs`'s, then the host's
+    /// defaults; the first match wins. `init.rs` publishes into its own tier
+    /// whichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.
+    enum rule-tier {
+        project,
+        user,
+    }
+
+    /// What a placement rule matches. Every field given must match; a rule
+    /// that gives none is refused, since it would match every open. Mirrors
+    /// `lattice_core::ui::display::RuleMatch`.
+    record rule-match {
+        /// The request's source id, exactly (`terminal`, `org.export`).
+        source: option<string>,
+        /// The buffer's major mode id, exactly.
+        major: option<string>,
+        /// A glob over the buffer's name (`*compilation*`).
+        name: option<string>,
+        /// A glob over the buffer's file path, read as a `.gitignore` line:
+        /// no `/` matches a file name anywhere, a leading `/` anchors it at
+        /// the root, otherwise it matches trailing components (`src/*.rs`).
+        path: option<string>,
+    }
+
+    /// One placement rule: where the buffers it matches go. Mirrors
+    /// `lattice_core::ui::display::PlacementRule`.
+    record placement-rule {
+        matches: rule-match,
+        place: placement,
+        /// Whether focus moves to what it places, overriding the request;
+        /// `none` keeps the request's choice.
+        focus: option<bool>,
+        /// Show it in the pane this rule last placed one in, while that pane
+        /// is still in the tab, so repeated opens replace each other.
+        reuse: bool,
+    }
+
+    record set-placement-rules-payload {
+        tier: rule-tier,
+        /// In the order they are tried.
+        rules: list<placement-rule>,
     }
 
     /// How a form's submit went — mirrors `lattice_grammar::FormOutcome`.

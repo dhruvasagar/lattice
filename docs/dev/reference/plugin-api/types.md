@@ -3,7 +3,7 @@
 
 # `types`
 
-**Direction:** shared types only (not called directly) · **Capability:** none (pure data / dispatch) · **Worlds:** `auto-pair-plugin` (imports), `comment-plugin` (imports), `completion-source-plugin` (imports), `context-plugin` (imports), `decorations-plugin` (imports), `events-plugin` (imports), `grammar-plugin` (imports), `lighthouse-plugin` (imports), `llm-tools-plugin` (imports), `media-plugin` (imports), `multibuffer-view-plugin` (imports), `picker-source-plugin` (imports), `plugin` (imports), `project-plugin` (imports), `refactor-plugin` (imports), `scanned-excerpt-source-plugin` (imports), `transient-source-plugin` (imports), `treesitter-context-plugin` (imports)
+**Direction:** shared types only (not called directly) · **Capability:** none (pure data / dispatch) · **Worlds:** `auto-pair-plugin` (imports), `comment-plugin` (imports), `completion-source-plugin` (imports), `config-plugin` (imports), `context-plugin` (imports), `dashboard-plugin` (imports), `decorations-plugin` (imports), `events-plugin` (imports), `grammar-plugin` (imports), `help-plugin` (imports), `keymap-plugin` (imports), `language-plugin` (imports), `lighthouse-plugin` (imports), `llm-tools-plugin` (imports), `media-plugin` (imports), `modes-plugin` (imports), `multibuffer-view-plugin` (imports), `picker-source-plugin` (imports), `plugin` (imports), `plugin-manager-plugin` (imports), `project-plugin` (imports), `refactor-plugin` (imports), `scanned-excerpt-source-plugin` (imports), `sign-plugin` (imports), `theme-plugin` (imports), `transient-source-plugin` (imports), `treesitter-context-plugin` (imports)
 
 Shared boundary records/variants — the owned, WIT-serializable mirrors of
 the native grammar + picker/completion types (plugin-host.md §4). Every
@@ -22,7 +22,7 @@ command mirror (§4.1) and cross as a typed error until then.
 
 _(none — a shared type interface)_
 
-## Types (185)
+## Types (189)
 
 ### variant `arg-value`
 
@@ -1763,6 +1763,81 @@ record apply-layout-payload {
 - `tabs`: `list<layout-tab>`
 - `target`: [`apply-target`](#enum-apply-target)
 
+### enum `rule-tier`
+
+```wit
+enum rule-tier {
+    project,
+    user,
+}
+```
+
+Which tier a plugin's placement rules are consulted in. A project's
+rules come first, then the user's, then `init.rs`'s, then the host's
+defaults; the first match wins. `init.rs` publishes into its own tier
+whichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.
+
+### record `rule-match`
+
+```wit
+record rule-match {
+    source: option<string>,
+    major: option<string>,
+    name: option<string>,
+    path: option<string>,
+}
+```
+
+What a placement rule matches. Every field given must match; a rule
+that gives none is refused, since it would match every open. Mirrors
+`lattice_core::ui::display::RuleMatch`.
+
+**Fields**
+
+- `source`: `option<string>` — The request's source id, exactly (`terminal`, `org.export`).
+- `major`: `option<string>` — The buffer's major mode id, exactly.
+- `name`: `option<string>` — A glob over the buffer's name (`*compilation*`).
+- `path`: `option<string>` — A glob over the buffer's file path, read as a `.gitignore` line:
+  no `/` matches a file name anywhere, a leading `/` anchors it at
+  the root, otherwise it matches trailing components (`src/*.rs`).
+
+### record `placement-rule`
+
+```wit
+record placement-rule {
+    matches: rule-match,
+    place: placement,
+    focus: option<bool>,
+    reuse: bool,
+}
+```
+
+One placement rule: where the buffers it matches go. Mirrors
+`lattice_core::ui::display::PlacementRule`.
+
+**Fields**
+
+- `matches`: [`rule-match`](#record-rule-match)
+- `place`: [`placement`](#variant-placement)
+- `focus`: `option<bool>` — Whether focus moves to what it places, overriding the request;
+  `none` keeps the request's choice.
+- `reuse`: `bool` — Show it in the pane this rule last placed one in, while that pane
+  is still in the tab, so repeated opens replace each other.
+
+### record `set-placement-rules-payload`
+
+```wit
+record set-placement-rules-payload {
+    tier: rule-tier,
+    rules: list<placement-rule>,
+}
+```
+
+**Fields**
+
+- `tier`: [`rule-tier`](#enum-rule-tier)
+- `rules`: `list<placement-rule>` — In the order they are tried.
+
 ### enum `form-outcome`
 
 ```wit
@@ -2421,6 +2496,7 @@ variant effect {
     form(form-outcome),
     form-settled(form-settled-payload),
     apply-layout(apply-layout-payload),
+    set-placement-rules(set-placement-rules-payload),
 }
 ```
 
@@ -2629,6 +2705,14 @@ Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;
   gets an empty buffer and the rest still applies; a malformed tree is
   refused whole, with the reason echoed. Appended last so existing
   variant indices do not move.
+- `set-placement-rules`: [`set-placement-rules-payload`](#record-set-placement-rules-payload) — Publish this plugin's placement rules for one tier, replacing the
+  set it last published there; an empty list leaves it none. The
+  host matches them on every open, natively, never calling the
+  plugin. A set with a rule that does not compile (a bad glob, a
+  rule matching nothing) is refused whole and echoed, the previous
+  set staying in force. The publisher is the plugin itself, and its
+  sets go when it unloads. Appended last so existing variant
+  indices do not move.
 
 ### variant `arg-kind`
 

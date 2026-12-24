@@ -1669,6 +1669,8 @@ impl GpuiApp {
             | Effect::ReloadConfig
             | Effect::DisplayBuffer { .. }
             | Effect::ApplyLayout { .. }
+            | Effect::SetPlacementRules { .. }
+            | Effect::WithdrawPlacementRules { .. }
             // Host-applied in `handle_effect`, in effect order, so each lands
             // in the pane focused when it is applied.
             | Effect::OpenBuffer { .. }

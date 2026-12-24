@@ -42,6 +42,7 @@ world project-plugin {
     import buffer;
     import tree-sitter;
     import project;
+    import layout;
     import host-services;
     import events;
     import picker-registry;

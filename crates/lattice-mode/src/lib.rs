@@ -182,6 +182,7 @@ pub mod inbound;
 // `project_keymap_entry_macro_dual_copy` — the former duplicate is gone.
 pub use lattice_keymap::keymap_entry;
 pub mod language_server;
+pub mod layout_query;
 pub mod locals;
 pub mod mode;
 pub mod modeline;
@@ -266,6 +267,7 @@ pub use crate::guards::{GuardStore, GuardStoreHandle};
 pub use crate::language_server::{
     LanguageServerRegistrar, LanguageServerRegistrarHandle, LanguageServerSpec,
 };
+pub use crate::layout_query::{LayoutQuery, LayoutQueryHandle};
 pub use crate::locals::{
     BufferLocal, BufferLocals, BufferScopeDir, BufferScopeSource, BufferScopeSourceRegistry,
     BufferScopeSourceRegistryHandle, LocalDescriptor,

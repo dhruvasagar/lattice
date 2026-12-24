@@ -47,6 +47,7 @@ pub(crate) mod bindings {
         with: {
             "lattice:plugin-host/logging": crate::lattice::plugin_host::logging,
             "lattice:plugin-host/project": crate::lattice::plugin_host::project,
+            "lattice:plugin-host/layout": crate::lattice::plugin_host::layout,
         },
     });
 }

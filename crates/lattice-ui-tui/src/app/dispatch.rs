@@ -1489,13 +1489,7 @@ impl App {
             }
             // A host-side producer wants output shown where the host
             // chooses; the host places it by the placement rules.
-            RendererSignal::DisplayBuffer(req) => self.display(*req), // 5.5.F.5.5: `BufferActivated` retired. The Bucket-A
-                                                                      // `visible_highlights` / `pane_highlights` cache clear
-                                                                      // lives on `Editor` as plain field writes, so the
-                                                                      // post-activation tail (`activate_buffer_state`) runs
-                                                                      // entirely host-side; cascading mode-lifecycle signals
-                                                                      // stream into the `handle_effect` outcome and fan out
-                                                                      // through this same match.
+            RendererSignal::DisplayBuffer(req) => self.display(*req),
         }
     }
 

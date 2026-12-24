@@ -22,6 +22,15 @@ pub fn retired_option(name: &str) -> Option<&'static str> {
         .map(|(_, replacement)| *replacement)
 }
 
+/// Whether `namespace` held a retired option: the host's own, then, and
+/// never a plugin's that has yet to load, even with nothing left in it.
+pub(crate) fn is_retired_namespace(namespace: &str) -> bool {
+    RETIRED.iter().any(|(name, _)| {
+        name.strip_prefix(namespace)
+            .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
 /// Each retired name, with its replacement.
 ///
 /// The `*.display` options said where each kind of host-chosen output went.

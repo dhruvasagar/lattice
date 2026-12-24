@@ -381,6 +381,115 @@ fn a_path_star_stays_in_one_directory() {
     assert!(rules.find(&at("/src/deep/main.rs")).is_none());
 }
 
+/// A path glob reads as a `.gitignore` line: no `/` matches a file name in
+/// any directory, a relative one matches the path's trailing components.
+#[test]
+fn a_relative_path_glob_matches_the_end_of_the_path() {
+    let at = |path: &'static str| RuleQuery {
+        source: "test",
+        major: None,
+        name: None,
+        path: Some(std::path::Path::new(path)),
+    };
+    let only = |glob: &str| {
+        let mut rules = PlacementRules::empty();
+        rules
+            .publish(
+                RuleTier::User,
+                "user",
+                vec![rule(
+                    RuleMatch {
+                        path: Some(glob.to_string()),
+                        ..RuleMatch::default()
+                    },
+                    Placement::Tab,
+                )],
+            )
+            .unwrap();
+        rules
+    };
+
+    let names = only("*_test.go");
+    assert!(names.find(&at("/home/me/plan/plan_test.go")).is_some());
+    assert!(names.find(&at("/home/me/plan/plan.go")).is_none());
+
+    let trailing = only("src/*.rs");
+    assert!(trailing.find(&at("/home/me/app/src/main.rs")).is_some());
+    assert!(
+        trailing
+            .find(&at("/home/me/app/src/deep/main.rs"))
+            .is_none()
+    );
+    assert!(trailing.find(&at("/home/me/app/lib/main.rs")).is_none());
+}
+
+/// A set published again keeps its place among the tier's publishers, so
+/// the order does not depend on which one reloaded last.
+#[test]
+fn a_republished_set_keeps_its_place() {
+    let mut rules = PlacementRules::empty();
+    rules
+        .publish(
+            RuleTier::User,
+            "first",
+            vec![rule(by_source("build"), Placement::Tab)],
+        )
+        .unwrap();
+    rules
+        .publish(
+            RuleTier::User,
+            "second",
+            vec![rule(by_source("build"), VSPLIT)],
+        )
+        .unwrap();
+    rules
+        .publish(
+            RuleTier::User,
+            "first",
+            vec![rule(by_source("build"), Placement::ActivePane)],
+        )
+        .unwrap();
+
+    assert_eq!(
+        rules.find(&query("build")).unwrap().place,
+        Placement::ActivePane,
+        "still ahead of `second`"
+    );
+}
+
+/// No publisher can withdraw the host's defaults, whatever it is called.
+#[test]
+fn the_host_defaults_cannot_be_withdrawn() {
+    let mut rules = PlacementRules::default();
+    rules.withdraw(lattice_host::placement::HOST_PUBLISHER);
+    assert!(
+        rules
+            .find(&query(lattice_host::placement::source::HOVER))
+            .is_some()
+    );
+}
+
+/// A side pane with no room is refused when the rule is published, not
+/// when it is first used.
+#[test]
+fn a_side_pane_with_no_size_is_refused() {
+    for size in [Size::Cells(0), Size::Fraction(0.0), Size::Fraction(1.0)] {
+        let mut rules = PlacementRules::empty();
+        let err = rules.publish(
+            RuleTier::User,
+            "user",
+            vec![rule(
+                by_source("tree"),
+                Placement::Side {
+                    edge: Edge::Left,
+                    size: Some(size),
+                },
+            )],
+        );
+        assert!(err.is_err(), "{size:?} accepted");
+    }
+}
+
 /// A set with a rule that matches nothing, or a glob that does not parse, is
 /// refused whole, naming the rule, and the publisher's previous set stays.
 #[test]
@@ -513,4 +622,25 @@ async fn an_overlay_rule_does_not_shadow_a_later_pane_rule() {
     editor.display(request(answer("*chat*"), "llm.chat"));
 
     assert_eq!(editor.tabs.len(), 2, "the later rule's tab");
+}
+
+/// Every way of naming a retired option says it is retired and what
+/// replaced it, never that it is unknown.
+#[tokio::test]
+async fn a_retired_option_is_named_retired_everywhere() {
+    let mut editor = working_editor();
+    for line in [
+        "setlocal hover.display?",
+        "setlocal hover.display&",
+        "setglobal hover.display?",
+        "describe-option hover.display",
+    ] {
+        let mut out = lattice_host::dispatch::DispatchOutcome::default();
+        editor.execute_ex_line(line, &mut out);
+        let said = editor.last_message.as_ref().map(|m| m.text.clone());
+        assert!(
+            said.as_deref().is_some_and(|t| t.contains("is retired")),
+            "{line}: {said:?}"
+        );
+    }
 }

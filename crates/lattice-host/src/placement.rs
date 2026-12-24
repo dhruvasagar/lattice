@@ -164,7 +164,44 @@ struct RuleSet {
 struct CompiledRule {
     rule: PlacementRule,
     name: Option<GlobMatcher>,
-    path: Option<GlobMatcher>,
+    path: Option<PathGlob>,
+}
+
+/// A rule's path glob, read as a `.gitignore` line is: with no `/` it
+/// matches a file name in any directory (`*_test.go`); starting with `/` it
+/// is anchored at the filesystem root; otherwise it matches the trailing
+/// components of the path (`src/*.rs` matches `/any/where/src/main.rs`).
+/// `*` stays within one component and `**` crosses them.
+#[derive(Debug)]
+enum PathGlob {
+    FileName(GlobMatcher),
+    Path(GlobMatcher),
+}
+
+impl PathGlob {
+    fn compile(glob: &str) -> Result<Self, String> {
+        let build = |pattern: &str| {
+            GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .build()
+                .map(|g| g.compile_matcher())
+                .map_err(|e| format!("bad path glob {glob:?}: {e}"))
+        };
+        if !glob.contains('/') {
+            return build(glob).map(Self::FileName);
+        }
+        if glob.starts_with('/') || glob.starts_with("**/") {
+            return build(glob).map(Self::Path);
+        }
+        build(&format!("**/{glob}")).map(Self::Path)
+    }
+
+    fn is_match(&self, path: &Path) -> bool {
+        match self {
+            Self::FileName(g) => path.file_name().is_some_and(|n| g.is_match(n)),
+            Self::Path(g) => g.is_match(path),
+        }
+    }
 }
 
 /// What a request is matched on.
@@ -219,8 +256,16 @@ impl PlacementRules {
             .enumerate()
             .map(|(index, rule)| compile(rule).map_err(|reason| RuleError { index, reason }))
             .collect::<Result<Vec<_>, _>>()?;
-        self.sets
-            .retain(|set| !(set.tier == tier && set.publisher == publisher));
+        // A set published again keeps its place in its tier, so the order
+        // between two publishers does not depend on which reloaded last.
+        if let Some(set) = self
+            .sets
+            .iter_mut()
+            .find(|set| set.tier == tier && set.publisher == publisher)
+        {
+            set.rules = rules;
+            return Ok(());
+        }
         let at = self.sets.partition_point(|set| set.tier <= tier);
         self.sets.insert(
             at,
@@ -233,10 +278,12 @@ impl PlacementRules {
         Ok(())
     }
 
-    /// Drop every set `publisher` published, at any tier: a plugin that
-    /// unloads takes its rules with it.
+    /// Drop every set `publisher` published, at any tier but the host's: a
+    /// plugin that unloads takes its rules with it, and none can take the
+    /// host's defaults, whatever it is called.
     pub fn withdraw(&mut self, publisher: &str) {
-        self.sets.retain(|set| set.publisher != publisher);
+        self.sets
+            .retain(|set| set.publisher != publisher || set.tier == RuleTier::Host);
     }
 
     /// The first rule that matches `query`.
@@ -275,20 +322,26 @@ fn compile(rule: PlacementRule) -> Result<CompiledRule, String> {
                 .map_err(|e| format!("bad name glob {glob:?}: {e}"))
         })
         .transpose()?;
-    // `*` stays within one path component and `**` crosses them, as in a
-    // `.gitignore`, so `src/*.rs` does not also match `src/a/b.rs`.
     let path = rule
         .matches
         .path
         .as_deref()
-        .map(|glob| {
-            GlobBuilder::new(glob)
-                .literal_separator(true)
-                .build()
-                .map(|g| g.compile_matcher())
-                .map_err(|e| format!("bad path glob {glob:?}: {e}"))
-        })
+        .map(PathGlob::compile)
         .transpose()?;
+    if let Placement::Side {
+        size: Some(size), ..
+    } = rule.place
+    {
+        let fits = match size {
+            lattice_core::ui::layout::Size::Cells(cells) => cells > 0,
+            lattice_core::ui::layout::Size::Fraction(f) => f > 0.0 && f < 1.0,
+        };
+        if !fits {
+            return Err(format!(
+                "a side pane's size must be at least one cell, or a share between 0 and 1: {size:?}"
+            ));
+        }
+    }
     Ok(CompiledRule { rule, name, path })
 }
 

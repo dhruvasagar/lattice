@@ -138,7 +138,9 @@ pub struct RuleMatch {
     pub major: Option<String>,
     /// A glob over the buffer's name (`*compilation*`).
     pub name: Option<String>,
-    /// A glob over the buffer's file path (`**/*_test.go`).
+    /// A glob over the buffer's file path, read as a `.gitignore` line: no
+    /// `/` matches a file name anywhere (`*_test.go`), a leading `/` anchors
+    /// it at the root, otherwise it matches trailing components (`src/*.rs`).
     pub path: Option<String>,
 }
 

@@ -501,7 +501,12 @@ orientation = "vertical"
 ```
 
 **Match** on any of `source`, `major` (mode id), `name` (buffer-name glob),
-`path` (path glob); all given must match. **Action:** a `Placement`; `size`
+`path` (path glob); all given must match. A path glob reads as a
+`.gitignore` line: with no `/` it matches a file name anywhere (`*_test.go`),
+a leading `/` anchors it at the root, and otherwise it matches the path's
+trailing components (`src/*.rs`); `*` stays in one directory and `**` crosses
+them. A set published again keeps its place in its tier, and the host's own
+set cannot be withdrawn. **Action:** a `Placement`; `size`
 as in §4.1, a `Cells` size pinned; `reuse` (show it in the pane this rule last
 placed, so repeated opens do not stack panes); `focus`, overriding the
 request's.

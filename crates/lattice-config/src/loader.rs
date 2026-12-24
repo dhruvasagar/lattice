@@ -898,7 +898,9 @@ fn apply_assignment(
     // hold it as a plugin's option-to-be: the namespace it sat in may have
     // nothing else registered, and a held value would only be reported, much
     // later, as an option no plugin declared.
-    if let Some(replacement) = crate::retired_option(dotted) {
+    if let Some(replacement) = crate::retired_option(dotted)
+        && registry.lookup(dotted).is_none()
+    {
         out.messages.push(LoadMessage {
             level: LoadMessageLevel::Warning,
             source: source.to_path_buf(),
@@ -1027,7 +1029,9 @@ fn awaits_plugin(registry: &ConfigRegistry, dotted: &str) -> bool {
     let Some((namespace, _)) = dotted.split_once('.') else {
         return false;
     };
-    registry.lookup(dotted).is_none() && !registry.namespace_in_use(namespace)
+    registry.lookup(dotted).is_none()
+        && !registry.namespace_in_use(namespace)
+        && !crate::retired::is_retired_namespace(namespace)
 }
 
 /// Hold a list or a table for a plugin that has not loaded. `true` when it
@@ -1693,6 +1697,24 @@ mod tests {
         assert!(out.messages[0].body.contains("parse failed"));
         // Default unchanged: no scalars applied past the parse error.
         assert_eq!(r.lookup("number").unwrap().get_formatted(), "true");
+    }
+
+    /// The same, written as a table: the table is not held for a plugin
+    /// either, though nothing else is registered under `help.`.
+    #[test]
+    fn a_retired_key_in_a_table_names_its_replacement() {
+        let r = registry_with_options();
+        let p = write_temp("retired-table", "[help.topic]\ndisplay = \"split-v\"\n");
+        let out = load_file(&r, &p, &[]);
+        assert_eq!(out.messages.len(), 1, "{:?}", out.messages);
+        assert!(
+            out.messages[0]
+                .body
+                .contains("`help.topic.display` is retired"),
+            "{}",
+            out.messages[0].body
+        );
+        assert!(r.unclaimed_held().is_empty(), "not held for a plugin");
     }
 
     /// A retired option in a file is refused naming its replacement, and is

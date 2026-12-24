@@ -42548,7 +42548,10 @@ impl Editor {
                     // dummy value, which a validated option (a closed set of
                     // words, say) would reject, leaving it impossible to clear.
                     let Some(key) = self.config.key_for_name(&canonical) else {
-                        self.set_message(EchoLevel::Error, format!("E518: Unknown option: {name}"));
+                        self.set_message(
+                            EchoLevel::Error,
+                            lattice_config::missing_option(&name).to_string(),
+                        );
                         return Vec::new();
                     };
                     // Remove the override for this TypeId.
@@ -42587,7 +42590,7 @@ impl Editor {
                         format!("{canonical_name}  not set locally (global: {global_fmt})")
                     }
                 } else {
-                    format!("E518: Unknown option: {name}")
+                    lattice_config::missing_option(&name).to_string()
                 };
                 self.set_message(EchoLevel::Info, msg);
                 Vec::new()
@@ -42663,7 +42666,7 @@ impl Editor {
                 let msg = if let Some(opt) = self.config.lookup(&name) {
                     format!("{}={}  (global)", opt.name(), opt.get_formatted())
                 } else {
-                    format!("E518: Unknown option: {name}")
+                    lattice_config::missing_option(&name).to_string()
                 };
                 self.set_message(EchoLevel::Info, msg);
                 Vec::new()
@@ -44425,7 +44428,10 @@ impl Editor {
         name: &str,
     ) -> Option<lattice_help::HelpContent> {
         let Some(spec) = self.config.lookup(name) else {
-            self.set_message(EchoLevel::Error, format!("E518: Unknown option: {name}"));
+            self.set_message(
+                EchoLevel::Error,
+                lattice_config::missing_option(name).to_string(),
+            );
             return None;
         };
         let mut lines: Vec<String> = Vec::new();
@@ -44645,7 +44651,10 @@ impl Editor {
         name: &str,
     ) -> Option<lattice_help::HelpContent> {
         let Some(spec) = self.config.lookup(name) else {
-            self.set_message(EchoLevel::Error, format!("E518: Unknown option: {name}"));
+            self.set_message(
+                EchoLevel::Error,
+                lattice_config::missing_option(name).to_string(),
+            );
             return None;
         };
         let canonical_name = spec.name();

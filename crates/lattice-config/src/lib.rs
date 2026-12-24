@@ -285,7 +285,7 @@ pub use overrides::{OptionKey, OptionOverride, OptionOverrideSet, OverridePriori
 pub use parse::{ParsedSet, parse_set};
 pub use registry::{
     ConfigError, ConfigRegistry, EventPublisher, HeldSource, HeldValue, OptionContribution,
-    PendingRestart, plugin_option_groups,
+    PendingRestart, missing_option, plugin_option_groups,
 };
 pub use reload_event::ConfigFilesReloaded;
 pub use resolved::ResolvedOptions;

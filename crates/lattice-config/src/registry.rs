@@ -1650,8 +1650,9 @@ pub fn plugin_option_groups(
 }
 
 /// The error for `name`, which no option answers to: retired, naming what
-/// replaced it, or unknown.
-fn missing_option(name: &str) -> ConfigError {
+/// replaced it, or unknown. Every place that reports a missing option uses
+/// it, so a retired name never reads as a typo.
+pub fn missing_option(name: &str) -> ConfigError {
     match crate::retired::retired_option(name) {
         Some(replacement) => ConfigError::Retired(name.to_owned(), replacement),
         None => ConfigError::UnknownOption(name.to_owned()),

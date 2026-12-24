@@ -101,7 +101,11 @@ impl Editor {
     /// layout put it.
     ///
     /// A spec that does not validate is refused whole and echoed; panes that
-    /// could not show their content are echoed in one line. Each command runs
+    /// could not show their content are echoed in one line. Filling the
+    /// panes says nothing of its own: each fill is a buffer switch the layout
+    /// made, not one the user asked for, so its `switched to buffer` echo
+    /// would bury what was said before the layout (why it was applied, what
+    /// it held back). The commands' own echoes stand. Each command runs
     /// inside [`Editor::in_explicit_pane`], so a placement rule for the
     /// buffer it opens (a `terminal` rule, say) cannot move it out of the
     /// pane the layout gave it.
@@ -135,8 +139,12 @@ impl Editor {
             );
             return;
         }
+        let said = self.last_message.clone();
         let report = match self.apply_layout(spec, target) {
-            Ok(report) => report,
+            Ok(report) => {
+                self.last_message = said;
+                report
+            }
             Err(err) => {
                 // info!: the user asked for this layout and is owed why it
                 // did not come up. One line, not per keystroke.

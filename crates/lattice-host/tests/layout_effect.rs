@@ -223,6 +223,32 @@ async fn an_empty_pane_is_reported() {
     assert!(text.starts_with("layout: tab 1 pane 1:"), "{text}");
 }
 
+/// Filling the panes does not echo each buffer switch: what was said before
+/// the layout is what stays.
+#[tokio::test]
+async fn filling_the_panes_leaves_the_echo_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = editor();
+    e.handle_effect(Effect::Echo {
+        level: lattice_grammar::EchoLevel::Warn,
+        text: "held back: `Tree`".into(),
+    });
+    apply(
+        &mut e,
+        columns(vec![
+            pane(PaneContent::File(file(&dir, "a.txt")), true),
+            pane(PaneContent::Empty, false),
+        ]),
+    );
+    assert_eq!(e.pane_tree.leaves().len(), 2);
+    let text = e
+        .last_message
+        .as_ref()
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
+    assert_eq!(text, "held back: `Tree`");
+}
+
 /// A command that opens a tab moves the tab indices; focus still comes back
 /// to the layout's pane, found by its id.
 #[tokio::test]

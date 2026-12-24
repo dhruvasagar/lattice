@@ -118,10 +118,7 @@ impl WitBoundary for NativeEventKind {
                         .to_string(),
                 );
             }
-            // Refused, typed, until the WIT names the event.
-            NativeEventKind::LayoutChanged => {
-                return Err("event-kind `layout-changed` is not yet mirrored in WIT".to_string());
-            }
+            NativeEventKind::LayoutChanged => WitEventKind::LayoutChanged,
             // MG.41g: host-internal FOR NOW. The design intends plugins
             // to both publish and receive this (a plugin's async work
             // should get completion reporting for free), which needs a
@@ -166,6 +163,7 @@ impl WitBoundary for NativeEventKind {
             WitEventKind::JobProgress => NativeEventKind::JobProgress,
             WitEventKind::JobOutput => NativeEventKind::JobOutput,
             WitEventKind::JobFinished => NativeEventKind::JobFinished,
+            WitEventKind::LayoutChanged => NativeEventKind::LayoutChanged,
         })
     }
 }
@@ -275,10 +273,7 @@ impl WitBoundary for NativeEvent {
                     id: *id,
                 })
             }
-            // See the `EventKind` arm above.
-            NativeEvent::LayoutChanged { .. } => {
-                return Err("event `layout-changed` is not yet mirrored in WIT".to_string());
-            }
+            NativeEvent::LayoutChanged { tab } => WitEvent::LayoutChanged(*tab),
             // CI.4: host-internal — never routed to a guest.
             NativeEvent::BufferOptionOverrideRequested { .. } => {
                 return Err(
@@ -433,6 +428,7 @@ impl WitBoundary for NativeEvent {
                 id: p.id,
                 result: p.outcome,
             },
+            WitEvent::LayoutChanged(tab) => NativeEvent::LayoutChanged { tab },
         })
     }
 }

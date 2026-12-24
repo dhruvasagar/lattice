@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅, LY.7 ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅, LY.6 ✅, LY.7 ✅, LY.8a ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -21,14 +21,15 @@ would notice it.
 | LY.2 | `<C-w>=` sizes by span, as vim does | core | ✅ |
 | LY.3 | Pinned sizes | core, both peers verified | ✅ |
 | LY.4 | Apply + snapshot | host | ✅ |
-| LY.4c | Run command panes after the layout lands | plugin, both peers | 📝 |
+| LY.4c | Command panes fill their own pane: host-applied opens | host, both peers | 📝 |
 | LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
 | LY.6 | `layout-changed` event | protocol, host | ✅ |
 | LY.7 | `{project}` grant template | plugin-host, plugin-loader, plugin-manager | ✅ |
-| LY.8 | WIT for the whole feature | wit, plugin-host, plugin-api | 📝 |
+| LY.8a | WIT: placement, source, `apply-layout`, `layout-changed` | wit, grammar, host, plugin-host | ✅ |
+| LY.8b | WIT: the `layout` interface (snapshot, rules) | wit, host, plugin-host | 📝 |
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | 📝 |
 | LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
@@ -120,17 +121,28 @@ Design §5.1, §5.4.
 - Bench: apply a 12-pane, 3-tab spec of open buffers (`lattice-host`
   benches). Keystroke ratchet unaffected.
 
-## LY.4c — Run command panes after the layout lands
+## LY.4c — Command panes fill their own pane: host-applied opens
 
-`ApplyReport::commands` lists each `Command` pane with its command. Run them
-through the peer's normal effect pipeline, each with its pane focused, then
-put focus back on the layout's focused pane, without a keypress. Where this
-lives depends on the caller: the layout plugin's `:layout` (LY.10) issues
-them as `navigate-pane` + `invoke-command` effects in order, which the peer
-applies in sequence, each command run inside `Editor::in_explicit_pane` so a
-placement rule for its buffer (a `terminal` rule, say) cannot move it out of
-the pane the layout gave it. Test that a `terminal` pane ends up holding the
-terminal, in both peers, and that the other panes did not change.
+Dhruva's call (2026-12-24): host-apply the opens. The plan first had the
+plugin issue `navigate-pane` + `invoke-command` after the apply, but the
+plugin never learns the ids of the panes the apply makes, so it could not
+name them. `Effect::ApplyLayout` (LY.8a) runs each command host-side
+instead, in its pane, inside `Editor::in_explicit_pane`
+(`Editor::apply_layout_and_run`). A command whose work finishes in the
+peers would still land in the focused pane, so:
+
+- The buffer-opening effects whose peer arms only call an `Editor` method
+  move into the host's `handle_effect`, and both peers no-op them:
+  `OpenMessages`, `OpenFileTree`, `OpenOil`, `OpenHelpTopic`, `OpenLspLog`,
+  `OpenAiLog`, `OpenLspTraceLog`, `OpenBuffer` (`do_edit`, with the
+  directory → oil follow-up), `Tutor`, and any peer of theirs the audit
+  finds. Posted opens stop being dropped as a side effect.
+- `run_command_here` loses its `OpenBuffer` special case; re-dispatched
+  actions (`:terminal`) stay.
+- Tests: a layout of `terminal`, `messages`, `Tree`, `help`, `e <file>`
+  panes fills each in its own pane, focus ends on the marked one, and a
+  rule for the command's buffer does not move it; both peers' effect tails
+  leave the moved arms to the host (no double open).
 
 ## LY.4b — Open files off the actor
 
@@ -328,6 +340,27 @@ directory is deliberately not canonicalized (a repo's `.lattice/layouts ->
 the price, pinned by `a_linked_layouts_or_lattice_directory_is_not_followed_out`.
 
 ## LY.8 — WIT for the whole feature
+
+Landed as two commits. **LY.8a ✅**: `placement` (with `side`, sizes and
+edges) replaces `display-target` in `display-buffer-payload`, whose
+`source` field (the old content variant) is now `content`, beside a new
+`source: option<string>` for rules; `effect::apply-layout` with the flat
+node list (`boundary_layout.rs` checks range, double parents, the root
+named as a child, orphans and detached loops, and caps a tab at 1024
+nodes); `event-kind::layout-changed` and `event::layout-changed(tab)`. A
+posted `apply-layout` holds file panes to the plugin's grants and refuses
+command panes, and must open a new tab. A returned one has each command
+pane checked by the command gate under its name (`command_parts`), and the
+host runs exactly that name (`parse_named`), so a command pane is a name
+plus arguments, not a `:` line. Nesting through command panes stops at four
+levels; a tab's splits at 32 deep; a layout at 64 tabs. **Open for LY.9/10:**
+`terminal`, `file-tree` and the other buffer-opening natives are closed to
+plugins (`allow_plugin_invocation`), so the plugin's presets and the user's
+layout files cannot use them as command panes until each is opened. They
+only open a buffer, which is the test for opening one. `apply-layout` is an
+`effect` variant rather than an
+`app-effect` one: it is host-applied, as `display-buffer` is, so a posted
+layout applies. **LY.8b**: the `layout` import interface.
 
 Design §3, §4.1 (flat node list).
 

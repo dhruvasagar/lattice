@@ -1715,7 +1715,8 @@ impl GpuiApp {
             Effect::OpenSyntheticBuffer { .. }
             | Effect::OpenSyntheticBufferAt { .. }
             | Effect::ReloadConfig
-            | Effect::DisplayBuffer { .. } => {}
+            | Effect::DisplayBuffer { .. }
+            | Effect::ApplyLayout { .. } => {}
             Effect::OpenLspTraceLog { server_id } => {
                 self.mutate_editor(move |e| e.do_open_lsp_trace_log(server_id.as_deref()));
             }

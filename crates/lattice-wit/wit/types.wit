@@ -765,20 +765,58 @@ interface types {
         activate-minor: option<string>,
     }
 
-    /// Where `display-buffer` makes a pane when none shows the buffer yet.
-    /// The two splits and the tab of `lattice_core::ui::display::Placement`;
-    /// the host's placement rules may put the buffer elsewhere.
-    enum display-target {
-        /// A new pane below the active one.
-        split,
-        /// A new pane to the right of the active one.
-        vsplit,
-        /// A new tab after the active one, not switched to.
+    /// Which way a split divides its space. Mirrors
+    /// `lattice_core::ui::pane::SplitOrientation`.
+    enum split-orientation {
+        /// Children stacked top to bottom, as `<C-w>s` makes them.
+        horizontal,
+        /// Children side by side, as `<C-w>v` makes them.
+        vertical,
+    }
+
+    /// An edge of a whole tab. Mirrors `lattice_core::ui::display::Edge`.
+    enum edge {
+        left,
+        right,
+        top,
+        bottom,
+    }
+
+    /// A pane's size within its parent split. Mirrors
+    /// `lattice_core::ui::layout::Size`.
+    variant size {
+        /// A share of the parent, `0 < f < 1`. Kept as a share when the window
+        /// resizes.
+        fraction(f32),
+        /// Columns (in a vertical split) or rows (in a horizontal one), at
+        /// least one. Kept in cells when the window resizes.
+        cells(u16),
+    }
+
+    /// `placement::side`'s fields.
+    record side-placement {
+        /// The edge of the tab the pane sits along.
+        edge: edge,
+        /// Its size across the edge; `none` takes the host's default share.
+        size: option<size>,
+    }
+
+    /// Where a buffer is shown. Mirrors `lattice_core::ui::display::Placement`
+    /// without the overlays, which only the host's help views use.
+    variant placement {
+        /// In the active pane, as `:b` shows it.
+        active-pane,
+        /// In a new pane beside the active one.
+        split(split-orientation),
+        /// In a new pane along an edge of the whole tab, however the rest of
+        /// it is split: a side panel.
+        side(side-placement),
+        /// In a new tab after the active one, not switched to.
         tab,
     }
 
     /// What `display-buffer` shows.
-    variant display-source {
+    variant display-content {
         /// A file, by absolute path, opened as `:e` opens it.
         file(string),
         /// A named synthetic buffer, with `open-synthetic-buffer`'s fields
@@ -787,8 +825,14 @@ interface types {
     }
 
     record display-buffer-payload {
-        source: display-source,
-        target: display-target,
+        /// The buffer.
+        content: display-content,
+        /// Where it goes when no pane shows it and no placement rule matches.
+        placement: placement,
+        /// What kind of output it is, for placement rules to match on
+        /// (`org.export`, say). By convention the plugin's id, a dot, and a
+        /// name; `none` is `plugin`, one source for every plugin's output.
+        source: option<string>,
     }
     record spawn-terminal-payload {
         /// PC.2: working directory to spawn in, overriding the active buffer's
@@ -1079,9 +1123,10 @@ interface types {
         /// `switch-to-buffer`. For output that lands while the user works
         /// elsewhere, as an export finishing after its chord does; a window
         /// that moved under the keys would lose them. A pane already showing
-        /// the buffer, in any tab, is left as it is; a synthetic buffer also
-        /// reuses a non-active pane whose major is its `mode-id`; otherwise a
-        /// pane is made at `target`. A posted `file` must be an absolute path
+        /// the buffer, in any tab, is left as it is; otherwise the first
+        /// placement rule matching the request places it, else `placement`
+        /// does, and a synthetic buffer reuses a non-active pane whose major
+        /// is its `mode-id` before a new one is made. A posted `file` must be an absolute path
         /// inside the plugin's `fs` grants, as a posted open must. Appended
         /// last so existing variant indices do not move.
         display-buffer(display-buffer-payload),
@@ -1095,6 +1140,91 @@ interface types {
         /// and acted on. Names its buffer, because by then the user may be
         /// anywhere.
         form-settled(form-settled-payload),
+        /// Replace the current tab's panes, or open new tabs, with a layout in
+        /// one step: no frame shows it half built. Nothing is closed; a buffer
+        /// that loses its pane stays open. A pane whose content cannot be shown
+        /// gets an empty buffer and the rest still applies; a malformed tree is
+        /// refused whole, with the reason echoed. Appended last so existing
+        /// variant indices do not move.
+        apply-layout(apply-layout-payload),
+    }
+
+    /// Where `apply-layout` puts its tabs. Mirrors
+    /// `lattice_core::ui::layout::ApplyTarget`.
+    enum apply-target {
+        /// The first tab replaces the current tab's panes; any further tabs
+        /// open after it.
+        current-tab,
+        /// Every tab opens as a new tab after the current one.
+        new-tab,
+    }
+
+    /// A buffer a layout pane shows, by id or by name.
+    variant buffer-ref {
+        id(u32),
+        name(string),
+    }
+
+    /// What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.
+    variant pane-content {
+        /// A pane that exists now, by its id from `layout.snapshot`, kept with
+        /// its cursor, scroll and history.
+        existing(u32),
+        /// An open buffer.
+        buffer(buffer-ref),
+        /// A file, by absolute path, opened as `:e` opens it. Must be inside
+        /// the plugin's `fs` grants, as a posted open must.
+        file(string),
+        /// An ex-command run with the pane focused once the layout is on
+        /// screen: whatever buffer it opens is the pane's.
+        command(string),
+        /// An empty buffer, as `:new` makes.
+        empty,
+    }
+
+    /// A pane of a layout.
+    record layout-pane {
+        content: pane-content,
+        /// Whether focus ends here. At most one pane of a tab; with none the
+        /// first pane takes it.
+        focus: bool,
+    }
+
+    /// A split of a layout, n-ary: three columns are one split.
+    record layout-split {
+        orientation: split-orientation,
+        /// Indices into the tab's `nodes`, first (top or left) first.
+        children: list<u32>,
+    }
+
+    /// A node of a layout tab.
+    variant layout-node-kind {
+        split(layout-split),
+        pane(layout-pane),
+    }
+
+    /// One node of a tab's tree. WIT has no recursive types, so a tree crosses
+    /// as a flat list, root first, each split naming its children by index.
+    record layout-node {
+        kind: layout-node-kind,
+        /// Its size in its parent split; `none` shares what the sized siblings
+        /// leave equally. Ignored on the root.
+        size: option<size>,
+    }
+
+    /// One tab of a layout. Mirrors `lattice_core::ui::layout::TabSpec`.
+    record layout-tab {
+        /// The tab's label; `none` derives it from the focused buffer.
+        label: option<string>,
+        /// The tree, root first. Every node but the root is some split's child
+        /// exactly once; anything else is refused.
+        nodes: list<layout-node>,
+    }
+
+    /// `effect::apply-layout`'s fields.
+    record apply-layout-payload {
+        tabs: list<layout-tab>,
+        target: apply-target,
     }
 
     /// How a form's submit went — mirrors `lattice_grammar::FormOutcome`.
@@ -2185,6 +2315,8 @@ interface types {
         /// LH.0: a host job this plugin started has ended, one way or the
         /// other.
         job-finished,
+        /// A tab's panes changed shape or size.
+        layout-changed,
     }
 
     /// Mirrors `lattice_runtime::EventFilter` — the DECLARATIVE subset a plugin
@@ -2277,6 +2409,12 @@ interface types {
         /// would be a breaking change to this variant each time the host
         /// learned to do one more long-running thing.
         job-finished(event-job-finished),
+        /// A tab's panes changed shape or size: a split, a close, a resize, an
+        /// applied layout. Carries the tab's id. At most one per tab per
+        /// keystroke; a buffer shown in a pane, the cursor, scrolling, focus
+        /// and zoom are not changes to a layout, and a new tab is not a change
+        /// to a tab.
+        layout-changed(u32),
     }
 
     /// `event.job-progress` payload (LH.0).

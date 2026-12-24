@@ -29,6 +29,9 @@ enum Fill {
     Empty,
 }
 
+/// How deeply layouts may apply each other through their command panes.
+const MAX_LAYOUT_NESTING: u32 = 4;
+
 impl Editor {
     /// Replace the panes of the current tab, or open new tabs, with `spec`.
     ///
@@ -91,6 +94,160 @@ impl Editor {
             .publish_batch_depth -= 1;
         self.publish_render_state();
         Ok(report)
+    }
+
+    /// Apply `spec` as a plugin or a command asked: the layout, then each
+    /// `Command` pane's command in its own pane, then focus back where the
+    /// layout put it.
+    ///
+    /// A spec that does not validate is refused whole and echoed; panes that
+    /// could not show their content are echoed in one line. Each command runs
+    /// inside [`Editor::in_explicit_pane`], so a placement rule for the
+    /// buffer it opens (a `terminal` rule, say) cannot move it out of the
+    /// pane the layout gave it.
+    pub(crate) fn apply_layout_and_run(
+        &mut self,
+        spec: &lattice_core::ui::layout::LayoutSpec,
+        target: ApplyTarget,
+        out: &mut crate::dispatch::DispatchOutcome,
+    ) {
+        // A command pane may itself apply a layout whose command panes do
+        // the same; a few levels is a layout calling a preset, more is a
+        // loop.
+        if self.layout_depth >= MAX_LAYOUT_NESTING {
+            tracing::info!("layout refused: layouts apply each other too deeply");
+            self.set_message(
+                crate::action::EchoLevel::Error,
+                "layout refused: its command panes apply layouts too deeply",
+            );
+            return;
+        }
+        let report = match self.apply_layout(spec, target) {
+            Ok(report) => report,
+            Err(err) => {
+                // info!: the user asked for this layout and is owed why it
+                // did not come up. One line, not per keystroke.
+                tracing::info!(%err, "layout refused");
+                self.set_message(
+                    crate::action::EchoLevel::Error,
+                    format!("layout refused: {err}"),
+                );
+                return;
+            }
+        };
+        let home_pane = self.pane_tree.active().id;
+        self.layout_depth += 1;
+        for command in &report.commands {
+            if !self.focus_pane_anywhere(command.pane) {
+                continue;
+            }
+            self.in_explicit_pane(|editor| editor.run_command_here(&command.line, out));
+        }
+        self.layout_depth -= 1;
+        // By id, not by tab index: a command that opened a tab has moved the
+        // indices. A command that closed the pane leaves focus where it is.
+        if !report.commands.is_empty() {
+            self.focus_pane_anywhere(home_pane);
+        }
+        if !report.problems.is_empty() {
+            let lines: Vec<String> = report
+                .problems
+                .iter()
+                .map(|p| format!("tab {} pane {}: {}", p.tab + 1, p.pane + 1, p.reason))
+                .collect();
+            tracing::info!(problems = %lines.join("; "), "layout applied with empty panes");
+            self.set_message(
+                crate::action::EchoLevel::Warn,
+                format!("layout: {}", lines.join("; ")),
+            );
+        }
+    }
+
+    /// Run an ex line to completion in the active pane, including the parts
+    /// a keystroke would leave to the renderer.
+    ///
+    /// A keystroke's command hands some of its work back to the peer: `:e`
+    /// an `OpenBuffer` for its `do_edit`, `:terminal` an action to
+    /// re-dispatch. The peer applies those after the host returns, in
+    /// whichever pane has focus by then, which for a layout's command panes
+    /// is the layout's focused pane, not theirs. So both halves run here,
+    /// while the pane is active: the host bodies the peers' arms call. An
+    /// effect with no host body left is handed on to the peer as usual.
+    fn run_command_here(&mut self, line: &str, out: &mut crate::dispatch::DispatchOutcome) {
+        let mut inner = crate::dispatch::DispatchOutcome::default();
+        // The name runs THAT command, as `invoke-command` does: a plugin's
+        // layout was checked by this name, so the line's own syntax must not
+        // choose another (a `g` read as `:global`). A name that is not
+        // registered (an alias such as `e`) never comes from a plugin, whose
+        // boundary refuses one, and is parsed as a line.
+        let (name, rest) = lattice_core::ui::layout::command_parts(line);
+        let registry = self.registry.load_full();
+        match crate::excommand::parse_named(name, rest, &registry) {
+            Some(Ok(invocation)) => self.dispatch_invocation(invocation, &mut inner),
+            Some(Err(err)) => self.set_message(crate::action::EchoLevel::Error, err.to_string()),
+            None => self.execute_ex_line(line, &mut inner),
+        }
+        // Bounded: a re-dispatched action may queue another, but a command
+        // that keeps doing so is a bug, not a reason to spin.
+        for _ in 0..8 {
+            let actions = std::mem::take(&mut inner.next_actions);
+            if actions.is_empty() {
+                break;
+            }
+            for action in actions {
+                inner.merge(self.dispatch(action));
+            }
+        }
+        out.next_actions.append(&mut inner.next_actions);
+        let mut effects = std::mem::take(&mut inner.effects);
+        while let Some(at) = effects
+            .iter()
+            .position(|e| matches!(e, lattice_grammar::Effect::Many(_)))
+        {
+            if let lattice_grammar::Effect::Many(parts) = effects.remove(at) {
+                effects.splice(at..at, parts);
+            }
+        }
+        for effect in effects {
+            match effect {
+                lattice_grammar::Effect::OpenBuffer { path, force } => {
+                    use crate::dispatch::DoEditOutcome;
+                    match self.do_edit(path, force) {
+                        DoEditOutcome::Directory(dir) => {
+                            out.renderer_signals.extend(self.do_open_oil(Some(dir)));
+                        }
+                        DoEditOutcome::Reloaded(signals)
+                        | DoEditOutcome::Activated(signals)
+                        | DoEditOutcome::Opened(signals) => out.renderer_signals.extend(signals),
+                        DoEditOutcome::NoFileName
+                        | DoEditOutcome::Failed
+                        | DoEditOutcome::NotText(_) => {}
+                    }
+                }
+                other => out.effects.push(other),
+            }
+        }
+        out.renderer_signals.append(&mut inner.renderer_signals);
+    }
+
+    /// Make the pane `id` active, in whichever tab holds it. `false` when
+    /// no tab does.
+    fn focus_pane_anywhere(&mut self, id: PaneId) -> bool {
+        if self.pane_tree.index_of(id).is_none() {
+            let Some(tab) = (0..self.tabs.len())
+                .find(|&t| t != self.active_tab && self.tabs[t].panes.index_of(id).is_some())
+            else {
+                return false;
+            };
+            self.do_switch_to_tab(tab);
+        }
+        match self.pane_tree.index_of(id) {
+            Some(idx) => {
+                self.activate_pane(idx);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Every tab's layout, with what each pane shows.

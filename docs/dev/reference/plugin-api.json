@@ -7435,34 +7435,125 @@
           "examples": []
         },
         {
-          "name": "display-target",
+          "name": "split-orientation",
           "kind": "enum",
-          "doc": "Where `display-buffer` makes a pane when none shows the buffer yet.\nThe two splits and the tab of `lattice_core::ui::display::Placement`;\nthe host's placement rules may put the buffer elsewhere.",
-          "definition": "enum display-target {\n    split,\n    vsplit,\n    tab,\n}",
+          "doc": "Which way a split divides its space. Mirrors\n`lattice_core::ui::pane::SplitOrientation`.",
+          "definition": "enum split-orientation {\n    horizontal,\n    vertical,\n}",
           "members": [
             {
-              "name": "split",
+              "name": "horizontal",
               "type": null,
-              "doc": "A new pane below the active one."
+              "doc": "Children stacked top to bottom, as `<C-w>s` makes them."
             },
             {
-              "name": "vsplit",
+              "name": "vertical",
               "type": null,
-              "doc": "A new pane to the right of the active one."
-            },
-            {
-              "name": "tab",
-              "type": null,
-              "doc": "A new tab after the active one, not switched to."
+              "doc": "Children side by side, as `<C-w>v` makes them."
             }
           ],
           "examples": []
         },
         {
-          "name": "display-source",
+          "name": "edge",
+          "kind": "enum",
+          "doc": "An edge of a whole tab. Mirrors `lattice_core::ui::display::Edge`.",
+          "definition": "enum edge {\n    left,\n    right,\n    top,\n    bottom,\n}",
+          "members": [
+            {
+              "name": "left",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "right",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "top",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "bottom",
+              "type": null,
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "size",
+          "kind": "variant",
+          "doc": "A pane's size within its parent split. Mirrors\n`lattice_core::ui::layout::Size`.",
+          "definition": "variant size {\n    fraction(f32),\n    cells(u16),\n}",
+          "members": [
+            {
+              "name": "fraction",
+              "type": "f32",
+              "doc": "A share of the parent, `0 < f < 1`. Kept as a share when the window\nresizes."
+            },
+            {
+              "name": "cells",
+              "type": "u16",
+              "doc": "Columns (in a vertical split) or rows (in a horizontal one), at\nleast one. Kept in cells when the window resizes."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "side-placement",
+          "kind": "record",
+          "doc": "`placement::side`'s fields.",
+          "definition": "record side-placement {\n    edge: edge,\n    size: option<size>,\n}",
+          "members": [
+            {
+              "name": "edge",
+              "type": "edge",
+              "doc": "The edge of the tab the pane sits along."
+            },
+            {
+              "name": "size",
+              "type": "option<size>",
+              "doc": "Its size across the edge; `none` takes the host's default share."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "placement",
+          "kind": "variant",
+          "doc": "Where a buffer is shown. Mirrors `lattice_core::ui::display::Placement`\nwithout the overlays, which only the host's help views use.",
+          "definition": "variant placement {\n    active-pane,\n    split(split-orientation),\n    side(side-placement),\n    tab,\n}",
+          "members": [
+            {
+              "name": "active-pane",
+              "type": null,
+              "doc": "In the active pane, as `:b` shows it."
+            },
+            {
+              "name": "split",
+              "type": "split-orientation",
+              "doc": "In a new pane beside the active one."
+            },
+            {
+              "name": "side",
+              "type": "side-placement",
+              "doc": "In a new pane along an edge of the whole tab, however the rest of\nit is split: a side panel."
+            },
+            {
+              "name": "tab",
+              "type": null,
+              "doc": "In a new tab after the active one, not switched to."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "display-content",
           "kind": "variant",
           "doc": "What `display-buffer` shows.",
-          "definition": "variant display-source {\n    file(string),\n    synthetic(open-synthetic-buffer-payload),\n}",
+          "definition": "variant display-content {\n    file(string),\n    synthetic(open-synthetic-buffer-payload),\n}",
           "members": [
             {
               "name": "file",
@@ -7481,17 +7572,22 @@
           "name": "display-buffer-payload",
           "kind": "record",
           "doc": null,
-          "definition": "record display-buffer-payload {\n    source: display-source,\n    target: display-target,\n}",
+          "definition": "record display-buffer-payload {\n    content: display-content,\n    placement: placement,\n    source: option<string>,\n}",
           "members": [
             {
-              "name": "source",
-              "type": "display-source",
-              "doc": null
+              "name": "content",
+              "type": "display-content",
+              "doc": "The buffer."
             },
             {
-              "name": "target",
-              "type": "display-target",
-              "doc": null
+              "name": "placement",
+              "type": "placement",
+              "doc": "Where it goes when no pane shows it and no placement rule matches."
+            },
+            {
+              "name": "source",
+              "type": "option<string>",
+              "doc": "What kind of output it is, for placement rules to match on\n(`org.export`, say). By convention the plugin's id, a dot, and a\nname; `none` is `plugin`, one source for every plugin's output."
             }
           ],
           "examples": []
@@ -7697,6 +7793,192 @@
             {
               "name": "range",
               "type": "range",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "apply-target",
+          "kind": "enum",
+          "doc": "Where `apply-layout` puts its tabs. Mirrors\n`lattice_core::ui::layout::ApplyTarget`.",
+          "definition": "enum apply-target {\n    current-tab,\n    new-tab,\n}",
+          "members": [
+            {
+              "name": "current-tab",
+              "type": null,
+              "doc": "The first tab replaces the current tab's panes; any further tabs\nopen after it."
+            },
+            {
+              "name": "new-tab",
+              "type": null,
+              "doc": "Every tab opens as a new tab after the current one."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "buffer-ref",
+          "kind": "variant",
+          "doc": "A buffer a layout pane shows, by id or by name.",
+          "definition": "variant buffer-ref {\n    id(u32),\n    name(string),\n}",
+          "members": [
+            {
+              "name": "id",
+              "type": "u32",
+              "doc": null
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "pane-content",
+          "kind": "variant",
+          "doc": "What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.",
+          "definition": "variant pane-content {\n    existing(u32),\n    buffer(buffer-ref),\n    file(string),\n    command(string),\n    empty,\n}",
+          "members": [
+            {
+              "name": "existing",
+              "type": "u32",
+              "doc": "A pane that exists now, by its id from `layout.snapshot`, kept with\nits cursor, scroll and history."
+            },
+            {
+              "name": "buffer",
+              "type": "buffer-ref",
+              "doc": "An open buffer."
+            },
+            {
+              "name": "file",
+              "type": "string",
+              "doc": "A file, by absolute path, opened as `:e` opens it. Must be inside\nthe plugin's `fs` grants, as a posted open must."
+            },
+            {
+              "name": "command",
+              "type": "string",
+              "doc": "An ex-command run with the pane focused once the layout is on\nscreen: whatever buffer it opens is the pane's."
+            },
+            {
+              "name": "empty",
+              "type": null,
+              "doc": "An empty buffer, as `:new` makes."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-pane",
+          "kind": "record",
+          "doc": "A pane of a layout.",
+          "definition": "record layout-pane {\n    content: pane-content,\n    focus: bool,\n}",
+          "members": [
+            {
+              "name": "content",
+              "type": "pane-content",
+              "doc": null
+            },
+            {
+              "name": "focus",
+              "type": "bool",
+              "doc": "Whether focus ends here. At most one pane of a tab; with none the\nfirst pane takes it."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-split",
+          "kind": "record",
+          "doc": "A split of a layout, n-ary: three columns are one split.",
+          "definition": "record layout-split {\n    orientation: split-orientation,\n    children: list<u32>,\n}",
+          "members": [
+            {
+              "name": "orientation",
+              "type": "split-orientation",
+              "doc": null
+            },
+            {
+              "name": "children",
+              "type": "list<u32>",
+              "doc": "Indices into the tab's `nodes`, first (top or left) first."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-node-kind",
+          "kind": "variant",
+          "doc": "A node of a layout tab.",
+          "definition": "variant layout-node-kind {\n    split(layout-split),\n    pane(layout-pane),\n}",
+          "members": [
+            {
+              "name": "split",
+              "type": "layout-split",
+              "doc": null
+            },
+            {
+              "name": "pane",
+              "type": "layout-pane",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-node",
+          "kind": "record",
+          "doc": "One node of a tab's tree. WIT has no recursive types, so a tree crosses\nas a flat list, root first, each split naming its children by index.",
+          "definition": "record layout-node {\n    kind: layout-node-kind,\n    size: option<size>,\n}",
+          "members": [
+            {
+              "name": "kind",
+              "type": "layout-node-kind",
+              "doc": null
+            },
+            {
+              "name": "size",
+              "type": "option<size>",
+              "doc": "Its size in its parent split; `none` shares what the sized siblings\nleave equally. Ignored on the root."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-tab",
+          "kind": "record",
+          "doc": "One tab of a layout. Mirrors `lattice_core::ui::layout::TabSpec`.",
+          "definition": "record layout-tab {\n    label: option<string>,\n    nodes: list<layout-node>,\n}",
+          "members": [
+            {
+              "name": "label",
+              "type": "option<string>",
+              "doc": "The tab's label; `none` derives it from the focused buffer."
+            },
+            {
+              "name": "nodes",
+              "type": "list<layout-node>",
+              "doc": "The tree, root first. Every node but the root is some split's child\nexactly once; anything else is refused."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "apply-layout-payload",
+          "kind": "record",
+          "doc": "`effect::apply-layout`'s fields.",
+          "definition": "record apply-layout-payload {\n    tabs: list<layout-tab>,\n    target: apply-target,\n}",
+          "members": [
+            {
+              "name": "tabs",
+              "type": "list<layout-tab>",
+              "doc": null
+            },
+            {
+              "name": "target",
+              "type": "apply-target",
               "doc": null
             }
           ],
@@ -8727,7 +9009,7 @@
           "name": "effect",
           "kind": "variant",
           "doc": "Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;\n`Many`/`Global`/`AppAction` are absent by design (see the note above).",
-          "definition": "variant effect {\n    none,\n    declined,\n    edits(list<applied-edit>),\n    apply-edit(apply-edit-payload),\n    write-to-file(write-to-file-payload),\n    selection-change(selection-set),\n    cursor-move(position),\n    confirm(confirm-payload),\n    open-prompt(open-prompt-payload),\n    open-transient(open-transient-payload),\n    yank(yank-payload),\n    enter-mode(modal-state),\n    save-buffer(option<string>),\n    quit-editor(quit-payload),\n    open-buffer(open-buffer-payload),\n    open-buffer-at(open-buffer-at-payload),\n    open-external-uri(string),\n    open-buffer-at-column(open-buffer-at-column-payload),\n    spawn-terminal(spawn-terminal-payload),\n    terminal-input(list<u8>),\n    set-option(string),\n    set-local-option(string),\n    set-global-option(string),\n    clear-search-highlight,\n    set-colorscheme(string),\n    echo(echo-payload),\n    show-diagnostics-popup(list<tuple<string, u8>>),\n    lsp(lsp-request),\n    echo-registers,\n    echo-marks,\n    substitute(substitute-payload),\n    delete-current-line,\n    describe-command(describe-command-payload),\n    describe-buffer,\n    apropos(string),\n    describe-key(string),\n    list-keymap,\n    buffer-next,\n    buffer-prev,\n    list-buffers,\n    open-buffer-picker,\n    open-picker(open-picker-payload),\n    buffer-delete(bool),\n    open-file-tree(option<string>),\n    close-file-tree,\n    open-oil(option<string>),\n    describe-option(string),\n    describe-element(string),\n    list-options,\n    describe-plugin-api(option<string>),\n    list-plugin-apis,\n    export-plugin-api(option<string>),\n    list-commands,\n    describe-plugin(string),\n    list-plugins,\n    open-hover(string),\n    dismiss-popup,\n    dismiss-popup-named(string),\n    open-popup(open-popup-payload),\n    open-help-topic(option<string>),\n    list-diagnostics,\n    next-diagnostic,\n    prev-diagnostic,\n    open-lsp-log(option<string>),\n    open-messages,\n    open-dashboard,\n    toggle-lsp-trace(string),\n    open-lsp-trace-log(option<string>),\n    lsp-status,\n    lsp-server-log-listing,\n    lsp-restart(string),\n    lsp-progress-cancel(option<string>),\n    lsp-expand-region,\n    lsp-shrink-region,\n    set-lsp-log-level(set-lsp-log-level-payload),\n    lsp-log-clear(option<string>),\n    lsp-document-symbol,\n    lsp-workspace-symbol(string),\n    lsp-incoming-calls,\n    lsp-outgoing-calls,\n    lsp-supertypes,\n    lsp-subtypes,\n    lsp-moniker,\n    lsp-code-lens,\n    lsp-color-presentation,\n    lsp-format,\n    lsp-format-range,\n    lsp-signature-help,\n    lsp-complete,\n    lsp-rename(string),\n    lsp-code-action(code-action-request),\n    expand-snippet(range),\n    expand-snippet-over(expand-snippet-over-payload),\n    reload-snippets,\n    describe-events,\n    describe-diff,\n    diff-open,\n    diff-off(bool),\n    diffthis,\n    diffsplit(diffsplit-payload),\n    diff-get-cmd(option<u32>),\n    diff-put-cmd(option<u32>),\n    diff-accept,\n    diff-reject,\n    diff-accept-all,\n    diff-reject-all,\n    close-session-diffs(close-session-diffs-payload),\n    close-all-session-diffs(u64),\n    next-hunk,\n    prev-hunk,\n    describe-event(string),\n    list-modes,\n    describe-mode(string),\n    describe-active-modes,\n    describe-active-bindings,\n    describe-option-resolution(string),\n    customize(option<string>),\n    tutor(option<u32>),\n    toggle-mode(string),\n    app-action(app-effect),\n    record-jump,\n    open-ai-log(option<string>),\n    open-synthetic-buffer(open-synthetic-buffer-payload),\n    focus-buffer(u32),\n    invoke-command(command-ref),\n    track-range(track-range-payload),\n    untrack-range(untrack-range-payload),\n    insert-snippet(insert-snippet-payload),\n    display-buffer(display-buffer-payload),\n    form(form-outcome),\n    form-settled(form-settled-payload),\n}",
+          "definition": "variant effect {\n    none,\n    declined,\n    edits(list<applied-edit>),\n    apply-edit(apply-edit-payload),\n    write-to-file(write-to-file-payload),\n    selection-change(selection-set),\n    cursor-move(position),\n    confirm(confirm-payload),\n    open-prompt(open-prompt-payload),\n    open-transient(open-transient-payload),\n    yank(yank-payload),\n    enter-mode(modal-state),\n    save-buffer(option<string>),\n    quit-editor(quit-payload),\n    open-buffer(open-buffer-payload),\n    open-buffer-at(open-buffer-at-payload),\n    open-external-uri(string),\n    open-buffer-at-column(open-buffer-at-column-payload),\n    spawn-terminal(spawn-terminal-payload),\n    terminal-input(list<u8>),\n    set-option(string),\n    set-local-option(string),\n    set-global-option(string),\n    clear-search-highlight,\n    set-colorscheme(string),\n    echo(echo-payload),\n    show-diagnostics-popup(list<tuple<string, u8>>),\n    lsp(lsp-request),\n    echo-registers,\n    echo-marks,\n    substitute(substitute-payload),\n    delete-current-line,\n    describe-command(describe-command-payload),\n    describe-buffer,\n    apropos(string),\n    describe-key(string),\n    list-keymap,\n    buffer-next,\n    buffer-prev,\n    list-buffers,\n    open-buffer-picker,\n    open-picker(open-picker-payload),\n    buffer-delete(bool),\n    open-file-tree(option<string>),\n    close-file-tree,\n    open-oil(option<string>),\n    describe-option(string),\n    describe-element(string),\n    list-options,\n    describe-plugin-api(option<string>),\n    list-plugin-apis,\n    export-plugin-api(option<string>),\n    list-commands,\n    describe-plugin(string),\n    list-plugins,\n    open-hover(string),\n    dismiss-popup,\n    dismiss-popup-named(string),\n    open-popup(open-popup-payload),\n    open-help-topic(option<string>),\n    list-diagnostics,\n    next-diagnostic,\n    prev-diagnostic,\n    open-lsp-log(option<string>),\n    open-messages,\n    open-dashboard,\n    toggle-lsp-trace(string),\n    open-lsp-trace-log(option<string>),\n    lsp-status,\n    lsp-server-log-listing,\n    lsp-restart(string),\n    lsp-progress-cancel(option<string>),\n    lsp-expand-region,\n    lsp-shrink-region,\n    set-lsp-log-level(set-lsp-log-level-payload),\n    lsp-log-clear(option<string>),\n    lsp-document-symbol,\n    lsp-workspace-symbol(string),\n    lsp-incoming-calls,\n    lsp-outgoing-calls,\n    lsp-supertypes,\n    lsp-subtypes,\n    lsp-moniker,\n    lsp-code-lens,\n    lsp-color-presentation,\n    lsp-format,\n    lsp-format-range,\n    lsp-signature-help,\n    lsp-complete,\n    lsp-rename(string),\n    lsp-code-action(code-action-request),\n    expand-snippet(range),\n    expand-snippet-over(expand-snippet-over-payload),\n    reload-snippets,\n    describe-events,\n    describe-diff,\n    diff-open,\n    diff-off(bool),\n    diffthis,\n    diffsplit(diffsplit-payload),\n    diff-get-cmd(option<u32>),\n    diff-put-cmd(option<u32>),\n    diff-accept,\n    diff-reject,\n    diff-accept-all,\n    diff-reject-all,\n    close-session-diffs(close-session-diffs-payload),\n    close-all-session-diffs(u64),\n    next-hunk,\n    prev-hunk,\n    describe-event(string),\n    list-modes,\n    describe-mode(string),\n    describe-active-modes,\n    describe-active-bindings,\n    describe-option-resolution(string),\n    customize(option<string>),\n    tutor(option<u32>),\n    toggle-mode(string),\n    app-action(app-effect),\n    record-jump,\n    open-ai-log(option<string>),\n    open-synthetic-buffer(open-synthetic-buffer-payload),\n    focus-buffer(u32),\n    invoke-command(command-ref),\n    track-range(track-range-payload),\n    untrack-range(untrack-range-payload),\n    insert-snippet(insert-snippet-payload),\n    display-buffer(display-buffer-payload),\n    form(form-outcome),\n    form-settled(form-settled-payload),\n    apply-layout(apply-layout-payload),\n}",
           "members": [
             {
               "name": "none",
@@ -9372,7 +9654,7 @@
             {
               "name": "display-buffer",
               "type": "display-buffer-payload",
-              "doc": "Show a buffer in a pane other than the active one and leave focus\nwhere it is: emacs's `display-buffer`, where the opens are\n`switch-to-buffer`. For output that lands while the user works\nelsewhere, as an export finishing after its chord does; a window\nthat moved under the keys would lose them. A pane already showing\nthe buffer, in any tab, is left as it is; a synthetic buffer also\nreuses a non-active pane whose major is its `mode-id`; otherwise a\npane is made at `target`. A posted `file` must be an absolute path\ninside the plugin's `fs` grants, as a posted open must. Appended\nlast so existing variant indices do not move."
+              "doc": "Show a buffer in a pane other than the active one and leave focus\nwhere it is: emacs's `display-buffer`, where the opens are\n`switch-to-buffer`. For output that lands while the user works\nelsewhere, as an export finishing after its chord does; a window\nthat moved under the keys would lose them. A pane already showing\nthe buffer, in any tab, is left as it is; otherwise the first\nplacement rule matching the request places it, else `placement`\ndoes, and a synthetic buffer reuses a non-active pane whose major\nis its `mode-id` before a new one is made. A posted `file` must be an absolute path\ninside the plugin's `fs` grants, as a posted open must. Appended\nlast so existing variant indices do not move."
             },
             {
               "name": "form",
@@ -9383,6 +9665,11 @@
               "name": "form-settled",
               "type": "form-settled-payload",
               "doc": "A pending submit finished, or a question a body asked was answered\nand acted on. Names its buffer, because by then the user may be\nanywhere."
+            },
+            {
+              "name": "apply-layout",
+              "type": "apply-layout-payload",
+              "doc": "Replace the current tab's panes, or open new tabs, with a layout in\none step: no frame shows it half built. Nothing is closed; a buffer\nthat loses its pane stays open. A pane whose content cannot be shown\ngets an empty buffer and the rest still applies; a malformed tree is\nrefused whole, with the reason echoed. Appended last so existing\nvariant indices do not move."
             }
           ],
           "examples": []
@@ -10769,7 +11056,7 @@
           "name": "event-kind",
           "kind": "enum",
           "doc": "Mirrors `lattice_protocol::EventKind` — the discriminator a subscription\nfilters on. Each arm pairs 1:1 with an `event` variant arm.",
-          "definition": "enum event-kind {\n    document-opened,\n    document-closed,\n    before-save,\n    document-saved,\n    document-changed,\n    selections-changed,\n    modal-mode-changed,\n    before-quit,\n    option-changed,\n    major-entered,\n    major-exiting,\n    minor-activated,\n    minor-deactivated,\n    plugin,\n    pre-plugin-loaded,\n    plugin-loaded,\n    plugin-unloaded,\n    files-changed,\n    job-progress,\n    job-output,\n    job-finished,\n}",
+          "definition": "enum event-kind {\n    document-opened,\n    document-closed,\n    before-save,\n    document-saved,\n    document-changed,\n    selections-changed,\n    modal-mode-changed,\n    before-quit,\n    option-changed,\n    major-entered,\n    major-exiting,\n    minor-activated,\n    minor-deactivated,\n    plugin,\n    pre-plugin-loaded,\n    plugin-loaded,\n    plugin-unloaded,\n    files-changed,\n    job-progress,\n    job-output,\n    job-finished,\n    layout-changed,\n}",
           "members": [
             {
               "name": "document-opened",
@@ -10875,6 +11162,11 @@
               "name": "job-finished",
               "type": null,
               "doc": "LH.0: a host job this plugin started has ended, one way or the\nother."
+            },
+            {
+              "name": "layout-changed",
+              "type": null,
+              "doc": "A tab's panes changed shape or size."
             }
           ],
           "examples": []
@@ -11175,7 +11467,7 @@
           "name": "event",
           "kind": "variant",
           "doc": "Mirrors `lattice_protocol::Event` (owned; delivered to `on-event`). Each\nmulti-field arm carries an explicit payload record (the `effect` mirror\nprecedent); ids cross as `u64`, paths as `string` (a non-UTF-8 path is a\ntyped boundary error, never lossy). Text-bearing arms (`document-opened`)\ncarry the initial content the native event already clones for observers.",
-          "definition": "variant event {\n    document-opened(event-document-opened),\n    document-closed(u64),\n    before-save(event-document-path),\n    document-saved(event-document-path),\n    document-changed(event-document-changed),\n    selections-changed(event-selections-changed),\n    modal-mode-changed(event-modal-mode-changed),\n    before-quit,\n    option-changed(event-option-changed),\n    major-entered(event-mode-lifecycle),\n    major-exiting(event-mode-lifecycle),\n    minor-activated(event-mode-lifecycle),\n    minor-deactivated(event-mode-lifecycle),\n    plugin(event-plugin),\n    pre-plugin-loaded(string),\n    plugin-loaded(event-plugin-lifecycle),\n    plugin-unloaded(event-plugin-lifecycle),\n    files-changed(list<string>),\n    job-progress(event-job-progress),\n    job-output(event-job-output),\n    job-finished(event-job-finished),\n}",
+          "definition": "variant event {\n    document-opened(event-document-opened),\n    document-closed(u64),\n    before-save(event-document-path),\n    document-saved(event-document-path),\n    document-changed(event-document-changed),\n    selections-changed(event-selections-changed),\n    modal-mode-changed(event-modal-mode-changed),\n    before-quit,\n    option-changed(event-option-changed),\n    major-entered(event-mode-lifecycle),\n    major-exiting(event-mode-lifecycle),\n    minor-activated(event-mode-lifecycle),\n    minor-deactivated(event-mode-lifecycle),\n    plugin(event-plugin),\n    pre-plugin-loaded(string),\n    plugin-loaded(event-plugin-lifecycle),\n    plugin-unloaded(event-plugin-lifecycle),\n    files-changed(list<string>),\n    job-progress(event-job-progress),\n    job-output(event-job-output),\n    job-finished(event-job-finished),\n    layout-changed(u32),\n}",
           "members": [
             {
               "name": "document-opened",
@@ -11281,6 +11573,11 @@
               "name": "job-finished",
               "type": "event-job-finished",
               "doc": "LH.0: a host job ended. Exactly one per id a host-service returned\n— a cancelled job reports here too, as `err(\"cancelled\")` — so a\nplugin can drive a state machine off it without a timeout.\n\nOne arm for every kind of job, deliberately. A plugin keys its state\nby the id and already knows what it started; and a new arm per kind\nwould be a breaking change to this variant each time the host\nlearned to do one more long-running thing."
+            },
+            {
+              "name": "layout-changed",
+              "type": "u32",
+              "doc": "A tab's panes changed shape or size: a split, a close, a resize, an\napplied layout. Carries the tab's id. At most one per tab per\nkeystroke; a buffer shown in a pane, the cursor, scrolling, focus\nand zoom are not changes to a layout, and a new tab is not a change\nto a tab."
             }
           ],
           "examples": []

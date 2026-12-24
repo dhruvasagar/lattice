@@ -260,18 +260,36 @@ its own, wanted equally by `:e`, layouts and session restore, and is planned
 as one mechanism for all three rather than as a layout feature (slice plan
 LY.4b).
 
-**`Command` leaves fill in just after.** Most commands that open a buffer
-(`terminal`, `file-tree`, `:e` itself) do it through effects a renderer
-completes after the host returns. Run inside the apply, such a command would
-open its buffer in whichever pane had focus once the renderer got to it, not
-in its own. So the apply gives a `Command` pane an empty buffer and hands
-the command back in `ApplyReport::commands`, with the pane's id; the caller
-runs each one through the normal effect pipeline with its pane focused, once
-the layout is on screen. A command pane therefore fills in a frame or so
-after the rest, as syntax colour catches up after an edit; no other pane
-changes when it does. Moving those effects into the host, so that a command
-could complete inside the apply, is the larger alternative, and it was
-declined for this.
+**`Command` leaves run in their own pane, in the same apply.** The apply
+gives a `Command` pane an empty buffer and lists the command in
+`ApplyReport::commands` with the pane's id. `Effect::ApplyLayout`, the way a
+plugin or a command asks for a layout, then runs each one host-side with its
+pane focused, inside `Editor::in_explicit_pane` so a placement rule for the
+buffer it opens cannot move it, and puts focus back on the layout's pane. All
+of it happens before the dispatch publishes, so a command pane shows its
+buffer in the same frame as the rest.
+
+This needs the command to finish on the host. Several buffer-opening
+commands used to finish in the renderer peers after the host returned (`:e`'s
+`OpenBuffer`, `:messages`, `:Tree`, `:help`), in whichever pane had focus by
+then; that would have put every command pane's buffer in the layout's
+focused pane. Those effects are host-applied instead (slice plan LY.4c),
+which is also what lets a posted open land at all. The plugin cannot run the
+commands itself: it never learns the ids of the panes the apply makes.
+
+A command pane holds a command NAME and its arguments (`terminal cargo
+watch`, `file-tree`), not a whole `:` line: no range, and `!cmd` is
+`shell-command cmd`. The name runs the command it names, as
+`invoke-command`'s does, and a plugin's layout is checked against the
+command gate by that name, pane by pane; one refused pane refuses the
+layout. A line's own syntax choosing the command (a `g` read as `:global`)
+would make that check decorative. Nesting is bounded: a command pane may
+apply a layout of its own a few levels deep, no further.
+
+A layout **posted** from the background (`post-effects`) is held tighter
+than one answering a command: it must open a new tab, since it may not
+rearrange the panes the user is working in; its file panes are held to the
+plugin's `fs:read` grant; and a command pane refuses it.
 
 Focus ends on the `focus` leaf (the first leaf when none is marked). An
 `Empty` leaf, and any leaf whose content failed, gets a new unnamed empty
@@ -488,8 +506,13 @@ ids because nothing else tells them apart. Help, describe and apropos content
 shows as an overlay, not a named buffer with its own major, so matching on
 `major` or `name` cannot see them. Signature help and `gl` used to share
 hover's category, so one setting moved all three; each has its own id now. A
-plugin's display requests carry their own ids (`org.export`). `source` is
-data, not a closed enum, so adding one is not a host change.
+plugin's display requests carry their own ids (`org.export`); one that names
+none is `plugin`. `source` is data, not a closed enum, so adding one is not
+a host change. Nothing stops a plugin from naming a host id such as
+`terminal`, and that is accepted: a source chooses only where a buffer the
+plugin may already show goes, so borrowing one gains a plugin a placement,
+never content or authority. Namespacing plugin ids would cost every rule a
+prefix to guard against that.
 
 A request's content is a buffer (a file or a named synthetic buffer) or help
 content, which has no buffer until it is shown. Help placed in a pane takes

@@ -1612,6 +1612,19 @@ pub enum Effect {
         /// Where, when no pane shows it and no rule places it.
         placement: lattice_core::ui::display::Placement,
     },
+    /// Replace the current tab's panes, or open new tabs, with a layout, in
+    /// one publish (`Editor::apply_layout`). A spec that does not validate is
+    /// refused whole and echoed; a pane whose content cannot be shown gets an
+    /// empty buffer and is reported, the rest applying regardless. Each
+    /// `Command` pane's command runs in that pane after the layout is built.
+    /// Host-applied, so a `Many` that applies and then acts runs in order.
+    ApplyLayout {
+        /// The layout. Boxed: a tree of panes is far larger than the other
+        /// variants.
+        spec: Box<lattice_core::ui::layout::LayoutSpec>,
+        /// Where its tabs go.
+        target: lattice_core::ui::layout::ApplyTarget,
+    },
     /// MG.50: [`Effect::OpenSyntheticBuffer`] + cursor placement, in one
     /// step.
     ///

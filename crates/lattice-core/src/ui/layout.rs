@@ -107,13 +107,31 @@ pub enum PaneContent {
     Buffer(BufferRef),
     /// A file, opened as `:e` opens it.
     File(PathBuf),
-    /// An ex-command run with this pane focused (`terminal cargo watch`,
+    /// A command run with this pane focused (`terminal cargo watch`,
     /// `file-tree`). Whatever buffer it opens is the pane's. This is what
     /// keeps layouts free of buffer kinds: any command that opens a buffer
     /// can fill a pane.
+    ///
+    /// A command NAME and its arguments, split by [`command_parts`], not a
+    /// whole `:` line: no range, no `!cmd` (that is `shell-command cmd`).
+    /// The command that runs is the one the name names, which is what lets
+    /// a plugin's layout be checked by that name.
     Command(String),
     /// The scratch buffer.
     Empty,
+}
+
+/// A [`PaneContent::Command`] line as its command name and the arguments
+/// after it. One leading `:` is allowed, as a user writes it. Every reader
+/// of a command pane splits it here, so the name a plugin's command is
+/// checked under is the name that runs.
+pub fn command_parts(line: &str) -> (&str, &str) {
+    let line = line.trim();
+    let line = line.strip_prefix(':').unwrap_or(line).trim_start();
+    match line.split_once(char::is_whitespace) {
+        Some((name, rest)) => (name, rest.trim()),
+        None => (line, ""),
+    }
 }
 
 /// A buffer named in a layout.
@@ -592,5 +610,22 @@ fn flatten(
             size: Some(Size::Fraction(scale)),
             node: capture_node(node, pane),
         }),
+    }
+}
+
+#[cfg(test)]
+mod command_parts_tests {
+    use super::command_parts;
+
+    #[test]
+    fn a_command_line_splits_into_its_name_and_arguments() {
+        assert_eq!(
+            command_parts("terminal cargo watch"),
+            ("terminal", "cargo watch")
+        );
+        assert_eq!(command_parts("  :file-tree  "), ("file-tree", ""));
+        assert_eq!(command_parts(": e  src/main.rs "), ("e", "src/main.rs"));
+        assert_eq!(command_parts("%!rm"), ("%!rm", ""));
+        assert_eq!(command_parts(""), ("", ""));
     }
 }

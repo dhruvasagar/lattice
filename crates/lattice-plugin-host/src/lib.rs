@@ -59,6 +59,7 @@ pub mod boundary_decoration;
 pub mod boundary_effect;
 pub mod boundary_event;
 pub mod boundary_grammar;
+pub mod boundary_layout;
 pub mod boundary_picker;
 pub mod buffer;
 pub mod capability;

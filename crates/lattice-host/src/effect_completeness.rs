@@ -132,6 +132,7 @@ pub fn effect_is_host_complete(effect: &Effect) -> bool {
         | Effect::OpenSyntheticBufferAt { .. }
         | Effect::ReloadConfig
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
         | Effect::OpenMessages
         | Effect::OpenDashboard
         | Effect::ToggleLspTrace { .. }

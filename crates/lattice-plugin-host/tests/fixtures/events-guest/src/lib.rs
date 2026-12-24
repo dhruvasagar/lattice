@@ -115,6 +115,7 @@ fn label(ev: &Event) -> &'static str {
         Event::JobProgress(_) => "job-progress",
         Event::JobOutput(_) => "job-output",
         Event::JobFinished(_) => "job-finished",
+        Event::LayoutChanged(_) => "layout-changed",
     }
 }
 

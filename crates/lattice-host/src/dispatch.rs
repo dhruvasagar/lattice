@@ -4041,6 +4041,7 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                     focus: false,
                 }));
         }
+        Effect::ApplyLayout { spec, target } => editor.apply_layout_and_run(&spec, target, out),
         Effect::ReloadConfig => editor.start_config_reload(),
         // MG.50: open, THEN position against the now-active buffer.
         Effect::OpenSyntheticBufferAt {
@@ -47178,6 +47179,7 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::OpenOilSource { .. }
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
         // LM.2: in-place re-list / toggle — like OpenOil, navigation, not a
         // user edit-mutation or yank.
         | Effect::OilNavigate { .. }
@@ -47358,6 +47360,7 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::OpenOilSource { .. }
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
         // LM.2: in-place re-list / toggle — like OpenOil, navigation, not a
         // user edit-mutation or yank.
         | Effect::OilNavigate { .. }

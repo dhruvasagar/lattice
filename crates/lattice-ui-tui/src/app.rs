@@ -144,6 +144,9 @@ mod highlights;
 mod comment_plugin;
 #[cfg(test)]
 mod keystroke_glyph_ratchet;
+/// The shipped `layout` plugin, driven through the real keystroke path.
+#[cfg(test)]
+mod layout_plugin;
 mod lifecycle;
 mod llm_ask;
 mod llm_context;

@@ -68,8 +68,9 @@ adds what it needs on top.
 
 - ~lattice --version~ prints the *released* version, never ~cargo run~.
   The viewer should be watching the thing they can download.
-- ~:plugins~ lists *six* bundled plugins: ~auto-pair~,
-  ~treesitter-context~, ~project~, ~comment~, ~lighthouse~ and ~refactor~
+- ~:plugins~ lists *seven* bundled plugins: ~auto-pair~,
+  ~treesitter-context~, ~project~, ~comment~, ~lighthouse~, ~refactor~
+  and ~layout~
   (plus ~init~ once a config is loaded). Fewer means the build is wrong,
   and the beats that use ~gcc~ or the refactor chords will name keys
   nobody owns. The authoritative list is ~CORE_PLUGINS~ in

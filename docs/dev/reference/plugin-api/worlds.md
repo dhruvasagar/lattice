@@ -376,6 +376,53 @@ register-languages: func()
 ```
 
 
+## world `layout-plugin`
+
+The `layout` bundled plugin's world.
+
+Arranges a tab's panes: presets that re-tile the panes a tab has, and
+cycling through them. Design: `docs/dev/architecture/layout.md`.
+
+The seams, and why each is here:
+  - **grammar**: the `:layout*` ex-commands, whose effects (an
+    `apply-layout`) are returned rather than posted. `apply-ex-command`
+    takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so
+    `buffer` and `tree-sitter` are imported for the signature; the plugin
+    reads neither.
+  - **layout**: `snapshot`, the tabs and panes a preset re-tiles.
+  - **modes / config / help**: `layout-mode`, which owns the commands'
+    key, the `layout.*` options, and `:help layout`.
+
+**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`grammar`](grammar.md), [`help`](help.md), [`layout`](layout.md), [`modes`](modes.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Exports:** [`grammar-callbacks`](grammar-callbacks.md)
+
+**Entry points it exports**
+
+### `register-grammar`
+
+```wit
+register-grammar: func()
+```
+
+### `register-modes`
+
+```wit
+register-modes: func()
+```
+
+### `register-options`
+
+```wit
+register-options: func()
+```
+
+### `register-help-topics`
+
+```wit
+register-help-topics: func()
+```
+
+
 ## world `lighthouse-plugin`
 
 The `lighthouse` bundled plugin's world (LH.1) — the language-server

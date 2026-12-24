@@ -420,11 +420,15 @@ history. The plugin computes it from a snapshot and applies it.
 
 The `main-*` names say where the main pane is rather than copying tmux's,
 because tmux's `main-vertical` puts the main pane on the left and reads as the
-opposite to everyone who has not learnt it.
+opposite to everyone who has not learnt it. `grid` fills columns before rows,
+where tmux's `tiled` fills rows first: a screen is wider than it is tall, so
+two panes side by side are each a better shape than two stacked.
 
 ## 7. Commands, keys and options
 
-All owned by `layout-mode`, a global minor the plugin declares. Ex-commands
+All owned by `layout-mode`, a minor the plugin declares, active in every
+buffer (`universal`): the panes are arranged from whichever pane has focus, a
+file tree's or a help page's as much as a document's. Ex-commands
 are dashed and namespaced (CLAUDE.md, ex-command naming).
 
 | Command | Does |

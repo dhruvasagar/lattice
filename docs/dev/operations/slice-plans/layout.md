@@ -30,7 +30,7 @@ would notice it.
 | LY.7 | `{project}` grant template | plugin-host, plugin-loader, plugin-manager | ✅ |
 | LY.8a | WIT: placement, source, `apply-layout`, `layout-changed` | wit, grammar, host, plugin-host | ✅ |
 | LY.8b | WIT: the `layout` interface (snapshot, rules) | wit, host, plugin-host | ✅ |
-| LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | 📝 |
+| LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | ✅ |
 | LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
 | LY.12 | Rules from files | plugins/layout | 📝 |
@@ -427,6 +427,21 @@ Design §6, §7.
 - `plugins/layout/doc/layout.md` as `:help layout`.
 - Tests: each preset for 1–7 panes (shape and that every pane keeps its
   cursor and scroll); cycle wraps; the chord is absent with the mode off.
+
+**Landed (LY.9).** `plugins/layout` on its own `layout-plugin` world
+(grammar, layout, modes, config, help). The presets are pure functions in
+`presets.rs`, unit-tested for 1–7 panes and every active pane; `lib.rs`
+flattens them into `apply-layout` over `existing` panes. `layout-mode` is
+`universal` rather than `global`, so the key works from a file tree or a help
+pane too. `layout.cycle` is a structured list of names, not an enum, so saved
+layouts can join it in LY.10. Per-tab cycle state is keyed by the tab's id,
+which needed the snapshot to carry it (a follow-up commit to LY.8b), and every
+apply carries the tab's version so a stale snapshot is refused rather than
+dropping a pane (`if-unchanged`). Until LY.10's picker, a bare `:layout` names
+the presets. TUI end-to-end tests (`lattice-ui-tui` `app/layout_plugin.rs`)
+load the shipped component: re-tiling keeps every pane's view, `<C-w><Space>`
+and `:layout-prev` step from the last layout, an unknown name is refused, and
+the key goes with the mode.
 
 ## LY.10 — Layout files, picker, suspended panes
 

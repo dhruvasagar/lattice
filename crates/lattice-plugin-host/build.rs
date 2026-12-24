@@ -300,6 +300,17 @@ fn main() -> Result<(), String> {
         "refactor",
         "REFACTOR_PLUGIN_WASM",
     )?;
+    // `layout`, the plugin that owns `layout-mode`. Built here so CI compiles
+    // it and so the loader and TUI tests can load the shipped component.
+    build_guest(
+        &manifest_dir
+            .join("..")
+            .join("..")
+            .join("plugins")
+            .join("layout"),
+        "layout",
+        "LAYOUT_PLUGIN_WASM",
+    )?;
     Ok(())
 }
 

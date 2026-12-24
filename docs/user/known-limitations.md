@@ -79,7 +79,7 @@ here.
 ## Reporting
 
 [Open an issue](https://github.com/dhruvasagar/lattice/issues) with your
-platform, `lattice --version`, and whether `:plugins` lists the six bundled
+platform, `lattice --version`, and whether `:plugins` lists the seven bundled
 plugins. If it doesn't, say so — that is its own bug and it hides others.
 `:report-issue` drafts the issue with the build and platform already in it
 ([report-issue-mode](help:report-issue-mode)).

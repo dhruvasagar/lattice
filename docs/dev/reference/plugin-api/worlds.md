@@ -388,7 +388,7 @@ The seams, and why each is here:
     `apply-layout`) are returned rather than posted. `apply-ex-command`
     takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so
     `buffer` and `tree-sitter` are imported for the signature; the plugin
-    reads neither.
+    reads the document only to check a held pane's text.
   - **layout**: `snapshot`, the tabs and panes a preset re-tiles.
   - **modes / config / help**: `layout-mode`, which owns the commands'
     key, the `layout.*` options, and `:help layout`.
@@ -396,9 +396,11 @@ The seams, and why each is here:
     `list-dir`, `read-file`), and the active buffer's project for its
     `.lattice/layouts`. No `logging`: the plugin's commands run on the
     synchronous grammar linker, which does not carry it.
+  - **picker-registry / picker-source**: the `layouts` picker a bare
+    `:layout` opens, over the presets and the layout files.
 
-**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`layout`](layout.md), [`modes`](modes.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
-**Exports:** [`grammar-callbacks`](grammar-callbacks.md)
+**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`layout`](layout.md), [`modes`](modes.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Exports:** [`grammar-callbacks`](grammar-callbacks.md), [`picker-source`](picker-source.md)
 
 **Entry points it exports**
 
@@ -424,6 +426,12 @@ register-options: func()
 
 ```wit
 register-help-topics: func()
+```
+
+### `register-picker-sources`
+
+```wit
+register-picker-sources: func()
 ```
 
 

@@ -4269,6 +4269,13 @@
           "doc": "Translate the user's chosen `routing` token into a typed\n`PickerAcceptOutcome` the host applies. A mismatch is an `err` (echoed).",
           "examples": [
             {
+              "id": "layout:picker-source.accept",
+              "caption": "Turn an accepted row back into the command it names",
+              "source": "plugins/layout/src/lib.rs",
+              "language": "rust",
+              "code": "fn accept(\n    source: String,\n    _ctx: PickerContext,\n    routing: RoutingPayload,\n) -> Result<PickerAcceptOutcome, String> {\n    if source != picker::SOURCE {\n        return Err(format!(\"layout: no picker source `{source}`\"));\n    }\n    picker::accept(routing)\n}"
+            },
+            {
               "id": "picker-guest:picker-source.accept",
               "caption": "Map the routing token a row carried to the outcome the host performs",
               "source": "crates/lattice-plugin-host/tests/fixtures/picker-guest/src/lib.rs",
@@ -12927,7 +12934,7 @@
     },
     {
       "name": "layout-plugin",
-      "doc": "The `layout` bundled plugin's world.\n\nArranges a tab's panes: presets that re-tile the panes a tab has, layout\nfiles, and cycling through them. Design: `docs/dev/architecture/layout.md`.\n\nThe seams, and why each is here:\n  - **grammar**: the `:layout*` ex-commands, whose effects (an\n    `apply-layout`) are returned rather than posted. `apply-ex-command`\n    takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so\n    `buffer` and `tree-sitter` are imported for the signature; the plugin\n    reads neither.\n  - **layout**: `snapshot`, the tabs and panes a preset re-tiles.\n  - **modes / config / help**: `layout-mode`, which owns the commands'\n    key, the `layout.*` options, and `:help layout`.\n  - **host-services / project**: reading layout files (`config-dir`,\n    `list-dir`, `read-file`), and the active buffer's project for its\n    `.lattice/layouts`. No `logging`: the plugin's commands run on the\n    synchronous grammar linker, which does not carry it.",
+      "doc": "The `layout` bundled plugin's world.\n\nArranges a tab's panes: presets that re-tile the panes a tab has, layout\nfiles, and cycling through them. Design: `docs/dev/architecture/layout.md`.\n\nThe seams, and why each is here:\n  - **grammar**: the `:layout*` ex-commands, whose effects (an\n    `apply-layout`) are returned rather than posted. `apply-ex-command`\n    takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so\n    `buffer` and `tree-sitter` are imported for the signature; the plugin\n    reads the document only to check a held pane's text.\n  - **layout**: `snapshot`, the tabs and panes a preset re-tiles.\n  - **modes / config / help**: `layout-mode`, which owns the commands'\n    key, the `layout.*` options, and `:help layout`.\n  - **host-services / project**: reading layout files (`config-dir`,\n    `list-dir`, `read-file`), and the active buffer's project for its\n    `.lattice/layouts`. No `logging`: the plugin's commands run on the\n    synchronous grammar linker, which does not carry it.\n  - **picker-registry / picker-source**: the `layouts` picker a bare\n    `:layout` opens, over the presets and the layout files.",
       "imports": [
         "buffer",
         "config",
@@ -12936,12 +12943,14 @@
         "host-services",
         "layout",
         "modes",
+        "picker-registry",
         "project",
         "tree-sitter",
         "types"
       ],
       "exports": [
-        "grammar-callbacks"
+        "grammar-callbacks",
+        "picker-source"
       ],
       "export_functions": [
         {
@@ -12989,6 +12998,18 @@
           "params": [],
           "result": null,
           "signature": "register-help-topics: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-picker-sources",
+          "display_name": "register-picker-sources",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-picker-sources: func()",
           "doc": null,
           "examples": []
         }

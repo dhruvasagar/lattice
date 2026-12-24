@@ -82,6 +82,8 @@ mod tests {
             LoaderServices {
                 runtime: Some(tokio::runtime::Handle::current()),
                 bus: Some(ed.event_bus.clone()),
+                // The `layouts` picker is a picker source.
+                picker_registry: Some(ed.picker_registry.clone()),
                 command_registry: Some(ed.registry.clone()),
                 mode_registry: Some(ed.mode_registry.clone()),
                 keymap: Some(ed.keymap.clone()),
@@ -98,7 +100,12 @@ mod tests {
         let loaded = loader
             .discover_and_load(&base.join("plugins"), TrustTier::Bundled)
             .await;
-        assert_eq!(loaded, 1, "the shipped layout plugin loads");
+        assert_eq!(
+            loaded,
+            1,
+            "the shipped layout plugin loads: {:?}",
+            loader.failed_loads()
+        );
         assert!(
             settle_mode(&mut app, "layout-mode").await,
             "`layout-mode` activates from the manifest's `default_modes`"
@@ -433,7 +440,7 @@ children = [
     }
 
     /// A file that does not read changes nothing, and says which file and
-    /// which line; a bare `:layout` still lists it, beside the presets.
+    /// which line; the `:layout` picker still lists it, beside the presets.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_file_that_does_not_read_names_its_file_and_line() {
         let bad = "[root]\nsplit = \"vertical\"\nchildren = [{}]\n";
@@ -451,11 +458,82 @@ children = [
         );
         ex(&mut app, "layout");
         // Not the whole list: the user's own layouts directory may add to it.
-        let text = message(&app);
+        let names = picker_names(&mut app, "layouts").await;
+        for name in ["even-horizontal", "grid", "bad", "dev"] {
+            assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+        }
+        let about = picker_about(&app, "bad");
+        assert!(about.starts_with("does not read: line 1:"), "{about}");
+    }
+
+    /// The annotation the open picker shows beside `name`.
+    fn picker_about(app: &App, name: &str) -> String {
+        let picker = app.editor.picker.as_ref().expect("a picker");
+        picker
+            .candidates
+            .iter()
+            .find(|c| c.raw.display == name)
+            .and_then(|c| {
+                c.annotations.iter().find_map(|a| match a {
+                    lattice_completion::candidate::Annotation::Custom { text, .. } => {
+                        Some(text.to_string())
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// The commands the open picker's rows run, as `<command> <name>`, once
+    /// the plugin's rows have landed.
+    async fn picker_names(app: &mut App, source: &str) -> Vec<String> {
+        let rows = |app: &App| -> Vec<String> {
+            app.editor
+                .picker
+                .as_ref()
+                .filter(|p| p.source_id.as_deref() == Some(source))
+                .map(|p| {
+                    p.filtered_routing()
+                        .into_iter()
+                        .filter_map(|r| match r {
+                            lattice_picker::RoutingPayload::InvokeCommand {
+                                args: lattice_grammar::args::Args::String(name),
+                                ..
+                            } => Some(name.clone()),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        settle(app, |app| !rows(app).is_empty()).await;
+        rows(app)
+    }
+
+    /// A bare `:layout-tab` opens the picker over layout files only, and
+    /// accepting a row opens it in a new tab.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_layout_tab_picker_opens_a_file_in_a_new_tab() {
+        let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
+            return;
+        };
+        ex(&mut app, "layout-tab");
+        let names = picker_names(&mut app, "layouts").await;
+        assert!(names.iter().any(|n| n == "dev"), "{names:?}");
+        // No preset rows (a user's own file may be named as one, so by the
+        // annotation, not by name).
         assert!(
-            text.contains("files: ") && text.contains("bad") && text.contains("dev"),
-            "{text}"
+            !names
+                .iter()
+                .any(|n| picker_about(&app, n).starts_with("every pane")),
+            "no presets: {names:?}"
         );
+        let tabs = app.editor.tabs.len();
+        press_chars(&mut app, "dev");
+        press(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        settle(&mut app, |app| app.editor.tabs.len() == tabs + 1).await;
+        assert_eq!(app.editor.tabs.len(), tabs + 1, "{}", message(&app));
+        assert_eq!(columns_and_rows(&app), (3, 1));
     }
 
     /// `:layout-tab` opens a layout file in a new tab, leaving this one; a

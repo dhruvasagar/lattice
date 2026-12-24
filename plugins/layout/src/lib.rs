@@ -19,7 +19,7 @@
 lattice_plugin_sdk::manifest!(
     r#"
 id = "layout"
-provides = ["grammar", "modes", "config", "help"]
+provides = ["grammar", "picker-source", "modes", "config", "help"]
 default_modes = ["layout-mode"]
 capabilities = [
     "fs:read:{config}/layouts",
@@ -38,6 +38,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use exports::lattice::plugin_host::grammar_callbacks::Guest as GrammarCallbacks;
+use exports::lattice::plugin_host::picker_source::{CandidatePair, Guest as PickerSource};
 use lattice::plugin_host::buffer::Document;
 use lattice::plugin_host::config::{ConfigSchema, ConfigValue, OptionType, SchemaNode, ValueNode};
 use lattice::plugin_host::layout::{self as host_layout, TabSnapshot};
@@ -50,12 +51,14 @@ use lattice::plugin_host::types::{
     ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, Args, BufferRef,
     EchoLevel, EchoPayload, Effect, ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode,
     LayoutNodeKind, LayoutPane, LayoutSplit, LayoutTab, MotionContext, MotionResult,
-    OpenSyntheticBufferPayload, OperatorContext, PaneContent, Range, Size as WitSize,
-    SplitOrientation, SurfaceForm, TabVersion, TextObjectContext,
+    OpenPickerPayload, OpenSyntheticBufferPayload, OperatorContext, PaneContent,
+    PickerAcceptOutcome, PickerContext, Range, RoutingPayload, Size as WitSize, SplitOrientation,
+    SurfaceForm, TabVersion, TextObjectContext,
 };
 use lattice::plugin_host::{config, grammar, help, host_services, modes};
 
 mod files;
+mod picker;
 mod presets;
 
 use files::{Content, LayoutFile};
@@ -765,15 +768,17 @@ impl GrammarCallbacks for Component {
                 };
                 match &ctx.args {
                     Args::String(name) => apply(name, target),
-                    _ => {
-                        let listing = active_tab()
-                            .map(|tab| found_layouts(&tab))
-                            .unwrap_or_default();
-                        vec![echo(
-                            EchoLevel::Info,
-                            format!("layout: name a layout ({})", layout_list(&listing)),
-                        )]
-                    }
+                    _ => vec![Effect::OpenPicker(OpenPickerPayload {
+                        source: picker::SOURCE.to_string(),
+                        args: if callback == CB_LAYOUT {
+                            Vec::new()
+                        } else {
+                            vec![picker::NEW_TAB.to_string()]
+                        },
+                        root: None,
+                        fill_action: None,
+                        query: None,
+                    })],
                 }
             }
             CB_NEXT => cycle_step(true),
@@ -830,6 +835,68 @@ fn spec(args_schema: Vec<ArgSpec>) -> ExCommandSpec {
     }
 }
 
+impl PickerSource for Component {
+    // @example picker-source.accept: Turn an accepted row back into the command it names
+    fn accept(
+        source: String,
+        _ctx: PickerContext,
+        routing: RoutingPayload,
+    ) -> Result<PickerAcceptOutcome, String> {
+        if source != picker::SOURCE {
+            return Err(format!("layout: no picker source `{source}`"));
+        }
+        picker::accept(routing)
+    }
+    // @end-example
+
+    /// Every layout the active tab can name. The files are read here, once
+    /// per open, for their descriptions; one that does not read is listed
+    /// with why, so a broken file is found rather than missed.
+    fn init(
+        source: String,
+        _ctx: PickerContext,
+        args: Vec<String>,
+    ) -> Result<Vec<CandidatePair>, String> {
+        if source != picker::SOURCE {
+            return Err(format!("layout: no picker source `{source}`"));
+        }
+        if mode_is_off() {
+            return Err(
+                "layout: layout-mode is off (`:set layout.enabled=true` turns it on)".to_string(),
+            );
+        }
+        let listing = found_layouts(&active_tab()?);
+        let files: Vec<picker::FileRow> = listing
+            .found
+            .iter()
+            .map(|found| picker::FileRow {
+                name: found.name.clone(),
+                project: found.origin == Origin::Project,
+                about: host_services::read_file(&found.path)
+                    .and_then(|text| files::parse(&text))
+                    .map(|layout| layout.description),
+            })
+            .collect();
+        let new_tab = args.iter().any(|a| a == picker::NEW_TAB);
+        let rows = picker::rows(&files, new_tab, &listing.unread);
+        if new_tab && files.is_empty() {
+            return Err(format!(
+                "layout: no layout files to open in a new tab (write one as \
+                 <config>/layouts/<name>.toml or .lattice/layouts/<name>.toml){}",
+                listing
+                    .unread
+                    .iter()
+                    .map(|err| format!("; {err}"))
+                    .collect::<String>()
+            ));
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(candidate, routing)| CandidatePair { candidate, routing })
+            .collect())
+    }
+}
+
 impl Guest for Component {
     fn register_grammar() {
         grammar::register_completion_values(
@@ -850,6 +917,8 @@ impl Guest for Component {
                 prompt: "Layout: ".to_string(),
                 default: ArgDefault::None,
                 completion: Some(PRESET_NAMES.to_string()),
+                // Not the `layouts` picker: an argument's picker fills the
+                // `:` line with a value, and that one runs the layout.
                 picker: None,
             }]),
             CB_PARSE_NAME,
@@ -963,6 +1032,10 @@ impl Guest for Component {
             &ConfigValue { nodes, root: 0 },
             "the layouts `:layout-next` and `<C-w><Space>` step through, in order",
         );
+    }
+
+    fn register_picker_sources() {
+        lattice::plugin_host::picker_registry::register_picker_source(&picker::spec());
     }
 
     fn register_help_topics() {

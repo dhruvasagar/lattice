@@ -35,7 +35,7 @@ would notice it.
 | LY.10b | `{config}` grant template and `host-services.config-dir` | plugin-host, lattice-config | ✅ |
 | LY.10c | Layout files: read, apply, `:layout-tab` | plugins/layout | ✅ |
 | LY.10d | Suspended project command panes | plugins/layout, lattice-core, lattice-host | ✅ |
-| LY.10e | `:layout` picker | plugins/layout | 📝 |
+| LY.10e | `:layout` picker | plugins/layout | ✅ |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
 | LY.12 | Rules from files | plugins/layout | 📝 |
 | LY.13 | Layout history | plugins/layout | 📝 |
@@ -488,6 +488,20 @@ prefix, `config-dir` through a real guest (`host_info_seam`).
 Design §4.3–4.4, §10. Carved into LY.10a–e: the gate and grant work it
 needed landed first (10a, 10b), then the files (10c), suspended panes
 (10d) and the picker (10e).
+
+**Landed (LY.10e).** The plugin's world exports `picker-source` and
+imports `picker-registry`; one source, `layouts`, lists the presets (with
+what each does) and the layout files (with their `description`, whose they
+are, or why they do not read; a file named as a preset takes its row).
+Files are read once per open. A bare `:layout` opens it; a bare
+`:layout-tab` opens it with `new-tab`, which lists files only and runs
+`:layout-tab`. It is not the `:layout` argument's picker: an argument's
+picker fills the `:` line with a value, and this one runs the layout. With
+`layout-mode` off it refuses to open; a layouts directory that could not be
+listed gets a row saying why (accepting it opens `:help layout`); an empty
+`:layout-tab` picker refuses with where to write one. Tests: the rows
+natively; TUI end to end, the listing (a broken file annotated with its
+line) and `:layout-tab`'s picker opening a file in a new tab on `<CR>`.
 
 **Landed (LY.10d).** Two host commits went first. `pane-content::synthetic`
 (core `PaneContent::Synthetic`, sharing `SyntheticBuffer` with

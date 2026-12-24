@@ -1,7 +1,9 @@
 # layout — arrange a tab's panes
 
 `:layout <name>` arranges the current tab as a **preset** or a **layout
-file**. A bare `:layout` lists them all.
+file**. A bare `:layout` opens a picker over all of them, each with what it
+is; a file that does not read is listed with why. A bare `:layout-tab` opens
+the same picker over the layout files.
 
 ## Presets
 

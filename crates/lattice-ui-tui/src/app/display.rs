@@ -87,6 +87,7 @@ mod tests {
                         },
                         place: Placement::ActivePane,
                         focus: None,
+                        reuse: false,
                     }],
                 )
                 .expect("a rule matching a source is accepted");

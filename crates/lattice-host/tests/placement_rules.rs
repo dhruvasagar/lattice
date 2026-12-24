@@ -55,6 +55,7 @@ fn rule(matches: RuleMatch, place: Placement) -> PlacementRule {
         matches,
         place,
         focus: None,
+        reuse: false,
     }
 }
 
@@ -166,6 +167,7 @@ async fn a_path_rule_places_a_file_and_can_take_focus() {
                     orientation: SplitOrientation::Horizontal,
                 },
                 focus: Some(true),
+                reuse: false,
             }],
         )
         .unwrap();
@@ -643,4 +645,201 @@ async fn a_retired_option_is_named_retired_everywhere() {
             "{line}: {said:?}"
         );
     }
+}
+
+fn side_rule(matches: RuleMatch, reuse: bool) -> PlacementRule {
+    PlacementRule {
+        matches,
+        place: Placement::Side {
+            edge: Edge::Right,
+            size: None,
+        },
+        focus: None,
+        reuse,
+    }
+}
+
+fn two_files() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a_test.go");
+    let b = dir.path().join("b_test.go");
+    std::fs::write(&a, "package a\n").unwrap();
+    std::fs::write(&b, "package b\n").unwrap();
+    (dir, a, b)
+}
+
+/// A `reuse` rule shows each buffer it places in the pane it last placed
+/// one in, so repeated opens replace each other; without it they stack.
+#[tokio::test]
+async fn a_reuse_rule_shows_its_buffers_in_one_pane() {
+    for (reuse, panes) in [(true, 2), (false, 3)] {
+        let (_dir, a, b) = two_files();
+        let mut editor = working_editor();
+        editor
+            .placement_rules
+            .publish(
+                RuleTier::User,
+                "user",
+                vec![side_rule(
+                    RuleMatch {
+                        path: Some("*_test.go".to_string()),
+                        ..RuleMatch::default()
+                    },
+                    reuse,
+                )],
+            )
+            .unwrap();
+        editor.display(request(DisplayContent::File(a), "test"));
+        editor.display(request(DisplayContent::File(b.clone()), "test"));
+        assert_eq!(
+            editor.pane_tree.leaves().len(),
+            panes,
+            "reuse = {reuse}: {:?}",
+            editor.pane_tree.root()
+        );
+        let shows_b = editor
+            .pane_tree
+            .leaves()
+            .iter()
+            .any(|p| editor.path_for_buffer(p.buffer_id).as_deref() == Some(b.as_path()));
+        assert!(shows_b, "reuse = {reuse}: the second file is shown");
+    }
+}
+
+/// A `reuse` rule whose pane has gone makes a new one rather than losing
+/// the buffer.
+#[tokio::test]
+async fn a_reuse_rule_whose_pane_closed_makes_another() {
+    let (_dir, a, b) = two_files();
+    let mut editor = working_editor();
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![side_rule(
+                RuleMatch {
+                    path: Some("*_test.go".to_string()),
+                    ..RuleMatch::default()
+                },
+                true,
+            )],
+        )
+        .unwrap();
+    editor.display(request(DisplayContent::File(a), "test"));
+    assert_eq!(editor.pane_tree.leaves().len(), 2);
+    // Focus the side pane and close it, as `<C-w>c` there would.
+    editor.snapshot_active_pane();
+    let side = editor
+        .pane_tree
+        .leaves()
+        .iter()
+        .position(|p| editor.path_for_buffer(p.buffer_id).is_some())
+        .unwrap();
+    editor.pane_tree.set_active(side);
+    editor.pane_tree.close_active();
+    editor.load_active_pane();
+    assert_eq!(editor.pane_tree.leaves().len(), 1);
+
+    editor.display(request(DisplayContent::File(b), "test"));
+    assert_eq!(editor.pane_tree.leaves().len(), 2, "a new side pane");
+}
+
+/// A buffer sent to the active pane is shown there even when another pane
+/// shows it already, as `:b` would: with no rule, an open lands where it
+/// always has.
+#[tokio::test]
+async fn the_active_pane_shows_a_buffer_another_pane_has() {
+    let mut editor = working_editor();
+    editor.display(request(answer("*out*"), "test"));
+    assert_eq!(editor.pane_tree.leaves().len(), 2);
+    assert_ne!(active_name(&editor), "*out*");
+
+    let mut here = request(answer("*out*"), "test");
+    here.fallback = Placement::ActivePane;
+    here.focus = true;
+    editor.display(here);
+
+    assert_eq!(editor.pane_tree.leaves().len(), 2, "no new pane");
+    assert_eq!(active_name(&editor), "*out*", "and in this one too");
+}
+
+/// A file tree a rule puts in a side pane is a tree there: the pane keeps
+/// the buffer's own kind, so focusing it reads it as a tree.
+#[tokio::test]
+async fn a_tree_in_a_side_pane_is_still_a_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+    let mut editor = working_editor();
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::User,
+            "user",
+            vec![PlacementRule {
+                matches: RuleMatch {
+                    source: Some(lattice_host::placement::source::FILE_TREE.to_string()),
+                    ..RuleMatch::default()
+                },
+                place: Placement::Side {
+                    edge: Edge::Left,
+                    size: Some(Size::Cells(30)),
+                },
+                focus: None,
+                reuse: true,
+            }],
+        )
+        .unwrap();
+    let _ = editor.do_open_file_tree(Some(dir.path().to_path_buf()));
+
+    assert_eq!(editor.pane_tree.leaves().len(), 2, "beside the code");
+    assert!(
+        editor
+            .buffers
+            .contains_file_tree(editor.active_pane_buffer_id()),
+        "focused"
+    );
+    assert_eq!(
+        editor.active_buffer,
+        lattice_host::buffers::BufferKind::FileTree
+    );
+    assert!(matches!(
+        editor.pane_tree.root(),
+        PaneNode::VerticalSplit {
+            size: SplitSize::Pinned {
+                child: SplitChild::First,
+                cells: 30
+            },
+            ..
+        }
+    ));
+}
+
+/// A set published again forgets the panes its old rules placed: its
+/// indices name other rules now.
+#[tokio::test]
+async fn a_republished_set_forgets_its_panes() {
+    let (_dir, a, b) = two_files();
+    let mut editor = working_editor();
+    let publish = |editor: &mut Editor| {
+        editor
+            .placement_rules
+            .publish(
+                RuleTier::User,
+                "user",
+                vec![side_rule(
+                    RuleMatch {
+                        path: Some("*_test.go".to_string()),
+                        ..RuleMatch::default()
+                    },
+                    true,
+                )],
+            )
+            .unwrap();
+    };
+    publish(&mut editor);
+    editor.display(request(DisplayContent::File(a), "test"));
+    publish(&mut editor);
+    editor.display(request(DisplayContent::File(b), "test"));
+    assert_eq!(editor.pane_tree.leaves().len(), 3, "a fresh pane");
 }

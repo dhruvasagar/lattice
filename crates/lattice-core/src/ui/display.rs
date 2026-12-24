@@ -161,6 +161,10 @@ pub struct PlacementRule {
     /// Whether focus moves to them, overriding the request; `None` keeps the
     /// request's choice.
     pub focus: Option<bool>,
+    /// Show them in the pane this rule last placed one in, while that pane
+    /// is still in the tab, so repeated opens replace each other instead of
+    /// stacking panes.
+    pub reuse: bool,
 }
 
 /// Who published a rule set, in the order the sets are consulted: a

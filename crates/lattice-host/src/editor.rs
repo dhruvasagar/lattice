@@ -1353,6 +1353,9 @@ pub struct Editor {
     /// host's defaults last. Read by [`Editor::display`] and nothing else.
     /// See `docs/dev/architecture/layout.md` §8.
     pub placement_rules: crate::placement::PlacementRules,
+    /// Set while an open runs in a pane the user chose
+    /// ([`Editor::in_explicit_pane`]); displays then skip the rules.
+    pub(crate) placement_pinned: bool,
     pub pane_buffer_history: std::collections::HashMap<
         lattice_core::ui::pane::PaneId,
         crate::pane_history::PaneBufferHistory,

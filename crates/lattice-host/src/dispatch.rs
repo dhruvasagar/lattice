@@ -3312,7 +3312,9 @@ fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchO
         Action::GoToTab(n) => editor.do_goto_tab(n),
         Action::NewTab => editor.do_new_tab(),
         Action::NewTabAt(path) => editor.do_new_tab_at(std::path::PathBuf::from(path)),
-        Action::TerminalSpawn(cmd) => editor.do_terminal_spawn(cmd, Vec::new(), None),
+        Action::TerminalSpawn(cmd) => {
+            editor.do_terminal_spawn(cmd, Vec::new(), None);
+        }
         Action::TerminalInput(bytes) => editor.do_terminal_input(&bytes),
         Action::EnterTerminalInsert => editor.do_enter_terminal_insert(),
         Action::ExitTerminalInsert => editor.do_exit_terminal_insert(),
@@ -3963,10 +3965,13 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             out.renderer_signals
                 .extend(editor.open_oil_from_source(&source, dir, focus));
         }
+        // The pane is the user's choice, so the open inside it does not
+        // consult placement rules: one moving it elsewhere would leave the
+        // pane just made empty.
         Effect::InTarget { target, effect } => {
             out.renderer_signals
                 .extend(editor.prepare_open_target_pane(target));
-            handle_effect(editor, *effect, out);
+            editor.in_explicit_pane(|editor| handle_effect(editor, *effect, out));
         }
         // 3W.4: host-applied, so a `Many` that opens a synthetic buffer and
         // then acts on it (magit's `dv`: open the index copy, then
@@ -4012,7 +4017,9 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             position,
         } => {
             editor.open_synthetic_buffer(&name, &mode_id);
-            editor.set_cursor_clamped(position);
+            if let Some(id) = editor.buffers.by_name(&name) {
+                editor.put_cursor_where_shown(id, position);
+            }
         }
         Effect::RecordJump => {
             // M.10.3 (2026-06-03): record the current cursor +
@@ -5026,9 +5033,8 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             activate_minor,
             cwd,
         } => {
-            editor.do_terminal_spawn(cmd_line, env, cwd);
-            if let Some(name) = activate_minor {
-                let buf = editor.active_pane_buffer_id();
+            let spawned = editor.do_terminal_spawn(cmd_line, env, cwd);
+            if let (Some(buf), Some(name)) = (spawned, activate_minor) {
                 let signals = editor.activate_mode_by_id(buf, lattice_mode::ModeId::new(&name));
                 out.renderer_signals.extend(signals);
             }
@@ -12655,9 +12661,11 @@ impl Editor {
             // T4 (2026-05-25): :tabterminal — fold to do_new_tab
             // + TerminalSpawn so the tab handler runs synchronously
             // before the terminal spawn lands its buffer in it.
+            // The user named the tab, so the terminal lands in it whatever
+            // the placement rules say.
             AppEffect::TerminalSpawnInNewTab(cmd) => {
                 self.do_new_tab();
-                out.next_actions.push(Action::TerminalSpawn(cmd));
+                self.in_explicit_pane(|editor| editor.do_terminal_spawn(cmd, Vec::new(), None));
             }
             AppEffect::MovePaneToNewTab => {
                 out.next_actions.push(Action::MovePaneToNewTab);
@@ -12863,7 +12871,7 @@ impl Editor {
                 // `ModeActivator::ensure_named_document` seam (establishing the
                 // drain) and runs the service. `self` coerces to
                 // `&mut dyn ModeActivator`. The host's only role is generic:
-                // activate the returned buffer + repaint.
+                // show the returned buffer where the placement rules say.
                 //
                 // `target` picks which output buffer and which run state:
                 // the build's, or `:!cmd`'s own.
@@ -12875,9 +12883,16 @@ impl Editor {
                         ("command started", "shell-command: service not registered")
                     }
                 };
+                let source = match target {
+                    lattice_grammar::RunTarget::Compilation => {
+                        crate::placement::source::COMPILATION
+                    }
+                    lattice_grammar::RunTarget::Shell => crate::placement::source::SHELL_COMMAND,
+                };
                 match lattice_compilation::start_compilation(self, target, cmdline, cwd) {
                     Some((id, refused)) => {
-                        let _ = self.activate_buffer(id);
+                        let signals = self.display_buffer(id, source);
+                        self.enqueue_renderer_signals(signals);
                         // CG.8: refused when the same command is running —
                         // its buffer is shown, and the echo says why no new
                         // run started.
@@ -28654,12 +28669,12 @@ impl Editor {
             }
         };
         if let Some(existing_id) = self.file_tree_with_root(&root) {
-            self.activate_file_tree(existing_id);
+            let signals = self.display_buffer(existing_id, crate::placement::source::FILE_TREE);
             self.set_message(
                 EchoLevel::Info,
                 format!("tree: {} (already open)", root.display()),
             );
-            return Vec::new();
+            return signals;
         }
         // T.6.t: `nerd_fonts` reads from the typed-options registry
         // (was the deleted host `Theme.nerd_fonts`).
@@ -28678,13 +28693,6 @@ impl Editor {
                 return Vec::new();
             }
         };
-        if matches!(
-            self.active_buffer,
-            BufferKind::Document | BufferKind::Messages | BufferKind::Multibuffer
-        ) {
-            let cur = self.cursor;
-            self.push_position_history(cur, crate::state::PositionSource::AutoJump);
-        }
         // DL.4: the tree is an actor-backed synthetic Document, built
         // through the same seam `Help` uses since PU.1a. `new_id` must
         // exist in the registry BEFORE the entries chokepoint runs —
@@ -28696,17 +28704,14 @@ impl Editor {
         self.set_file_tree_root(new_id, root.clone());
         self.set_file_tree_nerd_fonts(new_id, nerd_fonts);
         self.set_file_tree_entries(new_id, entries);
-        let signals = self.activate_major_for_buffer_kind(new_id, BufferKind::FileTree);
-        // DL.4: activate it the way every other document-backed kind is
-        // activated. The hand-rolled tail this replaces set
-        // `active_buffer` and the pane fields but never swapped
-        // `self.document`, so the shared compose path — which the tree
-        // now uses — painted the buffer *behind* it and put the caret
-        // on row 0.
-        self.activate_document(new_id);
-        self.cursor = lattice_protocol::Position::ZERO;
-        self.scroll = 0;
-        {
+        let mut signals = self.activate_major_for_buffer_kind(new_id, BufferKind::FileTree);
+        // Shown where the placement rules say: the active pane by default,
+        // which records the jump there. A tree lands at its top, whichever
+        // pane it is given.
+        signals.extend(self.display_buffer(new_id, crate::placement::source::FILE_TREE));
+        if self.pane_tree.active().buffer_id == new_id {
+            self.cursor = lattice_protocol::Position::ZERO;
+            self.scroll = 0;
             let pane = self.pane_tree.active_mut();
             pane.cursor = lattice_protocol::Position::ZERO;
             pane.scroll = 0;
@@ -32909,7 +32914,7 @@ impl Editor {
         cmd_line: Option<String>,
         env: Vec<(String, String)>,
         cwd: Option<std::path::PathBuf>,
-    ) {
+    ) -> Option<BufferId> {
         // A plain whitespace split: quotes are not special. A blank command
         // line has no first word and opens the user's shell.
         let mut parts = cmd_line
@@ -33006,7 +33011,7 @@ impl Editor {
                     "do_terminal_spawn: spawn failed",
                 );
                 self.set_message(EchoLevel::Error, format!("terminal: spawn failed: {e}"));
-                return;
+                return None;
             }
         };
         tracing::info!(
@@ -33041,8 +33046,9 @@ impl Editor {
             name: Some(label),
         });
 
-        // Activate in the active pane.
-        let _ = self.activate_buffer(id);
+        // Shown where the placement rules say: the active pane by default.
+        let signals = self.display_buffer(id, crate::placement::source::TERMINAL);
+        self.enqueue_renderer_signals(signals);
         // T-scrollback-fix (2026-07-03): freshly-spawned terminals land
         // in Terminal-Insert (Job) mode — matching vim `:terminal`,
         // tmux, and kitty, where a new terminal is focused for input.
@@ -33067,11 +33073,16 @@ impl Editor {
         // so its deactivate step is a no-op. No `SyntheticDoc` exists in
         // Insert, so cursor-seeding is deferred to the first Normal entry
         // (`do_exit_terminal_insert` seeds it then).
-        self.do_enter_terminal_insert();
+        // Only a terminal that took focus is typed into; one placed beside the
+        // user's buffer leaves them where they were.
+        if self.active_pane_buffer_id() == id {
+            self.do_enter_terminal_insert();
+        }
         self.set_message(
             EchoLevel::Info,
             format!("terminal: spawned `{program}` (#{} )", id.0),
         );
+        Some(id)
     }
 
     /// T-cursor-1 (2026-05-28): copy the SyntheticDoc's cursor
@@ -38094,7 +38105,8 @@ impl Editor {
             lattice_lsp::modes::LspServerLogMode::mode_id(),
             crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
         );
-        self.activate_buffer(id);
+        let signals = self.display_buffer(id, crate::placement::source::LSP_LOG);
+        self.enqueue_renderer_signals(signals);
     }
 
     /// Snapshot the AI subsystem's known sessions into pure-data
@@ -38127,35 +38139,29 @@ impl Editor {
             lattice_ai::AiLogMode::mode_id(),
             crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
         );
-        self.activate_buffer(id);
+        let signals = self.display_buffer(id, crate::placement::source::AI_LOG);
+        self.enqueue_renderer_signals(signals);
     }
 
-    /// Open (or focus) a named synthetic buffer under `mode_id` -- the generic
+    /// Open (or focus) a named synthetic buffer under `mode_id`: the generic
     /// primitive behind
     /// [`Effect::OpenSyntheticBuffer`](lattice_grammar::Effect::OpenSyntheticBuffer).
-    /// The emitting mode's command supplies the name + mode id; the host only
-    /// runs the generic open, so no provider-specific host method is needed. The
-    /// mode must be registered at boot.
-    /// Pre-OC.7a shape, kept so the dozen native emitters that want nothing
-    /// seeded read as they did.
+    /// The emitting mode's command supplies the name and mode id; the host
+    /// only runs the generic open. The mode must be registered at boot.
     pub fn open_synthetic_buffer(&mut self, name: &str, mode_id: &str) {
         self.open_synthetic_buffer_seeded(name, mode_id, None, None, None);
     }
 
-    /// OC.7a: [`Self::open_synthetic_buffer`] plus the three things a PLUGIN
-    /// mode cannot do for itself.
+    /// [`Self::open_synthetic_buffer`] plus the three things a plugin mode
+    /// cannot do for itself: seed the text, put the caret, and turn on a
+    /// minor. A native mode fills its buffer from `on_activate`; the `modes`
+    /// WIT seam is declaration-only, so without these a guest could make a
+    /// buffer it could not put a character into.
     ///
-    /// A native mode fills its buffer from `on_activate`. The `modes` WIT seam
-    /// is declaration-only, so a plugin mode has no such hook — and
-    /// `Effect::ApplyEdit` is not a way round it, because that names a
-    /// `buffer-id` the open does not hand back. Without these a guest could
-    /// create a buffer it was then unable to put a single character into.
-    ///
-    /// Order matters and is the same order [`Effect::OpenSyntheticBufferAt`]
-    /// already argues for: seed and activate the minor BEFORE showing the
-    /// buffer, so the first painted frame is the finished one rather than an
-    /// empty buffer that fills a tick later — the content-jump the UX contract
-    /// vetoes.
+    /// Shown as [`crate::placement::source::COMMAND`] through
+    /// [`Self::display`], in the active pane unless a rule says otherwise.
+    /// The text and the caret apply to a fresh buffer only, so reopening one
+    /// never overwrites what is in it.
     pub fn open_synthetic_buffer_seeded(
         &mut self,
         name: &str,
@@ -38164,64 +38170,23 @@ impl Editor {
         cursor: Option<lattice_protocol::position::Position>,
         activate_minor: Option<&str>,
     ) {
-        // Was this buffer already around? `ensure_named_synthetic_document`
-        // returns an existing buffer by name WITHOUT re-activating its major,
-        // so the mode's `on_activate` — which is what fills the buffer — runs
-        // on the first open only. For a view whose content is a snapshot of
-        // external state that made every later open a time capsule: `C-x g`
-        // on an open `*magit:status*` showed the repo as it was when the
-        // buffer was created. Asked before the ensure, since after it the
-        // two cases are indistinguishable.
-        let reused = self.buffers.by_name(name).is_some();
-        let id = self.ensure_named_synthetic_document(
-            name,
-            lattice_mode::ModeId::new(mode_id),
-            crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
-        );
-        // Mark it an in-pane view, so a later `Effect::BuryBuffer`
-        // (magit's `q`, inherited by every magit buffer) can return the
-        // pane from it instead of reaching for `Effect::QuitEditor` —
-        // which, with one pane open, quit the whole editor. Where it
-        // returns to is read from the pane's trail at bury time, not
-        // stashed here; see `Editor::in_pane_views` for why a stash went
-        // stale.
-        self.in_pane_views.insert(id);
-        // OC.7a: seed BEFORE activating, so the first frame the user sees is
-        // the finished buffer.
-        //
-        // Only on a fresh buffer. A re-open must not overwrite what is already
-        // there: the same `*org-capture*` name is reused every capture, and
-        // clobbering it would silently discard a note the user was part-way
-        // through writing. `reused` is asked above for the neighbouring
-        // reason, and this is the sharper case of it.
-        if let Some(text) = content
-            && !reused
-        {
-            self.replace_owned_buffer(id, text);
-        }
-        // The minor rides the major, and is activated before the buffer shows
-        // so its keymap is live on the first keystroke rather than the second.
-        if let Some(minor) = activate_minor {
-            let signals = self.activate_mode_by_id(id, lattice_mode::ModeId::new(minor));
-            self.enqueue_renderer_signals(signals);
-        }
-        self.activate_buffer(id);
-        // AFTER `activate_buffer`, which is what makes this buffer the one
-        // `set_cursor_clamped` addresses — the same ordering
-        // `Effect::OpenSyntheticBufferAt` documents, and for the same reason.
-        // Clamped rather than refused: a template whose `%?` sits past its own
-        // text is a template bug that must not cost the user the capture.
-        if let Some(pos) = cursor {
-            self.set_cursor_clamped(pos);
-        }
-        // The buffer's language came from its major when the major was
-        // activated, inside `ensure_named_synthetic_document` above
-        // (`activate_major_by_id`), and `activate_buffer` promoted it. OC.7c
-        // re-ran the rebuild here because that activation used to skip a
-        // buffer that was not yet the active document.
-        if reused {
-            self.refresh_reopened_view(id);
-        }
+        let request = crate::placement::DisplayRequest {
+            content: lattice_core::ui::display::DisplayContent::Synthetic {
+                name: name.to_owned(),
+                mode_id: mode_id.to_owned(),
+                content: content.map(str::to_owned),
+                cursor,
+                activate_minor: activate_minor.map(str::to_owned),
+            }
+            .into(),
+            source: lattice_core::ui::display::DisplaySource::new(
+                crate::placement::source::COMMAND,
+            ),
+            fallback: lattice_core::ui::display::Placement::ActivePane,
+            focus: true,
+        };
+        let signals = self.display(request);
+        self.enqueue_renderer_signals(signals);
     }
 
     /// Re-run a reopened view's refresh, when its mode asked for that
@@ -38376,7 +38341,8 @@ impl Editor {
             lattice_lsp::modes::LspTraceLogMode::mode_id(),
             crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
         );
-        self.activate_buffer(id);
+        let signals = self.display_buffer(id, crate::placement::source::LSP_TRACE_LOG);
+        self.enqueue_renderer_signals(signals);
     }
 
     /// Build + open an LSP instance picker. Called by `:lsp-log`,
@@ -38667,7 +38633,8 @@ impl Editor {
                     lattice_lsp::modes::LspLogMode::mode_id(),
                     crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
                 );
-                self.activate_buffer(id);
+                let signals = self.display_buffer(id, crate::placement::source::LSP_LOG);
+                self.enqueue_renderer_signals(signals);
             }
             Some(name) => {
                 self.open_lsp_picker(

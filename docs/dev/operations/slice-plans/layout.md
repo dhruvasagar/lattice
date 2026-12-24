@@ -1,6 +1,6 @@
 # Layouts — slice plan
 
-> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅.
+> **Status: 🚧 ACTIVE (2026-12-23).** LY.0 ✅ (design), LY.1 ✅, LY.2 ✅, LY.3 ✅, LY.4 ✅, LY.5a ✅, LY.5b ✅, LY.5c ✅.
 > Sequencing companion to the design fragment
 > [`../../architecture/layout.md`](../../architecture/layout.md).
 > Session persistence ([`../../architecture/session-persistence.md`](../../architecture/session-persistence.md))
@@ -25,7 +25,7 @@ would notice it.
 | LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
-| LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | 📝 |
+| LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
 | LY.6 | `layout-changed` event | protocol, host | 📝 |
 | LY.7 | `{project}` grant template | plugin-host | 📝 |
 | LY.8 | WIT for the whole feature | wit, plugin-host, plugin-api | 📝 |
@@ -127,7 +127,9 @@ through the peer's normal effect pipeline, each with its pane focused, then
 put focus back on the layout's focused pane, without a keypress. Where this
 lives depends on the caller: the layout plugin's `:layout` (LY.10) issues
 them as `navigate-pane` + `invoke-command` effects in order, which the peer
-applies in sequence. Test that a `terminal` pane ends up holding the
+applies in sequence, each command run inside `Editor::in_explicit_pane` so a
+placement rule for its buffer (a `terminal` rule, say) cannot move it out of
+the pane the layout gave it. Test that a `terminal` pane ends up holding the
 terminal, in both peers, and that the other panes did not change.
 
 ## LY.4b — Open files off the actor
@@ -244,6 +246,38 @@ Design §8.3, §8.5.
   explicit or host-chosen, written into design §8.5 as a table, with one test
   per row (explicit: never redirected; host-chosen: redirected by a matching
   rule, unchanged without one).
+
+**Landed 2026-12-24.** `open_path_audit.rs` has one test per row of the §8.5
+table, plus a terminal a rule puts in a side pane (it gets `terminal-mode`
+there, and a second terminal does not take its pane); `placement_rules.rs` adds `reuse` (one pane for repeated
+opens, a new pane once it has closed, forgotten when its set is published
+again), a tree in a side pane keeping its kind, and the active-pane rule
+below. Beyond the plan's list, `:messages`, `:lsp-log`, `:lsp-trace-log`,
+`:ai-log`, `:compile`, `:!cmd`, `:Tree` and `:terminal` turned out to be
+host-chosen opens too, and go through `display` as `Displayed::Existing`
+(the producer made the buffer) via `Editor::display_buffer`. Three things
+the audit settled:
+
+- **`ActivePane` shows the buffer here even when another pane has it.**
+  The design's resolution order put "a pane already showing it" first,
+  which would have moved focus to that pane where `:messages` used to show
+  it in the current one. §8.5 promises that with no rule nothing moves, so
+  the existing-pane step applies only to placements that make a pane.
+- **Opens aimed at a pane are pinned** (`Editor::in_explicit_pane`):
+  `Effect::InTarget` (picker `<C-v>`) and `:tabterminal`. LY.4c's command
+  panes use the same pin.
+- **Picker `<CR>` keeps readying the pane** by its `picker.result` rule, matched
+  on the source alone, rather than becoming a `display` of the result: the
+  result is an arbitrary effect (a file, a buffer, a location), and showing a
+  file another pane already has would otherwise move focus there, which no
+  picker does. `:Oil`/`-` and `:dashboard` are explicit, with the reasons in
+  §8.5.
+
+A placed pane now carries its buffer's own kind and has its major activated,
+as showing it in the active pane would (a tree in a side pane read as a
+document, and a terminal there had no `terminal-mode`). A seeded synthetic buffer's caret, like its text,
+applies only when the buffer is fresh, so reopening `*org-capture*` no longer
+moves a caret the user left mid-note.
 
 ## LY.6 — `layout-changed` event
 

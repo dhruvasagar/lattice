@@ -446,10 +446,21 @@ pub struct DisplayRequest {
 }
 ```
 
-Resolution, in order: a pane already showing the buffer (any tab) is left as
-it is, and focused if the request or its rule asks for focus; else the first
-matching rule; else `fallback`. `reuse` (below) sits inside the rule step. The
-order is one function, so it cannot drift between callers.
+Resolution, in order: the first matching rule picks the placement, else
+`fallback` does. A buffer going to the active pane is shown there, as `:b`
+shows it, even if another pane has it too: that is where every `ActivePane`
+open in §8.5 landed before rules existed, so with no rule nothing moves.
+Going anywhere else, a pane already showing the buffer (any tab) is left as
+it is, and focused if the request or its rule asks for focus; else a `reuse`
+rule's last pane takes it, while that pane is still in the tab. The order is
+one function, so it cannot drift between callers.
+
+An open the user aimed at a pane runs pinned to it
+(`Editor::in_explicit_pane`): every display it makes lands in the active
+pane, unruled. A picker's `<C-v>` readies a split and then runs the result's
+open there (`Effect::InTarget`); `:tabterminal` makes a tab and then spawns;
+a layout's command pane focuses its pane and then runs its command. A rule
+moving that buffer would leave the pane the user asked for empty.
 
 A buffer is always shown in a pane. A rule that would put one in an overlay
 (written for help content, say, and matching wider than meant) is passed
@@ -554,22 +565,44 @@ buffer and not part of this question.
 ### 8.5 Which opens are host-chosen
 
 An open is host-chosen when the producer does not name a pane, and only those
-reach `display`:
+reach `display`. Explicit opens never consult rules: the user said where.
+Emacs draws the same line (`switch-to-buffer` ignores `display-buffer-alist`
+unless `switch-to-buffer-obey-display-actions` is set).
 
-- `Effect::DisplayBuffer` (a producer showing output elsewhere);
-- every request that today carries a `BufferDisplayCategory`;
-- commands that produce a synthetic buffer (`OpenSyntheticBuffer` and its
-  peers), with `ActivePane` as their fallback, so with no rule they open
-  where they open today;
-- picker `<CR>`, whose `OpenTarget::Default` already means "host preference"
-  and is governed today by `picker.result.display`.
+Every path that puts a buffer in a pane is on one side of the line, and each
+row is pinned by a test in `crates/lattice-host/tests/open_path_audit.rs`
+(host-chosen: unchanged with no rule, moved by a matching one; explicit: not
+moved by a rule that matches it), so a new open path has to choose.
 
-Explicit opens never consult rules: `:e`, `:b`, `:bn`, picker `<C-s>` /
-`<C-v>` / `<C-t>`, `gf`, jumps. Those are the user saying where. Emacs draws
-the same line (`switch-to-buffer` ignores `display-buffer-alist` unless
-`switch-to-buffer-obey-display-actions` is set). The slice audits every open
-path, records which side it falls on in a table here, and pins each row with
-a test, so a new open path has to choose.
+| Open | Side | Source | With no rule |
+|---|---|---|---|
+| `Effect::DisplayBuffer` (llm chat, a plugin's output) | host-chosen | the producer's (`llm.chat`, `plugin`) | its fallback, often a split |
+| Help, describe, apropos, listings, `:lsp-status` | host-chosen | `help.*`, `lsp.status` | focused centred popup |
+| Hover, signature help, `gl` | host-chosen | `hover`, `signature`, `diagnostics.line` | floating at the cursor |
+| `Effect::OpenSyntheticBuffer` / `OpenSyntheticBufferAt` (magit, `*plugins*`, a plugin's buffers) | host-chosen | `command` | active pane |
+| `:messages` | host-chosen | `messages` | active pane |
+| `:lsp-log`, `:lsp-trace-log` | host-chosen | `lsp.log`, `lsp.trace-log` | active pane |
+| `:ai-log` | host-chosen | `ai.log` | active pane |
+| `:compile`, `:recompile`, `:!cmd` | host-chosen | `compilation`, `shell-command` | active pane |
+| `:Tree` | host-chosen | `file-tree` | active pane |
+| `:terminal` | host-chosen | `terminal` | active pane |
+| Picker `<CR>` | host-chosen | `picker.result` | active pane |
+| `:e`, `:new`, `:tabnew <file>` | explicit | | |
+| `:b`, `:bn`, `:bp` | explicit | | |
+| `gf`, `gF`, `<C-w>f` | explicit | | |
+| Jumps: `<C-o>`, `gd`, a location `<CR>`, `:cc` | explicit | | |
+| Picker `<C-s>` / `<C-v>` / `<C-t>` (`Effect::InTarget`) | explicit, pinned | | |
+| `:tabterminal` | explicit, pinned | | |
+| `:Oil`, `-` | explicit | | |
+| `:dashboard` | explicit | | |
+
+Picker `<CR>` is host-chosen through its own rule, matched on the source
+alone. The rule readies the pane, a split, an edge or a tab, and the result's
+own effect then opens the file, buffer or location in it, so the rule does
+not see the result's path or major. `:Oil` and `-` edit a directory in place,
+as `:e` on a directory does, and `-` walks up in the same pane. `:dashboard`
+is the start screen, and its centring and caret are set up for the pane it
+opens in.
 
 ## 9. Layout history
 

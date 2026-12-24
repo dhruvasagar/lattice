@@ -151,7 +151,8 @@ fn press_help(editor: &mut Editor) -> Option<String> {
                 lattice_host::placement::Displayed::Help(content) => {
                     Some(content.buffer.title.clone())
                 }
-                lattice_host::placement::Displayed::Buffer(_) => None,
+                lattice_host::placement::Displayed::Buffer(_)
+                | lattice_host::placement::Displayed::Existing(_) => None,
             }
         }
         _ => None,

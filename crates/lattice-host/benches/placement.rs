@@ -50,6 +50,7 @@ fn find_among_fifty_rules(c: &mut Criterion) {
             matches: missing(i),
             place,
             focus: None,
+            reuse: false,
         })
         .collect::<Vec<_>>();
     rules.push(PlacementRule {
@@ -59,6 +60,7 @@ fn find_among_fifty_rules(c: &mut Criterion) {
         },
         place: Placement::Tab,
         focus: None,
+        reuse: false,
     });
     let mut table = PlacementRules::default();
     table.publish(RuleTier::User, "user", rules).unwrap();

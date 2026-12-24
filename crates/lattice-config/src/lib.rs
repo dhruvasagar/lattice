@@ -229,9 +229,9 @@ pub use group::{
     ends_with_mode_suffix,
 };
 pub use loader::{
-    LoadMessage, LoadMessageLevel, LoadOutcome, RevertedOption, cache_home, cache_home_from,
-    config_home, default_user_config_path, load_default_paths, load_file, load_paths,
-    lookup_dotted_path, migrate_path, project_config_path,
+    LATTICE_HOME_RESERVED, LoadMessage, LoadMessageLevel, LoadOutcome, RevertedOption, cache_home,
+    cache_home_from, config_home, default_user_config_path, lattice_home, load_default_paths,
+    load_file, load_paths, lookup_dotted_path, migrate_path, project_config_path,
 };
 pub use retired::retired_option;
 // ML.5: the modeline zone-layout value type (`ui.modeline.{left,center,

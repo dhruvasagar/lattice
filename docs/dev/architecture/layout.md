@@ -724,6 +724,13 @@ in. The plugin declares `fs:read:{project}/.lattice/layouts` and
 shows it expanded like every other grant. Nothing auto-applies a project
 layout (§11), so reading one is never a side effect of opening a project.
 
+**The user's layouts directory** is `<config>/layouts`, beside
+`lattice.toml` wherever `$XDG_CONFIG_HOME` puts it, so a literal
+`~/.config/lattice/layouts` grant would be wrong for some users. A second
+reserved template, `{config}`, names it: `fs:read:{config}/layouts` and
+`fs:write:{config}/layouts`. The guest finds the path with
+`host-services.config-dir`.
+
 ## 11. Deferred, and why
 
 - **Applying a project's layout when the project opens.** tmuxinator's

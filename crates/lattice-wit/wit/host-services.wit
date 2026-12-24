@@ -723,6 +723,18 @@ interface host-services {
     /// `none` when the plugin has no data directory, or its path is not UTF-8.
     data-dir: func() -> option<string>;
 
+    /// The user's lattice directory, as a host path: where `lattice.toml`
+    /// and `init.rs` live, `~/.config/lattice` unless `$XDG_CONFIG_HOME`
+    /// moves it. A plugin keeps files the user writes for it under here
+    /// (`<config-dir>/layouts`), and names them to `read-file` and `walk`.
+    ///
+    /// Knowing the path grants nothing. Reaching a directory under it takes
+    /// a `fs:read:{config}/<dir>` (or `fs:write:`) capability, which names
+    /// one directory and never the lattice directory itself.
+    ///
+    /// `none` when no config directory resolves, or its path is not UTF-8.
+    config-dir: func() -> option<string>;
+
     /// LH.0.5: append `lines` to one of this plugin's **output buffers** —
     /// a read-only, live-tailing buffer the plugin fills and the editor shows.
     ///

@@ -417,6 +417,15 @@ impl Guest for Component {
                 Ok(dir) => record(&format!("data-dir:{dir}")),
                 Err(e) => record(&format!("data-dir:err({e})")),
             }
+            // @example host-services.config-dir: Find the files a user writes for this plugin, wherever their config directory is
+            // `fs:read:{config}/layouts` in the manifest is what then lets
+            // `read-file` and `walk` reach them.
+            let layouts = host_services::config_dir().map(|dir| format!("{dir}/layouts"));
+            // @end-example
+            record(&format!(
+                "config-dir:{}",
+                layouts.unwrap_or_else(|| "none".to_string())
+            ));
             // One level up is the plugin's home, not its data: out of reach.
             if let Some(dir) = host_services::data_dir() {
                 match host_services::set_executable(&format!("{dir}/../plugin.toml")) {

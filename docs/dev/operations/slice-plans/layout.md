@@ -32,6 +32,7 @@ would notice it.
 | LY.8b | WIT: the `layout` interface (snapshot, rules) | wit, host, plugin-host | ✅ |
 | LY.9 | `layout` plugin: mode, presets, cycle | plugins/layout, xtask | ✅ |
 | LY.10a | Command panes a plugin may run: aliases, viewers, `terminal <cmd>` | lattice-grammar, plugin-host | ✅ |
+| LY.10b | `{config}` grant template and `host-services.config-dir` | plugin-host, lattice-config | ✅ |
 | LY.10 | Layout files, picker, suspended panes | plugins/layout | 📝 |
 | LY.11 | Capture: save and delete | plugins/layout | 📝 |
 | LY.12 | Rules from files | plugins/layout | 📝 |
@@ -466,6 +467,19 @@ command gate).
 - Tests: aliases resolve (registered wins); the builtins' access table;
   the gate on `terminal` bare / with a command / with `proc:spawn`, by
   `invoke-command` and by a layout pane; `Tree` through `invoke-command`.
+
+## LY.10b — The user's layouts directory
+
+The user's layouts sit beside `lattice.toml`, which honours
+`$XDG_CONFIG_HOME`, so a manifest cannot name them with a path. A reserved
+`{config}/<dir>` grant template (like `{project}`, it must name one
+directory below, never the lattice directory, which holds `init.rs`),
+never an entry the editor owns there (`LATTICE_HOME_RESERVED`: settings,
+`init`, `plugins`, `cache`, snippets), resolved when the grant is made
+through `lattice_config::lattice_home`;
+`host-services.config-dir` tells the guest where it is, granting nothing.
+`:plugins` shows the grant expanded. Tests: parse and refusals, the grant's
+prefix, `config-dir` through a real guest (`host_info_seam`).
 
 ## LY.10 — Layout files, picker, suspended panes
 

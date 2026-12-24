@@ -92,6 +92,20 @@ fn caps_lines(p: &PluginStatus) -> Vec<(String, Option<lattice_cells::Style>)> {
                 None => c.to_string(),
             }
         }
+        Capability::FsReadConfig(within) | Capability::FsWriteConfig(within) => {
+            let kind = if matches!(c, Capability::FsWriteConfig(_)) {
+                "fs:write"
+            } else {
+                "fs:read"
+            };
+            match lattice_config::lattice_home() {
+                Some(home) => format!(
+                    "{kind} {}",
+                    lattice_core::home::contract_tilde(&home.join(within))
+                ),
+                None => format!("{kind} <config>/{} (no config directory)", within.display()),
+            }
+        }
         Capability::FsReadProject(within) | Capability::FsWriteProject(within) => {
             let kind = if matches!(c, Capability::FsWriteProject(_)) {
                 "fs:write"

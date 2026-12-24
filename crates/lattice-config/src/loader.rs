@@ -241,6 +241,29 @@ pub fn cache_home() -> Option<PathBuf> {
     cache_home_from(config_home().as_deref())
 }
 
+/// The user's lattice directory, `<config-home>/lattice/`: where
+/// `lattice.toml`, `init.rs` and the user's layouts live. `None` when no config
+/// home resolves.
+pub fn lattice_home() -> Option<PathBuf> {
+    config_home().map(|d| d.join("lattice"))
+}
+
+/// The entries of [`lattice_home`] the editor itself owns: its settings, the
+/// user's `init` crate, installed plugins and their data, compiled-module
+/// caches, snippets and tutor scores. A plugin's `{config}/<dir>` grant may
+/// not name one, since writing there would rewrite the user's config or
+/// another plugin. A new path the editor keeps here is added here too.
+pub const LATTICE_HOME_RESERVED: &[&str] = &[
+    "lattice.toml",
+    "init",
+    "init.rs",
+    "plugins",
+    "cache",
+    "snippets",
+    "snippet-packs",
+    "tutor-scores.toml",
+];
+
 /// Pure resolver behind [`cache_home`].
 pub fn cache_home_from(config_home: Option<&Path>) -> Option<PathBuf> {
     config_home.map(|d| d.join("lattice").join("cache"))

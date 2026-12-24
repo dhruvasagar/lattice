@@ -2040,6 +2040,14 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
             .map(str::to_string)
     }
 
+    /// `config-dir`. `None` for a path that is not UTF-8.
+    fn config_dir(&mut self) -> Option<String> {
+        lattice_config::lattice_home()
+            .as_deref()
+            .and_then(Path::to_str)
+            .map(str::to_string)
+    }
+
     /// LH.0.5 `output-append`.
     fn output_append(&mut self, name: String, lines: Vec<String>) -> Result<(), String> {
         let (output, plugin) = self.output_target("output-append")?;

@@ -102,6 +102,15 @@ pub enum Capability {
     FsReadProject(PathBuf),
     /// Read and write access the same way (`fs:write:{project}/...`).
     FsWriteProject(PathBuf),
+    /// Read access to one directory inside the user's lattice directory
+    /// (`fs:read:{config}/layouts`), where `lattice.toml` lives, wherever
+    /// `$XDG_CONFIG_HOME` puts it. Carries the part after `{config}/`, and
+    /// must name one: the directory itself holds the user's `init.rs` and
+    /// settings. Resolved when the grant is made; with no config directory it
+    /// grants nothing.
+    FsReadConfig(PathBuf),
+    /// Read and write access the same way (`fs:write:{config}/...`).
+    FsWriteConfig(PathBuf),
     /// OB.2: spawn exactly the programs an option of the plugin's own names
     /// (`proc:spawn:{org.babel.languages:command}`). Unlike the unbound
     /// [`Capability::ProcSpawn`] it is granted at either tier: what it permits
@@ -208,23 +217,51 @@ impl std::fmt::Display for OptionPath {
 /// The reserved template a filesystem grant names a project's root with.
 pub const PROJECT_TEMPLATE: &str = "{project}";
 
+/// The reserved template a filesystem grant names the user's lattice
+/// directory with ([`lattice_config::lattice_home`]).
+pub const CONFIG_TEMPLATE: &str = "{config}";
+
 /// The directory a `{project}/<dir>` grant reaches, relative to the root.
 /// It must name one: `{project}` alone would hand a plugin the whole of a
 /// repository someone else may have written, and a `..` or an absolute
 /// component would reach out of it.
 fn project_suffix(p: &str) -> Option<PathBuf> {
-    let rest = p.strip_prefix(PROJECT_TEMPLATE)?.strip_prefix('/')?;
+    template_suffix(p, PROJECT_TEMPLATE)
+}
+
+/// The directory a `{config}/<dir>` grant reaches in the lattice directory:
+/// as for `{project}`, and never one of the editor's own entries
+/// ([`lattice_config::LATTICE_HOME_RESERVED`]), compared without case since
+/// some filesystems ignore it.
+fn config_suffix(p: &str) -> Option<PathBuf> {
+    let within = template_suffix(p, CONFIG_TEMPLATE)?;
+    let first = within.components().next()?.as_os_str().to_str()?;
+    let reserved = lattice_config::LATTICE_HOME_RESERVED
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(first));
+    (!reserved).then_some(within)
+}
+
+/// The directory a `<template>/<dir>` grant names under its root: one plain
+/// relative path, never the root itself. A component ending in `.` or a
+/// space is refused too: Windows drops those, so `{config}/...` would be
+/// the root on one platform and a directory on another.
+fn template_suffix(p: &str, template: &str) -> Option<PathBuf> {
+    let rest = p.strip_prefix(template)?.strip_prefix('/')?;
     let within = PathBuf::from(rest.trim_end_matches('/'));
-    let plain = within
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    let plain = within.components().all(|c| match c {
+        std::path::Component::Normal(name) => name
+            .to_str()
+            .is_some_and(|name| !name.ends_with('.') && !name.ends_with(' ')),
+        _ => false,
+    });
     (plain && within.components().next().is_some()).then_some(within)
 }
 
 /// The string `s` was not a recognised capability form.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "unrecognised capability `{0}` (expected `fs:read:<p>` / `fs:write:<p>` (a path, `{{<option>|<default>}}`, or `{{project}}/<dir>`) / `net:http:<host>` / `proc:spawn` (or `proc:spawn:{{<option>[:<field>]}}`) / `state:write` / `grammar:chord`)"
+    "unrecognised capability `{0}` (expected `fs:read:<p>` / `fs:write:<p>` (a path, `{{<option>|<default>}}`, `{{project}}/<dir>` or `{{config}}/<dir>`) / `net:http:<host>` / `proc:spawn` (or `proc:spawn:{{<option>[:<field>]}}`) / `state:write` / `grammar:chord`)"
 )]
 pub struct CapabilityParseError(pub String);
 
@@ -256,6 +293,17 @@ impl FromStr for Capability {
                     Capability::FsReadProject(within)
                 } else {
                     Capability::FsWriteProject(within)
+                })
+            }
+            // `{config}` is reserved too: the user's lattice directory.
+            (Some("fs"), Some(kind @ ("read" | "write")), Some(p))
+                if p.starts_with(CONFIG_TEMPLATE) =>
+            {
+                let within = config_suffix(p).ok_or_else(|| CapabilityParseError(s.to_string()))?;
+                Ok(if kind == "read" {
+                    Capability::FsReadConfig(within)
+                } else {
+                    Capability::FsWriteConfig(within)
                 })
             }
             (Some("fs"), Some(kind @ ("read" | "write")), Some(p)) if p.starts_with('{') => {
@@ -302,6 +350,8 @@ impl std::fmt::Display for Capability {
             Capability::FsWriteProject(p) => {
                 write!(f, "fs:write:{PROJECT_TEMPLATE}/{}", p.display())
             }
+            Capability::FsReadConfig(p) => write!(f, "fs:read:{CONFIG_TEMPLATE}/{}", p.display()),
+            Capability::FsWriteConfig(p) => write!(f, "fs:write:{CONFIG_TEMPLATE}/{}", p.display()),
         }
     }
 }
@@ -1863,6 +1913,44 @@ mod tilde_grant_tests {
             "fs:read:~/notes".parse::<Capability>().unwrap(),
             Capability::FsRead(home.join("notes"))
         );
+    }
+
+    /// `{config}/<dir>` names one directory in the user's lattice directory,
+    /// and only one: the directory itself, a `..` or an absolute part is not
+    /// a grant. It prints as it was written.
+    #[test]
+    fn a_config_grant_names_one_directory_under_it() {
+        for (text, cap) in [
+            (
+                "fs:read:{config}/layouts",
+                Capability::FsReadConfig(PathBuf::from("layouts")),
+            ),
+            (
+                "fs:write:{config}/layouts/",
+                Capability::FsWriteConfig(PathBuf::from("layouts")),
+            ),
+        ] {
+            assert_eq!(text.parse::<Capability>().unwrap(), cap, "{text}");
+        }
+        assert_eq!(
+            Capability::FsReadConfig(PathBuf::from("layouts")).to_string(),
+            "fs:read:{config}/layouts"
+        );
+        for text in [
+            "fs:read:{config}",
+            "fs:read:{config}/",
+            "fs:read:{config}/../.ssh",
+            "fs:write:{config}//etc",
+            "fs:read:{config}x/layouts",
+            "fs:write:{config}/...",
+            "fs:write:{config}/layouts. ",
+            "fs:write:{config}/plugins",
+            "fs:write:{config}/Cache/plugin-modules",
+            "fs:write:{config}/init",
+            "fs:write:{config}/lattice.toml",
+        ] {
+            assert!(text.parse::<Capability>().is_err(), "{text}");
+        }
     }
 
     /// An absolute grant is untouched — the common case must not move.

@@ -29,7 +29,7 @@ does — a bounded `walk` covers the fuzzy-finder.
 - [`position`](types.md#record-position) from [`types`](types.md)
 - [`effect`](types.md#variant-effect) from [`types`](types.md)
 
-## Functions (38)
+## Functions (39)
 
 ### `buffer-text`
 
@@ -178,6 +178,31 @@ sees end of file. Later writes are `err`. The same `err` cases as
 
 ```rust
 let closed = host_services::close_job_stdin(id);
+```
+
+### `config-dir`
+
+```wit
+config-dir: func() -> option<string>
+```
+
+The user's lattice directory, as a host path: where `lattice.toml`
+and `init.rs` live, `~/.config/lattice` unless `$XDG_CONFIG_HOME`
+moves it. A plugin keeps files the user writes for it under here
+(`<config-dir>/layouts`), and names them to `read-file` and `walk`.
+
+Knowing the path grants nothing. Reaching a directory under it takes
+a `fs:read:{config}/<dir>` (or `fs:write:`) capability, which names
+one directory and never the lattice directory itself.
+
+`none` when no config directory resolves, or its path is not UTF-8.
+
+**Example — Find the files a user writes for this plugin, wherever their config directory is** · [`crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs)
+
+```rust
+// `fs:read:{config}/layouts` in the manifest is what then lets
+// `read-file` and `walk` reach them.
+let layouts = host_services::config_dir().map(|dir| format!("{dir}/layouts"));
 ```
 
 ### `data-dir`

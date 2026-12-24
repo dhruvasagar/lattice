@@ -331,6 +331,14 @@ pub fn grant_with(
                     write,
                 }));
             }
+            Capability::FsReadConfig(within) | Capability::FsWriteConfig(within) => {
+                if let Some(home) = lattice_config::lattice_home() {
+                    g.fs.push(FsGrant {
+                        prefix: home.join(within),
+                        write: matches!(cap, Capability::FsWriteConfig(_)),
+                    });
+                }
+            }
             Capability::FsReadProject(within) | Capability::FsWriteProject(within) => {
                 g.project_fs.push(ProjectFsGrant {
                     within: within.clone(),
@@ -662,6 +670,32 @@ mod tests {
                 },
             ]
         );
+        assert!(out.denied.is_empty());
+    }
+
+    /// A `{config}` grant is the directory under the user's lattice
+    /// directory, at either tier; with no config directory, nothing.
+    #[test]
+    fn a_config_grant_reaches_its_directory_under_the_lattice_directory() {
+        let m = manifest(vec![
+            Capability::FsReadConfig(PathBuf::from("layouts")),
+            Capability::FsWriteConfig(PathBuf::from("themes")),
+        ]);
+        let out = grant(&m, TrustTier::UserInstalled);
+        let expected: Vec<FsGrant> = match lattice_config::lattice_home() {
+            Some(home) => vec![
+                FsGrant {
+                    prefix: home.join("layouts"),
+                    write: false,
+                },
+                FsGrant {
+                    prefix: home.join("themes"),
+                    write: true,
+                },
+            ],
+            None => Vec::new(),
+        };
+        assert_eq!(out.grant.fs, expected);
         assert!(out.denied.is_empty());
     }
 

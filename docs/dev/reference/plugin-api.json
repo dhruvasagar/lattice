@@ -2072,6 +2072,26 @@
           ]
         },
         {
+          "name": "config-dir",
+          "display_name": "config-dir",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": "option<string>",
+          "signature": "config-dir: func() -> option<string>",
+          "doc": "The user's lattice directory, as a host path: where `lattice.toml`\nand `init.rs` live, `~/.config/lattice` unless `$XDG_CONFIG_HOME`\nmoves it. A plugin keeps files the user writes for it under here\n(`<config-dir>/layouts`), and names them to `read-file` and `walk`.\n\nKnowing the path grants nothing. Reaching a directory under it takes\na `fs:read:{config}/<dir>` (or `fs:write:`) capability, which names\none directory and never the lattice directory itself.\n\n`none` when no config directory resolves, or its path is not UTF-8.",
+          "examples": [
+            {
+              "id": "events-guest:host-services.config-dir",
+              "caption": "Find the files a user writes for this plugin, wherever their config directory is",
+              "source": "crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs",
+              "language": "rust",
+              "code": "// `fs:read:{config}/layouts` in the manifest is what then lets\n// `read-file` and `walk` reach them.\nlet layouts = host_services::config_dir().map(|dir| format!(\"{dir}/layouts\"));"
+            }
+          ]
+        },
+        {
           "name": "data-dir",
           "display_name": "data-dir",
           "kind": "freestanding",

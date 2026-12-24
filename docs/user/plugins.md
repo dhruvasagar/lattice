@@ -440,6 +440,7 @@ are explicit and prefix-scoped:
 | `fs:read:<path>` / `fs:write:<path>` | Read/write access under a specific path prefix only. `fs:write` also authorises a plugin to **file text into another buffer** — see below. |
 | `fs:read:{<option>\|<default>}` / `fs:write:{…}` | The same, under the path one of the plugin's options is set to — see [Capabilities and your configuration](#capabilities-and-your-configuration). |
 | `fs:read:{project}/<dir>` / `fs:write:{project}/<dir>` | One directory inside **whichever project** a file is in, and nothing else there — see below. |
+| `fs:read:{config}/<dir>` / `fs:write:{config}/<dir>` | One directory inside your lattice config directory (`~/.config/lattice/<dir>`, or under `$XDG_CONFIG_HOME`), never your `init.rs` or `lattice.toml`. |
 | `net:http:<host>` | HTTP to a named host (serviced through a gated host-service, not raw sockets). |
 | `proc:spawn` | Spawn any subprocess — **bundled plugins only**. |
 | `proc:spawn:{<option>:<field>}` / `proc:spawn:{<option>}` | Spawn **only the programs one of the plugin's options lists** — any plugin, see below. |

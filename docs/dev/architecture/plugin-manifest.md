@@ -62,7 +62,7 @@ Only `id` is required.
 | field | meaning | detail in |
 |---|---|---|
 | `id` | the plugin's name; keys its data dir and `<id>.enabled` | [`plugin-data-location.md`](plugin-data-location.md) |
-| `capabilities` | OS grants: `fs:read`, `fs:write` (a path, `{option|default}` or `{project}/<dir>`), `net:http:<host>`, `proc:spawn`, `proc:spawn:{...}`, `state:write`, `grammar:chord` | [`plugin-host.md`](plugin-host.md), §2 here |
+| `capabilities` | OS grants: `fs:read`, `fs:write` (a path, `{option|default}`, `{project}/<dir>` or `{config}/<dir>`), `net:http:<host>`, `proc:spawn`, `proc:spawn:{...}`, `state:write`, `grammar:chord` | [`plugin-host.md`](plugin-host.md), §2 here |
 | `editor_capabilities` | editor powers a plugin-declared mode requires (`buffer-uri`, `lsp`, `tree-sitter`, `folds`, `writable`, `diagnostics`) | [`plugin-host.md`](plugin-host.md) |
 | `provides` | the extension seams the component implements; empty means lifecycle-only | [`plugin-host.md`](plugin-host.md) |
 | `doc` | fallback text for `:describe-plugin` when the component ships no WIT docs | [`plugin-host.md`](plugin-host.md) |
@@ -199,6 +199,27 @@ and checks the template at the host-side seams (`read-file`, `write-file`,
 read of a project file already goes through. `:plugins` shows it expanded
 against the project the editor is in now. A refusal names the grant and where
 it reaches in that path's project, or that the path is in none.
+
+**`{config}` is reserved: the user's lattice directory**, where `lattice.toml`
+and `init.rs` live (`~/.config/lattice`, or under `$XDG_CONFIG_HOME`). A
+plugin that reads files the user writes for it (`layout` reads
+`layouts/*.toml`) names the directory under it:
+
+	capabilities = ["fs:read:{config}/layouts"]
+
+A path in the manifest cannot say this: `~/.config/lattice` is wrong for a
+user who moved their config with `$XDG_CONFIG_HOME`, and the plugin's author
+cannot know where. Resolved when the grant is made, like an option-bound
+grant, so it is an ordinary prefix (and preopen); with no config directory it
+grants nothing. As with `{project}`, it must name a directory below, with
+plain components: the lattice directory itself holds the user's `init.rs` and
+settings, which no plugin reads. Nor may it name an entry the editor owns
+there (`lattice.toml`, `init`, `plugins`, `cache`, `snippets`, …;
+`lattice_config::LATTICE_HOME_RESERVED`), matched without case: a write grant
+on `plugins` or `cache` would let one plugin rewrite another, or the compiled
+code the host runs. A component ending in `.` or a space is refused too,
+because Windows drops those. The guest learns the path with
+`host-services.config-dir`, which grants nothing by itself.
 
 ## 3. What the user sees
 

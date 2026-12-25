@@ -307,6 +307,22 @@ impl PlacementRules {
         publisher: &str,
         rules: Vec<PlacementRule>,
     ) -> Result<(), RuleError> {
+        // The same set again (a listing that republishes what it read, a
+        // file saved unchanged) changes nothing, so the panes its `reuse`
+        // rules placed are still theirs.
+        if let Some(set) = self
+            .sets
+            .iter()
+            .find(|set| set.tier == tier && set.publisher == publisher)
+            && set.rules.len() == rules.len()
+            && set
+                .rules
+                .iter()
+                .zip(&rules)
+                .all(|(have, new)| have.rule == *new)
+        {
+            return Ok(());
+        }
         let rules = rules
             .into_iter()
             .enumerate()

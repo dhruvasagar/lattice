@@ -38,7 +38,7 @@ would notice it.
 | LY.10e | `:layout` picker | plugins/layout | ✅ |
 | LY.11 | Capture: save and delete | plugins/layout | ✅ |
 | LY.12a | A project's rules are scoped to its root | core, wit, host, plugin-host | ✅ |
-| LY.12b | Rules from files | plugins/layout | 📝 |
+| LY.12b | Rules from files | plugins/layout | ✅ |
 | LY.13 | Layout history | plugins/layout | 📝 |
 | LY.14 | User docs, API publish, release notes | docs, wit | 📝 |
 | LY.15 | Recreate synthetic buffers from a capture | host | ⛔ deferred to session persistence |
@@ -644,6 +644,41 @@ Design §8.
 - Tests: file-tree pinned left at 30 and reused across reopenings;
   `*compilation*` at the bottom without focus; a bad rule is refused with
   its file and the rest apply; unloading the plugin removes its rules.
+
+Landed. `rules.rs` reads a file into rules, refusing the file whole on a
+rule that does not read and naming its line, so the set the host holds
+from that file stays (design §8.3's whole-set rule, applied at the file).
+The events instance publishes at load through a deferral to itself, the
+load not waiting on the disk: the user's set, and each marker project the
+tabs show. A project is read the first time a buffer opens in it, its
+`.lattice/layouts` watched; `files-changed` and a `document-saved`
+`rules.toml` publish the changed file again, and a file that is gone
+publishes an empty set, which the host drops. `:layout-rules` writes
+`*layout-rules*` with `output-append` (the active project's rules, then
+the user's, each with its line, then a line saying `init.rs`'s and the
+editor's defaults follow) and publishes what it read, the resync for a
+directory made after the plugin loaded, which no watch covers. Tests:
+natively, the design's example, every error with its line, the cap and the
+listing line; in the TUI, a project's file tree at the left 30 wide and
+reopened into its pane, `*compilation*` at the bottom with focus kept, a
+bad edit refused with its file and line while the rules before still
+place the tree, a removed file leaving no project rules, and
+`:layout-rules`' listing. The first two TUI tests fail with nothing
+published at load, the edit test with `files-changed` ignored. Unloading
+withdraws the plugin's sets, covered by `post_effects_seam`. The TUI
+harness now wires the plugin-output store as production's `install` does.
+
+Review fixes, in the same commit. A bad glob is the host's to find (the
+plugin carries no glob compiler, and a second one could drift from the
+host's): its refusal now says whose set (`for <root>`, `of yours`,
+`from init.rs`) and that the set before stays, and `:layout-rules`
+numbers its rules as the refusal counts them. A watch is re-armed on each
+change, since a directory removed and made again has lost its watch while
+the host takes a second `watch` of a path as held; a save in a watched
+directory is left to the watch, so a bad edit warns once; paths compare
+with either separator. The host keeps a `reuse` rule's pane when the same
+set is published again (`:layout-rules` republishes what it read), with
+`the_same_set_again_keeps_its_reused_panes`, which fails without it.
 
 ## LY.13 — Layout history
 

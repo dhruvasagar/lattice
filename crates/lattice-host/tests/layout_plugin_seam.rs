@@ -138,7 +138,9 @@ async fn a_bad_set_is_refused_and_the_last_good_one_kept() {
     );
     let text = message(&e);
     assert!(
-        text.starts_with("placement rules from layout refused: placement rule 2"),
+        text.starts_with(
+            "placement rules of yours from layout refused, the ones before stay: placement rule 2"
+        ),
         "{text}"
     );
     show(&mut e, "*one*", "test.out");

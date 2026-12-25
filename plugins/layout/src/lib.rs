@@ -43,26 +43,28 @@ mod bindings {
 use bindings::*;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use exports::lattice::plugin_host::grammar_callbacks::Guest as GrammarCallbacks;
 use exports::lattice::plugin_host::picker_source::{CandidatePair, Guest as PickerSource};
 use lattice::plugin_host::buffer::Document;
 use lattice::plugin_host::config::{ConfigSchema, ConfigValue, OptionType, SchemaNode, ValueNode};
+use lattice::plugin_host::host_services::OutputState;
 use lattice::plugin_host::layout::{self as host_layout, PaneInfo, TabSnapshot};
 use lattice::plugin_host::modes::{
     ActivationPolicy, BindingMode, ModeCapabilities, ModeDeclaration, ModeKeymapBinding, ModeKind,
 };
 use lattice::plugin_host::project::{self, ProjectKind};
 use lattice::plugin_host::tree_sitter::TreeSnapshot;
+use lattice::plugin_host::types::Edge as WitEdge;
 use lattice::plugin_host::types::{
     ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, ArgValue, Args,
     BufferRef, ConfirmPayload, EchoLevel, EchoPayload, Effect, EventFilter, EventKind,
     ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode, LayoutNodeKind, LayoutPane,
     LayoutSplit, LayoutTab, MotionContext, MotionResult, OpenPickerPayload,
     OpenSyntheticBufferPayload, OperatorContext, PaneContent, PickerAcceptOutcome, PickerContext,
-    Range, RoutingPayload, Size as WitSize, SplitOrientation, SurfaceForm, TabVersion,
-    TextObjectContext,
+    Placement, PlacementRule, Range, RoutingPayload, RuleMatch, RuleTier, SetPlacementRulesPayload,
+    SidePlacement, Size as WitSize, SplitOrientation, SurfaceForm, TabVersion, TextObjectContext,
 };
 use lattice::plugin_host::{config, grammar, help, host_services, modes};
 
@@ -70,6 +72,7 @@ mod deferred;
 mod files;
 mod picker;
 mod presets;
+mod rules;
 mod save;
 
 use deferred::{Job, Said};
@@ -97,6 +100,7 @@ const CB_SAVE: u32 = 15;
 const CB_SAVE_PROJECT: u32 = 16;
 const CB_DELETE: u32 = 17;
 const CB_DELETE_FILE: u32 = 18;
+const CB_RULES: u32 = 19;
 
 /// The action a delete's confirm runs on `y`, with the file's path.
 const DELETE_FILE: &str = "layout-delete-file";
@@ -915,7 +919,325 @@ fn run_job(job: Job) -> Vec<Effect> {
             Ok(()) => say(done),
             Err(reason) => vec![echo(EchoLevel::Warn, format!("{failed}: {reason}"))],
         },
+        Job::Rules => rules_at_load(),
     }
+}
+
+/// The handler that hears a buffer open, to find its project's rules.
+const ON_OPENED: u32 = 2;
+/// The handler that hears a watched layouts directory change.
+const ON_FILES: u32 = 3;
+/// The handler that hears a `rules.toml` saved from the editor.
+const ON_SAVED: u32 = 4;
+
+/// The buffer `:layout-rules` lists the rules in.
+const RULES_BUFFER: &str = "*layout-rules*";
+/// The host's mode for a buffer a plugin writes with `output-append`.
+const OUTPUT_MODE: &str = "plugin-output-mode";
+
+thread_local! {
+    /// The projects whose rules this instance has published, by root, so
+    /// each is read once when it is first seen and again when its file
+    /// changes.
+    static PROJECTS: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    /// The layouts directories a watch is armed on now.
+    static WATCHED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// The user's layouts directory, where their `rules.toml` is.
+fn user_layouts() -> Option<String> {
+    host_services::config_dir().map(|dir| format!("{dir}/layouts"))
+}
+
+/// A project's layouts directory.
+fn project_layouts(root: &str) -> String {
+    format!("{root}/.lattice/layouts")
+}
+
+/// The rules file in `dir`, read: `None` when there is none, else its path
+/// and its rules. `Err` names the file and why, for the user.
+fn read_rules(dir: &str) -> Result<Option<(String, Vec<rules::Rule>)>, String> {
+    let listed = host_services::list_dir(dir)?;
+    let Some(path) = listed
+        .into_iter()
+        .find(|path| path.rsplit(['/', '\\']).next() == Some(rules::FILE_NAME))
+    else {
+        return Ok(None);
+    };
+    let text = host_services::read_file(&path).map_err(|why| format!("{path}: {why}"))?;
+    let rules = rules::parse(&text).map_err(|why| format!("{path}: {why}"))?;
+    Ok(Some((path, rules)))
+}
+
+fn rule_to_wit(rule: &rules::Rule) -> PlacementRule {
+    let place = match rule.place {
+        rules::Place::ActivePane => Placement::ActivePane,
+        rules::Place::Tab => Placement::Tab,
+        rules::Place::Split(rules::Orientation::Horizontal) => {
+            Placement::Split(SplitOrientation::Horizontal)
+        }
+        rules::Place::Split(rules::Orientation::Vertical) => {
+            Placement::Split(SplitOrientation::Vertical)
+        }
+        rules::Place::Side { edge, size } => Placement::Side(SidePlacement {
+            edge: match edge {
+                rules::Edge::Left => WitEdge::Left,
+                rules::Edge::Right => WitEdge::Right,
+                rules::Edge::Top => WitEdge::Top,
+                rules::Edge::Bottom => WitEdge::Bottom,
+            },
+            size: size.map(size_to_wit),
+        }),
+    };
+    PlacementRule {
+        matches: RuleMatch {
+            source: rule.source.clone(),
+            major: rule.major.clone(),
+            name: rule.name.clone(),
+            path: rule.path.clone(),
+        },
+        place,
+        focus: rule.focus,
+        reuse: rule.reuse,
+    }
+}
+
+/// Publish the rules in `dir` as `tier`'s: the file's rules, or none when
+/// it is gone. A file that does not read is said, naming its line, and
+/// nothing is published, so the rules the file had before stay in force.
+fn publish_rules(tier: RuleTier, dir: &str) -> Vec<Effect> {
+    match read_rules(dir) {
+        Ok(found) => vec![Effect::SetPlacementRules(SetPlacementRulesPayload {
+            tier,
+            rules: found
+                .map(|(_, rules)| rules.iter().map(rule_to_wit).collect())
+                .unwrap_or_default(),
+        })],
+        Err(why) => vec![echo(
+            EchoLevel::Warn,
+            format!("layout: placement rules not changed: {why}"),
+        )],
+    }
+}
+
+/// Watch `dir` so an edit to its `rules.toml` from outside the editor is
+/// picked up. A directory not made yet cannot be watched; a save from the
+/// editor, or `:layout-rules`, picks its file up instead.
+///
+/// Armed afresh each time: a directory removed and made again (a branch
+/// checkout, say) has lost its watch, while the host would take a second
+/// `watch` of the same path as one it already holds.
+fn watch(dir: &str) {
+    let _ = host_services::unwatch(dir);
+    let armed = host_services::watch(dir);
+    if let Err(why) = &armed {
+        eprintln!("layout: not watching {dir}: {why}");
+    }
+    WATCHED.with(|watched| {
+        let mut watched = watched.borrow_mut();
+        if armed.is_ok() {
+            watched.insert(dir.to_string());
+        } else {
+            watched.remove(dir);
+        }
+    });
+}
+
+/// Whether `dir` is watched, so a save in it is heard as a file change and
+/// need not be handled twice.
+fn is_watched(dir: &str) -> bool {
+    WATCHED.with(|watched| watched.borrow().contains(dir))
+}
+
+/// Whether `path` is `dir` or inside it, either separator counting.
+fn is_under(path: &str, dir: &str) -> bool {
+    let path = path.replace('\\', "/");
+    let dir = dir.replace('\\', "/");
+    path.strip_prefix(dir.trim_end_matches('/'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The user's rules, and the rules of every project the tabs show, as the
+/// plugin loads.
+fn rules_at_load() -> Vec<Effect> {
+    let mut out = Vec::new();
+    if let Some(dir) = user_layouts() {
+        watch(&dir);
+        out.extend(publish_rules(RuleTier::User, &dir));
+    }
+    if let Some(snapshot) = host_layout::snapshot() {
+        for pane in snapshot.tabs.iter().flat_map(|tab| tab.panes.iter()) {
+            out.extend(rules_for_buffer(u64::from(pane.buffer)));
+        }
+    }
+    out
+}
+
+/// The rules of `root`'s project, read and watched the first time it is
+/// seen; nothing once it is known, since its watch says when it changes.
+fn rules_for_project(root: String) -> Vec<Effect> {
+    if !PROJECTS.with(|known| known.borrow_mut().insert(root.clone())) {
+        return Vec::new();
+    }
+    let dir = project_layouts(&root);
+    watch(&dir);
+    publish_rules(RuleTier::Project(root), &dir)
+}
+
+/// The rules of the project `buffer` is in, when it is one found by its
+/// marker and not yet known.
+fn rules_for_buffer(buffer: u64) -> Vec<Effect> {
+    match project::root_for_buffer(buffer) {
+        Some(found) if found.kind == ProjectKind::Marker => rules_for_project(found.root),
+        _ => Vec::new(),
+    }
+}
+
+/// Publish again whatever `paths` changed: the user's rules for a path in
+/// their layouts directory, a project's for one in its own. A `rules.toml`
+/// in a project not seen yet makes it known. A save (`saved`) in a watched
+/// directory is left to the watch, which reports it too.
+fn rules_changed(paths: &[String], saved: bool) -> Vec<Effect> {
+    let user = user_layouts();
+    let under = |path: &str, dir: &str| is_under(path, dir) && !(saved && is_watched(dir));
+    let mut out = Vec::new();
+    let mut user_done = false;
+    let mut projects_done = BTreeSet::new();
+    for path in paths {
+        if let Some(dir) = user.as_deref().filter(|dir| under(path, dir)) {
+            if !user_done {
+                user_done = true;
+                watch(dir);
+                out.extend(publish_rules(RuleTier::User, dir));
+            }
+            continue;
+        }
+        let known = PROJECTS.with(|known| {
+            known
+                .borrow()
+                .iter()
+                .find(|root| under(path, &project_layouts(root)))
+                .cloned()
+        });
+        match known {
+            Some(root) => {
+                if projects_done.insert(root.clone()) {
+                    let dir = project_layouts(&root);
+                    watch(&dir);
+                    out.extend(publish_rules(RuleTier::Project(root), &dir));
+                }
+            }
+            None => {
+                if let Some(found) = project::root_for_path(path) {
+                    if found.kind == ProjectKind::Marker
+                        && under(path, &project_layouts(&found.root))
+                    {
+                        out.extend(rules_for_project(found.root));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `:layout-rules`: the rules this plugin publishes, in the order they are
+/// tried, each with its file and line, in `*layout-rules*`. Reading them is
+/// also a resync: what is listed is published, so a file edited where no
+/// watch could see it is in force once it is listed.
+fn show_rules() -> Vec<Effect> {
+    let project = active_tab().ok().and_then(|tab| {
+        let active = tab.panes.iter().find(|p| p.active).or(tab.panes.first())?;
+        project::root_for_buffer(u64::from(active.buffer))
+            .filter(|found| found.kind == ProjectKind::Marker)
+            .map(|found| found.root)
+    });
+    let mut effects = Vec::new();
+    let mut lines = vec![
+        "Placement rules, in the order they are tried. The first that matches an open".to_string(),
+        "places it.".to_string(),
+        String::new(),
+    ];
+    let mut count = 0;
+    let mut refused = 0;
+    let mut list = |heading: String, tier: RuleTier, dir: String, lines: &mut Vec<String>| {
+        lines.push(heading);
+        match read_rules(&dir) {
+            Ok(None) => {
+                lines.push(format!("  none: no {}/{}", dir, rules::FILE_NAME));
+                effects.push(Effect::SetPlacementRules(SetPlacementRulesPayload {
+                    tier,
+                    rules: Vec::new(),
+                }));
+            }
+            Ok(Some((path, found))) => {
+                lines.push(format!("  {path}"));
+                if found.is_empty() {
+                    lines.push("  none".to_string());
+                }
+                // Numbered as the editor counts them when it refuses a
+                // file over a glob it cannot read.
+                for (n, rule) in found.iter().enumerate() {
+                    lines.push(format!("  {:>3}. {}", n + 1, rules::describe(rule)));
+                }
+                count += found.len();
+                effects.push(Effect::SetPlacementRules(SetPlacementRulesPayload {
+                    tier,
+                    rules: found.iter().map(rule_to_wit).collect(),
+                }));
+            }
+            Err(why) => {
+                refused += 1;
+                lines.push(format!("  refused, so the rules it had before stay: {why}"));
+            }
+        }
+        lines.push(String::new());
+    };
+    if let Some(root) = project {
+        list(
+            format!("This project's, {root}:"),
+            RuleTier::Project(root.clone()),
+            project_layouts(&root),
+            &mut lines,
+        );
+    }
+    match user_layouts() {
+        Some(dir) => list("Yours:".to_string(), RuleTier::User, dir, &mut lines),
+        None => lines.extend([
+            "Yours: no config directory to read them from".to_string(),
+            String::new(),
+        ]),
+    }
+    lines
+        .push("Then the rules your init.rs publishes, then the editor's own defaults.".to_string());
+    let (state, summary) = match (count, refused) {
+        (_, 0) => (
+            OutputState::Succeeded,
+            match count {
+                1 => "1 placement rule".to_string(),
+                n => format!("{n} placement rules"),
+            },
+        ),
+        (_, n) => (
+            OutputState::Failed,
+            format!("{n} rules file{} refused", if n == 1 { "" } else { "s" }),
+        ),
+    };
+    let written = host_services::output_reset(RULES_BUFFER)
+        .and_then(|()| host_services::output_append(RULES_BUFFER, &lines))
+        .and_then(|()| host_services::output_status(RULES_BUFFER, state, &summary));
+    if let Err(why) = written {
+        effects.push(echo(EchoLevel::Warn, format!("layout: {why}")));
+        return effects;
+    }
+    effects.push(Effect::OpenSyntheticBuffer(OpenSyntheticBufferPayload {
+        name: RULES_BUFFER.to_string(),
+        mode_id: OUTPUT_MODE.to_string(),
+        content: None,
+        cursor: None,
+        activate_minor: None,
+    }));
+    effects
 }
 
 /// Step the active tab through `layout.cycle`, naming where it landed. A
@@ -1088,6 +1410,7 @@ impl GrammarCallbacks for Component {
                 _ => vec![echo(EchoLevel::Warn, "layout: no layout file named")],
             },
             CB_PREV => cycle_step(false),
+            CB_RULES => show_rules(),
             other => return Err(format!("layout: unknown ex-command callback {other}")),
         })
     }
@@ -1325,6 +1648,14 @@ impl Guest for Component {
             CB_RUN_PENDING,
         );
         grammar::register_ex_command(
+            "layout-rules",
+            "List the placement rules from this project's and your `rules.toml`, in the \
+             order they are tried, and publish them again as they read now.",
+            &spec(Vec::new()),
+            CB_PARSE_NONE,
+            CB_RULES,
+        );
+        grammar::register_ex_command(
             "layout-next",
             "Arrange this tab's panes as the next layout in `layout.cycle`, wrapping.",
             &spec(Vec::new()),
@@ -1423,22 +1754,45 @@ impl Guest for Component {
             minor_modes: None,
         };
         lattice::plugin_host::events::subscribe(&deferred, ON_DEFERRED);
+        let only = |kind: EventKind, globs: Option<Vec<String>>| EventFilter {
+            kinds: Some(vec![kind]),
+            path_globs: globs,
+            major_modes: None,
+            minor_modes: None,
+        };
+        lattice::plugin_host::events::subscribe(&only(EventKind::DocumentOpened, None), ON_OPENED);
+        lattice::plugin_host::events::subscribe(&only(EventKind::FilesChanged, None), ON_FILES);
+        lattice::plugin_host::events::subscribe(
+            &only(
+                EventKind::DocumentSaved,
+                Some(vec![format!("**/{}", rules::FILE_NAME)]),
+            ),
+            ON_SAVED,
+        );
+        // The rules are read off the load: a deferral made here is heard
+        // once registering is done.
+        if let Err(why) = host_services::defer(&Job::Rules.encode()) {
+            eprintln!("layout: placement rules not read: {why}");
+        }
     }
 
     fn on_event(handler: u32, ev: Event) {
-        let Event::Deferred(payload) = ev else {
-            return;
+        let effects = match (handler, ev) {
+            (ON_DEFERRED, Event::Deferred(payload)) => match Job::decode(&payload) {
+                Some(job) => run_job(job),
+                None => vec![echo(
+                    EchoLevel::Warn,
+                    "layout: a deferred save or delete did not read back; nothing was done",
+                )],
+            },
+            (ON_OPENED, Event::DocumentOpened(opened)) => rules_for_buffer(opened.id),
+            (ON_FILES, Event::FilesChanged(paths)) => rules_changed(&paths, false),
+            (ON_SAVED, Event::DocumentSaved(saved)) => rules_changed(&[saved.path], true),
+            _ => return,
         };
-        if handler != ON_DEFERRED {
+        if effects.is_empty() {
             return;
         }
-        let effects = match Job::decode(&payload) {
-            Some(job) => run_job(job),
-            None => vec![echo(
-                EchoLevel::Warn,
-                "layout: a deferred save or delete did not read back; nothing was done",
-            )],
-        };
         if let Err(reason) = host_services::post_effects(&effects) {
             eprintln!("layout: {reason}");
         }
@@ -1449,7 +1803,8 @@ impl Guest for Component {
     fn register_help_topics() {
         let _ = help::register_topic(
             "",
-            "Arrange a tab's panes: presets, and cycling through them with `<C-w><Space>`.",
+            "Arrange a tab's panes: presets, layout files, cycling with `<C-w><Space>`, and \
+             placement rules for where buffers open.",
             include_str!("../doc/layout.md"),
             &["layout".to_string()],
         );

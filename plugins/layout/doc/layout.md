@@ -87,6 +87,54 @@ use, naming it, and says what `<name>` is afterwards. A bare
 `:layout-delete` opens a picker over your layout files. Presets have no
 file to delete.
 
+## Where buffers open
+
+A `rules.toml` beside your layouts says where the editor puts a buffer when
+it chooses the pane itself: the file tree, `*compilation*`, help, a
+plugin's output. A file you open with `:e`, `:b` or a jump is not moved;
+you said where. Each `[[rule]]` matches on any of `source` (what kind of
+output, such as `compilation`, `help.describe` or `picker.result`),
+`major` (the buffer's major mode), `name` (a glob over the buffer's name)
+and `path` (a glob over its file, read as a `.gitignore` line), and every
+one given must match. `place` is `active-pane`, `split` (with
+`orientation`, `horizontal` or `vertical`), `side` (with `edge`, and a
+`size` in cells or as a percentage) or `tab`. `reuse = true` opens the
+next match in the pane this rule last placed one in, and `focus` says
+whether focus goes with it.
+
+```toml
+# ~/.config/lattice/layouts/rules.toml
+[[rule]]
+major = "file-tree-mode"
+place = "side"
+edge = "left"
+size = 30
+reuse = true
+
+[[rule]]
+name = "*compilation*"
+place = "side"
+edge = "bottom"
+size = "30%"
+focus = false
+```
+
+The first rule that matches wins: a project's own, in its
+`.lattice/layouts/rules.toml`, then yours, then those your `init.rs`
+publishes, then the editor's defaults. A project's rules place only what
+opens in that project, so two repositories open at once keep their own.
+They only say where buffers go and never run anything, so a project's
+apply without asking.
+
+A file is read when the plugin starts and again whenever it changes, from
+the editor or outside it. One that does not read is refused whole, with a
+message naming its line, and the rules it had before stay in force. A glob
+the editor cannot read refuses the file the same way, the message naming
+whose rules they were and the rule's number. `:layout-rules` lists the
+rules as the files read now, numbered and in order, with the line each came
+from, and publishes them again: use it after making a layouts directory
+outside the editor, which no watch could see.
+
 ## Cycling
 
 `<C-w><Space>` (or `:layout-next`) steps the tab to the next layout in

@@ -92,6 +92,16 @@ mod tests {
         host.set_effect_sink(Arc::new(move |effect| {
             let _ = posted.send(effect);
         }));
+        // The store `output-append` writes `*layout-rules*` into, as
+        // production's `install` wires it: its pushes reach the buffer
+        // through the bus, and `plugin-output-mode` seeds from the service.
+        let output: lattice_plugin_host::output::PluginOutputHandle =
+            Arc::new(lattice_plugin_host::output::PluginOutput::new());
+        let output_bus = ed.event_bus.clone();
+        output.set_event_publisher(Box::new(move |pushed| {
+            output_bus.publish_typed(pushed);
+        }));
+        host.set_plugin_output(output.clone());
         let loader = Arc::new(PluginLoader::with_services(
             host,
             LoaderServices {
@@ -134,6 +144,9 @@ mod tests {
         Arc::get_mut(&mut app.editor.services)
             .expect("the harness's service registry is not shared yet")
             .register::<lattice_mode::TickCallbackRegistration>(drain);
+        Arc::get_mut(&mut app.editor.services)
+            .expect("the harness's service registry is not shared yet")
+            .register::<lattice_plugin_host::output::PluginOutputHandle>(output);
         Some(app)
     }
 
@@ -714,5 +727,183 @@ children = [
             "{}",
             message(&app)
         );
+    }
+
+    const RULES: &str = r#"
+[[rule]]
+major = "file-tree-mode"
+place = "side"
+edge = "left"
+size = 30
+reuse = true
+
+[[rule]]
+name = "*compilation*"
+place = "side"
+edge = "bottom"
+focus = false
+"#;
+
+    /// Whether the editor holds placement rules for some project, which
+    /// only the plugin publishes here.
+    fn has_project_rules(app: &App) -> bool {
+        app.editor.placement_rules.has_project_rules()
+    }
+
+    /// The width of the pane at the tab's left edge, and its buffer kind.
+    fn leftmost(app: &mut App) -> (u16, lattice_core::buffers::BufferKind) {
+        app.editor.snapshot_active_pane();
+        let leaves = app.editor.pane_tree.leaves().to_vec();
+        let rects = app
+            .editor
+            .pane_tree
+            .compute_rects(app.editor.buffer_area_rect());
+        let (index, rect) = rects
+            .iter()
+            .min_by_key(|(_, r)| (r.x, r.y))
+            .copied()
+            .expect("a pane");
+        (rect.width, leaves[index].buffer)
+    }
+
+    /// A project's `rules.toml` is read as the plugin loads, with no key,
+    /// and places what opens in the project: the file tree pinned at the
+    /// left, 30 columns wide, and opened again into the same pane; and
+    /// `*compilation*` along the bottom, focus staying in the file.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_projects_rules_place_its_buffers() {
+        let Some(mut app) = app_with_layouts(&[("rules", RULES)]).await else {
+            return;
+        };
+        assert!(
+            settle(&mut app, has_project_rules).await,
+            "published off the load: {}",
+            message(&app)
+        );
+
+        ex(&mut app, "Tree");
+        assert_eq!(
+            leftmost(&mut app),
+            (30, lattice_core::buffers::BufferKind::FileTree),
+            "{}",
+            message(&app)
+        );
+        let panes = app.editor.pane_tree.leaves().len();
+        ctrl_w(&mut app);
+        press_chars(&mut app, "l");
+        ex(&mut app, "Tree");
+        assert_eq!(
+            app.editor.pane_tree.leaves().len(),
+            panes,
+            "opened again, it takes the same pane"
+        );
+        ctrl_w(&mut app);
+        press_chars(&mut app, "l");
+
+        let file = app.editor.active_buffer_id();
+        ex(&mut app, "compile true");
+        let compilation = app
+            .editor
+            .buffers
+            .by_name("*compilation*")
+            .expect("`:compile` made its buffer");
+        app.editor.snapshot_active_pane();
+        let rects = app
+            .editor
+            .pane_tree
+            .compute_rects(app.editor.buffer_area_rect());
+        let leaves = app.editor.pane_tree.leaves().to_vec();
+        let bottom = rects
+            .iter()
+            .max_by_key(|(_, r)| (r.y, r.x))
+            .map(|(i, _)| leaves[*i].buffer_id);
+        assert_eq!(bottom, Some(compilation), "along the bottom");
+        assert_eq!(
+            app.editor.active_buffer_id(),
+            file,
+            "focus stays in the file"
+        );
+    }
+
+    /// An edit that does not read is refused, naming the file and the
+    /// line, and the rules the file had before stay in force; an edit
+    /// that reads replaces them. Both are picked up from the disk, with
+    /// no key.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bad_edit_to_the_rules_keeps_the_ones_before() {
+        let Some(mut app) = app_with_layouts(&[("rules", RULES)]).await else {
+            return;
+        };
+        assert!(
+            settle(&mut app, has_project_rules).await,
+            "{}",
+            message(&app)
+        );
+        let file = project_layouts(&app).join("rules.toml");
+
+        std::fs::write(&file, "[[rule]]\nsource = \"x\"\nplace = \"side\"\n").unwrap();
+        assert!(
+            settle(&mut app, |app| message(app)
+                .contains("placement rules not changed"))
+            .await,
+            "{}",
+            message(&app)
+        );
+        let text = message(&app);
+        assert!(
+            text.contains("rules.toml") && text.contains("line 1") && text.contains("`edge`"),
+            "{text}"
+        );
+        ex(&mut app, "Tree");
+        assert_eq!(
+            leftmost(&mut app),
+            (30, lattice_core::buffers::BufferKind::FileTree),
+            "the rules before stay: {}",
+            message(&app)
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(
+            settle(&mut app, |app| !has_project_rules(app)).await,
+            "a removed file leaves the project no rules: {}",
+            message(&app)
+        );
+    }
+
+    /// `:layout-rules` lists the project's rules with their lines, then
+    /// says the user's and init.rs's follow, in a buffer of its own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn layout_rules_lists_the_rules_in_force() {
+        let Some(mut app) = app_with_layouts(&[("rules", RULES)]).await else {
+            return;
+        };
+        ex(&mut app, "layout-rules");
+        let listing = app
+            .editor
+            .buffers
+            .by_name("*layout-rules*")
+            .unwrap_or_else(|| panic!("the listing opens: {}", message(&app)));
+        assert_eq!(app.editor.active_buffer_id(), listing);
+        let text = || {
+            app.editor
+                .buffers
+                .document_handle(listing)
+                .unwrap()
+                .snapshot()
+                .text()
+                .to_string()
+        };
+        let text = text();
+        for want in [
+            "This project's",
+            "rules.toml",
+            "line 2    major = \"file-tree-mode\"  ->  side left, 30 cells, reuse",
+            "line 9    name = \"*compilation*\"  ->  side bottom, no focus",
+            "Yours:",
+            "Then the rules your init.rs publishes",
+        ] {
+            assert!(text.contains(want), "{want:?} in:\n{text}");
+        }
+        assert!(has_project_rules(&app), "what it lists is published");
     }
 }

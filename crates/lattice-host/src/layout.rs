@@ -199,11 +199,22 @@ impl Editor {
             tracing::warn!("placement rules with no publisher refused");
             return;
         }
+        // Which of the publisher's sets, so the user can find the file.
+        let whose = match &tier {
+            lattice_core::ui::display::RuleTier::Project(root) => {
+                format!("for {}", root.display())
+            }
+            lattice_core::ui::display::RuleTier::User => "of yours".to_owned(),
+            lattice_core::ui::display::RuleTier::Init => "from init.rs".to_owned(),
+            lattice_core::ui::display::RuleTier::Host => "of the editor's".to_owned(),
+        };
         if let Err(err) = self.placement_rules.publish(tier, publisher, rules) {
-            tracing::info!(%publisher, %err, "placement rules refused");
+            tracing::info!(%publisher, %whose, %err, "placement rules refused");
             self.set_message(
                 crate::action::EchoLevel::Warn,
-                format!("placement rules from {publisher} refused: {err}"),
+                format!(
+                    "placement rules {whose} from {publisher} refused, the ones before stay: {err}"
+                ),
             );
         }
     }

@@ -821,31 +821,32 @@ async fn a_tree_in_a_side_pane_is_still_a_tree() {
     ));
 }
 
-/// A set published again forgets the panes its old rules placed: its
+/// A changed set published forgets the panes its old rules placed: its
 /// indices name other rules now.
 #[tokio::test]
 async fn a_republished_set_forgets_its_panes() {
     let (_dir, a, b) = two_files();
     let mut editor = working_editor();
-    let publish = |editor: &mut Editor| {
+    let publish = |editor: &mut Editor, first: Option<PlacementRule>| {
+        let tests = side_rule(
+            RuleMatch {
+                path: Some("*_test.go".to_string()),
+                ..RuleMatch::default()
+            },
+            true,
+        );
         editor
             .placement_rules
             .publish(
                 RuleTier::User,
                 "user",
-                vec![side_rule(
-                    RuleMatch {
-                        path: Some("*_test.go".to_string()),
-                        ..RuleMatch::default()
-                    },
-                    true,
-                )],
+                first.into_iter().chain([tests]).collect(),
             )
             .unwrap();
     };
-    publish(&mut editor);
+    publish(&mut editor, None);
     editor.display(request(DisplayContent::File(a), "test"));
-    publish(&mut editor);
+    publish(&mut editor, Some(rule(by_source("other"), Placement::Tab)));
     editor.display(request(DisplayContent::File(b), "test"));
     assert_eq!(editor.pane_tree.leaves().len(), 3, "a fresh pane");
 }
@@ -960,5 +961,40 @@ async fn a_file_opens_under_its_own_projects_rules() {
         editor.tabs.len(),
         2,
         "its own project's rule opens it in a tab"
+    );
+}
+
+/// The same set published again keeps the panes its `reuse` rules placed:
+/// a listing that republishes what it read must not make the next open
+/// stack a second side pane.
+#[tokio::test]
+async fn the_same_set_again_keeps_its_reused_panes() {
+    let (_dir, a, b) = two_files();
+    let mut editor = working_editor();
+    let publish = |editor: &mut Editor| {
+        editor
+            .placement_rules
+            .publish(
+                RuleTier::User,
+                "user",
+                vec![side_rule(
+                    RuleMatch {
+                        path: Some("*_test.go".to_string()),
+                        ..RuleMatch::default()
+                    },
+                    true,
+                )],
+            )
+            .unwrap();
+    };
+    publish(&mut editor);
+    editor.display(request(DisplayContent::File(a), "test"));
+    publish(&mut editor);
+    editor.display(request(DisplayContent::File(b), "test"));
+    assert_eq!(
+        editor.pane_tree.leaves().len(),
+        2,
+        "the second file reuses the pane: {:?}",
+        editor.pane_tree.root()
     );
 }

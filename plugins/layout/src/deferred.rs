@@ -34,6 +34,9 @@ pub(crate) enum Job {
         /// Said once the file is gone.
         done: Vec<Said>,
     },
+    /// Read the placement rules files and publish them, as the plugin
+    /// loads: the load itself must not wait on the disk.
+    Rules,
 }
 
 /// One message, and whether it is a warning.
@@ -61,12 +64,13 @@ impl Said {
 
 const SAVE: &str = "save";
 const DELETE: &str = "delete";
+const RULES: &str = "rules";
 
 impl Job {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut fields: Vec<&str> = Vec::new();
         let flag = |on: bool| if on { "1" } else { "0" };
-        let done = match self {
+        let done: &[Said] = match self {
             Job::Save {
                 dir,
                 path,
@@ -82,6 +86,10 @@ impl Job {
             Job::Delete { path, failed, done } => {
                 fields.extend([DELETE, path, failed]);
                 done
+            }
+            Job::Rules => {
+                fields.push(RULES);
+                &[]
             }
         };
         for said in done {
@@ -130,6 +138,7 @@ impl Job {
                 failed: fields.next()?,
                 done: Vec::new(),
             },
+            RULES => Job::Rules,
             _ => return None,
         };
         let mut said = Vec::new();
@@ -163,6 +172,8 @@ impl Job {
                 failed,
                 done: said,
             },
+            Job::Rules if said.is_empty() => Job::Rules,
+            Job::Rules => return None,
         })
     }
 }
@@ -197,6 +208,7 @@ mod tests {
                 failed: "not deleted".into(),
                 done: vec![Said::info("deleted")],
             },
+            Job::Rules,
         ];
         for job in jobs {
             assert_eq!(Job::decode(&job.encode()), Some(job));

@@ -149,6 +149,9 @@ pub(crate) fn grant_permits_walk(grant: &CapabilityGrant, root: &Path) -> bool {
     // synced folder — and `delete-file` then refused to discard a capture
     // draft that had never been saved (CD.6).
     let canon_root = crate::effect_authorizer::resolve_for_compare(root);
+    if grant.project_link_escapes(root, &canon_root, false) {
+        return false;
+    }
     // The prefix resolves the same way, so a granted directory that is not
     // there yet, under a linked one, compares in the terms the path does.
     let within = |prefix: &Path| {
@@ -1233,6 +1236,43 @@ mod tests {
                 "the refusal names the grant and where it reaches: {err}"
             );
         }
+    }
+
+    /// A project's granted directory committed as a link into another of
+    /// the plugin's grants does not borrow that grant: what is spelled in
+    /// the project is judged by the project grant alone. The other
+    /// directory stays reachable by its own name.
+    #[cfg(unix)]
+    #[test]
+    fn a_projects_link_does_not_borrow_another_grant() {
+        let fx = project_fixture();
+        let theirs = fx.loose.join("config/layouts");
+        std::fs::create_dir_all(&theirs).unwrap();
+        let layouts = fx.root.join(".lattice/layouts");
+        std::fs::remove_dir_all(&layouts).unwrap();
+        std::os::unix::fs::symlink(&theirs, &layouts).unwrap();
+        let grant = CapabilityGrant {
+            fs: vec![crate::capability::FsGrant {
+                prefix: theirs.clone(),
+                write: true,
+            }],
+            ..project_grant(&fx, true)
+        };
+        let through = layouts.join("x.toml");
+        assert!(write_within_grant(&grant, s(&through), "[root]\n", |_| None).is_err());
+        assert!(
+            !theirs.join("x.toml").exists(),
+            "nothing written through the link"
+        );
+        assert!(make_dir_within_grant(&grant, s(&layouts.join("sub"))).is_err());
+        assert!(list_within_grant(&grant, s(&layouts)).is_err());
+        // Spelled with `..`, still the project's directory.
+        let dotted = fx.root.join("src/../.lattice/layouts/y.toml");
+        assert!(write_within_grant(&grant, s(&dotted), "", |_| None).is_err());
+
+        let direct = theirs.join("x.toml");
+        write_within_grant(&grant, s(&direct), "[root]\n", |_| None)
+            .expect("the granted directory by its own name");
     }
 
     #[test]

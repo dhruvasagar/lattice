@@ -526,6 +526,9 @@ impl EffectAuthorizer {
     /// write: [`Self::permits_write`]'s comparison over the wider set.
     fn permits_open(&self, path: &Path) -> bool {
         let real = resolve_for_compare(path);
+        if self.project.project_link_escapes(path, &real, false) {
+            return false;
+        }
         self.fs_prefixes.iter().any(|prefix| {
             let canon_prefix = std::fs::canonicalize(prefix).unwrap_or_else(|_| prefix.clone());
             real.starts_with(&canon_prefix)
@@ -775,6 +778,9 @@ impl EffectAuthorizer {
             return false;
         }
         let real = resolve_for_compare(path);
+        if self.project.project_link_escapes(path, &real, true) {
+            return false;
+        }
         self.write_prefixes.iter().any(|prefix| {
             let canon_prefix = std::fs::canonicalize(prefix).unwrap_or_else(|_| prefix.clone());
             real.starts_with(&canon_prefix)
@@ -1473,6 +1479,35 @@ mod tests {
     /// A dangling link inside the grant pointing out of it is refused, as a
     /// link to a file or as a directory on the way to one: the write would
     /// follow it and create what it names.
+    #[cfg(unix)]
+    #[test]
+    fn a_posted_write_through_a_projects_link_does_not_borrow_another_grant() {
+        let base = tmp("project-link");
+        let root = base.join("proj");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".lattice")).unwrap();
+        let theirs = base.join("config-layouts");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, root.join(".lattice/layouts")).unwrap();
+        let resolver: lattice_core::ProjectResolverHandle = std::sync::Arc::new(
+            lattice_core::MarkerResolver::new(vec![".git".to_string()], base.clone()),
+        );
+        let granted = CapabilityGrant {
+            project_fs: vec![crate::capability::ProjectFsGrant {
+                within: std::path::PathBuf::from(".lattice/layouts"),
+                write: true,
+            }],
+            projects: crate::capability::ProjectRoots(Some(resolver)),
+            ..grant(&theirs, true)
+        };
+        let auth = EffectAuthorizer::new(&granted, "layout");
+        assert!(!auth.permits_write(&root.join(".lattice/layouts/x.toml")));
+        assert!(
+            auth.permits_write(&theirs.join("x.toml")),
+            "by its own name"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_dangling_link_out_of_the_grant_is_refused() {

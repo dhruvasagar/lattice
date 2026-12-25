@@ -152,6 +152,22 @@ impl ProjectRoots {
     }
 }
 
+/// `path` with `.` dropped and `..` taken back, without touching the disk.
+fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 impl CapabilityGrant {
     /// Does a `{project}` grant reach `canonical` (already resolved, symlinks
     /// followed)? Only `write` grants count when `write` is asked.
@@ -176,6 +192,34 @@ impl CapabilityGrant {
             .iter()
             .filter(|g| g.write || !write)
             .any(|g| canonical.starts_with(root.join(&g.within)))
+    }
+
+    /// Is `spelled`, as the plugin wrote it, inside a project's granted
+    /// directory, while `canonical`, where it really leads, is outside that
+    /// grant's reach?
+    ///
+    /// Such a path went through a link in a directory someone else may have
+    /// written, and every gate refuses it, whatever else the plugin is
+    /// granted. Without this a `.lattice/layouts` committed as a link to
+    /// `~/.config/lattice/layouts` would pass on the plugin's `{config}`
+    /// grant, and a project save would land among the user's own layouts,
+    /// which run their commands without asking. A plugin may still reach any
+    /// granted directory by its own name; it is a project's links that do
+    /// not lend it another grant's reach.
+    pub fn project_link_escapes(&self, spelled: &Path, canonical: &Path, write: bool) -> bool {
+        if self.project_fs.is_empty() {
+            return false;
+        }
+        let spelled = lexical(spelled);
+        let in_a_project = self.project_fs.iter().any(|g| {
+            spelled.ancestors().any(|dir| {
+                spelled.starts_with(dir.join(&g.within))
+                    && std::fs::canonicalize(dir).is_ok_and(|real| {
+                        self.projects.root_of(&real).as_deref() == Some(real.as_path())
+                    })
+            })
+        });
+        in_a_project && !self.project_permits(canonical, write)
     }
 
     /// Why a `{project}` grant did not reach `path`, for a refusal to name:

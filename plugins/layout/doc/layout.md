@@ -146,12 +146,27 @@ Layout files can join the cycle by name. Cycling arranges the current tab, so
 a file with several tabs gives it its first; and a file that does not read is
 stepped over, with a warning naming it.
 
+## Undoing a layout
+
+`:layout-undo` puts the tab's panes back as they were before its last change
+(a preset, a layout, a split, a close, a resize), and `:layout-redo` takes
+the change again, until the tab changes some other way. Each tab has its own
+history, `layout.history-size` arrangements deep.
+
+An undo moves panes, never what is in them: each pane keeps its buffer, its
+cursor and its scroll. A pane closed since comes back showing the buffer it
+showed last, if that buffer is still open; if it is not, the pane is left out
+and its neighbours share the room. If the tab changes between the command and
+the undo landing, the undo is refused and says so, rather than undoing
+something else.
+
 ## Options
 
 | Option | Default | |
 |---|---|---|
 | `layout.main-size` | `60%` | the main pane's share in `main-left` and `main-top`: a percentage, or a number of cells (`80`) |
 | `layout.cycle` | the five presets | what `<C-w><Space>` steps through, in order: presets and layout files, by name |
+| `layout.history-size` | `50` | how many arrangements each tab remembers for `:layout-undo` |
 
 ```toml
 [layout]

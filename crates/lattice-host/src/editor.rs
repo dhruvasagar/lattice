@@ -1359,6 +1359,10 @@ pub struct Editor {
     /// The pane-tree shape clock as the last dispatch tail read it; a tree
     /// stamped later has changed since, and its tab is told so.
     pub(crate) layout_clock_seen: u64,
+    /// The layout snapshot the last dispatch tail announced changes
+    /// against: a tab whose panes show other buffers in a newer one has
+    /// changed too.
+    pub(crate) layout_seen: Option<std::sync::Arc<lattice_core::ui::layout::LayoutSnapshot>>,
     /// How many layouts are applying their command panes right now, so a
     /// command pane that applies a layout cannot recurse without end.
     pub(crate) layout_depth: u32,

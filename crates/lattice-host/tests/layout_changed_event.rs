@@ -1,5 +1,6 @@
 //! `Event::LayoutChanged`: one per tab per dispatch when its panes change
-//! shape or size, and none when only what they show, or where, changes.
+//! shape or size or show other buffers, and once for a tab when it opens;
+//! none when only the caret, the scroll, focus or zoom changes.
 //! Design: `docs/dev/architecture/layout.md` §5.5.
 
 #![allow(clippy::unwrap_used, clippy::panic)]
@@ -122,17 +123,22 @@ fn changes_in_one_dispatch_are_one_event() {
     assert_eq!(changed(&mut rx), vec![this_tab(&e)]);
 }
 
+/// A pane showing another buffer is a change: what each pane shows is what
+/// an undone layout brings back, so its history must hear it. Opening a file
+/// into the pane and switching to one already open both count.
 #[test]
-fn switching_buffer_is_no_change() {
+fn showing_another_buffer_is_a_change() {
     let (mut e, mut rx) = editor();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("other.rs");
     std::fs::write(&path, "fn other() {}\n").unwrap();
     let _ = e.do_edit(Some(path), false);
     e.publish_render_state();
-    changed(&mut rx);
+    assert_eq!(changed(&mut rx), vec![this_tab(&e)], "an open");
     press(&mut e, ":bn<CR>");
-    assert!(changed(&mut rx).is_empty());
+    assert_eq!(changed(&mut rx), vec![this_tab(&e)], "a switch");
+    press(&mut e, "j");
+    assert!(changed(&mut rx).is_empty(), "the caret is not");
 }
 
 #[test]
@@ -157,9 +163,10 @@ fn a_change_in_another_tab_names_it() {
     let first = this_tab(&e);
     press(&mut e, ":tabnew<CR>");
     assert_eq!(e.tabs.len(), 2);
-    assert!(
-        changed(&mut rx).is_empty(),
-        "a new tab is not a change to one"
+    assert_eq!(
+        changed(&mut rx),
+        vec![this_tab(&e)],
+        "a new tab is told, so its history starts from its first arrangement"
     );
     e.tabs[0].panes.split_active(SplitOrientation::Vertical);
     e.publish_render_state();

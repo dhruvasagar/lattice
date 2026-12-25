@@ -39,7 +39,7 @@ would notice it.
 | LY.11 | Capture: save and delete | plugins/layout | ✅ |
 | LY.12a | A project's rules are scoped to its root | core, wit, host, plugin-host | ✅ |
 | LY.12b | Rules from files | plugins/layout | ✅ |
-| LY.13 | Layout history | plugins/layout | 📝 |
+| LY.13 | Layout history | plugins/layout, plugin-host, host, protocol, wit | ✅ |
 | LY.14 | User docs, API publish, release notes | docs, wit | 📝 |
 | LY.15 | Recreate synthetic buffers from a capture | host | ⛔ deferred to session persistence |
 | LY.16 | Apply a project's layout when it opens | plugins/layout | ⛔ deferred (design §11) |
@@ -692,6 +692,51 @@ Design §9. Per-tab ring fed by `layout-changed` and pre-apply snapshots;
 Tests: undo after a preset restores shape and sizes exactly; undo after a
 close brings the pane back if its buffer is open, skips it otherwise; redo
 after a new change is cleared.
+
+**Landed 2026-12-25.** The ring (`plugins/layout/src/history.rs`) and the
+restore are pure and tested natively; the plugin keeps one per tab in its
+events instance, fed by `layout-changed`, and `:layout-undo` / `:layout-redo`
+defer the walk to it. What the slice needed beyond the plugin:
+
+- **A command's deferral keeps its authority** (Dhruva's call, 2026-12-25,
+  option A over the plugin store as IPC and a host-kept ring): the host marks
+  a deferral made inside a grammar callback, and the first post handling it
+  may lay out the current tab under `if-unchanged`. Host-internal, no WIT
+  change beyond the docs of `defer` and `post-effects`.
+- **`layout-changed` follows the snapshot** (fix, own commit): it was
+  published before the render state the snapshot reads was stored, so the
+  ring heard every change one step late.
+- **`layout-changed` fires when panes show other buffers.** §5.5 had said
+  not, but a pane closed since an arrangement comes back with what it showed
+  last, and only the event can tell the plugin that; a same-shape entry
+  refreshes the ring's current one and is not history. A pointer compare on
+  an unchanged snapshot, and O(panes) only when it was rebuilt.
+- **The snapshot's rebuild key is per editor** (fix, own commit): it hashed
+  the process-wide shape clock, which parallel tests moved.
+- **A new tab is announced**, so its ring starts from its first arrangement:
+  its tree carries no stamp, so it is found by its absence from the last
+  snapshot.
+
+Review fixes, before the commit: a walk is recognised by the tree it
+applied rather than by its pane count, so a refused walk no longer takes the
+user's next resize as its own; a walk that never landed is forgotten at the
+next command; panes brought back are renamed in every held arrangement;
+only the tab in front is walked; a step that would change nothing is
+skipped; and the ring hears the live tab before stepping, so a change not yet
+heard is not skipped. The TUI harness waits for boot's tasks to let go of
+the service registry before registering into it (an `Arc::get_mut` that
+sometimes found a clone).
+
+Tests: natively, the walk, redo cleared, a refused walk not swallowing the
+next change, a walk to nothing discarded, same-shape refresh, and the
+restore (exact, closed pane back with its buffer or left out, splits closing
+up, focus moving), recognising a landing and renaming the panes it
+brought back, forgetting a walk that never landed. In the TUI the three the
+plan names, plus a new tab's first split undone (fails without the host
+announcing the tab). Host: buffer changes
+are a change, the caret is not. Plugin host: the authorizer's three cases
+(answering with and without `if-unchanged`, alone), and a grammar deferral
+marked asked.
 
 ## LY.14 — User docs, API publish, release notes
 

@@ -521,6 +521,7 @@ mod tests {
         let wit = NativeEvent::Deferred {
             plugin: 3,
             payload: b"job".to_vec(),
+            asked: true,
         }
         .to_wit()
         .unwrap();

@@ -403,13 +403,16 @@ background after the user has moved on.
 
 ### 5.5 `layout-changed`
 
-Fired when a tab's tree changes shape or a size changes, coalesced to one
-per dispatch. Not fired for a buffer switch inside a pane (pane-buffer
-history's business), for scroll, for focus moving between panes or for zoom,
-which leaves the tree as it is. Its consumer is layout history (§9). The
+Fired when a tab's tree changes shape or a size changes, or when its panes
+show other buffers, coalesced to one per dispatch. The buffers count because
+a pane closed since an arrangement comes back holding the buffer it showed
+(§9), and only an event that follows what it showed can know that. Not fired
+for scroll, for focus moving between panes or for zoom, which leaves the
+tree as it is. Its consumer is layout history (§9). The
 payload is the tab's stable `TabId`, which outlives the tabs before it
-closing, as an index would not. A new tab is not a change to a tab. It is
-published after the render state it describes is stored, so a handler that
+closing, as an index would not. A tab that opens is announced once, so a
+history can start from its first arrangement: its tree carries no stamp, so
+it is found by its absence from the last snapshot. It is published after the render state it describes is stored, so a handler that
 reads `layout.snapshot` on hearing it, on its own task and possibly before
 the publish returns, finds the new arrangement there and not the one
 before.
@@ -420,7 +423,10 @@ shape or a size stamps the tree from one process-wide counter
 The host's real render-state publish, which runs once per outermost dispatch,
 compares the counter with the reading it took last time. Equal (nearly
 every keystroke) costs one atomic load; moved, it publishes for each tab
-whose tree carries a later stamp, once. The event is conservative: a change undone in
+whose tree carries a later stamp, once. What the panes show is read from
+the snapshot: it is rebuilt only when what it reads moved (a pane's buffer
+among it), so a pointer compare says nothing did, and only a rebuilt one has
+its panes compared with the last, O(panes). The event is conservative: a change undone in
 the same dispatch (a split made for a file that then failed to open, and
 closed again) still reports, so a consumer that keeps snapshots skips one
 equal to the last.
@@ -749,11 +755,36 @@ opens in.
 ## 9. Layout history
 
 The plugin keeps a ring of snapshots per tab, pushing one on each
-`layout-changed` and before each apply. `:layout-undo` applies the previous
-one, whose leaves are `Existing` panes, so undo restores shapes and sizes
-without touching any pane's content. A pane closed since then comes back
-holding the buffer it showed, if that buffer is still open; otherwise it is
-left out. One ring per tab, as `winner-mode` keeps one per frame.
+`layout-changed`; the one before an apply is always the last one heard, so
+nothing is pushed before an apply. `:layout-undo` applies the previous one,
+whose leaves are `Existing` panes, so undo restores shapes and sizes without
+touching any pane's content. A pane closed since then comes back holding the
+buffer it showed last, if that buffer is still open; otherwise it is left
+out, its split closing up around it. One ring per tab, as `winner-mode`
+keeps one per frame.
+
+The ring lives in the plugin's events instance, the only one that hears
+`layout-changed`; the command defers the walk to it. That instance can only
+post, and a posted layout may not rearrange the current tab (§10), so a
+deferral made from a command carries the command's authority, for one post:
+the walk may lay out the current tab, under `if-unchanged`, so a tab the
+user changed between the command and the post is refused rather than
+rearranged. The host marks the deferral (its `asked` flag is host-internal;
+the guest sees only its payload), and only the plugin can defer to itself, so
+the authority cannot be borrowed. Only the tab in front is walked, since a
+layout lands there. A refused walk never lands, so the ring checks that the
+next change is its walk's (the tree it applied: the same splits, each kept
+pane where it put it) before taking it as one, and otherwise puts its stacks
+back; a walk made from the tab as it still is, found at the next command,
+never landed either and is forgotten. A pane a walk brings back has a new
+id, and every arrangement the ring holds learns it, so the next walk keeps
+that pane rather than closing it and making another. A step that would
+change nothing (its only differences were panes since closed with their
+buffers) is skipped.
+
+Rejected: the plugin store as the channel between the two instances (a disk
+write per split or resize, and a ring whose tab ids are stale after a
+restart), and a ring kept by the host (half the feature in the host).
 
 ## 10. Trust
 

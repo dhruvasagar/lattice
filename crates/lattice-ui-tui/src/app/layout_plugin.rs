@@ -135,6 +135,14 @@ mod tests {
             settle_mode(&mut app, "layout-mode").await,
             "`layout-mode` activates from the manifest's `default_modes`"
         );
+        // Boot's own tasks hold the registry until they finish; it is the
+        // harness's to change once they have let go.
+        assert!(
+            settle(&mut app, |a| Arc::strong_count(&a.editor.services) == 1
+                && Arc::weak_count(&a.editor.services) == 0)
+            .await,
+            "boot's tasks let go of the service registry"
+        );
         // Held as production's `install` holds it: the gate keeps only a
         // `Weak` to the loader.
         Arc::get_mut(&mut app.editor.services)
@@ -905,5 +913,179 @@ focus = false
             assert!(text.contains(want), "{want:?} in:\n{text}");
         }
         assert!(has_project_rules(&app), "what it lists is published");
+    }
+
+    /// Every pane's id and where it sits, sorted by id.
+    fn arrangement(app: &mut App) -> Vec<(u64, (u16, u16, u16, u16))> {
+        app.editor.snapshot_active_pane();
+        let leaves = app.editor.pane_tree.leaves().to_vec();
+        let mut out: Vec<_> = app
+            .editor
+            .pane_tree
+            .compute_rects(app.editor.buffer_area_rect())
+            .into_iter()
+            .map(|(i, r)| (u64::from(leaves[i].id.0), (r.x, r.y, r.width, r.height)))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Let the plugin's event handler hear the change just made: it keeps
+    /// the history, off the keystroke.
+    async fn heard(app: &mut App) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        settle(app, |_| std::time::Instant::now() >= deadline).await;
+    }
+
+    /// `:layout-undo` after a preset puts the panes back exactly, the same
+    /// panes in the same places; `:layout-redo` takes the preset again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn undo_after_a_preset_restores_the_panes_exactly() {
+        let Some(mut app) = app_with_layout().await else {
+            return;
+        };
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        heard(&mut app).await;
+        ctrl_w(&mut app);
+        press_chars(&mut app, "s");
+        heard(&mut app).await;
+        let before = arrangement(&mut app);
+        assert_eq!(columns_and_rows(&app), (2, 2));
+
+        ex(&mut app, "layout even-vertical");
+        assert_eq!(columns_and_rows(&app), (1, 3), "{}", message(&app));
+        heard(&mut app).await;
+        let preset = arrangement(&mut app);
+
+        ex(&mut app, "layout-undo");
+        assert!(
+            settle(&mut app, |a| columns_and_rows(a) == (2, 2)).await,
+            "undone with no key: {}",
+            message(&app)
+        );
+        assert_eq!(
+            arrangement(&mut app),
+            before,
+            "the same panes, where they were"
+        );
+        heard(&mut app).await;
+
+        ex(&mut app, "layout-redo");
+        assert!(
+            settle(&mut app, |a| columns_and_rows(a) == (1, 3)).await,
+            "{}",
+            message(&app)
+        );
+        assert_eq!(arrangement(&mut app), preset);
+    }
+
+    /// A pane closed since comes back with its buffer while that is open;
+    /// once the buffer is gone too, the pane is left out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn undo_brings_a_closed_pane_back_with_its_buffer() {
+        let Some(mut app) = app_with_layout().await else {
+            return;
+        };
+        let notes = project_layouts(&app)
+            .parent()
+            .and_then(|d| d.parent())
+            .unwrap()
+            .join("notes.txt");
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        ex(&mut app, &format!("e {}", notes.display()));
+        let notes_id = app.editor.active_buffer_id();
+        heard(&mut app).await;
+        ctrl_w(&mut app);
+        press_chars(&mut app, "c");
+        assert_eq!(app.editor.pane_tree.leaves().len(), 1);
+        heard(&mut app).await;
+
+        ex(&mut app, "layout-undo");
+        assert!(
+            settle(&mut app, |a| a.editor.pane_tree.leaves().len() == 2).await,
+            "{}",
+            message(&app)
+        );
+        app.editor.snapshot_active_pane();
+        assert!(
+            app.editor
+                .pane_tree
+                .leaves()
+                .iter()
+                .any(|p| p.buffer_id == notes_id),
+            "the pane shows its buffer again"
+        );
+        heard(&mut app).await;
+
+        // Closed again, with the buffer gone this time.
+        ctrl_w(&mut app);
+        press_chars(&mut app, "c");
+        heard(&mut app).await;
+        ex(&mut app, &format!("e {}", notes.display()));
+        ex(&mut app, "bd");
+        assert!(!app.editor.buffers.contains(notes_id), "{}", message(&app));
+        heard(&mut app).await;
+        ex(&mut app, "layout-undo");
+        heard(&mut app).await;
+        assert_eq!(
+            app.editor.pane_tree.leaves().len(),
+            1,
+            "nothing to bring back: {}",
+            message(&app)
+        );
+    }
+
+    /// A new change after an undo starts a new future: there is nothing to
+    /// redo.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_after_undo_clears_redo() {
+        let Some(mut app) = app_with_layout().await else {
+            return;
+        };
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        heard(&mut app).await;
+        ex(&mut app, "layout even-vertical");
+        heard(&mut app).await;
+        ex(&mut app, "layout-undo");
+        assert!(
+            settle(&mut app, |a| columns_and_rows(a) == (2, 1)).await,
+            "{}",
+            message(&app)
+        );
+        heard(&mut app).await;
+        ctrl_w(&mut app);
+        press_chars(&mut app, "s");
+        heard(&mut app).await;
+
+        ex(&mut app, "layout-redo");
+        assert!(
+            settle(&mut app, |a| message(a).contains("nothing to redo")).await,
+            "{}",
+            message(&app)
+        );
+    }
+
+    /// A tab opened after the plugin loaded has a history from its first
+    /// arrangement: its first split can be undone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_tabs_first_change_can_be_undone() {
+        let Some(mut app) = app_with_layout().await else {
+            return;
+        };
+        ex(&mut app, "tabnew");
+        heard(&mut app).await;
+        ctrl_w(&mut app);
+        press_chars(&mut app, "v");
+        heard(&mut app).await;
+        assert_eq!(app.editor.pane_tree.leaves().len(), 2);
+        ex(&mut app, "layout-undo");
+        assert!(
+            settle(&mut app, |a| a.editor.pane_tree.leaves().len() == 1).await,
+            "{}",
+            message(&app)
+        );
     }
 }

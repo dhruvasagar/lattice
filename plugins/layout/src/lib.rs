@@ -70,6 +70,7 @@ use lattice::plugin_host::{config, grammar, help, host_services, modes};
 
 mod deferred;
 mod files;
+mod history;
 mod picker;
 mod presets;
 mod rules;
@@ -88,6 +89,8 @@ const PRESET_NAMES: &str = "gen:layout-presets";
 const MAIN_SIZE: &str = "main-size";
 const MAIN_SIZE_DEFAULT: &str = "60%";
 const CYCLE: &str = "cycle";
+const HISTORY_SIZE: &str = "history-size";
+const HISTORY_SIZE_DEFAULT: usize = 50;
 
 const CB_PARSE_NAME: u32 = 1;
 const CB_PARSE_NONE: u32 = 2;
@@ -101,6 +104,8 @@ const CB_SAVE_PROJECT: u32 = 16;
 const CB_DELETE: u32 = 17;
 const CB_DELETE_FILE: u32 = 18;
 const CB_RULES: u32 = 19;
+const CB_UNDO: u32 = 20;
+const CB_REDO: u32 = 21;
 
 /// The action a delete's confirm runs on `y`, with the file's path.
 const DELETE_FILE: &str = "layout-delete-file";
@@ -919,7 +924,200 @@ fn run_job(job: Job) -> Vec<Effect> {
             Ok(()) => say(done),
             Err(reason) => vec![echo(EchoLevel::Warn, format!("{failed}: {reason}"))],
         },
-        Job::Rules => rules_at_load(),
+        Job::Rules => {
+            remember_every_tab();
+            rules_at_load()
+        }
+        Job::Walk { tab, back } => walk(tab, back),
+    }
+}
+
+/// The handler that hears a tab's panes change, for its history.
+const ON_LAYOUT: u32 = 5;
+
+thread_local! {
+    /// Each tab's layout history, by tab id.
+    static HISTORY: RefCell<HashMap<u32, history::Ring>> = RefCell::new(HashMap::new());
+}
+
+/// `layout.history-size`: how many arrangements a tab remembers.
+fn history_size() -> usize {
+    config::get_option(HISTORY_SIZE)
+        .and_then(|v| v.parse().ok())
+        .filter(|n: &usize| *n > 0)
+        .unwrap_or(HISTORY_SIZE_DEFAULT)
+}
+
+fn size_from_wit(size: &WitSize) -> Size {
+    match *size {
+        WitSize::Fraction(f) => Size::Fraction(f),
+        WitSize::Cells(c) => Size::Cells(c),
+    }
+}
+
+/// A snapshot's tree as panes by id. `None` for one that is not a tree of
+/// existing panes, which a snapshot always is.
+fn tree_of(nodes: &[LayoutNode], at: usize, depth: usize) -> Option<Node<u32>> {
+    if depth > 64 {
+        return None;
+    }
+    match &nodes.get(at)?.kind {
+        LayoutNodeKind::Pane(leaf) => match leaf.content {
+            PaneContent::Existing(pane) => Some(Node::Pane {
+                pane,
+                focus: leaf.focus,
+            }),
+            _ => None,
+        },
+        LayoutNodeKind::Split(split) => Some(Node::Split {
+            across: split.orientation == SplitOrientation::Vertical,
+            children: split
+                .children
+                .iter()
+                .map(|&child| {
+                    let child = child as usize;
+                    let size = nodes.get(child)?.size.as_ref().map(size_from_wit);
+                    Some((size, tree_of(nodes, child, depth + 1)?))
+                })
+                .collect::<Option<Vec<_>>>()?,
+        }),
+    }
+}
+
+/// The arrangement `tab` has now, for its history.
+fn entry_of(tab: &TabSnapshot) -> Option<history::Entry> {
+    Some(history::Entry {
+        shape: tab.shape,
+        tree: tree_of(&tab.nodes, 0, 0)?,
+        buffers: tab.panes.iter().map(|p| (p.id, p.buffer)).collect(),
+    })
+}
+
+/// Start every tab's history from what it has now, as the plugin loads.
+fn remember_every_tab() {
+    let Some(snapshot) = host_layout::snapshot() else {
+        return;
+    };
+    let depth = history_size();
+    HISTORY.with(|history| {
+        let mut history = history.borrow_mut();
+        for tab in &snapshot.tabs {
+            if let Some(entry) = entry_of(tab) {
+                history.entry(tab.id).or_default().heard(entry, depth);
+            }
+        }
+    });
+}
+
+/// Tab `tab` changed: its new arrangement joins its history. A tab that
+/// has closed takes its history with it.
+fn heard_layout(tab: u32) {
+    let Some(snapshot) = host_layout::snapshot() else {
+        return;
+    };
+    let depth = history_size();
+    HISTORY.with(|history| {
+        let mut history = history.borrow_mut();
+        history.retain(|id, _| snapshot.tabs.iter().any(|t| t.id == *id));
+        if let Some(entry) = snapshot
+            .tabs
+            .iter()
+            .find(|t| t.id == tab)
+            .and_then(entry_of)
+        {
+            history.entry(tab).or_default().heard(entry, depth);
+        }
+    });
+}
+
+/// Undo (`back`) or redo tab `tab`'s arrangement: apply it again, every
+/// pane still in the tab kept as it is, a pane closed since brought back
+/// with its buffer while that is open. An arrangement nothing is left of, or
+/// one that is the tab as it is, is forgotten and the walk goes on to the
+/// one before it. Only the tab in front is walked: a layout lands there.
+fn walk(tab: u32, back: bool) -> Vec<Effect> {
+    let what = if back { "undo" } else { "redo" };
+    let live = match active_tab() {
+        Ok(live) if live.id == tab => live,
+        Ok(_) => {
+            return vec![echo(
+                EchoLevel::Info,
+                format!("layout: no {what}: that tab is no longer in front"),
+            )];
+        }
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    let Some(now) = entry_of(&live) else {
+        return vec![echo(
+            EchoLevel::Warn,
+            "layout: this tab's panes are not readable",
+        )];
+    };
+    let panes: BTreeSet<u32> = live.panes.iter().map(|p| p.id).collect();
+    // `root-for-buffer` answers for every buffer the editor has open and
+    // for no other, which is the question here.
+    let open = |buffer: u32| project::root_for_buffer(u64::from(buffer)).is_some();
+    let depth = history_size();
+    HISTORY.with(|history| {
+        let mut history = history.borrow_mut();
+        let ring = history.entry(tab).or_default();
+        // A walk made from the tab as it still is never landed; and the tab
+        // as it is may be a change not heard yet, or the last walk landing.
+        ring.forget_walk_from(live.shape);
+        ring.heard(now.clone(), depth);
+        if ring.walking() {
+            return vec![echo(
+                EchoLevel::Info,
+                format!("layout: the last {what} is still landing"),
+            )];
+        }
+        loop {
+            let to = if back {
+                ring.back(now.clone())
+            } else {
+                ring.forward(now.clone())
+            };
+            let Some(to) = to else {
+                return vec![echo(EchoLevel::Info, format!("layout: nothing to {what}"))];
+            };
+            let tree = match history::restore(&to, &panes, open) {
+                Some(tree) if !history::is_unchanged(&tree, &now.tree) => tree,
+                _ => {
+                    ring.discard(back);
+                    continue;
+                }
+            };
+            let mut nodes = Vec::new();
+            flatten(&tree, None, &mut nodes, &mut |leaf| match *leaf {
+                history::Leaf::Existing(pane) => PaneContent::Existing(pane),
+                history::Leaf::Buffer { buffer, .. } => PaneContent::Buffer(BufferRef::Id(buffer)),
+            });
+            ring.applied(to, back, tree, live.shape);
+            return vec![Effect::ApplyLayout(ApplyLayoutPayload {
+                tabs: vec![LayoutTab {
+                    label: live.label.clone(),
+                    nodes,
+                }],
+                target: ApplyTarget::CurrentTab,
+                if_unchanged: Some(TabVersion {
+                    tab: live.id,
+                    shape: live.shape,
+                }),
+            })];
+        }
+    })
+}
+
+/// `:layout-undo` and `:layout-redo` hand the walk to the event handler,
+/// which keeps the history: the command's instance hears no layout change.
+fn ask_walk(back: bool) -> Vec<Effect> {
+    let tab = match active_tab() {
+        Ok(tab) => tab,
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    match host_services::defer(&Job::Walk { tab: tab.id, back }.encode()) {
+        Ok(()) => Vec::new(),
+        Err(why) => vec![echo(EchoLevel::Warn, format!("layout: {why}"))],
     }
 }
 
@@ -1411,6 +1609,8 @@ impl GrammarCallbacks for Component {
             },
             CB_PREV => cycle_step(false),
             CB_RULES => show_rules(),
+            CB_UNDO => ask_walk(true),
+            CB_REDO => ask_walk(false),
             other => return Err(format!("layout: unknown ex-command callback {other}")),
         })
     }
@@ -1656,6 +1856,21 @@ impl Guest for Component {
             CB_RULES,
         );
         grammar::register_ex_command(
+            "layout-undo",
+            "Put this tab's panes back as they were before its last change: shape and \
+             sizes, every pane kept as it is now. `layout.history-size` says how far back.",
+            &spec(Vec::new()),
+            CB_PARSE_NONE,
+            CB_UNDO,
+        );
+        grammar::register_ex_command(
+            "layout-redo",
+            "Redo the arrangement `:layout-undo` last took back, until the tab changes again.",
+            &spec(Vec::new()),
+            CB_PARSE_NONE,
+            CB_REDO,
+        );
+        grammar::register_ex_command(
             "layout-next",
             "Arrange this tab's panes as the next layout in `layout.cycle`, wrapping.",
             &spec(Vec::new()),
@@ -1716,6 +1931,12 @@ impl Guest for Component {
 
     fn register_options() {
         config::register_option(
+            HISTORY_SIZE,
+            OptionType::Integer,
+            &HISTORY_SIZE_DEFAULT.to_string(),
+            "how many arrangements each tab remembers for `:layout-undo`",
+        );
+        config::register_option(
             MAIN_SIZE,
             OptionType::String,
             MAIN_SIZE_DEFAULT,
@@ -1762,6 +1983,7 @@ impl Guest for Component {
         };
         lattice::plugin_host::events::subscribe(&only(EventKind::DocumentOpened, None), ON_OPENED);
         lattice::plugin_host::events::subscribe(&only(EventKind::FilesChanged, None), ON_FILES);
+        lattice::plugin_host::events::subscribe(&only(EventKind::LayoutChanged, None), ON_LAYOUT);
         lattice::plugin_host::events::subscribe(
             &only(
                 EventKind::DocumentSaved,
@@ -1788,6 +2010,10 @@ impl Guest for Component {
             (ON_OPENED, Event::DocumentOpened(opened)) => rules_for_buffer(opened.id),
             (ON_FILES, Event::FilesChanged(paths)) => rules_changed(&paths, false),
             (ON_SAVED, Event::DocumentSaved(saved)) => rules_changed(&[saved.path], true),
+            (ON_LAYOUT, Event::LayoutChanged(tab)) => {
+                heard_layout(tab);
+                return;
+            }
             _ => return,
         };
         if effects.is_empty() {

@@ -90,6 +90,9 @@ pub struct EffectAuthorizer {
     gate: CommandGate,
     /// Which forms the plugin may settle.
     forms: FormScope,
+    /// Set on a post that finishes a command the user ran: see
+    /// [`Self::answering_command`].
+    answering_command: bool,
 }
 
 /// Which forms a plugin may settle: those in a buffer where one of its own
@@ -447,6 +450,7 @@ impl EffectAuthorizer {
                 ..CommandGate::default()
             },
             forms: FormScope::default(),
+            answering_command: false,
         }
     }
 
@@ -462,6 +466,17 @@ impl EffectAuthorizer {
     /// Which forms this plugin may settle. Unset, it may settle none.
     pub fn with_form_scope(mut self, forms: FormScope) -> Self {
         self.forms = forms;
+        self
+    }
+
+    /// Whether these effects finish a command the user ran, handed by the
+    /// plugin to its own event handler (`Event::Deferred { asked }`). Such a
+    /// post may lay out the current tab, as the command could have, provided
+    /// it names the tab as it was read (`if-unchanged`): it lands moments
+    /// after the command, and a tab the user changed meanwhile is refused
+    /// rather than rearranged. Nothing else it posts is held any less.
+    pub fn answering_command(mut self, answering: bool) -> Self {
+        self.answering_command = answering;
         self
     }
 
@@ -659,7 +674,8 @@ impl EffectAuthorizer {
 
     /// A posted `apply-layout`: it must open a new tab, since a layout that
     /// arrives with nothing asked for may not rearrange the panes the user is
-    /// working in; each file pane is held to [`Self::posted_path`]; and a
+    /// working in (one answering the user's command may, under
+    /// `if-unchanged`; see [`Self::answering_command`]); each file pane is held to [`Self::posted_path`]; and a
     /// command pane is refused, since a plugin may not run a command from the
     /// background.
     fn posted_layout(
@@ -668,7 +684,9 @@ impl EffectAuthorizer {
         target: lattice_core::ui::layout::ApplyTarget,
         if_unchanged: Option<lattice_core::ui::layout::TabVersion>,
     ) -> Result<NativeEffect, String> {
-        if target == lattice_core::ui::layout::ApplyTarget::CurrentTab {
+        if target == lattice_core::ui::layout::ApplyTarget::CurrentTab
+            && !(self.answering_command && if_unchanged.is_some())
+        {
             return Err(format!(
                 "{}: refused a layout for the current tab — from the background, a \
                  plugin's layout opens a new tab",
@@ -2037,6 +2055,58 @@ mod tests {
             &auth.restrict_posted(layout_in(PaneContent::Empty, ApplyTarget::CurrentTab)),
         );
         assert!(text.contains("opens a new tab"), "{text}");
+    }
+
+    /// A post answering the user's command may lay out the current tab, but
+    /// only one that names the tab as it read it; and it is held to
+    /// everything else a post is: it still runs no command.
+    #[test]
+    fn a_post_answering_a_command_may_lay_out_the_tab_it_read() {
+        use lattice_core::ui::layout::{
+            ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, TabSpec, TabVersion,
+        };
+        let layout = |content: PaneContent, if_unchanged| NativeEffect::ApplyLayout {
+            if_unchanged,
+            spec: Box::new(LayoutSpec {
+                tabs: vec![TabSpec {
+                    label: None,
+                    root: NodeSpec::Pane(PaneSpec::new(content)),
+                }],
+            }),
+            target: ApplyTarget::CurrentTab,
+        };
+        let read = Some(TabVersion {
+            tab: lattice_core::ui::tab::TabId(1),
+            shape: 9,
+        });
+        let dir = tmp("posted-layout-answering");
+        let answering =
+            EffectAuthorizer::new(&grant(&dir, false), "layout").answering_command(true);
+        let out = answering.restrict_posted(layout(
+            PaneContent::Existing(lattice_core::ui::pane::PaneId(4)),
+            read,
+        ));
+        assert!(matches!(out, NativeEffect::ApplyLayout { .. }), "{out:?}");
+
+        let text = refused_text(&answering.restrict_posted(layout(
+            PaneContent::Existing(lattice_core::ui::pane::PaneId(4)),
+            None,
+        )));
+        assert!(
+            text.contains("opens a new tab"),
+            "without if-unchanged: {text}"
+        );
+        let text = refused_text(
+            &answering.restrict_posted(layout(PaneContent::Command("terminal ls".into()), read)),
+        );
+        assert!(text.contains("may not run a command"), "{text}");
+
+        let alone = EffectAuthorizer::new(&grant(&dir, false), "layout");
+        let text = refused_text(&alone.restrict_posted(layout(
+            PaneContent::Existing(lattice_core::ui::pane::PaneId(4)),
+            read,
+        )));
+        assert!(text.contains("opens a new tab"), "on its own: {text}");
     }
 
     /// The shapes a background open may not take: no path (reload whatever

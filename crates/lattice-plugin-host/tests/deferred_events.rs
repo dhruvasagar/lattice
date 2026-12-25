@@ -30,7 +30,7 @@ fn wasm(path: &'static str) -> Option<&'static str> {
 /// A deferral made from an ex-command, on the sync grammar seam, is
 /// published addressed to the plugin (its job-owner number, which its
 /// events instance shares) rather than to the grammar instance, carrying
-/// the payload as it was handed over.
+/// the payload as it was handed over, and marked as one the user asked for.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_grammar_deferral_is_addressed_to_its_plugin() {
     let Some(wasm) = wasm(env!("MULTISEAM_GUEST_WASM")) else {
@@ -79,9 +79,9 @@ async fn a_grammar_deferral_is_addressed_to_its_plugin() {
         .expect("published")
         .expect("the bus is open");
     assert!(
-        matches!(&event, Event::Deferred { plugin, payload }
+        matches!(&event, Event::Deferred { plugin, payload, asked: true }
             if *plugin == owner && payload == b"save dev"),
-        "addressed to the plugin ({owner}), carrying the payload: {event:?}"
+        "addressed to the plugin ({owner}), carrying the payload, asked: {event:?}"
     );
 }
 
@@ -197,6 +197,7 @@ fn deferred(plugin: u32, payload: &str) -> Event {
     Event::Deferred {
         plugin,
         payload: payload.as_bytes().to_vec(),
+        asked: false,
     }
 }
 

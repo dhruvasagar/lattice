@@ -3935,7 +3935,7 @@ filters on. Each arm pairs 1:1 with an `event` variant arm.
   subprocess's lines.
 - `job-finished` — LH.0: a host job this plugin started has ended, one way or the
   other.
-- `layout-changed` — A tab's panes changed shape or size.
+- `layout-changed` — A tab's panes changed shape or size, or show other buffers.
 - `deferred` — Work this plugin handed itself with `host-services.defer`.
 
 ### record `event-filter`
@@ -4246,11 +4246,12 @@ carry the initial content the native event already clones for observers.
   by the id and already knows what it started; and a new arm per kind
   would be a breaking change to this variant each time the host
   learned to do one more long-running thing.
-- `layout-changed`: `u32` — A tab's panes changed shape or size: a split, a close, a resize, an
-  applied layout. Carries the tab's id. At most one per tab per
-  keystroke; a buffer shown in a pane, the cursor, scrolling, focus
-  and zoom are not changes to a layout, and a new tab is not a change
-  to a tab.
+- `layout-changed`: `u32` — A tab's panes changed shape or size (a split, a close, a resize, an
+  applied layout) or show other buffers. Carries the tab's id. At
+  most one per tab per keystroke, and `layout.snapshot` already has
+  the change, and once for a tab when it opens, with its first
+  arrangement. The cursor, scrolling, focus and zoom are not
+  changes to a layout.
 - `deferred`: `list<u8>` — What this plugin handed itself with `host-services.defer`, as it
   handed it. Only ever this plugin's own: another plugin's is never
   delivered here, and no plugin can publish one.

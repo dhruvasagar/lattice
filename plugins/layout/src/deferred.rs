@@ -37,6 +37,9 @@ pub(crate) enum Job {
     /// Read the placement rules files and publish them, as the plugin
     /// loads: the load itself must not wait on the disk.
     Rules,
+    /// Undo (`back`) or redo tab `tab`'s last arrangement, from the history
+    /// the event handler keeps.
+    Walk { tab: u32, back: bool },
 }
 
 /// One message, and whether it is a warning.
@@ -65,10 +68,12 @@ impl Said {
 const SAVE: &str = "save";
 const DELETE: &str = "delete";
 const RULES: &str = "rules";
+const WALK: &str = "walk";
 
 impl Job {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut fields: Vec<&str> = Vec::new();
+        let tab_text;
         let flag = |on: bool| if on { "1" } else { "0" };
         let done: &[Said] = match self {
             Job::Save {
@@ -89,6 +94,11 @@ impl Job {
             }
             Job::Rules => {
                 fields.push(RULES);
+                &[]
+            }
+            Job::Walk { tab, back } => {
+                tab_text = tab.to_string();
+                fields.extend([WALK, &tab_text, flag(*back)]);
                 &[]
             }
         };
@@ -139,6 +149,10 @@ impl Job {
                 done: Vec::new(),
             },
             RULES => Job::Rules,
+            WALK => Job::Walk {
+                tab: fields.next()?.parse().ok()?,
+                back: flag(fields.next())?,
+            },
             _ => return None,
         };
         let mut said = Vec::new();
@@ -173,7 +187,8 @@ impl Job {
                 done: said,
             },
             Job::Rules if said.is_empty() => Job::Rules,
-            Job::Rules => return None,
+            Job::Walk { tab, back } if said.is_empty() => Job::Walk { tab, back },
+            Job::Rules | Job::Walk { .. } => return None,
         })
     }
 }
@@ -209,6 +224,11 @@ mod tests {
                 done: vec![Said::info("deleted")],
             },
             Job::Rules,
+            Job::Walk { tab: 7, back: true },
+            Job::Walk {
+                tab: u32::MAX,
+                back: false,
+            },
         ];
         for job in jobs {
             assert_eq!(Job::decode(&job.encode()), Some(job));

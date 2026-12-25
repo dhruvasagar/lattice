@@ -700,32 +700,62 @@ impl Editor {
     }
 
     /// Publish `Event::LayoutChanged` for each tab whose panes changed shape
-    /// or size since the last call. Run on the real publish, once per
-    /// outermost dispatch, so a dispatch that splits and then resizes tells
-    /// the tab once, and after the render state is stored, so the snapshot a
-    /// subscriber reads already has the change. One atomic load when no tree changed, which is nearly
-    /// every keystroke.
+    /// or size, or show other buffers, since the last call, and for each tab
+    /// opened since. Run on the real
+    /// publish, once per outermost dispatch, so a dispatch that splits and
+    /// then resizes tells the tab once, and after the render state is
+    /// stored, so the snapshot a subscriber reads already has the change.
+    /// One atomic load and a pointer compare when nothing changed, which is
+    /// nearly every keystroke: the snapshot is rebuilt only when what it
+    /// reads moved, and only then are its panes compared.
     fn publish_layout_changes(&mut self) {
         let now = lattice_core::ui::pane::shape_clock();
-        if now == self.layout_clock_seen {
-            return;
-        }
         let seen = std::mem::replace(&mut self.layout_clock_seen, now);
         let active = self.active_tab;
-        let changed: Vec<u32> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(i, tab)| {
-                let tree = if *i == active {
-                    &*self.pane_tree
-                } else {
-                    &tab.panes
+        let mut changed: Vec<u32> = if now == seen {
+            Vec::new()
+        } else {
+            self.tabs
+                .iter()
+                .enumerate()
+                .filter(|(i, tab)| {
+                    let tree = if *i == active {
+                        &*self.pane_tree
+                    } else {
+                        &tab.panes
+                    };
+                    tree.shape_stamp() > seen
+                })
+                .map(|(_, tab)| tab.id.0)
+                .collect()
+        };
+        let layout = self.render_state.load().layout.clone();
+        let before = std::mem::replace(&mut self.layout_seen, layout.clone());
+        if let (Some(before), Some(after)) = (before, layout)
+            && !std::sync::Arc::ptr_eq(&before, &after)
+        {
+            let shown = |tab: &lattice_core::ui::layout::TabSnapshot| {
+                tab.panes
+                    .iter()
+                    .map(|p| (p.id, p.buffer))
+                    .collect::<Vec<_>>()
+            };
+            for tab in &after.tabs {
+                if changed.contains(&tab.id.0) {
+                    continue;
+                }
+                // A tab the last snapshot did not have is new, and is told
+                // so, for a history to start from its first arrangement: a
+                // new tab's tree carries no stamp, so the clock cannot say.
+                let new = match before.tabs.iter().find(|t| t.id == tab.id) {
+                    Some(old) => shown(old) != shown(tab),
+                    None => true,
                 };
-                tree.shape_stamp() > seen
-            })
-            .map(|(_, tab)| tab.id.0)
-            .collect();
+                if new {
+                    changed.push(tab.id.0);
+                }
+            }
+        }
         for tab in changed {
             self.event_bus.publish(Event::LayoutChanged { tab });
         }

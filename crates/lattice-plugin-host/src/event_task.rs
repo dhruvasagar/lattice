@@ -365,11 +365,16 @@ impl EventActor {
             tracing::warn!(plugin = self.id.0, handler, %error, "event delivery skipped: arm failed");
             return;
         }
+        self.store.data_mut().answering_command =
+            matches!(event, NativeEvent::Deferred { asked: true, .. });
         let __trace_start = std::time::Instant::now();
         let call_result = self
             .bindings
             .call_on_event(&mut self.store, handler, &wit)
             .await;
+        // Whatever the handler did not post, the command's authority ends
+        // with its delivery.
+        self.store.data_mut().answering_command = false;
         match call_result {
             Ok(()) => {
                 // PO.2: record the successful guest-export crossing at Debug

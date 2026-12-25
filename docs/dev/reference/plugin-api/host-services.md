@@ -247,7 +247,10 @@ current call returns. For work a keystroke's command must not do
 itself (writing a file, which can take longer on a slow disk than a
 command's time budget allows, and would hold up the keystroke while
 it did): the command checks what it can, defers the rest, and the
-handler does it and posts what it has to say (`post-effects`).
+handler does it and posts what it has to say (`post-effects`). A
+deferral made from a command, motion or operator is one the user
+asked for, and the handler's first post may finish it in the tab the
+user is in (`post-effects` says how far).
 
 Heard only by a plugin that subscribes to the `deferred` event kind,
 and only by this one: the host addresses it to the plugin, so another
@@ -767,10 +770,19 @@ nothing the plugin could not already read. A posted open needs an
 absolute path and may not be `force`d (a background result does not
 discard unsaved edits); `open-external-uri` takes an absolute path or
 a `file://` URI without percent-escapes, and refuses anything else, a
-web page included. And `confirm`, to ask once before work only the
-job could size (its yes-action passes the same command check as a
-returned one); a dialog raised while the user types takes the next
-key, so post it only as the direct answer to a chord just pressed.
+web page included. `display-buffer` and `apply-layout` are held to
+the same reach for the files they open, and a posted layout runs no
+command pane and opens as a new tab: a layout arriving with nothing
+asked for may not rearrange the panes the user is working in. One
+exception: the first post while handling a deferral the plugin made
+from a command (see `defer`) may lay out the current tab, as the
+command could have, if it names the tab as it read it
+(`if-unchanged`), so a tab changed since is refused, not rearranged.
+`set-placement-rules` is carried too. And `confirm`, to ask once
+before work only the job could size (its yes-action passes the same
+command check as a returned one); a dialog raised while the user
+types takes the next key, so post it only as the direct answer to a
+chord just pressed.
 Anything else is replaced by a warning naming it, and the effects
 after it are dropped.
 

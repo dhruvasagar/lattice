@@ -1330,6 +1330,14 @@ struct PluginState {
     /// everywhere else, including every later `on-event`. See
     /// [`crate::event_task`]'s flush for why the window exists.
     deferred_events: Option<Vec<lattice_protocol::Event>>,
+    /// True while the grammar instance runs a callback (a command, motion,
+    /// operator or action), each of which a user's dispatch started: a
+    /// deferral made then is one the user asked for.
+    in_dispatch: bool,
+    /// True while the events instance handles a deferral the user asked for
+    /// (`Event::Deferred { asked: true }`), until its first post: that post
+    /// carries the command's authority over the current tab.
+    answering_command: bool,
     /// CG.4: the foreground-cancel registry, stamped once per store.
     /// `arm_store` takes the lock once per guest call to refresh
     /// [`Self::cancel_token`]; the epoch callback never touches it.
@@ -1744,6 +1752,7 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
         let event = lattice_protocol::Event::Deferred {
             plugin: ctx.job_owner,
             payload,
+            asked: self.in_dispatch,
         };
         // Inside `register-events` the plugin's own subscription is not on
         // the bus yet: held with the emitted events, and released with them.
@@ -1775,12 +1784,16 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bound_for(&plugin);
+        // One post answers the command: a handler that posts again later is
+        // acting on its own.
+        let answering = std::mem::take(&mut self.answering_command);
         let authorizer = std::sync::Arc::new(
             EffectAuthorizer::new(&self.grant, plugin.clone())
                 .with_option_bound(bound)
                 .with_range_space(self.range_space)
                 .with_command_gate(self.command_gate())
-                .with_form_scope(self.form_scope()),
+                .with_form_scope(self.form_scope())
+                .answering_command(answering),
         );
         let native = grammar_trampoline::effect_from_guest(&authorizer, effects).map_err(|e| {
             tracing::warn!(plugin = %plugin, error = %e, "post-effects: unreadable effect");
@@ -5478,6 +5491,8 @@ impl PluginHost {
             // and closed by its flush. Every other seam publishes straight
             // through, which is what `None` means.
             deferred_events: None,
+            in_dispatch: false,
+            answering_command: false,
             cancel: self.cancel.get().cloned(),
             cancel_token: None,
             epoch_spent: 0,

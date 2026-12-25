@@ -116,6 +116,7 @@ fn label(ev: &Event) -> &'static str {
         Event::JobOutput(_) => "job-output",
         Event::JobFinished(_) => "job-finished",
         Event::LayoutChanged(_) => "layout-changed",
+        Event::Deferred(_) => "deferred",
     }
 }
 
@@ -173,6 +174,10 @@ const HOST_INFO_REQUEST: &str = "/data/host-info-request";
 /// behaviour pays for it.
 const EMIT_AT_REGISTER: &str = "/data/emit-at-register";
 
+/// Present ⇒ hear this plugin's own deferrals (handler 12), recording each
+/// payload. Opt-in, as the others are, so no other test's log grows.
+const HEAR_DEFERRED: &str = "/data/hear-deferred";
+
 impl Guest for Component {
     /// The host calls this once; the guest subscribes through the imported
     /// `events.subscribe` host function.
@@ -209,6 +214,16 @@ impl Guest for Component {
         if std::fs::metadata(EMIT_AT_REGISTER).is_ok() {
             events::subscribe(&kind_filter(EventKind::Plugin), 7);
             host_services::emit_event("fixture/registered", b"1");
+        }
+        if std::fs::metadata(HEAR_DEFERRED).is_ok() {
+            events::subscribe(&kind_filter(EventKind::Deferred), 12);
+            // Before this registration has returned, so before the
+            // subscription above is on the bus.
+            let outcome = match host_services::defer(b"at-register") {
+                Ok(()) => "12:defer:ok".to_string(),
+                Err(e) => format!("12:defer:err({e})"),
+            };
+            record(&outcome);
         }
         if std::fs::metadata(POST_REQUEST).is_ok() {
             events::subscribe(&kind_filter(EventKind::Plugin), 11);
@@ -516,6 +531,16 @@ impl Guest for Component {
                 if p.name == "fixture/post" {
                     post_requested();
                 }
+            }
+            return;
+        }
+        // A deferral, as the plugin handed it to itself.
+        if handler == 12 {
+            match &ev {
+                Event::Deferred(payload) => {
+                    record(&format!("12:deferred:{}", String::from_utf8_lossy(payload)));
+                }
+                _ => record("12:not-a-deferral"),
             }
             return;
         }

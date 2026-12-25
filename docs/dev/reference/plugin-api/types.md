@@ -3881,6 +3881,7 @@ enum event-kind {
     job-output,
     job-finished,
     layout-changed,
+    deferred,
 }
 ```
 
@@ -3926,6 +3927,7 @@ filters on. Each arm pairs 1:1 with an `event` variant arm.
 - `job-finished` — LH.0: a host job this plugin started has ended, one way or the
   other.
 - `layout-changed` — A tab's panes changed shape or size.
+- `deferred` — Work this plugin handed itself with `host-services.defer`.
 
 ### record `event-filter`
 
@@ -4177,6 +4179,7 @@ variant event {
     job-output(event-job-output),
     job-finished(event-job-finished),
     layout-changed(u32),
+    deferred(list<u8>),
 }
 ```
 
@@ -4239,6 +4242,9 @@ carry the initial content the native event already clones for observers.
   keystroke; a buffer shown in a pane, the cursor, scrolling, focus
   and zoom are not changes to a layout, and a new tab is not a change
   to a tab.
+- `deferred`: `list<u8>` — What this plugin handed itself with `host-services.defer`, as it
+  handed it. Only ever this plugin's own: another plugin's is never
+  delivered here, and no plugin can publish one.
 
 ### enum `gutter-diff-kind`
 

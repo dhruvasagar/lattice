@@ -518,6 +518,19 @@ pub enum Event {
         /// closing, as its index would not.
         tab: u32,
     },
+
+    /// Work a plugin handed to itself with `host-services.defer`: from a
+    /// keystroke's command, where it must not block, to its own event
+    /// handler, which runs on its own task. Published only by the host, and
+    /// addressed: the delivery actor drops it at every plugin but the one
+    /// that deferred it, so no plugin can see another's, or forge one.
+    Deferred {
+        /// The job-owner number of the plugin that deferred it: one per
+        /// plugin, shared by all its seam instances, as for a host job.
+        plugin: u32,
+        /// What the plugin handed itself; the host never reads it.
+        payload: Vec<u8>,
+    },
 }
 
 /// MG.41g: how a [`Event::BackgroundTaskFinished`] ended.
@@ -588,6 +601,7 @@ impl Event {
             Event::JobOutput { .. } => EventKind::JobOutput,
             Event::JobFinished { .. } => EventKind::JobFinished,
             Event::LayoutChanged { .. } => EventKind::LayoutChanged,
+            Event::Deferred { .. } => EventKind::Deferred,
         }
     }
 }
@@ -662,6 +676,9 @@ pub enum EventKind {
     JobFinished,
     /// Discriminator for [`Event::LayoutChanged`].
     LayoutChanged,
+    /// Discriminator for [`Event::Deferred`]. Addressed by the delivery
+    /// actor, like [`Self::JobFinished`].
+    Deferred,
 }
 
 /// An edit as actually applied to the buffer (the original `Edit` plus the

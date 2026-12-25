@@ -863,7 +863,8 @@ fn event_path(event: &Event) -> Option<&Path> {
         | Event::JobProgress { .. }
         | Event::JobOutput { .. }
         | Event::JobFinished { .. }
-        | Event::LayoutChanged { .. } => None,
+        | Event::LayoutChanged { .. }
+        | Event::Deferred { .. } => None,
     }
 }
 
@@ -932,7 +933,8 @@ fn event_major_mode(event: &Event) -> Option<&str> {
         | Event::JobProgress { .. }
         | Event::JobOutput { .. }
         | Event::JobFinished { .. }
-        | Event::LayoutChanged { .. } => None,
+        | Event::LayoutChanged { .. }
+        | Event::Deferred { .. } => None,
     }
 }
 

@@ -29,7 +29,7 @@ does — a bounded `walk` covers the fuzzy-finder.
 - [`position`](types.md#record-position) from [`types`](types.md)
 - [`effect`](types.md#variant-effect) from [`types`](types.md)
 
-## Functions (41)
+## Functions (42)
 
 ### `buffer-text`
 
@@ -232,6 +232,38 @@ let outcome = match host_services::data_dir() {
     Some(dir) => host_services::set_executable(&format!("{dir}/tool"))
         .map(|()| dir),
     None => Err("no data dir".to_string()),
+};
+```
+
+### `defer`
+
+```wit
+defer: func(payload: list<u8>) -> result<_, string>
+```
+
+Hand `payload` to this plugin's own event handler: an `on-event` with
+`event.deferred(payload)`, on the plugin's events task, after the
+current call returns. For work a keystroke's command must not do
+itself (writing a file, which can take longer on a slow disk than a
+command's time budget allows, and would hold up the keystroke while
+it did): the command checks what it can, defers the rest, and the
+handler does it and posts what it has to say (`post-effects`).
+
+Heard only by a plugin that subscribes to the `deferred` event kind,
+and only by this one: the host addresses it to the plugin, so another
+plugin never sees it, and no plugin can publish one, so a handler
+acting on its deferrals acts only on its own. The payload is the
+plugin's own bytes; the host does not read them. At most 4 MiB.
+
+`err` for a payload past that, or on a seam with no event bus wired
+(it would never be heard).
+
+**Example — Hand slow work from a keystroke's command to this plugin's own event handler** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let text = match host_services::defer(payload.as_bytes()) {
+    Ok(()) => "deferred".to_string(),
+    Err(e) => format!("error: {e}"),
 };
 ```
 

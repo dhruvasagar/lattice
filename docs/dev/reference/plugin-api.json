@@ -2112,6 +2112,31 @@
           ]
         },
         {
+          "name": "defer",
+          "display_name": "defer",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "payload",
+              "type": "list<u8>"
+            }
+          ],
+          "result": "result<_, string>",
+          "signature": "defer: func(payload: list<u8>) -> result<_, string>",
+          "doc": "Hand `payload` to this plugin's own event handler: an `on-event` with\n`event.deferred(payload)`, on the plugin's events task, after the\ncurrent call returns. For work a keystroke's command must not do\nitself (writing a file, which can take longer on a slow disk than a\ncommand's time budget allows, and would hold up the keystroke while\nit did): the command checks what it can, defers the rest, and the\nhandler does it and posts what it has to say (`post-effects`).\n\nHeard only by a plugin that subscribes to the `deferred` event kind,\nand only by this one: the host addresses it to the plugin, so another\nplugin never sees it, and no plugin can publish one, so a handler\nacting on its deferrals acts only on its own. The payload is the\nplugin's own bytes; the host does not read them. At most 4 MiB.\n\n`err` for a payload past that, or on a seam with no event bus wired\n(it would never be heard).",
+          "examples": [
+            {
+              "id": "multiseam-guest:host-services.defer",
+              "caption": "Hand slow work from a keystroke's command to this plugin's own event handler",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let text = match host_services::defer(payload.as_bytes()) {\n    Ok(()) => \"deferred\".to_string(),\n    Err(e) => format!(\"error: {e}\"),\n};"
+            }
+          ]
+        },
+        {
           "name": "delete-file",
           "display_name": "delete-file",
           "kind": "freestanding",
@@ -11403,7 +11428,7 @@
           "name": "event-kind",
           "kind": "enum",
           "doc": "Mirrors `lattice_protocol::EventKind` — the discriminator a subscription\nfilters on. Each arm pairs 1:1 with an `event` variant arm.",
-          "definition": "enum event-kind {\n    document-opened,\n    document-closed,\n    before-save,\n    document-saved,\n    document-changed,\n    selections-changed,\n    modal-mode-changed,\n    before-quit,\n    option-changed,\n    major-entered,\n    major-exiting,\n    minor-activated,\n    minor-deactivated,\n    plugin,\n    pre-plugin-loaded,\n    plugin-loaded,\n    plugin-unloaded,\n    files-changed,\n    job-progress,\n    job-output,\n    job-finished,\n    layout-changed,\n}",
+          "definition": "enum event-kind {\n    document-opened,\n    document-closed,\n    before-save,\n    document-saved,\n    document-changed,\n    selections-changed,\n    modal-mode-changed,\n    before-quit,\n    option-changed,\n    major-entered,\n    major-exiting,\n    minor-activated,\n    minor-deactivated,\n    plugin,\n    pre-plugin-loaded,\n    plugin-loaded,\n    plugin-unloaded,\n    files-changed,\n    job-progress,\n    job-output,\n    job-finished,\n    layout-changed,\n    deferred,\n}",
           "members": [
             {
               "name": "document-opened",
@@ -11514,6 +11539,11 @@
               "name": "layout-changed",
               "type": null,
               "doc": "A tab's panes changed shape or size."
+            },
+            {
+              "name": "deferred",
+              "type": null,
+              "doc": "Work this plugin handed itself with `host-services.defer`."
             }
           ],
           "examples": []
@@ -11814,7 +11844,7 @@
           "name": "event",
           "kind": "variant",
           "doc": "Mirrors `lattice_protocol::Event` (owned; delivered to `on-event`). Each\nmulti-field arm carries an explicit payload record (the `effect` mirror\nprecedent); ids cross as `u64`, paths as `string` (a non-UTF-8 path is a\ntyped boundary error, never lossy). Text-bearing arms (`document-opened`)\ncarry the initial content the native event already clones for observers.",
-          "definition": "variant event {\n    document-opened(event-document-opened),\n    document-closed(u64),\n    before-save(event-document-path),\n    document-saved(event-document-path),\n    document-changed(event-document-changed),\n    selections-changed(event-selections-changed),\n    modal-mode-changed(event-modal-mode-changed),\n    before-quit,\n    option-changed(event-option-changed),\n    major-entered(event-mode-lifecycle),\n    major-exiting(event-mode-lifecycle),\n    minor-activated(event-mode-lifecycle),\n    minor-deactivated(event-mode-lifecycle),\n    plugin(event-plugin),\n    pre-plugin-loaded(string),\n    plugin-loaded(event-plugin-lifecycle),\n    plugin-unloaded(event-plugin-lifecycle),\n    files-changed(list<string>),\n    job-progress(event-job-progress),\n    job-output(event-job-output),\n    job-finished(event-job-finished),\n    layout-changed(u32),\n}",
+          "definition": "variant event {\n    document-opened(event-document-opened),\n    document-closed(u64),\n    before-save(event-document-path),\n    document-saved(event-document-path),\n    document-changed(event-document-changed),\n    selections-changed(event-selections-changed),\n    modal-mode-changed(event-modal-mode-changed),\n    before-quit,\n    option-changed(event-option-changed),\n    major-entered(event-mode-lifecycle),\n    major-exiting(event-mode-lifecycle),\n    minor-activated(event-mode-lifecycle),\n    minor-deactivated(event-mode-lifecycle),\n    plugin(event-plugin),\n    pre-plugin-loaded(string),\n    plugin-loaded(event-plugin-lifecycle),\n    plugin-unloaded(event-plugin-lifecycle),\n    files-changed(list<string>),\n    job-progress(event-job-progress),\n    job-output(event-job-output),\n    job-finished(event-job-finished),\n    layout-changed(u32),\n    deferred(list<u8>),\n}",
           "members": [
             {
               "name": "document-opened",
@@ -11925,6 +11955,11 @@
               "name": "layout-changed",
               "type": "u32",
               "doc": "A tab's panes changed shape or size: a split, a close, a resize, an\napplied layout. Carries the tab's id. At most one per tab per\nkeystroke; a buffer shown in a pane, the cursor, scrolling, focus\nand zoom are not changes to a layout, and a new tab is not a change\nto a tab."
+            },
+            {
+              "name": "deferred",
+              "type": "list<u8>",
+              "doc": "What this plugin handed itself with `host-services.defer`, as it\nhanded it. Only ever this plugin's own: another plugin's is never\ndelivered here, and no plugin can publish one."
             }
           ],
           "examples": []

@@ -235,6 +235,14 @@ impl Guest for Component {
             &spec(),
             55,
         );
+        // Defer work from the sync grammar seam. Args `"<payload>"`; echoes
+        // `deferred` or the host's error text.
+        grammar::register_action(
+            "multiseam-defer",
+            "hand work to this plugin's own event handler",
+            &spec(),
+            57,
+        );
         // Make a directory from the sync grammar seam. Args `"<dir>"`;
         // echoes `made` or the host's error text.
         grammar::register_action(
@@ -790,6 +798,24 @@ impl GrammarCallbacks for Component {
                         .filter_map(|p| p.rsplit(['/', '\\']).next())
                         .collect::<Vec<_>>()
                         .join(","),
+                    Err(e) => format!("error: {e}"),
+                };
+                // @end-example
+                Ok(vec![Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text,
+                })])
+            }
+            57 => {
+                let payload = match &ctx.args {
+                    Args::String(s) => s.clone(),
+                    other => {
+                        return Err(format!("multiseam: defer wants a payload, got {other:?}"));
+                    }
+                };
+                // @example host-services.defer: Hand slow work from a keystroke's command to this plugin's own event handler
+                let text = match host_services::defer(payload.as_bytes()) {
+                    Ok(()) => "deferred".to_string(),
                     Err(e) => format!("error: {e}"),
                 };
                 // @end-example

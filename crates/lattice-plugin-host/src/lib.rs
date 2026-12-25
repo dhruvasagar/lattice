@@ -603,6 +603,9 @@ fn epoch_budget_exceeded(started: Option<std::time::Instant>, deadline_ms: u64) 
     started.elapsed() >= std::time::Duration::from_millis(deadline_ms)
 }
 
+/// The most bytes one `host-services.defer` carries.
+const DEFER_LIMIT: usize = 4 * 1024 * 1024;
+
 /// Marker in the trap message for a call stopped by `<C-g>` (CG.4).
 ///
 /// A string rather than a typed error because it has to survive
@@ -1320,13 +1323,13 @@ struct PluginState {
     /// OB.3c: which plugin registered each mode, shared by every store of
     /// every plugin ([`PluginHost::mode_owners`]).
     mode_owners: ModeOwnersHandle,
-    /// PH7.8c: events emitted while `register-events` is still running, held
-    /// until this plugin's subscriptions are on the bus.
+    /// PH7.8c: events emitted (or deferred) while `register-events` is still
+    /// running, held until this plugin's subscriptions are on the bus.
     ///
     /// `Some(_)` only inside that window; `None` — publish straight through —
     /// everywhere else, including every later `on-event`. See
     /// [`crate::event_task`]'s flush for why the window exists.
-    deferred_events: Option<Vec<(String, Vec<u8>)>>,
+    deferred_events: Option<Vec<lattice_protocol::Event>>,
     /// CG.4: the foreground-cancel registry, stamped once per store.
     /// `arm_store` takes the lock once per guest call to refresh
     /// [`Self::cancel_token`]; the epoch callback never touches it.
@@ -1709,7 +1712,7 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
         // the guest that asked. Hold it; the spawn flushes once the
         // subscriptions are wired.
         if let Some(pending) = self.deferred_events.as_mut() {
-            pending.push((name, payload));
+            pending.push(lattice_protocol::Event::Plugin { name, payload });
             return;
         }
         match &self.event_emit {
@@ -1721,6 +1724,34 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
                 );
             }
         }
+    }
+
+    /// `defer`: publish this plugin's own `Event::Deferred`, addressed by its
+    /// job-owner number, which every seam instance of it shares, so the
+    /// events instance hears what the grammar instance deferred.
+    fn defer(&mut self, payload: Vec<u8>) -> Result<(), String> {
+        if payload.len() > DEFER_LIMIT {
+            return Err(format!(
+                "defer refused: {} bytes is more than the {DEFER_LIMIT} a deferral carries",
+                payload.len()
+            ));
+        }
+        let Some(ctx) = &self.event_emit else {
+            return Err(
+                "defer refused: this seam has no event bus, so nothing would hear it".to_string(),
+            );
+        };
+        let event = lattice_protocol::Event::Deferred {
+            plugin: ctx.job_owner,
+            payload,
+        };
+        // Inside `register-events` the plugin's own subscription is not on
+        // the bus yet: held with the emitted events, and released with them.
+        match self.deferred_events.as_mut() {
+            Some(pending) => pending.push(event),
+            None => ctx.bus.publish(event),
+        }
+        Ok(())
     }
 
     /// OB.3 `post-effects`: effects from a seam that cannot return them,

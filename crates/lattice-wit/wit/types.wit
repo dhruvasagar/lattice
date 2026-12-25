@@ -2390,6 +2390,8 @@ interface types {
         job-finished,
         /// A tab's panes changed shape or size.
         layout-changed,
+        /// Work this plugin handed itself with `host-services.defer`.
+        deferred,
     }
 
     /// Mirrors `lattice_runtime::EventFilter` — the DECLARATIVE subset a plugin
@@ -2488,6 +2490,10 @@ interface types {
         /// and zoom are not changes to a layout, and a new tab is not a change
         /// to a tab.
         layout-changed(u32),
+        /// What this plugin handed itself with `host-services.defer`, as it
+        /// handed it. Only ever this plugin's own: another plugin's is never
+        /// delivered here, and no plugin can publish one.
+        deferred(list<u8>),
     }
 
     /// `event.job-progress` payload (LH.0).

@@ -332,9 +332,13 @@ impl EventActor {
         // PLUGIN, not to this instance (LH.0.7): the job may have been
         // started by the plugin's grammar instance, from an ex-command, and
         // this is the instance that has an `on-event` to hear about it.
+        // A deferral is addressed the same way, and for more than privacy:
+        // what a plugin hands itself, it acts on, so one delivered to another
+        // plugin's handler would be that plugin's request forged.
         if let NativeEvent::JobProgress { plugin, .. }
         | NativeEvent::JobOutput { plugin, .. }
-        | NativeEvent::JobFinished { plugin, .. } = &event
+        | NativeEvent::JobFinished { plugin, .. }
+        | NativeEvent::Deferred { plugin, .. } = &event
             && Some(*plugin) != self.store.data().event_emit.as_ref().map(|c| c.job_owner)
         {
             return;
@@ -614,8 +618,8 @@ impl PluginHost {
                 count = deferred.len(),
                 "releasing events emitted during register-events"
             );
-            for (name, payload) in deferred {
-                crate::host_services::emit_plugin_event(bus, name, payload);
+            for event in deferred {
+                bus.publish(event);
             }
         }
         // LH.0: and start the jobs it asked for from there, for the same

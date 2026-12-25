@@ -49840,20 +49840,43 @@ fn should_adopt_owner_write(
 /// time. The two are inverses by construction, which is what makes the
 /// round trip exact rather than approximate.
 ///
-/// Extra values beyond the schema are dropped rather than positioned
-/// arbitrarily: a caller passing more than the action declares has a
-/// bug, and silently binding them to the wrong names would be worse
-/// than losing them.
+/// A single `String` or `Char` is the one-value list it stands for: the
+/// first slot. Extra values beyond the schema are dropped rather than
+/// positioned arbitrarily, and so are opaque `Bytes`, which no slot can
+/// hold: a caller passing either has a bug, binding them to the wrong
+/// names would be worse than losing them, and the loss is logged so the
+/// yes-action's missing argument has a cause to find.
 pub(crate) fn seed_transient_state(
     schema: &[lattice_grammar::ArgSpec],
     args: &lattice_grammar::Args,
 ) -> lattice_picker::TransientState {
-    use lattice_grammar::ArgValue;
+    use lattice_grammar::{ArgValue, Args};
 
     let mut state = lattice_picker::TransientState::new();
-    let Some(list) = args.as_list() else {
-        return state;
+    let one;
+    let list: &[ArgValue] = match args {
+        Args::None => return state,
+        Args::List(list) => list,
+        Args::String(s) => {
+            one = [ArgValue::String(s.clone())];
+            &one
+        }
+        Args::Char(c) => {
+            one = [ArgValue::String(c.to_string())];
+            &one
+        }
+        Args::Bytes(_) => {
+            tracing::warn!("confirm: byte arguments cannot be carried to the yes-action; dropped");
+            return state;
+        }
     };
+    if list.len() > schema.len() {
+        tracing::warn!(
+            carried = list.len(),
+            declared = schema.len(),
+            "confirm: more arguments than the yes-action declares; the extra are dropped"
+        );
+    }
     for (spec, value) in schema.iter().zip(list.iter()) {
         let carried = match value {
             ArgValue::Bool(b) => lattice_picker::TransientValue::Bool(*b),
@@ -63301,6 +63324,28 @@ mod tests {
             "a packed batch must arrive byte-identical — a mangled separator \
              would split a path in two and act on neither"
         );
+    }
+
+    /// A confirm carrying one plain string reaches the yes-action as the
+    /// one-value list it means, rather than as nothing.
+    #[test]
+    fn a_single_string_seeds_the_first_slot() {
+        use lattice_grammar::{ArgKind, ArgSpec, ArgValue, Args};
+
+        let schema = vec![ArgSpec::optional("path", ArgKind::String, "path")];
+        let seeded = seed_transient_state(&schema, &Args::String("/x/dev.toml".to_string()));
+        assert_eq!(
+            format!("{:?}", project_transient_state(&schema, &seeded)),
+            format!(
+                "{:?}",
+                Args::List(vec![ArgValue::String("/x/dev.toml".to_string())])
+            )
+        );
+        let seeded = seed_transient_state(&schema, &Args::Char('q'));
+        assert!(matches!(
+            seeded.get("path"),
+            Some(lattice_picker::TransientValue::String(s)) if s == "q"
+        ));
     }
 
     /// Values beyond the schema are dropped rather than bound to

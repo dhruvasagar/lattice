@@ -29,7 +29,7 @@ does — a bounded `walk` covers the fuzzy-finder.
 - [`position`](types.md#record-position) from [`types`](types.md)
 - [`effect`](types.md#variant-effect) from [`types`](types.md)
 
-## Functions (40)
+## Functions (41)
 
 ### `buffer-text`
 
@@ -545,6 +545,33 @@ Ok(vec![Effect::Echo(EchoPayload {
     level: EchoLevel::Info,
     text: format!("{offset}:{utc}"),
 })])
+```
+
+### `make-dir`
+
+```wit
+make-dir: func(path: string) -> result<_, string>
+```
+
+Make the directory `path`, and any missing directories on the way to
+it: what `write-file` will not do, for a plugin that saves into a
+directory of its own that may not be there yet (its layouts, its
+templates).
+
+Gated on **`fs:write`** for `path` itself, compared as it resolves:
+a directory on the way that is a symbolic link leading out of the grant
+is refused. `path` must be absolute, with no `..`. The missing
+directories above a granted one are made too (`{project}/.lattice` for
+a grant of `{project}/.lattice/layouts`). A directory already there is
+`ok`; a file there is `err`.
+
+**Example — Make a directory of the plugin's own before saving into it** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let text = match host_services::make_dir(&dir) {
+    Ok(()) => "made".to_string(),
+    Err(e) => format!("error: {e}"),
+};
 ```
 
 ### `new-uuid`

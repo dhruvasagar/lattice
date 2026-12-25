@@ -2326,6 +2326,31 @@
           ]
         },
         {
+          "name": "make-dir",
+          "display_name": "make-dir",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "path",
+              "type": "string"
+            }
+          ],
+          "result": "result<_, string>",
+          "signature": "make-dir: func(path: string) -> result<_, string>",
+          "doc": "Make the directory `path`, and any missing directories on the way to\nit: what `write-file` will not do, for a plugin that saves into a\ndirectory of its own that may not be there yet (its layouts, its\ntemplates).\n\nGated on **`fs:write`** for `path` itself, compared as it resolves:\na directory on the way that is a symbolic link leading out of the grant\nis refused. `path` must be absolute, with no `..`. The missing\ndirectories above a granted one are made too (`{project}/.lattice` for\na grant of `{project}/.lattice/layouts`). A directory already there is\n`ok`; a file there is `err`.",
+          "examples": [
+            {
+              "id": "multiseam-guest:host-services.make-dir",
+              "caption": "Make a directory of the plugin's own before saving into it",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let text = match host_services::make_dir(&dir) {\n    Ok(()) => \"made\".to_string(),\n    Err(e) => format!(\"error: {e}\"),\n};"
+            }
+          ]
+        },
+        {
           "name": "new-uuid",
           "display_name": "new-uuid",
           "kind": "freestanding",

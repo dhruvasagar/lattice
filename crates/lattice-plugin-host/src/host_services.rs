@@ -215,7 +215,12 @@ pub fn grant_permits_read(grant: &CapabilityGrant, file: &Path) -> bool {
 /// canonicalized when it exists, so a symlink under a writable prefix that
 /// points outside it is refused.
 pub fn grant_permits_write(grant: &CapabilityGrant, file: &Path) -> bool {
-    let writable = CapabilityGrant {
+    grant_permits_read(&writable_part(grant), file)
+}
+
+/// The part of `grant` that may be written.
+fn writable_part(grant: &CapabilityGrant) -> CapabilityGrant {
+    CapabilityGrant {
         fs: grant.fs.iter().filter(|g| g.write).cloned().collect(),
         // Writable by construction: WASI mounts it read-write.
         data_dir: grant.data_dir.clone(),
@@ -227,8 +232,47 @@ pub fn grant_permits_write(grant: &CapabilityGrant, file: &Path) -> bool {
             .collect(),
         projects: grant.projects.clone(),
         ..Default::default()
-    };
-    grant_permits_read(&writable, file)
+    }
+}
+
+/// Capability-gated directory creation, missing ancestors included.
+///
+/// Gated on the directory itself, as it resolves: [`grant_permits_walk`]
+/// canonicalizes the deepest part of the path that exists, so a linked
+/// directory on the way that leads out of the grant is refused before
+/// anything is made.
+///
+/// **`..` is refused, not resolved, and so is a relative path.** The gate
+/// compares the unresolved tail with `..` applied on paper, but
+/// `create_dir_all` makes every directory the raw path names: granted `g`,
+/// `evil/../g/x` compares as `g/x` and makes `evil`; `g/new/../link/sub`
+/// never follows `link` in the gate and makes `sub` wherever it leads. A
+/// path with no `..` has a tail that is exactly what gets made.
+pub(crate) fn make_dir_within_grant(grant: &CapabilityGrant, path: &str) -> Result<(), String> {
+    let dir = PathBuf::from(path);
+    if !dir.is_absolute()
+        || dir
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "fs make-dir refused: '{path}' is not an absolute path without `..`"
+        ));
+    }
+    if !grant_permits_walk(&writable_part(grant), &dir) {
+        tracing::info!(
+            path = %dir.display(),
+            "host-services make-dir denied: outside the plugin's writable fs grant"
+        );
+        return Err(format!(
+            "fs make-dir denied: '{path}' is outside the plugin's writable paths{}",
+            project_hint(grant, &dir)
+        ));
+    }
+    if dir.is_file() {
+        return Err(format!("fs make-dir refused: '{path}' is a file"));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("fs make-dir failed: '{path}': {e}"))
 }
 
 /// CD.3: capability-gated file delete (host-side, §5) — [`read_within_grant`]'s

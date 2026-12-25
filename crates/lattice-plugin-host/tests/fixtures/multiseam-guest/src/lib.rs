@@ -235,6 +235,14 @@ impl Guest for Component {
             &spec(),
             55,
         );
+        // Make a directory from the sync grammar seam. Args `"<dir>"`;
+        // echoes `made` or the host's error text.
+        grammar::register_action(
+            "multiseam-make-dir",
+            "make a directory from the sync grammar seam",
+            &spec(),
+            56,
+        );
         // Write a file from the sync grammar seam. Args `"<path>\n<text>"`;
         // echoes `wrote` or the host's error text.
         grammar::register_action(
@@ -782,6 +790,24 @@ impl GrammarCallbacks for Component {
                         .filter_map(|p| p.rsplit(['/', '\\']).next())
                         .collect::<Vec<_>>()
                         .join(","),
+                    Err(e) => format!("error: {e}"),
+                };
+                // @end-example
+                Ok(vec![Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text,
+                })])
+            }
+            56 => {
+                let dir = match &ctx.args {
+                    Args::String(s) => s.clone(),
+                    other => {
+                        return Err(format!("multiseam: make-dir wants a path, got {other:?}"));
+                    }
+                };
+                // @example host-services.make-dir: Make a directory of the plugin's own before saving into it
+                let text = match host_services::make_dir(&dir) {
+                    Ok(()) => "made".to_string(),
                     Err(e) => format!("error: {e}"),
                 };
                 // @end-example

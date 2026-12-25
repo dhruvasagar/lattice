@@ -195,6 +195,68 @@ fn list_dir_names_a_directorys_own_files() {
     assert_eq!(text, expected);
 }
 
+/// `make-dir` makes a directory and the ones on the way to it inside the
+/// grant, is `ok` for one already there, and refuses a path outside the
+/// grant, a file, a linked directory that leads out of the grant, and a
+/// `..` that would make a directory outside it on the way.
+#[test]
+fn make_dir_makes_a_directory_within_the_grant_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let granted = dir.path().join("lattice");
+    std::fs::create_dir_all(&granted).unwrap();
+    let caps = || writable(&granted.join(".lattice").join("layouts"));
+    let target = granted.join(".lattice").join("layouts");
+    let Some(text) = run_via_guest("multiseam-make-dir", caps(), &target) else {
+        eprintln!("SKIP: multiseam fixture not built");
+        return;
+    };
+    assert_eq!(text, "made");
+    assert!(target.is_dir());
+    assert_eq!(
+        run_via_guest("multiseam-make-dir", caps(), &target).unwrap(),
+        "made"
+    );
+
+    let outside = run_via_guest("multiseam-make-dir", caps(), &granted.join("other")).unwrap();
+    assert!(
+        outside.starts_with("error: fs make-dir denied"),
+        "{outside}"
+    );
+    assert!(!granted.join("other").exists());
+
+    // Compares as inside the grant, and would make `evil` on the way.
+    let dotted = granted
+        .join("evil")
+        .join("..")
+        .join(".lattice")
+        .join("layouts")
+        .join("x");
+    let text = run_via_guest("multiseam-make-dir", caps(), &dotted).unwrap();
+    assert!(text.starts_with("error: fs make-dir refused"), "{text}");
+    assert!(!granted.join("evil").exists());
+
+    std::fs::write(target.join("f"), "").unwrap();
+    let file = run_via_guest("multiseam-make-dir", caps(), &target.join("f")).unwrap();
+    assert!(file.starts_with("error: fs make-dir refused"), "{file}");
+
+    #[cfg(unix)]
+    {
+        let away = dir.path().join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        let linked = granted.join("linked");
+        std::os::unix::fs::symlink(&away, &linked).unwrap();
+        let caps = vec![Capability::FsWrite(granted.clone())];
+        let text = run_via_guest("multiseam-make-dir", caps.clone(), &linked.join("sub")).unwrap();
+        assert!(text.starts_with("error: fs make-dir denied"), "{text}");
+        // The link behind a `..`, which the gate never follows.
+        let behind = granted.join("new").join("..").join("linked").join("sub");
+        let text = run_via_guest("multiseam-make-dir", caps, &behind).unwrap();
+        assert!(text.starts_with("error: fs make-dir refused"), "{text}");
+        assert!(!away.join("sub").exists());
+        assert!(!granted.join("new").exists());
+    }
+}
+
 /// A directory that is not there holds no files; one outside the grant is
 /// refused, whether or not it exists.
 #[test]

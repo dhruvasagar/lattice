@@ -1623,6 +1623,12 @@ impl crate::lattice::plugin_host::host_services::Host for PluginState {
         host_services::list_within_grant(&self.grant, &dir)
     }
 
+    /// `make-dir`: a directory and its missing ancestors, gated on the
+    /// writable grant. Gate + logic in [`host_services::make_dir_within_grant`].
+    fn make_dir(&mut self, path: String) -> Result<(), String> {
+        host_services::make_dir_within_grant(&self.grant, &path)
+    }
+
     /// OC.5a `read-file`: the read that works on every seam, including the
     /// synchronous grammar dispatch path where the guest's own WASI view
     /// panics rather than reads. Gate + logic in

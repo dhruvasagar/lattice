@@ -298,6 +298,19 @@ interface host-services {
     /// after a write sees the write) and needs no grant query first.
     write-file: func(path: string, text: string) -> result<_, string>;
 
+    /// Make the directory `path`, and any missing directories on the way to
+    /// it: what `write-file` will not do, for a plugin that saves into a
+    /// directory of its own that may not be there yet (its layouts, its
+    /// templates).
+    ///
+    /// Gated on **`fs:write`** for `path` itself, compared as it resolves:
+    /// a directory on the way that is a symbolic link leading out of the grant
+    /// is refused. `path` must be absolute, with no `..`. The missing
+    /// directories above a granted one are made too (`{project}/.lattice` for
+    /// a grant of `{project}/.lattice/layouts`). A directory already there is
+    /// `ok`; a file there is `err`.
+    make-dir: func(path: string) -> result<_, string>;
+
     /// CD.3b: would an `effect.write-to-file` of `path` from this plugin land?
     ///
     /// The same grant test the boundary applies to a returned write, and the

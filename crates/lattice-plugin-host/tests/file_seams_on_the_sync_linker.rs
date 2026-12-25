@@ -257,6 +257,30 @@ fn make_dir_makes_a_directory_within_the_grant_only() {
     }
 }
 
+/// A granted directory that is not there yet, under a linked one (a
+/// `~/.config` linked into a dotfiles checkout, macOS's `/var`), is still
+/// the granted directory: listed as empty, and made by `make-dir`, rather
+/// than refused because the grant compared unresolved and the path
+/// resolved.
+#[cfg(unix)]
+#[test]
+fn a_missing_grant_under_a_linked_directory_is_still_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("dotfiles");
+    std::fs::create_dir_all(&real).unwrap();
+    let config = dir.path().join("config");
+    std::os::unix::fs::symlink(&real, &config).unwrap();
+    let layouts = config.join("layouts");
+    let Some(text) = list_via_guest(vec![Capability::FsRead(layouts.clone())], &layouts) else {
+        eprintln!("SKIP: multiseam fixture not built");
+        return;
+    };
+    assert_eq!(text, "");
+    let text = run_via_guest("multiseam-make-dir", writable(&layouts), &layouts).unwrap();
+    assert_eq!(text, "made");
+    assert!(real.join("layouts").is_dir());
+}
+
 /// A directory that is not there holds no files; one outside the grant is
 /// refused, whether or not it exists.
 #[test]

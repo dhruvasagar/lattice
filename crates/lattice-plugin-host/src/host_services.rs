@@ -149,9 +149,10 @@ pub(crate) fn grant_permits_walk(grant: &CapabilityGrant, root: &Path) -> bool {
     // synced folder — and `delete-file` then refused to discard a capture
     // draft that had never been saved (CD.6).
     let canon_root = crate::effect_authorizer::resolve_for_compare(root);
+    // The prefix resolves the same way, so a granted directory that is not
+    // there yet, under a linked one, compares in the terms the path does.
     let within = |prefix: &Path| {
-        let canon_prefix = std::fs::canonicalize(prefix).unwrap_or_else(|_| prefix.to_path_buf());
-        canon_root.starts_with(&canon_prefix)
+        canon_root.starts_with(crate::effect_authorizer::resolve_for_compare(prefix))
     };
     // LH.0.6: the plugin's own data dir is always within reach — it is
     // mounted writable for the guest already (see `CapabilityGrant::data_dir`).

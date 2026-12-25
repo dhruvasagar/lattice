@@ -702,7 +702,8 @@ impl Editor {
     /// Publish `Event::LayoutChanged` for each tab whose panes changed shape
     /// or size since the last call. Run on the real publish, once per
     /// outermost dispatch, so a dispatch that splits and then resizes tells
-    /// the tab once. One atomic load when no tree changed, which is nearly
+    /// the tab once, and after the render state is stored, so the snapshot a
+    /// subscriber reads already has the change. One atomic load when no tree changed, which is nearly
     /// every keystroke.
     fn publish_layout_changes(&mut self) {
         let now = lattice_core::ui::pane::shape_clock();
@@ -2407,7 +2408,6 @@ impl Editor {
             c.publish_pending = false;
             c.published += 1;
         }
-        self.publish_layout_changes();
         // L4a.2: recompute the inline cursor-line diagnostic gate
         // before `build_render_state` reads `inline_diag_visible` /
         // `inline_diag_line` to emit the summary. Runs on the real
@@ -2477,6 +2477,10 @@ impl Editor {
         // at the tail to decide whether the off-keystroke arms paint.
         let paint_revision = next.paint_revision;
         self.render_state.store(std::sync::Arc::new(next));
+        // After the store: a handler that reads `layout.snapshot` on hearing
+        // the change must find it there, and it runs on its own task, so it
+        // may read before this publish returns.
+        self.publish_layout_changes();
         // Phase 5.8.AF.5 / Slice X2: wake the overlay worker.
         // `Notify::notify_one` is "permit-style" — if no one is
         // waiting, it stores a permit so the next `notified().await`

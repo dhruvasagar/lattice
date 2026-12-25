@@ -408,7 +408,11 @@ per dispatch. Not fired for a buffer switch inside a pane (pane-buffer
 history's business), for scroll, for focus moving between panes or for zoom,
 which leaves the tree as it is. Its consumer is layout history (§9). The
 payload is the tab's stable `TabId`, which outlives the tabs before it
-closing, as an index would not. A new tab is not a change to a tab.
+closing, as an index would not. A new tab is not a change to a tab. It is
+published after the render state it describes is stored, so a handler that
+reads `layout.snapshot` on hearing it, on its own task and possibly before
+the publish returns, finds the new arrangement there and not the one
+before.
 
 How it stays off the keystroke's cost: every `PaneTree` mutation that changes
 shape or a size stamps the tree from one process-wide counter

@@ -165,3 +165,36 @@ fn a_change_in_another_tab_names_it() {
     e.publish_render_state();
     assert_eq!(changed(&mut rx), vec![first]);
 }
+
+/// A handler that reads `layout.snapshot` on hearing the event sees the
+/// change it announces: the snapshot is published before the event. A
+/// plugin's sink runs inside the publish, so this reads at the exact moment
+/// a handler on another task could first look.
+#[test]
+fn the_snapshot_already_has_the_change_it_announces() {
+    let (mut e, _rx) = editor();
+    let query = e
+        .services
+        .get::<lattice_mode::LayoutQueryHandle>()
+        .expect("LayoutQueryHandle must be registered")
+        .clone();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    e.event_bus.subscribe(
+        EventFilter::kinds(vec![EventKind::LayoutChanged]),
+        SubscriptionTarget::Plugin {
+            plugin: 1,
+            handler: 1,
+            sink: std::sync::Arc::new(move |_event, _ack| {
+                let panes = query
+                    .snapshot()
+                    .map_or(0, |s| s.tabs[s.active_tab].panes.len());
+                record.lock().unwrap().push(panes);
+                true
+            }),
+        },
+    );
+    press(&mut e, "<C-w>v");
+    press(&mut e, "<C-w>s");
+    assert_eq!(*seen.lock().unwrap(), vec![2, 3]);
+}

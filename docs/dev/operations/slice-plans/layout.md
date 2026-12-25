@@ -22,7 +22,11 @@ would notice it.
 | LY.3 | Pinned sizes | core, both peers verified | ✅ |
 | LY.4 | Apply + snapshot | host | ✅ |
 | LY.4c | Command panes fill their own pane: host-applied opens | host, both peers | ✅ |
-| LY.4b | Open files off the actor (`:e`, layouts, session restore) | host | 📝 |
+| LY.4b.1 | `Document::fill`: a document's text arrives whole | core, runtime | ✅ |
+| LY.4b.2 | Read off the actor with a bounded wait; the loading buffer and its fill | host | 📝 |
+| LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | 📝 |
+| LY.4b.4 | Layouts read their files at once, under one deadline | host | 📝 |
+| LY.4b.5 | `:e!` re-reads in place | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
@@ -174,8 +178,37 @@ before it is built.
 
 Design note drafted 2026-12-25: `docs/dev/architecture/async-open.md`, three
 options. It recommends a buffer that loads, shown only if the read outlasts a
-frame, which removes the landing race by construction. Waiting on Dhruva's
-choice.
+frame, which removes the landing race by construction.
+
+**Decided 2026-12-25:** Dhruva chose (C). The grace period is an 8 ms
+bounded wait on the actor (design note §6, which says why it is not a
+timer). Carved into five slices:
+
+- **LY.4b.1:** `lattice_core::Document::fill(loaded)` takes a document read
+  elsewhere as this one's content. It keeps the id, moves both versions
+  forward, and leaves the document clean with no undo. Also
+  `DocumentHandle::fill` through the actor, so a large rope is moved, not
+  rebuilt.
+  **Landed 2026-12-25.** Review: an undo group opened before the fill (an
+  `i` on the loading buffer) was dropped by it, so each keystroke after
+  became its own undo step; the group now carries over. The doc names the
+  caller's contract: no edit or save until the fill.
+- **LY.4b.2:** `open_fresh_into_active_slot` reads on a blocking thread and
+  waits up to the grace, then either finishes as today or shows a loading
+  buffer: read-only, `:w` refused, a headerline, no major. The fill is
+  drained from `run_tick_pending` with the editor woken by the reader. A
+  failed read closes the buffer and echoes. The test-only
+  `deterministic-open` feature. Bench: the actor's time on a cold, large
+  open.
+- **LY.4b.3:** `land_cursor_at` on a loading buffer holds the position for
+  the fill. Minor activations asked for on it (`open_buffer_at`'s
+  `activate_minor`) are deferred to the fill. Covers `:e +N`, pickers, links
+  and language-server jumps.
+- **LY.4b.4:** `apply_layout` starts every `file` leaf's read before
+  building the tree, and each open waits on the one shared deadline.
+  Placement-chosen opens already go through `do_edit`; a test pins that.
+- **LY.4b.5:** `:e!` re-reads into the same buffer through `fill`, marked
+  loading meanwhile, instead of a fresh buffer and id.
 
 ## LY.5a — One placement vocabulary, one entry point, rule table
 

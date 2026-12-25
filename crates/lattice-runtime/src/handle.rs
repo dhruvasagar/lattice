@@ -269,6 +269,17 @@ impl RopeDocumentHandle {
         self.send(|reply| ActorMsg::MarkClean { reply })
     }
 
+    /// Give the document the content of `loaded`, a document read on
+    /// another thread. See [`lattice_core::Document::fill`]: the buffer keeps
+    /// its id, its versions move on, and it is clean. The document is moved
+    /// through the mailbox, so its rope is never rebuilt.
+    pub fn fill(&self, loaded: lattice_core::Document) -> Pending<()> {
+        self.send(|reply| ActorMsg::Fill {
+            loaded: Box::new(loaded),
+            reply,
+        })
+    }
+
     pub fn save_as(&self, path: PathBuf) -> Pending<()> {
         self.send(|reply| ActorMsg::SaveAs { path, reply })
     }

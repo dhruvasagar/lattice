@@ -1,7 +1,8 @@
 # Opening files off the actor
 
-**Status:** design note, not built. Decision pending (§5). Slice:
-`LY.4b` in `docs/dev/operations/slice-plans/layout.md`.
+**Status:** decided 2026-12-25: option (C), with the grace period as a
+bounded wait (§6). Slices `LY.4b.1`–`LY.4b.5` in
+`docs/dev/operations/slice-plans/layout.md`.
 
 ## 1. The problem
 
@@ -135,8 +136,68 @@ stolen) and paramount #1 together. It removes the landing race by
 construction, as (B) does (heuristic #1), instead of handling it in every
 caller, as (A) must.
 
-For Dhruva: (C), (B) or (A), and whether the grace period should be one
-frame or a fixed few milliseconds independent of the display. Once chosen,
-this note's §3 becomes the design and the slice plan carves it: the loading
-buffer state, the off-actor read and fill, then each caller moved over
-(`:e`, pickers and links, layouts, placement), each its own commit.
+Dhruva chose (C) on 2026-12-25.
+
+## 6. The design as built
+
+**The grace period is a bounded wait, not a timer.** The read starts on a
+blocking thread and the actor waits for it, for at most 8 ms. That is one
+frame at 120 Hz and less than one at 60 Hz, so it is a fixed number rather
+than the display's rate: the TUI has no display rate to read. An open whose
+read lands in time finishes exactly as it does today, on the same code path,
+with the document built off the actor. One that does not shows a loading
+buffer and returns.
+
+Waiting rather than returning at once and switching the pane later changes
+one property §3 claimed for (C), that the actor is free during the grace
+period, and buys three things:
+
+- **Typeahead goes where it was meant.** A `j` typed straight after
+  `:e foo<CR>` is meant for `foo`, as it is in vim. With a free actor it
+  would move the cursor in the buffer the user just left.
+- **Every caller keeps its contract.** When `do_edit` returns, the pane shows
+  the buffer, filled or loading, so a caller reading the pane's buffer or
+  landing a cursor needs no continuation.
+- **The block is the one the open already had.** The synchronous parse is
+  capped to fit a frame for the same reason (`SYNC_PARSE_MAX_BYTES`); this
+  caps the read the same way, where today it is unbounded.
+
+A layout reads all its files at once, under one shared deadline, so four
+file panes wait one grace period, not four.
+
+**A loading buffer** is a document buffer with its path, empty, and:
+
+- read-only, by both declarations a read-only buffer needs: `ReadOnly` and
+  `read-only-mode`. A write is refused too, because writing the empty text
+  would truncate the file;
+- a headerline that says it is loading, as an async buffer's status does;
+- no major mode until its text arrives. A major reads the text it activates
+  on (folds, presentation, the language server's `didOpen`), and empty text
+  is not the file.
+
+**The fill** swaps the read document into the buffer's actor whole
+(`Document::fill`). The buffer keeps its id, and its versions move forward
+so no cache keyed by version mistakes the text for the empty one. The work
+that is about the text then runs as an immediate open would: the language,
+the parse, the on-disk fingerprint, the major and its minors, then
+`DocumentOpened`. A cursor position asked for while it loaded (`+N`, a jump
+to a language server's location) is held and applied in each pane still
+showing the buffer whose cursor has not moved. The fill comes back through a
+channel whose sender wakes the editor, so it reaches the screen without a
+keypress.
+
+**A failed read** echoes why, as an immediate failure does, and closes the
+loading buffer, as `:bd` would. Keeping it would leave an empty buffer whose
+first `:w` overwrites a file that could not be read.
+
+**What stays on the actor:** the `stat` that tells a directory from a file,
+and, at fill time, the synchronous parse of a file up to 128 KiB and the
+copy of its text the fingerprint and `DocumentOpened` take. A large file
+still costs that copy on the actor; moving it is a later slice if a bench
+shows it matters.
+
+**Tests** cannot have their opens fall into the slow path by accident, or
+every test that opens a file and reads it at once becomes subject to the
+scheduler. The test-only `deterministic-open` feature makes the grace
+unbounded; the slow path is tested by setting it to zero, which makes it
+deterministic too.

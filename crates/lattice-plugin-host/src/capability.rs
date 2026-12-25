@@ -210,7 +210,17 @@ impl CapabilityGrant {
         if self.project_fs.is_empty() {
             return false;
         }
-        let spelled = lexical(spelled);
+        // A relative path is read against the working directory, as the
+        // gates resolve it; with none to read it against, it is refused.
+        let spelled = if spelled.is_relative() {
+            match std::env::current_dir() {
+                Ok(cwd) => cwd.join(spelled),
+                Err(_) => return true,
+            }
+        } else {
+            spelled.to_path_buf()
+        };
+        let spelled = lexical(&spelled);
         let in_a_project = self.project_fs.iter().any(|g| {
             spelled.ancestors().any(|dir| {
                 spelled.starts_with(dir.join(&g.within))

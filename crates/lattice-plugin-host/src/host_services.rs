@@ -1270,6 +1270,16 @@ mod tests {
         let dotted = fx.root.join("src/../.lattice/layouts/y.toml");
         assert!(write_within_grant(&grant, s(&dotted), "", |_| None).is_err());
 
+        // Spelled relative to the working directory, the same directory.
+        let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let up = "../".repeat(cwd.components().count() - 1);
+        let relative = format!("{up}{}", through.strip_prefix("/").unwrap().display());
+        assert!(write_within_grant(&grant, &relative, "", |_| None).is_err());
+        assert!(
+            !theirs.join("x.toml").exists(),
+            "nothing written through the link"
+        );
+
         let direct = theirs.join("x.toml");
         write_within_grant(&grant, s(&direct), "[root]\n", |_| None)
             .expect("the granted directory by its own name");

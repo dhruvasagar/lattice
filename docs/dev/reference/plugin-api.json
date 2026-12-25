@@ -1,5 +1,5 @@
 {
-  "package": "lattice:plugin-host@0.11.0",
+  "package": "lattice:plugin-host@0.12.0",
   "interfaces": [
     {
       "name": "buffer",

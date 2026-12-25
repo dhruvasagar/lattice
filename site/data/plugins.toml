@@ -62,7 +62,7 @@ description = "Select by syntax node — `<M-o>` grows the selection to the node
 id = "layout"
 kind = "bundled"
 weight = 16
-description = "Arrange a tab's panes — `:layout main-left`, `grid` and three more presets, and `<C-w><Space>` to cycle through them. Every pane keeps its buffer, cursor and scroll."
+description = "Arrange a tab's panes — five presets and `<C-w><Space>` to cycle them, layout files that say what each pane shows, `:layout-undo`, and rules for where the editor puts the buffers it opens."
 
 [[plugin]]
 id = "org"

@@ -40,7 +40,7 @@ would notice it.
 | LY.12a | A project's rules are scoped to its root | core, wit, host, plugin-host | ✅ |
 | LY.12b | Rules from files | plugins/layout | ✅ |
 | LY.13 | Layout history | plugins/layout, plugin-host, host, protocol, wit | ✅ |
-| LY.14 | User docs, API publish, release notes | docs, wit | 📝 |
+| LY.14 | User docs, API version, release notes (publish is Dhruva's) | docs, wit | 🚧 |
 | LY.15 | Recreate synthetic buffers from a capture | host | ⛔ deferred to session persistence |
 | LY.16 | Apply a project's layout when it opens | plugins/layout | ⛔ deferred (design §11) |
 
@@ -747,6 +747,19 @@ marked asked.
   publish. org posts `display-buffer` (export output, `src/export/sink.rs`
   and `pdf.rs`) and moves to `placement` when it re-pins; org-clients does
   not use it.
+
+**Landed 2026-12-25, but for the publish.** The plan's `docs/user/layouts.md`
+became the plugin's own manual: a bundled plugin's site page body *is*
+`plugins/<id>/doc/<id>.md` (`sync-docs.sh`), so a second user page would say
+the same things twice and drift. The manual already covers presets, files,
+saving, rules and trust; this slice adds the pointer from `buffers.md` and
+brings the `core-plugins.md` row and the site's catalogue line up to what
+shipped. The feature checklist in `implementation.md` is kept for history
+and not maintained, so it gains no row; the Layouts section there is
+updated instead. The API goes to **0.12.0**: lattice-wit, lattice-plugin-sdk
+and its derive, the WIT package, the README and guide pins, and the
+lockfiles of the bundled plugins and test guests. LY.8 changed records a
+plugin sends, so this is a new generation. Stays 🚧 until Dhruva publishes.
 
 ## Afterwards
 

@@ -7695,7 +7695,7 @@ advances on its own, and the score is vimgolf-style par, drawn in diamonds.
 Design: [`../architecture/tutor-mode.md`](../architecture/tutor-mode.md).
 Slice plan: [`slice-plans/archive/tutor.md`](slice-plans/archive/tutor.md).
 
-## Layouts (LY, 2026-12-23 — 📝 LY.0 ✅ designed, LY.1–LY.14 planned)
+## Layouts (LY, 2026-12-23 → 2026-12-25 — 🚧 built on `layouts`; LY.4b waits on a design choice, the API publish on Dhruva)
 
 A bundled `layout` plugin (`layout-mode`) that re-tiles the open panes with
 presets, applies layouts the user wrote or captured
@@ -7710,6 +7710,24 @@ sequenced after. Also makes `<C-w>=` size mixed splits as vim does, and adds
 fixed-size panes. Answers `design.md` §15 open question 14.
 Design: [`../architecture/layout.md`](../architecture/layout.md).
 Slice plan: [`slice-plans/layout.md`](slice-plans/layout.md).
+
+**Built (branch `layouts`, unpushed):**
+- LY.1–LY.13: `LayoutSpec` and its lowering; `<C-w>=` by span; pinned sizes;
+  apply and snapshot; command panes that fill their own pane; one `Placement`
+  and one `display` entry point, with the ten category options retired into
+  rules; `layout-changed`; the `{project}` and `{config}` grants; the WIT for
+  all of it.
+- The `layout` plugin: presets and the cycle, layout files, suspended project
+  command panes, the picker, save and delete, placement rules from
+  `rules.toml` (a project's scoped to its root), and layout undo/redo.
+- LY.14: the user manual is the plugin's own (`plugins/layout/doc/layout.md`,
+  the site's page body for a bundled plugin), pointed to from `buffers.md`
+  and `core-plugins.md`. The plugin API moves to 0.12.0.
+
+**Open:** LY.4b (opening files off the actor) has a design note,
+[`../architecture/async-open.md`](../architecture/async-open.md), waiting on
+Dhruva's choice of option. The 0.12.0 publish is Dhruva's. LY.15 and LY.16
+are deferred, to session persistence and to design §11 respectively.
 
 ---
 

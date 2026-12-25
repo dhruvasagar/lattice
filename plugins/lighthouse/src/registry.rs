@@ -363,7 +363,8 @@ binary = "bin/zls"
     /// off the registry, so this pins the hosts that CAN be.
     #[test]
     fn every_bundled_download_host_is_in_the_manifest() {
-        let manifest = include_str!("../plugin.toml");
+        // The manifest is embedded, in `lib.rs`'s `manifest!`.
+        let manifest = include_str!("lib.rs");
         let registry = Registry::parse(BUNDLED).unwrap();
         for server in &registry.servers {
             for build in server.platform.values() {
@@ -374,7 +375,7 @@ binary = "bin/zls"
                     .unwrap();
                 assert!(
                     manifest.contains(&format!("\"net:http:{host}\"")),
-                    "{}: plugin.toml has no `net:http:{host}`",
+                    "{}: the manifest has no `net:http:{host}`",
                     server.name
                 );
             }

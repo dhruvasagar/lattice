@@ -174,10 +174,12 @@ pub struct PlacementRule {
 
 /// Who published a rule set, in the order the sets are consulted: a
 /// project's rules first, the host's own defaults last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RuleTier {
-    /// From the project's `.lattice/` directory.
-    Project,
+    /// From a project's `.lattice/` directory, by the project's root. A
+    /// project's set places only what opens in that project, so two
+    /// repositories open at once each keep their own rules.
+    Project(std::path::PathBuf),
     /// From the user's configuration directory.
     User,
     /// From the user's `init.rs`.

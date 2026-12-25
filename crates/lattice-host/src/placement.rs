@@ -263,6 +263,10 @@ pub struct RuleQuery<'a> {
     pub name: Option<&'a str>,
     /// The buffer's file, for a buffer that has one.
     pub path: Option<&'a Path>,
+    /// The root of the project the open is in, found by its marker: the
+    /// file's project, or the active buffer's for an open with no file.
+    /// Only that project's rules are consulted; `None` consults none.
+    pub project: Option<&'a Path>,
 }
 
 /// A rule set refused whole, with the rule that made it fail.
@@ -291,7 +295,8 @@ impl PlacementRules {
         }
     }
 
-    /// Replace what `publisher` has published at `tier` with `rules`.
+    /// Replace what `publisher` has published at `tier` with `rules`; an
+    /// empty list removes the set.
     ///
     /// The set is refused whole if any rule matches nothing or carries a bad
     /// glob, and the publisher's previous set stays: half a rule file
@@ -309,6 +314,13 @@ impl PlacementRules {
             .collect::<Result<Vec<_>, _>>()?;
         self.last_pane
             .retain(|key, _| !(key.tier == tier && key.publisher == publisher));
+        // An empty set is no set: it leaves nothing to consult, and a
+        // project with none in force costs an open nothing.
+        if rules.is_empty() {
+            self.sets
+                .retain(|set| !(set.tier == tier && set.publisher == publisher));
+            return Ok(());
+        }
         // A set published again keeps its place in its tier, so the order
         // between two publishers does not depend on which reloaded last.
         if let Some(set) = self
@@ -335,10 +347,18 @@ impl PlacementRules {
     /// plugin that unloads takes its rules with it, and none can take the
     /// host's defaults, whatever it is called.
     pub fn withdraw(&mut self, publisher: &str) {
-        let keep = |tier: RuleTier, by: &str| by != publisher || tier == RuleTier::Host;
-        self.sets.retain(|set| keep(set.tier, &set.publisher));
+        let keep = |tier: &RuleTier, by: &str| by != publisher || *tier == RuleTier::Host;
+        self.sets.retain(|set| keep(&set.tier, &set.publisher));
         self.last_pane
-            .retain(|key, _| keep(key.tier, &key.publisher));
+            .retain(|key, _| keep(&key.tier, &key.publisher));
+    }
+
+    /// Whether any project's rules are in force, so an open need not find
+    /// its project when none could match.
+    pub fn has_project_rules(&self) -> bool {
+        self.sets
+            .iter()
+            .any(|set| matches!(set.tier, RuleTier::Project(_)))
     }
 
     /// The first rule that matches `query`.
@@ -356,10 +376,15 @@ impl PlacementRules {
         usable: impl Fn(&PlacementRule) -> bool,
     ) -> Option<(&PlacementRule, Option<RuleKey>)> {
         self.sets.iter().find_map(|set| {
+            if let RuleTier::Project(root) = &set.tier
+                && query.project != Some(root.as_path())
+            {
+                return None;
+            }
             set.rules.iter().enumerate().find_map(|(index, rule)| {
                 (rule.matches(query) && usable(&rule.rule)).then(|| {
                     let key = rule.rule.reuse.then(|| RuleKey {
-                        tier: set.tier,
+                        tier: set.tier.clone(),
                         publisher: set.publisher.clone(),
                         index,
                     });
@@ -482,11 +507,13 @@ impl Editor {
                     ..
                 } = buffer;
                 let mode = ModeId::new(&mode_id);
+                let project = self.rule_project(None);
                 let query = RuleQuery {
                     source: source.as_str(),
                     major: Some(&mode_id),
                     name: Some(&name),
                     path: None,
+                    project: project.as_deref(),
                 };
                 let resolved = self.resolve_placement(&query, fallback, focus);
                 let fresh_cursor = cursor.filter(|_| !reused);
@@ -497,6 +524,7 @@ impl Editor {
             }
             DisplayContent::File(path) => {
                 let path = normalize_user_path_with_cwd(&path, self.current_dir.as_deref());
+                let project = self.rule_project(Some(&path));
                 match self.find_document_by_path(&path) {
                     Some(id) => {
                         let major = self.major_of(id);
@@ -506,6 +534,7 @@ impl Editor {
                             major: major.as_deref(),
                             name: name.as_deref(),
                             path: Some(&path),
+                            project: project.as_deref(),
                         };
                         let resolved = self.resolve_placement(&query, fallback, focus);
                         self.place_buffer(id, None, None, resolved);
@@ -517,6 +546,7 @@ impl Editor {
                             major: None,
                             name: None,
                             path: Some(&path),
+                            project: project.as_deref(),
                         };
                         let resolved = self.resolve_placement(&query, fallback, focus);
                         signals.extend(self.place_unopened_file(path, resolved));
@@ -621,11 +651,13 @@ impl Editor {
         let major = self.major_of(id);
         let name = self.buffers.name_of(id);
         let path = self.path_for_buffer(id);
+        let project = self.rule_project(path.as_deref());
         let query = RuleQuery {
             source: source.as_str(),
             major: major.as_deref(),
             name: name.as_deref(),
             path: path.as_deref(),
+            project: project.as_deref(),
         };
         let resolved = self.resolve_placement(&query, fallback, focus);
         // A buffer with no file is some mode's view: a later one of the same
@@ -651,11 +683,13 @@ impl Editor {
         let place = if self.placement_pinned {
             Placement::ActivePane
         } else {
+            let project = self.rule_project(None);
             let query = RuleQuery {
                 source: source.as_str(),
                 major: None,
                 name: None,
                 path: None,
+                project: project.as_deref(),
             };
             self.placement_rules
                 .find(&query)
@@ -683,11 +717,13 @@ impl Editor {
     /// effect (a file, a buffer, a location), which this readies the pane
     /// for and does not see.
     pub fn prepare_pane_for_picker_result(&mut self) {
+        let project = self.rule_project(None);
         let query = RuleQuery {
             source: source::PICKER_RESULT,
             major: None,
             name: None,
             path: None,
+            project: project.as_deref(),
         };
         let resolved = self.resolve_placement(&query, Placement::ActivePane, true);
         let made = match resolved.place {
@@ -724,6 +760,30 @@ impl Editor {
                 self.placement_rules.remember(key, id);
             }
         }
+    }
+
+    /// The root of the project an open is in, for its project's rules: the
+    /// project of `path`, or for an open with no file, of the active
+    /// buffer (where a buffer says which directory it belongs to, as a
+    /// magit view does, that directory). Only a project found by its
+    /// marker has rules; a working directory is not one. `None` without
+    /// asking the resolver while no project has rules in force, so an open
+    /// pays for this only once some project's rules exist.
+    fn rule_project(&self, path: Option<&Path>) -> Option<std::path::PathBuf> {
+        if !self.placement_rules.has_project_rules() {
+            return None;
+        }
+        let resolver = self.services.get::<lattice_core::ProjectResolverHandle>()?;
+        let active = self.active_pane_buffer_id();
+        let from = match path {
+            Some(path) => path.to_path_buf(),
+            None => self
+                .buffer_scope_dir(active)
+                .or_else(|| self.path_for_buffer(active))
+                .unwrap_or_default(),
+        };
+        let project = resolver.for_path(&from);
+        matches!(project.kind, lattice_core::ProjectKind::Marker(_)).then_some(project.root)
     }
 
     /// The placement and focus for `query`: the first matching rule's, else

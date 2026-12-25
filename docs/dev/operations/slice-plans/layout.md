@@ -37,7 +37,8 @@ would notice it.
 | LY.10d | Suspended project command panes | plugins/layout, lattice-core, lattice-host | ✅ |
 | LY.10e | `:layout` picker | plugins/layout | ✅ |
 | LY.11 | Capture: save and delete | plugins/layout | ✅ |
-| LY.12 | Rules from files | plugins/layout | 📝 |
+| LY.12a | A project's rules are scoped to its root | core, wit, host, plugin-host | ✅ |
+| LY.12b | Rules from files | plugins/layout | 📝 |
 | LY.13 | Layout history | plugins/layout | 📝 |
 | LY.14 | User docs, API publish, release notes | docs, wit | 📝 |
 | LY.15 | Recreate synthetic buffers from a capture | host | ⛔ deferred to session persistence |
@@ -611,7 +612,28 @@ without a key. The TUI harness now wires `post-effects` as production's
 `install` does. Not tested: a user save in the TUI, since the config
 directory is process-global there.
 
-## LY.12 — Rules from files
+## LY.12a — A project's rules are scoped to its root
+
+Design §8.3. The rule table was global and had one project tier, so a
+plugin could hold one project's rules at a time: with no event when focus
+crosses into another repository, the last repository's rules would place
+the next one's buffers. Chosen over republishing on a focus event (rules
+lag the switch, and a second tab's opens follow whichever repository has
+focus) and over shipping only the user's rules.
+
+`RuleTier::Project` carries the root, and so does WIT `rule-tier`, now a
+variant (`project(string)`, absolute, refused otherwise). `RuleQuery` gains
+the open's `project`, which `Editor::rule_project` resolves by marker (the
+file's, else the active buffer's scope directory or path), only while some
+project set exists. A project set whose root is not the query's is skipped, and an empty set
+is removed rather than kept, so a project whose file is gone costs an open
+nothing. Tests: two projects' sets and the user's, each query answered by its own
+and the user's for neither, republishing one leaving the other; end to end,
+a file under one marker project opening under its rule and a file in
+another not; the boundary refusing a relative root. Bench:
+`placement::find/10-other-projects-then-50-rules`.
+
+## LY.12b — Rules from files
 
 Design §8.
 

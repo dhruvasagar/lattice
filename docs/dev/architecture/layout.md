@@ -649,6 +649,27 @@ withdrawn the same way, since no unload will ever find it.
 defaults; the first match wins. A project's rules only place buffers, so there
 is nothing to refuse (§10).
 
+**A project's rules are its own.** A project set is published for the
+project's root (`rule-tier::project(root)`) and consulted only for an open
+in that project: a file under the root, or, for an open with no file (a
+synthetic buffer, help, a picker's result), while the active buffer is in
+it. Each root's set is separate, so with two repositories open, each tab's
+opens follow its own repository's `rules.toml`, and publishing one
+project's set leaves the others in force. One project set for the whole
+editor would have needed republishing whenever focus crossed into another
+repository, which no event announces, and until then the last repository's
+rules would place buffers in the next.
+
+The host finds an open's project with the project resolver, by marker; a
+working directory with no marker is not a project and has no rules. It asks
+only while some project's rules are in force, so an editor without them
+pays nothing on an open. The resolver caches a project it found, so a
+later open in that project costs a directory check and a lookup; a file in
+no project is not cached, so each open of one walks its parents for
+markers again. That walk runs where the open does, on the editor actor,
+and only on an open, never on a keystroke. A set whose project is not the
+open's is skipped by its root before any of its rules is tried.
+
 ### 8.4 Defaults are rules
 
 The host seeds the rule table, as its lowest-priority publisher, with

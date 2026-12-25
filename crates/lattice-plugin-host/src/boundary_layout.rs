@@ -119,18 +119,34 @@ pub fn placement_from_wit(p: WitPlacement) -> Placement {
 
 /// The tiers a plugin may name. `init.rs`'s own and the host's are set by
 /// the host, never crossed.
-pub(crate) fn rule_tier_to_wit(t: RuleTier) -> Result<WitRuleTier, String> {
+pub(crate) fn rule_tier_to_wit(t: &RuleTier) -> Result<WitRuleTier, String> {
     match t {
-        RuleTier::Project => Ok(WitRuleTier::Project),
+        RuleTier::Project(root) => root
+            .to_str()
+            .map(|root| WitRuleTier::Project(root.to_owned()))
+            .ok_or_else(|| format!("project root {} is not UTF-8", root.display())),
         RuleTier::User => Ok(WitRuleTier::User),
         other => Err(format!("rule tier {other:?} has no WIT mirror")),
     }
 }
 
-pub(crate) fn rule_tier_from_wit(t: WitRuleTier) -> RuleTier {
+/// A project's root must be absolute: it is compared with the root the
+/// host resolves for an open, which always is, so a relative one would
+/// name no project and its rules would never apply.
+pub(crate) fn rule_tier_from_wit(t: WitRuleTier) -> Result<RuleTier, String> {
     match t {
-        WitRuleTier::Project => RuleTier::Project,
-        WitRuleTier::User => RuleTier::User,
+        WitRuleTier::Project(root) => {
+            let root = std::path::PathBuf::from(root);
+            if root.is_absolute() {
+                Ok(RuleTier::Project(root))
+            } else {
+                Err(format!(
+                    "placement rules for project {} refused: a project's root is an absolute path",
+                    root.display()
+                ))
+            }
+        }
+        WitRuleTier::User => Ok(RuleTier::User),
     }
 }
 
@@ -700,10 +716,15 @@ mod tests {
             reuse: true,
         };
         assert_eq!(rule_from_wit(rule_to_wit(&rule).unwrap()), rule);
-        for tier in [RuleTier::Project, RuleTier::User] {
-            assert_eq!(rule_tier_from_wit(rule_tier_to_wit(tier).unwrap()), tier);
+        let root = std::env::temp_dir().join("project");
+        for tier in [RuleTier::Project(root), RuleTier::User] {
+            assert_eq!(
+                rule_tier_from_wit(rule_tier_to_wit(&tier).unwrap()).unwrap(),
+                tier
+            );
         }
-        assert!(rule_tier_to_wit(RuleTier::Init).is_err());
-        assert!(rule_tier_to_wit(RuleTier::Host).is_err());
+        assert!(rule_tier_to_wit(&RuleTier::Init).is_err());
+        assert!(rule_tier_to_wit(&RuleTier::Host).is_err());
+        assert!(rule_tier_from_wit(WitRuleTier::Project("repo".to_string())).is_err());
     }
 }

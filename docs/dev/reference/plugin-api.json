@@ -8257,14 +8257,14 @@
         },
         {
           "name": "rule-tier",
-          "kind": "enum",
+          "kind": "variant",
           "doc": "Which tier a plugin's placement rules are consulted in. A project's\nrules come first, then the user's, then `init.rs`'s, then the host's\ndefaults; the first match wins. `init.rs` publishes into its own tier\nwhichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.",
-          "definition": "enum rule-tier {\n    project,\n    user,\n}",
+          "definition": "variant rule-tier {\n    project(string),\n    user,\n}",
           "members": [
             {
               "name": "project",
-              "type": null,
-              "doc": null
+              "type": "string",
+              "doc": "A project's rules, by the project's root, an absolute path as\n`project.root-for-buffer` gives it. They place only what opens in\nthat project: a file under it, or anything else while the active\nbuffer is in it. Each root's set is its own, so publishing one\nproject's rules leaves another's in force."
             },
             {
               "name": "user",

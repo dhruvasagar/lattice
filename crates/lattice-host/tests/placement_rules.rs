@@ -257,12 +257,16 @@ async fn an_overlay_rule_is_passed_over_for_a_buffer() {
     );
 }
 
+/// The project the queries open in.
+const REPO: &str = "/work/repo";
+
 fn query(source: &str) -> RuleQuery<'_> {
     RuleQuery {
         source,
         major: Some(MODE),
         name: Some("*compilation*"),
         path: None,
+        project: Some(std::path::Path::new(REPO)),
     }
 }
 
@@ -280,7 +284,7 @@ fn the_first_match_in_tier_order_wins() {
         .unwrap();
     rules
         .publish(
-            RuleTier::Project,
+            RuleTier::Project(REPO.into()),
             "layout",
             vec![
                 rule(
@@ -378,6 +382,7 @@ fn a_path_star_stays_in_one_directory() {
         major: None,
         name: None,
         path: Some(std::path::Path::new(path)),
+        project: None,
     };
     assert!(rules.find(&at("/src/main.rs")).is_some());
     assert!(rules.find(&at("/src/deep/main.rs")).is_none());
@@ -392,6 +397,7 @@ fn a_relative_path_glob_matches_the_end_of_the_path() {
         major: None,
         name: None,
         path: Some(std::path::Path::new(path)),
+        project: None,
     };
     let only = |glob: &str| {
         let mut rules = PlacementRules::empty();
@@ -842,4 +848,117 @@ async fn a_republished_set_forgets_its_panes() {
     publish(&mut editor);
     editor.display(request(DisplayContent::File(b), "test"));
     assert_eq!(editor.pane_tree.leaves().len(), 3, "a fresh pane");
+}
+
+/// A project's rules place only what opens in that project, and each
+/// project's set is its own: publishing one leaves another's in force, and
+/// an open in neither falls to the user's.
+#[test]
+fn a_projects_rules_place_only_what_opens_in_it() {
+    let mut rules = PlacementRules::empty();
+    let one = || RuleTier::Project("/work/one".into());
+    let two = || RuleTier::Project("/work/two".into());
+    rules
+        .publish(
+            one(),
+            "layout",
+            vec![rule(by_source("build"), Placement::Tab)],
+        )
+        .unwrap();
+    rules
+        .publish(two(), "layout", vec![rule(by_source("build"), VSPLIT)])
+        .unwrap();
+    rules
+        .publish(
+            RuleTier::User,
+            "layout",
+            vec![rule(by_source("build"), Placement::ActivePane)],
+        )
+        .unwrap();
+    let r#in = |project: Option<&'static str>| RuleQuery {
+        source: "build",
+        major: None,
+        name: None,
+        path: None,
+        project: project.map(std::path::Path::new),
+    };
+    let place = |rules: &PlacementRules, project| rules.find(&r#in(project)).unwrap().place;
+
+    assert_eq!(place(&rules, Some("/work/one")), Placement::Tab);
+    assert_eq!(place(&rules, Some("/work/two")), VSPLIT);
+    assert_eq!(place(&rules, Some("/work/three")), Placement::ActivePane);
+    assert_eq!(place(&rules, None), Placement::ActivePane);
+    assert!(rules.has_project_rules());
+
+    // Publishing one project's rules again leaves the other's.
+    rules.publish(one(), "layout", Vec::new()).unwrap();
+    assert_eq!(place(&rules, Some("/work/one")), Placement::ActivePane);
+    assert_eq!(place(&rules, Some("/work/two")), VSPLIT);
+
+    // An empty set is none: once no project has rules, none is in force.
+    rules.publish(two(), "layout", Vec::new()).unwrap();
+    assert!(!rules.has_project_rules());
+    rules
+        .publish(two(), "layout", vec![rule(by_source("build"), VSPLIT)])
+        .unwrap();
+
+    rules.withdraw("layout");
+    assert!(!rules.has_project_rules());
+}
+
+/// End to end: a file opens under its own project's rules, found by the
+/// project's marker, and a file in another project does not see them.
+#[tokio::test]
+async fn a_file_opens_under_its_own_projects_rules() {
+    let dirs = tempfile::tempdir().unwrap();
+    let make = |name: &str| {
+        let root = dirs.path().join(name);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let file = root.join("main.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+        file
+    };
+    let (mine, theirs) = (make("mine"), make("theirs"));
+    let mut editor = working_editor();
+    let root = editor
+        .services
+        .get::<lattice_core::ProjectResolverHandle>()
+        .expect("the editor resolves projects")
+        .for_path(&mine)
+        .root;
+    editor
+        .placement_rules
+        .publish(
+            RuleTier::Project(root),
+            "layout",
+            vec![rule(
+                RuleMatch {
+                    path: Some("*.rs".to_string()),
+                    ..RuleMatch::default()
+                },
+                Placement::Tab,
+            )],
+        )
+        .unwrap();
+
+    let open = |file: &std::path::Path| DisplayRequest {
+        content: DisplayContent::File(file.to_path_buf()).into(),
+        source: DisplaySource::new("test"),
+        fallback: VSPLIT,
+        focus: false,
+    };
+    editor.display(open(&theirs));
+    assert_eq!(editor.tabs.len(), 1, "another project's file is not ruled");
+    assert!(
+        matches!(editor.pane_tree.root(), PaneNode::VerticalSplit { .. }),
+        "it takes its fallback: {:?}",
+        editor.pane_tree.root()
+    );
+
+    editor.display(open(&mine));
+    assert_eq!(
+        editor.tabs.len(),
+        2,
+        "its own project's rule opens it in a tab"
+    );
 }

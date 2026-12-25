@@ -1788,11 +1788,11 @@ record apply-layout-payload {
   that snapshot: if a pane was split off since, applying would drop
   it, so the host refuses the layout whole and says so instead.
 
-### enum `rule-tier`
+### variant `rule-tier`
 
 ```wit
-enum rule-tier {
-    project,
+variant rule-tier {
+    project(string),
     user,
 }
 ```
@@ -1801,6 +1801,15 @@ Which tier a plugin's placement rules are consulted in. A project's
 rules come first, then the user's, then `init.rs`'s, then the host's
 defaults; the first match wins. `init.rs` publishes into its own tier
 whichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.
+
+**Cases**
+
+- `project`: `string` — A project's rules, by the project's root, an absolute path as
+  `project.root-for-buffer` gives it. They place only what opens in
+  that project: a file under it, or anything else while the active
+  buffer is in it. Each root's set is its own, so publishing one
+  project's rules leaves another's in force.
+- `user`
 
 ### record `rule-match`
 
@@ -1860,7 +1869,7 @@ record set-placement-rules-payload {
 
 **Fields**
 
-- `tier`: [`rule-tier`](#enum-rule-tier)
+- `tier`: [`rule-tier`](#variant-rule-tier)
 - `rules`: `list<placement-rule>` — In the order they are tried.
 
 ### enum `form-outcome`

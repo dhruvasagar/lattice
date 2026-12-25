@@ -1260,8 +1260,13 @@ interface types {
     /// rules come first, then the user's, then `init.rs`'s, then the host's
     /// defaults; the first match wins. `init.rs` publishes into its own tier
     /// whichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.
-    enum rule-tier {
-        project,
+    variant rule-tier {
+        /// A project's rules, by the project's root, an absolute path as
+        /// `project.root-for-buffer` gives it. They place only what opens in
+        /// that project: a file under it, or anything else while the active
+        /// buffer is in it. Each root's set is its own, so publishing one
+        /// project's rules leaves another's in force.
+        project(string),
         user,
     }
 

@@ -1222,7 +1222,7 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
         }),
         NativeEffect::SetPlacementRules { tier, rules, .. } => {
             WitEffect::SetPlacementRules(WitSetPlacementRulesPayload {
-                tier: crate::boundary_layout::rule_tier_to_wit(*tier)?,
+                tier: crate::boundary_layout::rule_tier_to_wit(tier)?,
                 rules: rules
                     .iter()
                     .map(crate::boundary_layout::rule_to_wit)
@@ -1627,7 +1627,7 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
         // plugin's own id; a guest does not say whose rules these are.
         WitEffect::SetPlacementRules(p) => NativeEffect::SetPlacementRules {
             publisher: String::new(),
-            tier: crate::boundary_layout::rule_tier_from_wit(p.tier),
+            tier: crate::boundary_layout::rule_tier_from_wit(p.tier)?,
             rules: p
                 .rules
                 .into_iter()
@@ -1913,9 +1913,10 @@ mod tests {
             focus: None,
             reuse: false,
         }];
+        let root = std::env::temp_dir().join("repo");
         let native = NativeEffect::SetPlacementRules {
             publisher: "layout".into(),
-            tier: RuleTier::Project,
+            tier: RuleTier::Project(root.clone()),
             rules: rules.clone(),
         };
         let back = effect_from_wit(effect_to_wit(&native).unwrap()).unwrap();
@@ -1924,9 +1925,9 @@ mod tests {
                 &back,
                 NativeEffect::SetPlacementRules {
                     publisher,
-                    tier: RuleTier::Project,
+                    tier: RuleTier::Project(crossed_root),
                     rules: crossed,
-                } if publisher.is_empty() && *crossed == rules
+                } if publisher.is_empty() && *crossed == rules && *crossed_root == root
             ),
             "the rules cross, and the guest does not say whose they are: {back:?}"
         );

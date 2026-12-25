@@ -71,9 +71,35 @@ fn find_among_fifty_rules(c: &mut Criterion) {
         path: Some(Path::new(
             "/home/user/src/project/crates/core/src/plan_test.rs",
         )),
+        project: Some(Path::new("/home/user/src/project")),
     };
     assert_eq!(table.find(&query).unwrap().place, Placement::Tab);
     c.bench_function("placement::find/50-rules-last-matches", |b| {
+        b.iter(|| table.find(black_box(&query)).map(|rule| rule.place))
+    });
+
+    // Ten other projects' rules ahead of the user's, each set skipped by
+    // its root without trying a rule: what having many repositories open
+    // costs an open in one of them.
+    for n in 0..10 {
+        let others = (0..5)
+            .map(|i| PlacementRule {
+                matches: missing(i),
+                place,
+                focus: None,
+                reuse: false,
+            })
+            .collect();
+        table
+            .publish(
+                RuleTier::Project(format!("/home/user/src/other-{n}").into()),
+                "layout",
+                others,
+            )
+            .unwrap();
+    }
+    assert_eq!(table.find(&query).unwrap().place, Placement::Tab);
+    c.bench_function("placement::find/10-other-projects-then-50-rules", |b| {
         b.iter(|| table.find(black_box(&query)).map(|rule| rule.place))
     });
 }

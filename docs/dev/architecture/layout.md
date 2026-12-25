@@ -470,9 +470,30 @@ command-only until a key is chosen against the `<C-w>` table.
 | `layout.cycle` | the five presets | what `:layout-next` walks, presets and saved layouts by name |
 | `layout.history-size` | `50` | layout history depth, per tab |
 
-Capture writes `file` for a file buffer and `buffer` for a named synthetic
-one. A synthetic buffer that is gone when the layout is applied again leaves
-an empty pane; recreating it is deferred (§11).
+Capture writes `file` for a file buffer (relative to the project when it is
+in it, so the file travels with the repository), `command` for a pane still
+holding a project's command, and `buffer` for any other named buffer; a
+pane with none of these, or a name with a control character in it, is saved
+empty and the echo says which. Sizes are written only where they differ:
+equal shares are left out, cells stay cells, and the last share of a split
+is left for the rest. A synthetic buffer that is gone when the layout is
+applied again leaves an empty pane; recreating it is deferred (§11).
+
+`:layout-save` and `:layout-delete` do the deciding on the keystroke and the
+disk work off it. The command checks the name, captures the tab and composes
+what it will say; it hands the write (or the delete) to the plugin's own
+event handler with `host-services.defer`, and returns. The handler makes the
+directory, writes the file and posts the echo. A file write on a slow disk
+can outrun the grammar seam's wall-clock budget, and a trap there would
+quarantine the plugin; it would also hold the key while it ran. `defer` is
+addressed to the plugin, so no other plugin can ask this handler to write or
+delete (plugin-host.md §6).
+
+`:layout-delete` deletes the file `:layout <name>` would use, after a
+confirm naming it, and says what wins the name next: the user's file of the
+same name, once a project's is gone. The confirm's `y` runs
+`layout-delete-file <path>`, which deletes only a path that is one of the
+layout files the tab can see, so naming it directly reaches nothing else.
 
 ## 8. Placement
 
@@ -764,6 +785,12 @@ layout (§11), so reading one is never a side effect of opening a project.
 reserved template, `{config}`, names it: `fs:read:{config}/layouts` and
 `fs:write:{config}/layouts`. The guest finds the path with
 `host-services.config-dir`.
+
+**A saved command is a held command only where it was.** `:layout-save-project`
+keeps a held pane's command, since the project's layouts hold it again.
+`:layout-save` does not: a user layout runs its commands straight away, so
+saving one there would make a command from a cloned repository, never run,
+one of the user's own. It is saved empty, with a warning.
 
 ## 11. Deferred, and why
 

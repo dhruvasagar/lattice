@@ -21,6 +21,9 @@ package lattice:plugin-host@0.11.0;
 ///   - **picker-registry / picker-source**: the `layouts` picker a bare
 ///     `:layout` opens, over the presets and the layout files.
 world layout-plugin {
+    use types.{event};
+    use events.{wake-id};
+
     import grammar;
     import buffer;
     import tree-sitter;
@@ -31,6 +34,7 @@ world layout-plugin {
     import host-services;
     import project;
     import picker-registry;
+    import events;
 
     export register-grammar: func();
     export grammar-callbacks;
@@ -39,4 +43,7 @@ world layout-plugin {
     export register-help-topics: func();
     export register-picker-sources: func();
     export picker-source;
+    export register-events: func();
+    export on-event: func(handler: u32, ev: event);
+    export on-wake: func(id: wake-id);
 }

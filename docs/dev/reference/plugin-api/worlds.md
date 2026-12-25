@@ -399,7 +399,7 @@ The seams, and why each is here:
   - **picker-registry / picker-source**: the `layouts` picker a bare
     `:layout` opens, over the presets and the layout files.
 
-**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`layout`](layout.md), [`modes`](modes.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
+**Imports:** [`buffer`](buffer.md), [`config`](config.md), [`events`](events.md), [`grammar`](grammar.md), [`help`](help.md), [`host-services`](host-services.md), [`layout`](layout.md), [`modes`](modes.md), [`picker-registry`](picker-registry.md), [`project`](project.md), [`tree-sitter`](tree-sitter.md), [`types`](types.md)  
 **Exports:** [`grammar-callbacks`](grammar-callbacks.md), [`picker-source`](picker-source.md)
 
 **Entry points it exports**
@@ -432,6 +432,24 @@ register-help-topics: func()
 
 ```wit
 register-picker-sources: func()
+```
+
+### `register-events`
+
+```wit
+register-events: func()
+```
+
+### `on-event`
+
+```wit
+on-event: func(handler: u32, ev: event)
+```
+
+### `on-wake`
+
+```wit
+on-wake: func(id: wake-id)
 ```
 
 

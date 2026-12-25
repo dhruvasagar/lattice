@@ -77,6 +77,21 @@ mod tests {
         ) {
             host.set_project_context((*resolver).clone(), (*buffers).clone());
         }
+        // Where the events seam's `post-effects` lands, as production's
+        // `install` wires it: an inbound bus whose send wakes the editor, so
+        // a deferred save's echo arrives without a keypress.
+        let ticks = ed
+            .services
+            .get::<lattice_mode::TickCallbackRegistryHandle>()
+            .expect("the editor registers its tick callbacks");
+        let (posted, drain) = lattice_mode::inbound::make_inbound::<lattice_grammar::Effect, _>(
+            ed.async_landed.clone(),
+            |effect| vec![effect],
+        );
+        let drain = ticks.register(drain);
+        host.set_effect_sink(Arc::new(move |effect| {
+            let _ = posted.send(effect);
+        }));
         let loader = Arc::new(PluginLoader::with_services(
             host,
             LoaderServices {
@@ -115,6 +130,10 @@ mod tests {
         Arc::get_mut(&mut app.editor.services)
             .expect("the harness's service registry is not shared yet")
             .register::<lattice_plugin_loader::PluginLoaderHandle>(loader);
+        // Kept for the app's life: dropping it stops the drain.
+        Arc::get_mut(&mut app.editor.services)
+            .expect("the harness's service registry is not shared yet")
+            .register::<lattice_mode::TickCallbackRegistration>(drain);
         Some(app)
     }
 
@@ -223,7 +242,7 @@ mod tests {
         ctrl_w(&mut app);
         press_chars(&mut app, "s");
         ex(&mut app, "layout even-vertical");
-        assert_eq!(columns_and_rows(&app), (1, 3));
+        assert_eq!(columns_and_rows(&app), (1, 3), "{}", message(&app));
 
         ctrl_w(&mut app);
         press_chars(&mut app, " ");
@@ -232,7 +251,7 @@ mod tests {
 
         ex(&mut app, "layout-prev");
         assert_eq!(message(&app), "layout: even-vertical");
-        assert_eq!(columns_and_rows(&app), (1, 3));
+        assert_eq!(columns_and_rows(&app), (1, 3), "{}", message(&app));
     }
 
     /// A layout in the cycle that does not read is stepped over with a
@@ -248,7 +267,7 @@ mod tests {
         ctrl_w(&mut app);
         press_chars(&mut app, "s");
         ex(&mut app, "layout even-vertical");
-        assert_eq!(columns_and_rows(&app), (1, 3));
+        assert_eq!(columns_and_rows(&app), (1, 3), "{}", message(&app));
 
         ctrl_w(&mut app);
         press_chars(&mut app, " ");
@@ -482,6 +501,147 @@ children = [
                 })
             })
             .unwrap_or_default()
+    }
+
+    /// The project's `.lattice/layouts`, beside the file the app opened.
+    fn project_layouts(app: &App) -> std::path::PathBuf {
+        app.editor
+            .buffers
+            .document_path(app.editor.pane_tree.active().buffer_id)
+            .and_then(|p| p.parent().map(|d| d.join(".lattice").join("layouts")))
+            .expect("the app's file has a directory")
+    }
+
+    /// `:layout-save-project` writes the tab as a layout file, making the
+    /// layouts directory when it is not there, that reads back as the same
+    /// panes; one already saved is replaced only with `!`. A held pane is
+    /// saved as the command it holds, since the project's layouts hold it
+    /// again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_project_layout_reads_back_as_the_tab() {
+        let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
+            return;
+        };
+        let dir = project_layouts(&app);
+        ex(&mut app, "layout dev");
+        assert_eq!(columns_and_rows(&app), (3, 1), "{}", message(&app));
+        let before = pane_files(&app);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // From the file's pane: the empty one the layout focused is in
+        // whatever project the working directory is.
+        ctrl_w(&mut app);
+        press_chars(&mut app, "h");
+
+        ex(&mut app, "layout-save-project mine");
+        // Written off the keystroke, by the plugin's events task: the echo
+        // arrives with no further key.
+        assert!(
+            settle(&mut app, |app| message(app).contains("saved `mine`")).await,
+            "{}",
+            message(&app)
+        );
+        let text = std::fs::read_to_string(dir.join("mine.toml"))
+            .unwrap_or_else(|e| panic!("{e}: {}", message(&app)));
+        assert!(
+            text.contains("file = \"notes.txt\""),
+            "relative to the project:\n{text}"
+        );
+        assert!(
+            text.contains("command = \"Tree\""),
+            "the held command:\n{text}"
+        );
+
+        std::fs::write(dir.join("mine.toml"), "[root]\n").unwrap();
+        ex(&mut app, "layout-save-project mine");
+        assert!(message(&app).contains("already saved"), "{}", message(&app));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("mine.toml")).unwrap(),
+            "[root]\n"
+        );
+        ex(&mut app, "layout-save-project! mine");
+        assert!(
+            settle(&mut app, |_| {
+                std::fs::read_to_string(dir.join("mine.toml")).is_ok_and(|t| t == text)
+            })
+            .await,
+            "replaced: {}",
+            message(&app)
+        );
+
+        ex(&mut app, "layout even-vertical");
+        assert_eq!(columns_and_rows(&app), (1, 3), "{}", message(&app));
+        ex(&mut app, "layout mine");
+        assert_eq!(columns_and_rows(&app), (3, 1), "{}", message(&app));
+        assert_eq!(pane_files(&app), before);
+    }
+
+    /// `:layout-delete` asks first, naming the file: `n` keeps it, `y`
+    /// deletes it. A preset has no file to delete.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn deleting_a_layout_asks_first() {
+        let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
+            return;
+        };
+        let file = project_layouts(&app).join("dev.toml");
+        let title = |app: &App| {
+            app.editor
+                .picker
+                .as_ref()
+                .map(|p| p.title.clone())
+                .unwrap_or_default()
+        };
+        ex(&mut app, "layout-delete dev");
+        assert!(
+            title(&app).contains("dev.toml"),
+            "{:?} {}",
+            title(&app),
+            message(&app)
+        );
+        press_chars(&mut app, "n");
+        assert!(file.exists(), "kept on no");
+        assert!(app.editor.picker.is_none());
+
+        ex(&mut app, "layout-delete dev");
+        press_chars(&mut app, "y");
+        assert!(
+            settle(&mut app, |app| message(app).contains("deleted `dev`")).await,
+            "{}",
+            message(&app)
+        );
+        assert!(!file.exists(), "deleted on yes");
+
+        ex(&mut app, "layout-delete grid");
+        assert!(message(&app).contains("is a preset"), "{}", message(&app));
+    }
+
+    /// A bare `:layout-delete` picks the file to delete, then asks as the
+    /// named form does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_delete_picker_asks_then_deletes() {
+        let Some(mut app) = app_with_layouts(&[("dev", DEV)]).await else {
+            return;
+        };
+        let file = project_layouts(&app).join("dev.toml");
+        ex(&mut app, "layout-delete");
+        let names = picker_names(&mut app, "layouts").await;
+        assert!(names.iter().any(|n| n == "dev"), "{names:?}");
+        press_chars(&mut app, "dev");
+        press(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let asking = |app: &App| {
+            app.editor
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.title.contains("dev.toml"))
+        };
+        assert!(settle(&mut app, asking).await, "{}", message(&app));
+        assert!(file.exists(), "nothing deleted before the answer");
+        press_chars(&mut app, "y");
+        assert!(
+            settle(&mut app, |app| message(app).contains("deleted `dev`")).await,
+            "{}",
+            message(&app)
+        );
+        assert!(!file.exists());
     }
 
     /// The commands the open picker's rows run, as `<command> <name>`, once

@@ -14,9 +14,51 @@ use crate::presets::Preset;
 /// The picker's source id.
 pub const SOURCE: &str = "layouts";
 
-/// The argument that makes it `:layout-tab`'s: only layout files, since a
-/// preset arranges a tab's own panes and a new tab has none.
-pub const NEW_TAB: &str = "new-tab";
+/// What accepting a row does, carried as the picker's one argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// `:layout <name>`: presets and files.
+    Apply,
+    /// `:layout-tab <name>`: files only, since a preset arranges a tab's
+    /// own panes and a new tab has none.
+    NewTab,
+    /// `:layout-delete <name>`: files only.
+    Delete,
+}
+
+impl Use {
+    /// The picker argument that says so; none for `Apply`.
+    pub fn arg(self) -> Option<&'static str> {
+        match self {
+            Use::Apply => None,
+            Use::NewTab => Some("new-tab"),
+            Use::Delete => Some("delete"),
+        }
+    }
+
+    pub fn from_args(args: &[String]) -> Use {
+        [Use::NewTab, Use::Delete]
+            .into_iter()
+            .find(|u| args.iter().any(|a| Some(a.as_str()) == u.arg()))
+            .unwrap_or(Use::Apply)
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            Use::Apply => "layout",
+            Use::NewTab => "layout-tab",
+            Use::Delete => "layout-delete",
+        }
+    }
+
+    /// Why an empty list of files leaves nothing to pick.
+    pub fn empty_reason(self) -> &'static str {
+        match self {
+            Use::Apply | Use::NewTab => "to open in a new tab",
+            Use::Delete => "to delete",
+        }
+    }
+}
 
 pub fn spec() -> PickerSourceSpec {
     PickerSourceSpec {
@@ -53,7 +95,7 @@ pub struct FileRow {
     pub about: Result<Option<String>, String>,
 }
 
-/// The rows: the presets (unless `new_tab`), then the files, then one per
+/// The rows: the presets (for `Apply`), then the files, then one per
 /// layouts directory that could not be listed (`unread`), so its files are
 /// missing with a reason rather than without one; accepting that row opens
 /// `:help layout`, which says where layouts live. A file that takes a
@@ -61,12 +103,12 @@ pub struct FileRow {
 /// named.
 pub fn rows(
     files: &[FileRow],
-    new_tab: bool,
+    use_: Use,
     unread: &[String],
 ) -> Vec<(RawCandidate, RoutingPayload)> {
-    let command = if new_tab { "layout-tab" } else { "layout" };
+    let command = use_.command();
     let mut out = Vec::new();
-    if !new_tab {
+    if use_ == Use::Apply {
         for preset in Preset::ALL {
             if files.iter().any(|f| f.name == preset.name()) {
                 continue;
@@ -145,7 +187,7 @@ mod tests {
             file("grid", false, Ok(None)),
             file("bad", false, Err("line 3: no".to_string())),
         ];
-        let rows = rows(&files, false, &["fs list denied: '/x'".to_string()]);
+        let rows = rows(&files, Use::Apply, &["fs list denied: '/x'".to_string()]);
         assert_eq!(
             names(&rows),
             [
@@ -172,11 +214,20 @@ mod tests {
             if c.id == "layout" && matches!(&c.args, Args::String(n) if n == "dev")));
     }
 
-    /// `:layout-tab`'s picker lists only files, and runs `:layout-tab`.
+    /// `:layout-tab`'s and `:layout-delete`'s pickers list only files, and
+    /// run their own command; the argument says which.
     #[test]
-    fn the_new_tab_picker_lists_files_only() {
-        let rows = rows(&[file("dev", true, Ok(None))], true, &[]);
-        assert_eq!(names(&rows), ["dev"]);
-        assert!(matches!(&rows[0].1, RoutingPayload::InvokeCommand(c) if c.id == "layout-tab"));
+    fn the_new_tab_and_delete_pickers_list_files_only() {
+        for (use_, command) in [(Use::NewTab, "layout-tab"), (Use::Delete, "layout-delete")] {
+            let rows = rows(&[file("dev", true, Ok(None))], use_, &[]);
+            assert_eq!(names(&rows), ["dev"]);
+            assert!(
+                matches!(&rows[0].1, RoutingPayload::InvokeCommand(c) if c.id == command),
+                "{command}"
+            );
+            let args = vec![use_.arg().unwrap_or_default().to_string()];
+            assert_eq!(Use::from_args(&args), use_);
+        }
+        assert_eq!(Use::from_args(&[]), Use::Apply);
     }
 }

@@ -36,7 +36,7 @@ would notice it.
 | LY.10c | Layout files: read, apply, `:layout-tab` | plugins/layout | ✅ |
 | LY.10d | Suspended project command panes | plugins/layout, lattice-core, lattice-host | ✅ |
 | LY.10e | `:layout` picker | plugins/layout | ✅ |
-| LY.11 | Capture: save and delete | plugins/layout | 📝 |
+| LY.11 | Capture: save and delete | plugins/layout | ✅ |
 | LY.12 | Rules from files | plugins/layout | 📝 |
 | LY.13 | Layout history | plugins/layout | 📝 |
 | LY.14 | User docs, API publish, release notes | docs, wit | 📝 |
@@ -582,6 +582,34 @@ Design §7.
 - Tests: save → apply round-trips shape and sizes; a capture with a
   synthetic buffer that is gone applies with an empty pane and a report
   line; the project write stays inside the grant.
+
+Five host commits went first: `host-services.make-dir` (a layouts
+directory that is not there yet); a fix to the walk gate (a missing granted
+directory under a linked one was refused); `host-services.defer`, because
+the save's write ran on the grammar seam and under load overran its 250 ms
+wall-clock budget and quarantined the plugin; a fix so a project's links do
+not lend another grant (a `.lattice/layouts` linked to the user's layouts
+let a project save write there); and a fix so a confirm's single argument
+reaches its yes-action.
+
+**Landed.** `save.rs` captures a tab as TOML (`check_name`, `capture`:
+files relative to the project, a held pane's command for a project save,
+named buffers by name, shares written only where they differ) and reads
+back through `files::parse` in its tests. The commands decide on the
+keystroke and defer the disk work: `deferred.rs` is the payload (a
+length-prefixed list of fields, no serialiser), and the plugin gained an
+events seam whose `on-event` makes the directory, writes or deletes, and
+posts the echo. `:layout-save` and `:layout-save-project` refuse a file
+that is there without `!` (checked again in the handler); a user save
+writes a held command's pane empty, with a warning. `:layout-delete`
+confirms, naming the file; bare, it opens the `layouts` picker over files
+only; its `y` runs `layout-delete-file`, which deletes only a listed layout
+file. Tests: natively, the capture round-trip, cells, labels, shares,
+names and the payload; in the TUI, a project save that reads back as the
+tab, its refusal and `!`, and a delete's `n` and `y`, each echo awaited
+without a key. The TUI harness now wires `post-effects` as production's
+`install` does. Not tested: a user save in the TUI, since the config
+directory is process-global there.
 
 ## LY.12 — Rules from files
 

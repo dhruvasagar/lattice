@@ -12998,6 +12998,7 @@
       "imports": [
         "buffer",
         "config",
+        "events",
         "grammar",
         "help",
         "host-services",
@@ -13070,6 +13071,56 @@
           "params": [],
           "result": null,
           "signature": "register-picker-sources: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-events",
+          "display_name": "register-events",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-events: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "on-event",
+          "display_name": "on-event",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "handler",
+              "type": "u32"
+            },
+            {
+              "name": "ev",
+              "type": "event"
+            }
+          ],
+          "result": null,
+          "signature": "on-event: func(handler: u32, ev: event)",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "on-wake",
+          "display_name": "on-wake",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "id",
+              "type": "wake-id"
+            }
+          ],
+          "result": null,
+          "signature": "on-wake: func(id: wake-id)",
           "doc": null,
           "examples": []
         }

@@ -71,6 +71,22 @@ it would run, and `<CR>` in that pane runs it there (`:layout-run-pending`
 does the same). The other panes stay as they are. Your own layouts run their
 commands straight away.
 
+## Saving and deleting
+
+`:layout-save <name>` writes the current tab as `<name>.toml` among your
+layouts; `:layout-save-project <name>` writes it into the project's
+`.lattice/layouts`. A layout already saved under that name is kept unless
+you add `!` (`:layout-save! dev`). Files in the project are saved relative to it;
+open buffers by name; a pane with nothing to name is saved empty, and the
+message says which. A pane still waiting with a project's command keeps it
+in a project save, and waits again there; in a save of your own it is saved
+empty, since your own layouts run their commands straight away.
+
+`:layout-delete <name>` asks before deleting the file `:layout <name>` would
+use, naming it, and says what `<name>` is afterwards. A bare
+`:layout-delete` opens a picker over your layout files. Presets have no
+file to delete.
+
 ## Cycling
 
 `<C-w><Space>` (or `:layout-next`) steps the tab to the next layout in

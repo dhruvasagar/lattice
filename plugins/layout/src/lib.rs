@@ -11,28 +11,36 @@
 //! `docs/dev/architecture/layout.md`.
 
 // The manifest is embedded in the component, so there is no `plugin.toml`.
-//   - `fs:read:{config}/layouts` and `fs:read:{project}/.lattice/layouts`:
-//     the two layouts directories, and nothing else of either.
+//   - `fs:write:{config}/layouts` and `fs:write:{project}/.lattice/layouts`:
+//     the two layouts directories, and nothing else of either. Write, for
+//     `:layout-save` and `:layout-delete`; a write grant reads too.
 //   - `proc:spawn`: a layout's `terminal cargo watch` pane runs a program.
 //     Only the user's own layouts run one; a project's command panes are
 //     held back, since a project's files can arrive in a cloned repository.
 lattice_plugin_sdk::manifest!(
     r#"
 id = "layout"
-provides = ["grammar", "picker-source", "modes", "config", "help"]
+provides = ["grammar", "picker-source", "modes", "config", "help", "events"]
 default_modes = ["layout-mode"]
 capabilities = [
-    "fs:read:{config}/layouts",
-    "fs:read:{project}/.lattice/layouts",
+    "fs:write:{config}/layouts",
+    "fs:write:{project}/.lattice/layouts",
     "proc:spawn",
 ]
 "#
 );
 
-wit_bindgen::generate!({
-    world: "layout-plugin",
-    path: "../../crates/lattice-wit/wit",
-});
+/// The world's bindings, in a module of their own so the allow below
+/// reaches the generated code and nothing written here: `on-event` takes
+/// its event flattened into more arguments than clippy's limit.
+#[allow(clippy::too_many_arguments)]
+mod bindings {
+    wit_bindgen::generate!({
+        world: "layout-plugin",
+        path: "../../crates/lattice-wit/wit",
+    });
+}
+use bindings::*;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,28 +49,33 @@ use exports::lattice::plugin_host::grammar_callbacks::Guest as GrammarCallbacks;
 use exports::lattice::plugin_host::picker_source::{CandidatePair, Guest as PickerSource};
 use lattice::plugin_host::buffer::Document;
 use lattice::plugin_host::config::{ConfigSchema, ConfigValue, OptionType, SchemaNode, ValueNode};
-use lattice::plugin_host::layout::{self as host_layout, TabSnapshot};
+use lattice::plugin_host::layout::{self as host_layout, PaneInfo, TabSnapshot};
 use lattice::plugin_host::modes::{
     ActivationPolicy, BindingMode, ModeCapabilities, ModeDeclaration, ModeKeymapBinding, ModeKind,
 };
 use lattice::plugin_host::project::{self, ProjectKind};
 use lattice::plugin_host::tree_sitter::TreeSnapshot;
 use lattice::plugin_host::types::{
-    ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, Args, BufferRef,
-    EchoLevel, EchoPayload, Effect, ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode,
-    LayoutNodeKind, LayoutPane, LayoutSplit, LayoutTab, MotionContext, MotionResult,
-    OpenPickerPayload, OpenSyntheticBufferPayload, OperatorContext, PaneContent,
-    PickerAcceptOutcome, PickerContext, Range, RoutingPayload, Size as WitSize, SplitOrientation,
-    SurfaceForm, TabVersion, TextObjectContext,
+    ActionContext, ApplyLayoutPayload, ApplyTarget, ArgDefault, ArgKind, ArgSpec, ArgValue, Args,
+    BufferRef, ConfirmPayload, EchoLevel, EchoPayload, Effect, EventFilter, EventKind,
+    ExCommandContext, ExCommandSpec, LatencyClass, LayoutNode, LayoutNodeKind, LayoutPane,
+    LayoutSplit, LayoutTab, MotionContext, MotionResult, OpenPickerPayload,
+    OpenSyntheticBufferPayload, OperatorContext, PaneContent, PickerAcceptOutcome, PickerContext,
+    Range, RoutingPayload, Size as WitSize, SplitOrientation, SurfaceForm, TabVersion,
+    TextObjectContext,
 };
 use lattice::plugin_host::{config, grammar, help, host_services, modes};
 
+mod deferred;
 mod files;
 mod picker;
 mod presets;
+mod save;
 
+use deferred::{Job, Said};
 use files::{Content, LayoutFile};
 use presets::{Given, Node, Preset, Size};
+use save::Holding;
 
 const MODE_ID: &str = "layout-mode";
 /// The major of a held pane: a project layout's command, waiting for `<CR>`.
@@ -80,6 +93,13 @@ const CB_NEXT: u32 = 11;
 const CB_PREV: u32 = 12;
 const CB_LAYOUT_TAB: u32 = 13;
 const CB_RUN_PENDING: u32 = 14;
+const CB_SAVE: u32 = 15;
+const CB_SAVE_PROJECT: u32 = 16;
+const CB_DELETE: u32 = 17;
+const CB_DELETE_FILE: u32 = 18;
+
+/// The action a delete's confirm runs on `y`, with the file's path.
+const DELETE_FILE: &str = "layout-delete-file";
 
 /// Which layouts directory a file came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -636,6 +656,268 @@ fn with_command(nodes: &[LayoutNode], pane: u32, line: &str) -> Option<Vec<Layou
     found.then_some(nodes)
 }
 
+/// Where a save writes: the user's layouts, or the project's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveInto {
+    User,
+    Project,
+}
+
+/// `:layout-save <name>` / `:layout-save-project <name>`: the active tab as
+/// a layout file, `<name>.toml` in the user's or the active buffer's
+/// project's layouts directory. One that is there is replaced only with
+/// `!`.
+///
+/// A held pane's command is saved into a project's layouts, where it is
+/// held again, but not into the user's: there it would run straight away
+/// the next time, so a command from a cloned repository that was never run
+/// would become one of the user's own. It is saved empty, and the echo
+/// says so.
+fn save_layout(name: &str, bang: bool, into: SaveInto) -> Vec<Effect> {
+    let command = match into {
+        SaveInto::User => "layout-save",
+        SaveInto::Project => "layout-save-project",
+    };
+    if let Err(reason) = save::check_name(name) {
+        return vec![echo(EchoLevel::Warn, reason)];
+    }
+    let tab = match active_tab() {
+        Ok(tab) => tab,
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    let active = tab.panes.iter().find(|p| p.active).or(tab.panes.first());
+    let project = active.and_then(|pane| project::root_for_buffer(u64::from(pane.buffer)));
+    let dir = match into {
+        SaveInto::Project => match project.as_ref().filter(|p| p.kind == ProjectKind::Marker) {
+            Some(p) => format!("{}/.lattice/layouts", p.root),
+            None => {
+                return vec![echo(
+                    EchoLevel::Warn,
+                    "layout: this buffer is in no project to save a layout into \
+                     (`:layout-save` saves it as your own)",
+                )];
+            }
+        },
+        SaveInto::User => match host_services::config_dir() {
+            Some(dir) => format!("{dir}/layouts"),
+            None => {
+                return vec![echo(
+                    EchoLevel::Warn,
+                    "layout: no config directory to save a layout into",
+                )];
+            }
+        },
+    };
+    let path = format!("{dir}/{name}.toml");
+    let refused =
+        format!("layout: `{name}` is already saved ({path}); `:{command}! {name}` replaces it");
+    if !bang && files_in(&dir).is_ok_and(|files| files.iter().any(|(n, _)| n == name)) {
+        return vec![echo(EchoLevel::Warn, refused)];
+    }
+    let holding = |pane: &PaneInfo| -> Holding {
+        if pane.major.as_deref() != Some(PENDING_MODE) {
+            return Holding::Not;
+        }
+        let line = pane
+            .name
+            .as_ref()
+            .and_then(|name| HELD.with(|held| held.borrow().get(name).map(|h| h.line.clone())));
+        match (into, line) {
+            (SaveInto::Project, Some(line)) => Holding::Keep(line),
+            _ => Holding::Drop,
+        }
+    };
+    // Only a project found by its marker: a path saved relative to the
+    // directory the editor started in would open another file, or none,
+    // from anywhere else.
+    let base = project
+        .as_ref()
+        .filter(|p| p.kind == ProjectKind::Marker)
+        .map(|p| p.root.clone());
+    let captured = match save::capture(
+        &tab.nodes,
+        &tab.panes,
+        tab.label.as_deref(),
+        base.as_deref(),
+        &holding,
+    ) {
+        Ok(captured) => captured,
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    let not_kept = tab
+        .panes
+        .iter()
+        .filter(|p| matches!(holding(p), Holding::Drop))
+        .count();
+    let mut said = format!("layout: saved `{name}` ({path})");
+    if Preset::named(name).is_some() {
+        said.push_str(&format!("; it takes the place of the `{name}` preset"));
+    }
+    if into == SaveInto::User
+        && found_layouts(&tab)
+            .found
+            .iter()
+            .any(|f| f.name == name && f.origin == Origin::Project)
+    {
+        said.push_str(&format!("; this project's own `{name}` still wins here"));
+    }
+    let mut done = vec![Said::info(said)];
+    done.extend(
+        captured
+            .left_empty
+            .into_iter()
+            .map(|why| Said::warn(format!("layout: {why}"))),
+    );
+    if not_kept > 0 {
+        done.push(Said::warn(match into {
+            SaveInto::User => format!(
+                "layout: {not_kept} pane(s) holding a project's command saved empty: \
+                 a command from a project's layouts is not made one of yours"
+            ),
+            SaveInto::Project => format!(
+                "layout: {not_kept} waiting pane(s) saved empty: their command is no \
+                 longer known"
+            ),
+        }));
+    }
+    let failed = format!("layout: `{name}` not saved");
+    let job = Job::Save {
+        dir,
+        path,
+        text: captured.text,
+        replace: bang,
+        refused,
+        failed: failed.clone(),
+        done,
+    };
+    if let Err(reason) = host_services::defer(&job.encode()) {
+        return vec![echo(EchoLevel::Warn, format!("{failed}: {reason}"))];
+    }
+    // The tab is the layout now, whatever the disk does with the file.
+    remember(&tab, name);
+    Vec::new()
+}
+
+/// `:layout-delete <name>`: ask, naming the file, then delete the layout
+/// file `:layout <name>` would use.
+fn delete_layout(name: &str) -> Vec<Effect> {
+    let tab = match active_tab() {
+        Ok(tab) => tab,
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    let listing = found_layouts(&tab);
+    match listing.found.iter().find(|f| f.name == name) {
+        Some(found) => vec![Effect::Confirm(ConfirmPayload {
+            prompt: format!("Delete layout `{name}` ({})?", found.path),
+            yes_action: DELETE_FILE.to_string(),
+            no_action: None,
+            // Positional, against `layout-delete-file`'s schema: the
+            // dialog carries it to the yes as that command's `path`.
+            args: Args::List(vec![ArgValue::String(found.path.clone())]),
+        })],
+        None if Preset::named(name).is_some() => vec![echo(
+            EchoLevel::Info,
+            format!("layout: `{name}` is a preset, not a file to delete"),
+        )],
+        None => vec![echo(
+            EchoLevel::Warn,
+            format!(
+                "layout: no layout file `{name}` to delete ({})",
+                layout_list(&listing)
+            ),
+        )],
+    }
+}
+
+/// What a delete's confirm runs on `y`: delete `path`, only if it is one of
+/// the layout files the tab can see, so whoever names this command it
+/// deletes layouts and nothing else.
+fn delete_file(path: &str) -> Vec<Effect> {
+    let tab = match active_tab() {
+        Ok(tab) => tab,
+        Err(reason) => return vec![echo(EchoLevel::Warn, reason)],
+    };
+    let Some(found) = found_layouts(&tab)
+        .found
+        .into_iter()
+        .find(|f| f.path == path)
+    else {
+        return vec![echo(
+            EchoLevel::Warn,
+            format!("layout: `{path}` is not a layout file to delete"),
+        )];
+    };
+    let mut said = format!("layout: deleted `{}` ({path})", found.name);
+    // What wins the name once this file is gone: only a project's file
+    // hides another, the user's of the same name.
+    let next = match found.origin {
+        Origin::Project => host_services::config_dir()
+            .and_then(|dir| files_in(&format!("{dir}/layouts")).ok())
+            .and_then(|files| files.into_iter().find(|(n, _)| *n == found.name)),
+        Origin::User => None,
+    };
+    if let Some((_, next)) = next {
+        said.push_str(&format!("; `{}` is now {next}", found.name));
+    }
+    let failed = format!("layout: `{}` not deleted", found.name);
+    let job = Job::Delete {
+        path: found.path,
+        failed: failed.clone(),
+        done: vec![Said::info(said)],
+    };
+    match host_services::defer(&job.encode()) {
+        Ok(()) => Vec::new(),
+        Err(reason) => vec![echo(EchoLevel::Warn, format!("{failed}: {reason}"))],
+    }
+}
+
+/// The handler that hears this plugin's own deferrals.
+const ON_DEFERRED: u32 = 1;
+
+/// Do what a deferral asks: the disk work a save or a delete left for
+/// here, then say how it went.
+fn run_job(job: Job) -> Vec<Effect> {
+    let say = |said: Vec<Said>| -> Vec<Effect> {
+        said.into_iter()
+            .map(|s| {
+                let level = if s.warn {
+                    EchoLevel::Warn
+                } else {
+                    EchoLevel::Info
+                };
+                echo(level, s.text)
+            })
+            .collect()
+    };
+    match job {
+        Job::Save {
+            dir,
+            path,
+            text,
+            replace,
+            refused,
+            failed,
+            done,
+        } => {
+            // Checked again here: the command checked before it deferred,
+            // and a file can arrive in between.
+            if !replace && host_services::read_file(&path).is_ok() {
+                return vec![echo(EchoLevel::Warn, refused)];
+            }
+            match host_services::make_dir(&dir)
+                .and_then(|()| host_services::write_file(&path, &text))
+            {
+                Ok(()) => say(done),
+                Err(reason) => vec![echo(EchoLevel::Warn, format!("{failed}: {reason}"))],
+            }
+        }
+        Job::Delete { path, failed, done } => match host_services::delete_file(&path) {
+            Ok(()) => say(done),
+            Err(reason) => vec![echo(EchoLevel::Warn, format!("{failed}: {reason}"))],
+        },
+    }
+}
+
 /// Step the active tab through `layout.cycle`, naming where it landed. A
 /// layout that cannot be applied (a file that does not read) is stepped over
 /// with a warning, so one broken file does not hold the cycle in place. A
@@ -768,21 +1050,43 @@ impl GrammarCallbacks for Component {
                 };
                 match &ctx.args {
                     Args::String(name) => apply(name, target),
-                    _ => vec![Effect::OpenPicker(OpenPickerPayload {
-                        source: picker::SOURCE.to_string(),
-                        args: if callback == CB_LAYOUT {
-                            Vec::new()
-                        } else {
-                            vec![picker::NEW_TAB.to_string()]
-                        },
-                        root: None,
-                        fill_action: None,
-                        query: None,
+                    _ => vec![open_layouts_picker(if callback == CB_LAYOUT {
+                        picker::Use::Apply
+                    } else {
+                        picker::Use::NewTab
                     })],
                 }
             }
             CB_NEXT => cycle_step(true),
             CB_RUN_PENDING => run_pending(doc),
+            CB_SAVE | CB_SAVE_PROJECT => {
+                let into = if callback == CB_SAVE {
+                    SaveInto::User
+                } else {
+                    SaveInto::Project
+                };
+                match &ctx.args {
+                    Args::String(name) => save_layout(name, ctx.bang, into),
+                    _ => vec![echo(
+                        EchoLevel::Warn,
+                        "layout: name the layout to save it as (`:layout-save <name>`)",
+                    )],
+                }
+            }
+            CB_DELETE => match &ctx.args {
+                Args::String(name) => delete_layout(name),
+                _ => vec![open_layouts_picker(picker::Use::Delete)],
+            },
+            CB_DELETE_FILE => match &ctx.args {
+                // Typed (`:layout-delete-file <path>`), or as the confirm
+                // carries it.
+                Args::String(path) => delete_file(path),
+                Args::List(values) => match values.first() {
+                    Some(ArgValue::String(path)) => delete_file(path),
+                    _ => vec![echo(EchoLevel::Warn, "layout: no layout file named")],
+                },
+                _ => vec![echo(EchoLevel::Warn, "layout: no layout file named")],
+            },
             CB_PREV => cycle_step(false),
             other => return Err(format!("layout: unknown ex-command callback {other}")),
         })
@@ -822,6 +1126,37 @@ impl GrammarCallbacks for Component {
         _tree: Option<&TreeSnapshot>,
     ) -> Result<Vec<Effect>, String> {
         Err("layout contributes no actions".to_string())
+    }
+}
+
+/// The `layouts` picker, for what accepting a row does.
+fn open_layouts_picker(use_: picker::Use) -> Effect {
+    Effect::OpenPicker(OpenPickerPayload {
+        source: picker::SOURCE.to_string(),
+        args: use_.arg().into_iter().map(str::to_string).collect(),
+        root: None,
+        fill_action: None,
+        query: None,
+    })
+}
+
+/// A command taking a layout's name, and `!` to replace one.
+fn spec_bang(args_schema: Vec<ArgSpec>) -> ExCommandSpec {
+    ExCommandSpec {
+        accepts_bang: true,
+        ..spec(args_schema)
+    }
+}
+
+fn name_arg(doc: &str) -> ArgSpec {
+    ArgSpec {
+        name: "name".to_string(),
+        kind: ArgKind::String,
+        doc: doc.to_string(),
+        prompt: "Layout: ".to_string(),
+        default: ArgDefault::None,
+        completion: None,
+        picker: None,
     }
 }
 
@@ -877,12 +1212,13 @@ impl PickerSource for Component {
                     .map(|layout| layout.description),
             })
             .collect();
-        let new_tab = args.iter().any(|a| a == picker::NEW_TAB);
-        let rows = picker::rows(&files, new_tab, &listing.unread);
-        if new_tab && files.is_empty() {
+        let use_ = picker::Use::from_args(&args);
+        let rows = picker::rows(&files, use_, &listing.unread);
+        if use_ != picker::Use::Apply && files.is_empty() {
             return Err(format!(
-                "layout: no layout files to open in a new tab (write one as \
+                "layout: no layout files {} (write one as \
                  <config>/layouts/<name>.toml or .lattice/layouts/<name>.toml){}",
+                use_.empty_reason(),
                 listing
                     .unread
                     .iter()
@@ -938,6 +1274,47 @@ impl Guest for Component {
             }]),
             CB_PARSE_NAME,
             CB_LAYOUT_TAB,
+        );
+        grammar::register_ex_command(
+            "layout-save",
+            "Save this tab's panes as a layout file of your own, `<name>.toml` in \
+             `<config>/layouts`: each pane's file (relative to the project), named \
+             buffer, or nothing. `!` replaces one already saved.",
+            &spec_bang(vec![name_arg("the name to save the layout as")]),
+            CB_PARSE_NAME,
+            CB_SAVE,
+        );
+        grammar::register_ex_command(
+            "layout-save-project",
+            "Save this tab's panes as a layout file of this project's, `<name>.toml` in \
+             `.lattice/layouts`. `!` replaces one already saved.",
+            &spec_bang(vec![name_arg("the name to save the layout as")]),
+            CB_PARSE_NAME,
+            CB_SAVE_PROJECT,
+        );
+        grammar::register_ex_command(
+            "layout-delete",
+            "Delete the named layout file, the one `:layout <name>` would use, after \
+             asking. Bare, it opens a picker over the layout files.",
+            &spec(vec![name_arg("the layout file to delete")]),
+            CB_PARSE_NAME,
+            CB_DELETE,
+        );
+        grammar::register_ex_command(
+            DELETE_FILE,
+            "Delete a layout file by its path: what `:layout-delete`'s confirm runs. \
+             Only a layout file the tab can see is deleted.",
+            &spec(vec![ArgSpec {
+                name: "path".to_string(),
+                kind: ArgKind::String,
+                doc: "the layout file's path".to_string(),
+                prompt: "Path: ".to_string(),
+                default: ArgDefault::None,
+                completion: None,
+                picker: None,
+            }]),
+            CB_PARSE_NAME,
+            CB_DELETE_FILE,
         );
         grammar::register_ex_command(
             "layout-run-pending",
@@ -1038,6 +1415,37 @@ impl Guest for Component {
         lattice::plugin_host::picker_registry::register_picker_source(&picker::spec());
     }
 
+    fn register_events() {
+        let deferred = EventFilter {
+            kinds: Some(vec![EventKind::Deferred]),
+            path_globs: None,
+            major_modes: None,
+            minor_modes: None,
+        };
+        lattice::plugin_host::events::subscribe(&deferred, ON_DEFERRED);
+    }
+
+    fn on_event(handler: u32, ev: Event) {
+        let Event::Deferred(payload) = ev else {
+            return;
+        };
+        if handler != ON_DEFERRED {
+            return;
+        }
+        let effects = match Job::decode(&payload) {
+            Some(job) => run_job(job),
+            None => vec![echo(
+                EchoLevel::Warn,
+                "layout: a deferred save or delete did not read back; nothing was done",
+            )],
+        };
+        if let Err(reason) = host_services::post_effects(&effects) {
+            eprintln!("layout: {reason}");
+        }
+    }
+
+    fn on_wake(_id: u32) {}
+
     fn register_help_topics() {
         let _ = help::register_topic(
             "",
@@ -1048,7 +1456,7 @@ impl Guest for Component {
     }
 }
 
-export!(Component);
+export!(Component with_types_in bindings);
 
 #[cfg(test)]
 mod tests {

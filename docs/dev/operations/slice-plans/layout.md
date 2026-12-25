@@ -172,6 +172,11 @@ that asked for it, without a keypress, so all three use it. Needs its own
 design note (the pane a result lands in may have changed since it asked)
 before it is built.
 
+Design note drafted 2026-12-25: `docs/dev/architecture/async-open.md`, three
+options. It recommends a buffer that loads, shown only if the read outlasts a
+frame, which removes the landing race by construction. Waiting on Dhruva's
+choice.
+
 ## LY.5a — One placement vocabulary, one entry point, rule table
 
 Design §8.1–8.3. Dhruva's call (2026-12-23): one mechanism for placement,

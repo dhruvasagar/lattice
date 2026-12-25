@@ -529,9 +529,21 @@ can edit, and where the editor may connect is not.
 The host instantiates a plugin once per seam, so lighthouse is a grammar
 instance (the ex-commands) and an events instance (`on-event`) that share a
 store, a data directory and no memory. **The command does no work.** It
-validates its argument, publishes a `lighthouse.request` plugin event, and
-returns the effect that opens the buffer. The events instance hears the
-request and runs the install.
+validates its argument, hands `<verb> <server>` to the events instance with
+`host-services.defer`, and returns the effect that opens the buffer. The
+events instance hears the request and runs the install.
+
+- Another plugin asks through the command, never past it. Lighthouse
+  exports `lsp-install`, `lsp-uninstall`, `lsp-update` and `lsp-update-all`
+  (`exported_commands`), so a plugin may return `invoke-command` naming one,
+  and the command checks the server name as it does the user's. The request
+  to the events instance is a deferral, which the host addresses to the
+  plugin that made it and no plugin can publish; a broadcast plugin event
+  carries no sender, so any plugin could have sent one with any name in it
+  and skipped the check.
+- A plugin that asks hears nothing back: `invoke-command` returns no result.
+  A typed interface other plugins call, with the outcome returned, is
+  future work.
 
 - The command returns at once, whatever the network is doing.
 - A job is started and stepped by the same instance, so the table of installs

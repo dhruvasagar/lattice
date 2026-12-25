@@ -2155,11 +2155,20 @@ impl PluginLoader {
         }
     }
 
-    /// PL8.H.1: mark the plugin `plugin` quarantined (its instance trapped) — the
-    /// body of the `Event::PluginCrashed` subscription ([`subscribe_health`]),
-    /// exposed directly so a test can drive the health flip without a live bus.
-    /// A crash id matching no loaded plugin is ignored (it may have been unloaded
-    /// between the trap and the drain) — never a panic.
+    /// Mark the plugin `plugin` quarantined (its instance trapped): the body of
+    /// the `Event::PluginCrashed` subscription ([`subscribe_health`]), exposed
+    /// directly so a test can drive the health flip without a live bus. A crash
+    /// id matching no loaded plugin is ignored (it may have been unloaded
+    /// between the trap and the drain), never a panic.
+    ///
+    /// `plugin` is the id of the seam that trapped, and each seam has its own
+    /// (a plugin's grammar, picker and event instances are separate stores),
+    /// so it is matched against all of them, not the first seam's id the
+    /// record is known by.
+    ///
+    /// An open `:plugins` view is told once the record has flipped. It also
+    /// hears the `PluginCrashed` itself, but in a task of its own that can
+    /// render before this one has run, and then shows the plugin healthy.
     ///
     /// [`subscribe_health`]: Self::subscribe_health
     pub fn mark_quarantined(&self, plugin: u32, func: String, kind: String) {
@@ -2167,9 +2176,17 @@ impl PluginLoader {
             .loaded
             .lock()
             .expect("plugin-loader loaded-set mutex poisoned");
-        if let Some(record) = loaded.iter_mut().find(|r| r.id.0 == plugin) {
-            record.health = PluginHealth::Quarantined { func, kind };
-        }
+        let Some(record) = loaded
+            .iter_mut()
+            .find(|r| r.teardown.seam_ids.iter().any(|seam| seam.0 == plugin))
+        else {
+            return;
+        };
+        record.health = PluginHealth::Quarantined { func, kind };
+        // Released before publishing: the view's first move is to read
+        // `plugin_status`, which takes this lock.
+        drop(loaded);
+        self.publish_status_changed();
     }
 
     /// PL8.H.1: subscribe to `Event::PluginCrashed` so a trapped plugin's health

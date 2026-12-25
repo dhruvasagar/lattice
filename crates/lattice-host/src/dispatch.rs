@@ -1027,14 +1027,19 @@ impl Editor {
         };
         // What a layout snapshot reads beyond the tabs key (which covers
         // tabs, the active tree, and each buffer's name through the
-        // registry's version): every tree's shape and sizes (the clock is
-        // stamped by each such change, in any tab), each pane's file path,
-        // the major modes, and the screen size.
+        // registry's version): every tree's shape and sizes (each tree's
+        // stamp, taken from the shape clock at its last such change; the
+        // clock itself is process-wide, and another editor's change is not
+        // this one's), each pane's file path, the major modes, and the
+        // screen size.
         let layout_v = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             tabs_input_v.hash(&mut h);
-            lattice_core::ui::pane::shape_clock().hash(&mut h);
+            self.pane_tree.shape_stamp().hash(&mut h);
+            for tab in self.tabs.iter() {
+                tab.panes.shape_stamp().hash(&mut h);
+            }
             self.hash_pane_paths(&mut h);
             modes_v.hash(&mut h);
             let area = self.buffer_area_rect();

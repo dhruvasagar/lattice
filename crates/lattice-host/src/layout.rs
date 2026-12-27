@@ -43,8 +43,10 @@ impl Editor {
     /// missing file, an unknown buffer, a failing command) shows a new empty
     /// buffer and is listed in the report; the rest of the layout applies.
     ///
-    /// `File` panes open as `:e` opens them, so on this thread, before the
-    /// publish. `Command` panes show an empty buffer and come back in
+    /// `File` panes open as `:e` opens them, before the publish, with their
+    /// reads started together so the apply waits one grace period for all
+    /// of them: a file that is not read in that time shows a loading buffer
+    /// its read fills later (`docs/dev/architecture/async-open.md` §6). `Command` panes show an empty buffer and come back in
     /// [`ApplyReport::commands`] for the caller to run once the layout is on
     /// screen. Focus ends on the spec's focused pane of its first tab.
     ///
@@ -67,6 +69,21 @@ impl Editor {
             .expect("publish_cache mutex poisoned")
             .publish_batch_depth += 1;
         self.snapshot_active_pane();
+        // Every file pane's read starts now, under one grace period, so a
+        // layout of slow files holds the actor for one period, not one each.
+        let files: Vec<std::path::PathBuf> = lowered
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .filter_map(|pane| match &pane.content {
+                PaneContent::File(path) => Some(normalize_user_path_with_cwd(
+                    path,
+                    self.current_dir.as_deref(),
+                )),
+                _ => None,
+            })
+            .filter(|path| self.reads_on_open(path))
+            .collect();
+        self.prestart_file_reads(files);
         // `Existing` panes are named against the tab the apply started from.
         let origin: Vec<PaneState> = self.pane_tree.leaves().to_vec();
         let mut report = ApplyReport::default();
@@ -88,6 +105,7 @@ impl Editor {
         {
             self.do_switch_to_tab(first);
         }
+        self.forget_prestarted_reads();
         self.reconcile_pane_history();
         self.publish_cache
             .lock()

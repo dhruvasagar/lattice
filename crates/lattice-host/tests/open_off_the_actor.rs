@@ -683,3 +683,111 @@ async fn a_jump_that_opens_nothing_leaves_a_loading_buffer_alone() {
         "the line was the other file's"
     );
 }
+
+/// Open `path`, a pipe, for writing without waiting for a reader: `None`
+/// until something has it open to read.
+fn writer_if_read(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(target_os = "linux")]
+    const O_NONBLOCK: i32 = 0o4000;
+    #[cfg(not(target_os = "linux"))]
+    const O_NONBLOCK: i32 = 0x0004;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+        .ok()
+}
+
+#[tokio::test]
+async fn a_layout_reads_its_files_together_under_one_grace() {
+    use lattice_core::ui::layout::{
+        ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, SizedNode, TabSpec,
+    };
+    let _watchdog = Watchdog::start("a_layout_reads_its_files_together_under_one_grace");
+    let dir = tempfile::tempdir().unwrap();
+    let first = pipe(dir.path(), "first.txt");
+    let second = pipe(dir.path(), "second.txt");
+    let mut editor = editor();
+    // Generous, so a starved feeder thread cannot run past it: what is
+    // tested is the order the reads start in, not how long they take.
+    editor.set_open_grace(Duration::from_secs(10));
+
+    // The second file answers only once something is reading it, and the
+    // first only after the second. Read one open at a time, the first would
+    // wait out its whole grace for an answer that comes after the second's
+    // read starts, and show loading. Read together, both answer at once.
+    let feeder = {
+        let (first, second) = (first.clone(), second.clone());
+        std::thread::spawn(move || {
+            for (path, text) in [(second, "second\n"), (first, "first\n")] {
+                let deadline = std::time::Instant::now() + Duration::from_secs(20);
+                let mut file = loop {
+                    if let Some(file) = writer_if_read(&path) {
+                        break file;
+                    }
+                    assert!(std::time::Instant::now() < deadline, "no reader came");
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+            }
+        })
+    };
+    let leaf = |path: &PathBuf| SizedNode {
+        size: None,
+        node: NodeSpec::Pane(PaneSpec::new(PaneContent::File(path.clone()))),
+    };
+    let spec = LayoutSpec {
+        tabs: vec![TabSpec {
+            label: None,
+            root: NodeSpec::Split {
+                orientation: lattice_core::ui::pane::SplitOrientation::Vertical,
+                children: vec![leaf(&first), leaf(&second)],
+            },
+        }],
+    };
+    let report = editor.apply_layout(&spec, ApplyTarget::CurrentTab).unwrap();
+    feeder.join().unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+
+    let shown: Vec<BufferId> = editor
+        .pane_tree
+        .leaves()
+        .iter()
+        .map(|l| l.buffer_id)
+        .collect();
+    for (buffer, text) in shown.iter().zip(["first\n", "second\n"]) {
+        assert!(!editor.is_loading(*buffer), "read within the one grace");
+        let filled = editor.buffers.document_handle(*buffer).map(|h| h.text());
+        assert_eq!(filled.as_deref(), Some(text));
+    }
+}
+
+#[tokio::test]
+async fn a_file_a_placement_rule_opens_is_read_off_the_actor_too() {
+    use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+    let _watchdog = Watchdog::start("a_file_a_placement_rule_opens_is_read_off_the_actor_too");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "exported.txt");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.display(lattice_host::placement::DisplayRequest {
+        content: DisplayContent::File(path.clone()).into(),
+        source: DisplaySource::new("test"),
+        fallback: Placement::Split {
+            orientation: lattice_core::ui::pane::SplitOrientation::Vertical,
+        },
+        focus: true,
+    });
+    let id = editor.active_pane_buffer_id();
+    assert_eq!(
+        editor.pane_tree.leaves().len(),
+        2,
+        "in the split the request asked for"
+    );
+    assert!(editor.is_loading(id), "opened as `:e` opens, off the actor");
+
+    feed(&path, b"exported\n");
+    landed(&mut editor, id).await;
+    assert_eq!(editor.document.text(), "exported\n");
+}

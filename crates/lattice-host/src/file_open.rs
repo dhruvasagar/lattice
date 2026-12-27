@@ -93,6 +93,13 @@ impl FileRead {
     /// A read that lands in time wakes the editor once for nothing, which
     /// costs one idle tick.
     pub(crate) fn start(path: PathBuf, grace: Duration, wake: Arc<Notify>) -> Self {
+        Self::start_until(path, Instant::now().checked_add(grace), wake)
+    }
+
+    /// [`Self::start`], waited for until `deadline` rather than for a grace
+    /// from now: reads started together share one. `None` waits however long
+    /// the read takes.
+    pub(crate) fn start_until(path: PathBuf, deadline: Option<Instant>, wake: Arc<Notify>) -> Self {
         let (tx, rx) = mpsc::sync_channel(1);
         lattice_runtime::runtime::spawn_blocking_on_lsp_runtime(move || {
             let read = Document::open_or_new(&path)
@@ -101,10 +108,7 @@ impl FileRead {
                 wake.notify_one();
             }
         });
-        Self {
-            rx,
-            deadline: Instant::now().checked_add(grace),
-        }
+        Self { rx, deadline }
     }
 
     /// Wait for the read until its deadline.
@@ -169,6 +173,8 @@ struct Loading {
 pub struct FileOpens {
     grace: Duration,
     loading: Vec<Loading>,
+    /// Reads started ahead of their opens, by the path the open will name.
+    prestarted: std::collections::HashMap<PathBuf, FileRead>,
 }
 
 impl std::fmt::Debug for FileOpens {
@@ -176,6 +182,7 @@ impl std::fmt::Debug for FileOpens {
         f.debug_struct("FileOpens")
             .field("grace", &self.grace)
             .field("loading", &self.loading.len())
+            .field("prestarted", &self.prestarted.len())
             .finish()
     }
 }
@@ -185,6 +192,7 @@ impl Default for FileOpens {
         Self {
             grace: default_grace(),
             loading: Vec::new(),
+            prestarted: std::collections::HashMap::new(),
         }
     }
 }
@@ -295,9 +303,48 @@ impl Editor {
             .find(|loading| loading.buffer == buffer)
     }
 
-    /// Start reading `path` off the actor, under this editor's grace period.
-    pub(crate) fn start_file_read(&self, path: PathBuf) -> FileRead {
-        FileRead::start(path, self.file_opens.grace, self.async_landed.clone())
+    /// Start reading `path` off the actor, under this editor's grace period,
+    /// or take the read [`Self::prestart_file_reads`] started for it.
+    pub(crate) fn start_file_read(&mut self, path: PathBuf) -> FileRead {
+        match self.file_opens.prestarted.remove(&path) {
+            Some(read) => read,
+            None => FileRead::start(path, self.file_opens.grace, self.async_landed.clone()),
+        }
+    }
+
+    /// Start reading every one of `paths` now, under one grace period, for
+    /// opens about to be made one after another (a layout's file panes).
+    /// Each open then waits only for what is left of the one period, so
+    /// four slow files hold the actor one grace, not four. Each path must be
+    /// the one the open will name; an open of another path reads afresh.
+    pub(crate) fn prestart_file_reads(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        let deadline = Instant::now().checked_add(self.file_opens.grace);
+        for path in paths {
+            if self.file_opens.prestarted.contains_key(&path) {
+                continue;
+            }
+            let read = FileRead::start_until(path.clone(), deadline, self.async_landed.clone());
+            self.file_opens.prestarted.insert(path, read);
+        }
+    }
+
+    /// Whether an `:e` of `path` reads it off the actor: it is not open
+    /// already, not a directory, and not a file a major presents, which is
+    /// read its own way.
+    pub(crate) fn reads_on_open(&self, path: &Path) -> bool {
+        self.find_document_by_path(path).is_none()
+            && !path.is_dir()
+            && self
+                .mode_registry
+                .load()
+                .presenting_major_for_path(path)
+                .is_none()
+    }
+
+    /// Drop the reads started ahead whose opens were not made. Their threads
+    /// finish the read and find no one waiting.
+    pub(crate) fn forget_prestarted_reads(&mut self) {
+        self.file_opens.prestarted.clear();
     }
 
     /// Show `target` in the active pane before its read has landed.

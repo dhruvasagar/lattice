@@ -25,7 +25,7 @@ would notice it.
 | LY.4b.1 | `Document::fill`: a document's text arrives whole | core, runtime | ✅ |
 | LY.4b.2 | Read off the actor with a bounded wait; the loading buffer and its fill | host | ✅ |
 | LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | ✅ |
-| LY.4b.4 | Layouts read their files at once, under one deadline | host | 📝 |
+| LY.4b.4 | Layouts read their files at once, under one deadline | host | ✅ |
 | LY.4b.5 | `:e!` re-reads in place | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
@@ -240,6 +240,12 @@ timer). Carved into five slices:
 - **LY.4b.4:** `apply_layout` starts every `file` leaf's read before
   building the tree, and each open waits on the one shared deadline.
   Placement-chosen opens already go through `do_edit`; a test pins that.
+  **Landed 2026-12-27.** `apply_layout` prestarts a read for each `File`
+  pane an `:e` would read off the actor (not open already, not a directory,
+  not presented), keyed by the path the open will name; `start_file_read`
+  takes it. Reads not used by the end of the apply are dropped. The test
+  makes the second file answer only once it has a reader and the first only
+  after it, so reading one open at a time leaves the first loading.
 - **LY.4b.5:** `:e!` re-reads into the same buffer through `fill`, marked
   loading meanwhile, instead of a fresh buffer and id.
 

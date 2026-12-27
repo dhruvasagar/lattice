@@ -2245,6 +2245,9 @@ pub struct Editor {
     /// Mutators (`buffer_uris.insert/remove`) autoref `&mut`,
     /// fire `DerefMut`, and bump.
     pub buffer_uris: Versioned<HashMap<BufferId, lattice_lsp::Uri>>,
+    /// Opens whose file is still being read off the actor, and how long an
+    /// open waits for its read (`file_open.rs`).
+    pub file_opens: crate::file_open::FileOpens,
     // ---- LSP server-initiated channels ----
     pub pending_apply_edit_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lattice_lsp::InboundApplyEdit>>,

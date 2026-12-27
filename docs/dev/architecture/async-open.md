@@ -123,8 +123,8 @@ stays listed).
 - **The synchronous parse cap stays** (128 KiB), at fill time. Moving the
   parse is the incremental-highlight work's business, not this.
 - **A read that fails** (permissions, a directory raced in, invalid UTF-8)
-  fills the buffer with nothing, clears its loading mark and echoes why; a
-  layout's file pane records it as its `LeafProblem`, as now.
+  echoes why and leaves the buffer read-only (§6). A layout's file pane
+  records an immediate failure as its `LeafProblem`, as now.
 - **`:e!` on the current buffer** re-reads in place, the buffer marked loading
   meanwhile and its edits refused, so a reload never blocks either.
 - **An open of an already-open file** activates it without a read, as now.
@@ -168,33 +168,61 @@ file panes wait one grace period, not four.
 **A loading buffer** is a document buffer with its path, empty, and:
 
 - read-only, by both declarations a read-only buffer needs: `ReadOnly` and
-  `read-only-mode`. A write is refused too, because writing the empty text
-  would truncate the file;
+  `read-only-mode`;
+- *unread*: it does not hold its file's text, and everything that would put
+  the empty text in the file's place refuses it. Any write is refused, to
+  its own path or another (`:w %` would truncate the file as surely as
+  `:w`), and so is a save from elsewhere (`:wa`, a workspace edit's save).
+  A language server's workspace edit skips the file and says so: its edits
+  are positioned in text the buffer does not have, so landed they would be
+  lost to the read, and saved they would replace the file;
 - a headerline that says it is loading, as an async buffer's status does;
 - no major mode until its text arrives. A major reads the text it activates
   on (folds, presentation, the language server's `didOpen`), and empty text
   is not the file.
+
+Opening it again finds it by its path, as any open buffer is found. Opening
+or reloading it while it is the buffer shown reads nothing more: the read in
+flight is the newest the file can be, and a second read would wait behind
+the first on the same slow file.
 
 **The fill** swaps the read document into the buffer's actor whole
 (`Document::fill`). The buffer keeps its id, and its versions move forward
 so no cache keyed by version mistakes the text for the empty one. The work
 that is about the text then runs as an immediate open would: the language,
 the parse, the on-disk fingerprint, the major and its minors, then
-`DocumentOpened`. A cursor position asked for while it loaded (`+N`, a jump
+`DocumentOpened`. The major is activated by the buffer's id, whether or
+not the buffer is shown when its read lands: a pane focused elsewhere, or
+the command line open, would otherwise leave it with no major until it was
+next opened by name. The fill is also published as a `DocumentChanged`
+that inserts the whole text, so what follows the buffer's text (a diff
+against it, an excerpt of it) sees the file rather than the empty text it
+saw. A cursor position asked for while it loaded (`+N`, a jump
 to a language server's location) is held and applied in each pane still
 showing the buffer whose cursor has not moved. The fill comes back through a
 channel whose sender wakes the editor, so it reaches the screen without a
 keypress.
 
-**A failed read** echoes why, as an immediate failure does, and closes the
-loading buffer, as `:bd` would. Keeping it would leave an empty buffer whose
-first `:w` overwrites a file that could not be read.
+**A failed read** echoes why, as an immediate failure does. The buffer
+stays read-only, and its headerline says it could not be read. Closing it
+instead would mean choosing another buffer for every pane that shows it,
+which `:bd`'s rules (the only buffer, the pane it is in) do not fit. Making
+it writable would leave an empty buffer whose first `:w` overwrites a file
+that could not be read. `:bd` closes it as it closes any other buffer. It
+stays unread, so it gets no major when shown again. A file that turns out
+not to be text is such a failure; an open that knew so within its grace
+returns `NotText` as before, which is what lets `gf` hand the file to the
+system's opener, but one that learns it later can only say so in the
+buffer.
 
 **What stays on the actor:** the `stat` that tells a directory from a file,
-and, at fill time, the synchronous parse of a file up to 128 KiB and the
-copy of its text the fingerprint and `DocumentOpened` take. A large file
-still costs that copy on the actor; moving it is a later slice if a bench
-shows it matters.
+and, at fill time, the synchronous parse of a file up to 128 KiB and the two
+events that carry the whole text, `DocumentChanged` and `DocumentOpened`,
+which the bus clones once per subscriber. The copy of the text those take
+and the fingerprint's hash are the reader's: it works them out beside the
+read, and the fill and an open that lands in time both use them. At 8 MiB
+the fill is about 9 ms on the actor (`benchmarks.md`); an `Arc<str>` text
+in the two events is what would take it lower.
 
 **Tests** cannot have their opens fall into the slow path by accident, or
 every test that opens a file and reads it at once becomes subject to the

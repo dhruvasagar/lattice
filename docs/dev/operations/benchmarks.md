@@ -71,6 +71,42 @@ target rather than just a slower number.
 
 ---
 
+## LY.4b.2 — opening a file off the actor (2026-12-27)
+
+`cargo bench -p lattice-host --bench file_open` (release, WSL2, warm page
+cache, plain-text files of 80-column lines). Design:
+`docs/dev/architecture/async-open.md` §6.
+
+| File | `read` (now off the actor) | `show_loading` | `fill` |
+|---|---|---|---|
+| 1 MiB | 0.32 ms | 0.36 ms | 2.80 ms |
+| 8 MiB | 3.30 ms | 0.31 ms | 9.15 ms |
+
+`read` is `Document::open_or_new` alone, the work an open no longer does on
+the actor. `show_loading` is what the actor pays on the keystroke of an open
+that outlasts its grace: a loading buffer, its mode and headerline, the pane
+swap. It does not grow with the file. `fill` is the tick that moves the
+landed read into the buffer.
+
+**The slow path costs the keystroke a third of a millisecond however slow
+the file.** On a warm cache at these sizes the read lands inside the 8 ms
+grace and the open takes the fast path; the slow path is for a cold disk, a
+network mount, a file in the hundreds of megabytes.
+
+**The fill was 22 ms at 8 MiB, measured with each step timed, and is 9 ms.**
+It copied the rope to a string twice (3.7 ms each: once for the fingerprint
+and parse, once inside `DocumentOpened`) and hashed it (1.1 ms), all on the
+actor. The reader thread now does the copy and the hash once, and both the
+fill and the fast path use them; the fast path's wait already included that
+thread's work, so it gained nothing from doing it again. What is left at
+8 MiB is the two events that carry the whole text, `DocumentChanged` and
+`DocumentOpened`, cloned once per subscriber by the bus (most of what is
+left: about 4 ms and 3.5 ms in the per-step timing), and the open's tail
+(recent files, the autoread watch set, about 2 ms). Under a frame at 60 Hz, over one at 120 Hz, once per open of a file
+this size; an `Arc<str>` text in those events is what would take it lower.
+
+---
+
 ## LY.1, LY.3, LY.4, LY.5a — layout specs, pinned splits, applying a layout, placement rules (2026-12-24)
 
 ⚠️ **AMD Ryzen 7 9700X, WSL2 on Windows, rustc 1.94.0.** `cargo bench -p

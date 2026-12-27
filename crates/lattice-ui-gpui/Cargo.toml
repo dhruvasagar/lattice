@@ -182,7 +182,7 @@ harness = false
 [dev-dependencies]
 # The peer conformance scenarios live in the host and run here, through this
 # peer's own key and dispatch entry points (`lattice_host::peer_conformance`).
-lattice-host = { path = "../lattice-host", features = ["peer-conformance"] }
+lattice-host = { path = "../lattice-host", features = ["peer-conformance", "deterministic-open"] }
 criterion = { workspace = true }
 # To wait, with a limit, for a terminal's repaint signal.
 tokio = { workspace = true, features = ["rt", "time"] }

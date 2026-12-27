@@ -534,6 +534,11 @@ impl Editor {
         boot.modes_mut()
             .register(crate::preview::PreviewMode)
             .expect("preview-mode must register without conflict");
+        // `loading-mode`: the read-only minor on a buffer shown before its
+        // file was read (`file_open.rs`).
+        boot.modes_mut()
+            .register(crate::file_open::LoadingMode)
+            .expect("loading-mode must register without conflict");
         // MB.1 (rich minibuffer): `command-line-mode` — the major mode on
         // the synthetic `*command-line*` buffer. Host-owned; its Insert-
         // layer keymap (submit / cancel / history / completion chords)
@@ -2778,6 +2783,7 @@ impl Editor {
             lsp_log_event_rx: Some(lsp_log_event_rx),
             lsp_progress_store: lsp_progress_store.clone(),
             modeline_update_rx: Some(modeline_update_rx),
+            file_opens: crate::file_open::FileOpens::default(),
             pending_apply_edit_rx: Some(lsp_apply_edit_rx),
             // I4: seat the host-drained programmatic-diff receiver + its
             // accept-path map (the sender was registered as a service above).
@@ -2941,6 +2947,12 @@ impl Editor {
         // nothing.
         editor.register_invocation_runner(
             lattice_mode::modes::ReadOnlyMode::mode_id(),
+            Editor::run_read_only_motion,
+        );
+        // A loading buffer is frozen the same way, and for a sharper reason:
+        // its text is empty until the read lands, which then replaces it.
+        editor.register_invocation_runner(
+            crate::file_open::LoadingMode::mode_id(),
             Editor::run_read_only_motion,
         );
 

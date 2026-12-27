@@ -8308,7 +8308,7 @@ impl Editor {
                 buffer,
                 std::sync::Arc::new(lattice_cells::HeaderlineProvider::new(
                     REVIEW_HEADERLINE_PROVIDER_ID,
-                    std::sync::Arc::new(ReviewHeaderline(text)),
+                    std::sync::Arc::new(FixedHeaderline(text)),
                 )),
             );
         }
@@ -18051,6 +18051,15 @@ impl Editor {
                     }
                 },
             };
+            // Edits positioned in the file's text cannot land in a buffer that
+            // does not hold it yet: the read would replace them, or, saved,
+            // they would be written over the file in its place.
+            if self.is_unread(target) {
+                report
+                    .failed
+                    .push(format!("{}: not read yet, not edited", path.display()));
+                continue;
+            }
             let edit_count = edits.len();
             if let Err(e) = self.apply_lsp_text_edits_to(target, edits) {
                 report.failed.push(format!("{}: {e}", path.display()));
@@ -18315,6 +18324,16 @@ impl Editor {
             return DoEditOutcome::Directory(target);
         }
         if let Some(existing_id) = self.find_document_by_path(&target) {
+            // A buffer still being read: the read in flight is the newest
+            // the file can be, so opening it again, or reloading it, reads
+            // nothing more.
+            if existing_id == self.document_buffer_id && self.is_loading(existing_id) {
+                self.set_message(
+                    EchoLevel::Info,
+                    format!("\"{}\" still loading", target.display()),
+                );
+                return DoEditOutcome::Activated(Vec::new());
+            }
             if existing_id == self.document_buffer_id {
                 if !force && self.document.dirty() {
                     self.set_message(
@@ -18427,7 +18446,7 @@ impl Editor {
     /// to the current version (sync — `maybe_reparse_syntax` then no-ops) or
     /// leave a deliberate mismatch so `activate_buffer_state`'s
     /// `maybe_reparse_syntax` kicks the async full parse off the actor thread.
-    fn build_open_syntax(
+    pub(crate) fn build_open_syntax(
         &self,
         lang: lattice_syntax::Lang,
         text: &str,
@@ -18592,85 +18611,17 @@ impl Editor {
         Vec::new()
     }
 
-    /// M.0 (2026-05-31): the shared body of `:edit foo.rs`'s
-    /// "open fresh + slot-replace" path. Both the brand-new-file
-    /// case and the reload-current-buffer case route through
-    /// here. Spawns a new document actor, registers the buffer,
-    /// swaps `self.document` to the new handle, and resets the
-    /// per-buffer ephemeral state (cursor, scroll, search,
-    /// folds, position history). The previous slot's handle
-    /// drops at the end of this method — its actor task exits
-    /// cleanly through its mailbox-close branch when no other
-    /// caller holds it.
-    fn open_fresh_into_active_slot(
+    /// Make a freshly spawned document the active pane's buffer: register it,
+    /// record the visit, and reset the per-buffer state an open starts
+    /// afresh (cursor, scroll, search, folds). `is_open` is false for `:e!`,
+    /// which repoints the pane's history rather than pushing to it. The
+    /// caller then gives the active slot its syntax.
+    pub(crate) fn install_opened_document(
         &mut self,
-        target: std::path::PathBuf,
-        action: DoEditOpenAction,
-        seed: Option<&str>,
-    ) -> DoEditOutcome {
-        // A file type some major PRESENTS is never read as text: its buffer
-        // holds one empty line and the major renders the file some other way
-        // (`image-mode`, through a media block). `Document::open` is
-        // `read_to_string`, so without this `:e diagram.png` fails on the
-        // UTF-8 read and the picture is unreachable.
-        //
-        // The placeholder is what makes `:w` dangerous rather than merely
-        // useless, which is why the major declares read-only twice and
-        // `do_write` refuses a third time.
-        //
-        // CD.2: a path with nothing on disk opens an empty buffer that the
-        // first `:w` creates — vim's `:e newfile`. This refused before, and so
-        // did `lattice newfile`. `open_document` is shared with the command
-        // line, so the two cannot disagree about either rule.
-        let (mut new_doc, is_new) = match self.mode_registry.load().open_document(&target) {
-            Ok(opened) => opened,
-            Err(e) => {
-                self.set_message(EchoLevel::Error, format!("open error: {e}"));
-                // A read that is not valid UTF-8 is a file lattice cannot
-                // show; anything else (permissions, a vanished file) is a
-                // failure to read it at all.
-                if let lattice_core::CoreError::Io(io) = &e
-                    && io.kind() == std::io::ErrorKind::InvalidData
-                {
-                    return DoEditOutcome::NotText(target);
-                }
-                return DoEditOutcome::Failed;
-            }
-        };
-        // Seeded BEFORE the actor spawns, so syntax is built from the real
-        // text and the first frame shows it. An ordinary edit, so the buffer
-        // is modified and the dirty-buffer guard protects it.
-        //
-        // PF.5: a reload of a presented file carries its old text over
-        // instead (see `do_edit_seeded`). That text is its major's, not the
-        // user's, so it is the clean baseline, as the major's own write is.
-        let carry_over = matches!(action, DoEditOpenAction::Reload) && !is_new;
-        if let Some(text) = seed.filter(|t| (is_new || carry_over) && !t.is_empty()) {
-            let insert = lattice_protocol::edit::Edit::insert(
-                lattice_protocol::position::Position::ZERO,
-                text,
-            );
-            if let Err(e) = new_doc.apply_edit(insert) {
-                tracing::warn!(path = %target.display(), "seeding a new file failed: {e}");
-            } else if carry_over {
-                new_doc.mark_clean();
-            }
-        }
-        let lang = lattice_syntax::Lang::detect_from_path(new_doc.path());
-        let initial_text = new_doc.text();
-        let initial_text_version = new_doc.text_version();
-        // Freeze fix: small files parse synchronously (instant colour, sub-
-        // frame); files above SYNC_PARSE_MAX_BYTES parse asynchronously so
-        // opening a huge file (e.g. this 36k-line dispatch.rs, ~118 ms to
-        // parse) never blocks the actor thread. `parsed_sync` drives the
-        // version stamp below.
-        let (syntax, parsed_sync) =
-            self.build_open_syntax(lang, &initial_text, initial_text_version);
-        // M.2.b.0.A: allocate BufferId first so the handle
-        // carries it (used by `MotionContext::buffer_id` for
-        // kind-specific motion handlers).
-        let new_id = lattice_core::BufferId::next();
-        let new_handle = lattice_runtime::spawn_document(new_id, new_doc, self.registry.clone());
+        new_id: lattice_core::BufferId,
+        new_handle: lattice_runtime::RopeDocumentHandle,
+        is_open: bool,
+    ) {
         let new_handle_arc: std::sync::Arc<dyn lattice_runtime::Document> =
             std::sync::Arc::new(new_handle.clone());
         self.buffers.insert(crate::buffer_registry::BufferEntry {
@@ -18685,10 +18636,6 @@ impl Editor {
             name: None,
         });
         self.seed_empty_document_locals(new_id);
-        // AR.0: stamp the on-disk fingerprint at load, against the freshly
-        // read text. This is the baseline the autoread watcher (AR.2)
-        // compares later filesystem events to.
-        self.stamp_on_disk_fingerprint(new_id, &target, &initial_text);
         // PBH.2 (corrected again): this function swaps the document BY
         // HAND — `document_buffer_id` / `document` are assigned directly
         // rather than through `activate_document` — so it is a third
@@ -18696,19 +18643,16 @@ impl Editor {
         // common one: opening a not-yet-open file is the primary way a
         // user changes buffers, and it was recording nothing.
         //
-        // `Open` is a real navigation and pushes. `Reload` (`:e!`) is
+        // An open is a real navigation and pushes. A reload (`:e!`) is
         // not: the pane still shows the same *file*, it just gets a
         // fresh actor and a new id, so the current entry is repointed
         // instead. Pushing there would put the same path in the trail
         // twice for what the user experiences as a refresh.
-        match action {
-            DoEditOpenAction::Open => {
-                let outgoing = self.active_cursor();
-                self.record_pane_history_visit(new_id, outgoing);
-            }
-            DoEditOpenAction::Reload => {
-                self.active_pane_history_mut().repoint_current(new_id);
-            }
+        if is_open {
+            let outgoing = self.active_cursor();
+            self.record_pane_history_visit(new_id, outgoing);
+        } else {
+            self.active_pane_history_mut().repoint_current(new_id);
         }
         self.snapshot_active_pane();
         self.snapshot_active_document();
@@ -18716,16 +18660,6 @@ impl Editor {
         self.document_buffer_id = new_id;
         self.document = lattice_runtime::ActiveDocument::new(new_handle);
         self.snapshot_cache = self.document.snapshot_cache();
-        self.syntax = syntax;
-        // Sync parse ⇒ stamp the current version so `maybe_reparse_syntax`
-        // no-ops. Async (deferred, large-file) parse ⇒ leave a deliberate
-        // mismatch so `activate_buffer_state`'s `maybe_reparse_syntax` kicks
-        // the full parse off the actor thread; it re-stamps on completion.
-        self.last_parsed_text_version = if parsed_sync {
-            self.document.text_version()
-        } else {
-            self.document.text_version().wrapping_sub(1)
-        };
         self.cursor = lattice_protocol::position::Position::ZERO;
         self.scroll = 0;
         self.search_line = None;
@@ -18764,6 +18698,124 @@ impl Editor {
         // `do_edit` hand-swaps the document rather than going through
         // `load_active_pane`, so it needs its own call to the seam.
         self.resync_hlsearch_to_active_buffer();
+    }
+
+    /// M.0 (2026-05-31): the shared body of `:edit foo.rs`'s
+    /// "open fresh + slot-replace" path. Both the brand-new-file
+    /// case and the reload-current-buffer case route through
+    /// here. Spawns a new document actor, registers the buffer,
+    /// swaps `self.document` to the new handle, and resets the
+    /// per-buffer ephemeral state (cursor, scroll, search,
+    /// folds, position history). The previous slot's handle
+    /// drops at the end of this method — its actor task exits
+    /// cleanly through its mailbox-close branch when no other
+    /// caller holds it.
+    fn open_fresh_into_active_slot(
+        &mut self,
+        target: std::path::PathBuf,
+        action: DoEditOpenAction,
+        seed: Option<&str>,
+    ) -> DoEditOutcome {
+        // A file type some major PRESENTS is never read as text: its buffer
+        // holds one empty line and the major renders the file some other way
+        // (`image-mode`, through a media block). `Document::open` is
+        // `read_to_string`, so without this `:e diagram.png` fails on the
+        // UTF-8 read and the picture is unreachable.
+        //
+        // The placeholder is what makes `:w` dangerous rather than merely
+        // useless, which is why the major declares read-only twice and
+        // `do_write` refuses a third time.
+        //
+        // CD.2: a path with nothing on disk opens an empty buffer that the
+        // first `:w` creates — vim's `:e newfile`. This refused before, and so
+        // did `lattice newfile`. `open_document` is shared with the command
+        // line, so the two cannot disagree about either rule.
+        //
+        // An open reads off the actor and waits for at most the grace period
+        // (`file_open.rs`); a read that outlasts it shows a loading buffer.
+        // A presented file reads nothing, and a reload stays synchronous.
+        let presented = self
+            .mode_registry
+            .load()
+            .presenting_major_for_path(&target)
+            .is_some();
+        let opened = if presented || !matches!(action, DoEditOpenAction::Open) {
+            self.mode_registry
+                .load()
+                .open_document(&target)
+                .map(|(document, is_new)| crate::file_open::Read::new(document, is_new, &target))
+        } else {
+            match self.start_file_read(target.clone()).wait() {
+                crate::file_open::Waited::Ready(result) => *result,
+                crate::file_open::Waited::Pending(read) => {
+                    return DoEditOutcome::Opened(self.show_loading_document(target, read, seed));
+                }
+            }
+        };
+        let mut read = match opened {
+            Ok(read) => read,
+            Err(e) => {
+                self.set_message(EchoLevel::Error, format!("open error: {e}"));
+                // A read that is not valid UTF-8 is a file lattice cannot
+                // show; anything else (permissions, a vanished file) is a
+                // failure to read it at all.
+                if let lattice_core::CoreError::Io(io) = &e
+                    && io.kind() == std::io::ErrorKind::InvalidData
+                {
+                    return DoEditOutcome::NotText(target);
+                }
+                return DoEditOutcome::Failed;
+            }
+        };
+        // Seeded BEFORE the actor spawns, so syntax is built from the real
+        // text and the first frame shows it. An ordinary edit, so the buffer
+        // is modified and the dirty-buffer guard protects it.
+        //
+        // PF.5: a reload of a presented file carries its old text over
+        // instead (see `do_edit_seeded`). That text is its major's, not the
+        // user's, so it is the clean baseline, as the major's own write is.
+        let carry_over = matches!(action, DoEditOpenAction::Reload) && !read.is_new;
+        if let Some(text) = seed.filter(|t| (read.is_new || carry_over) && !t.is_empty()) {
+            if let Err(e) = read.seed(text, &target) {
+                tracing::warn!(path = %target.display(), "seeding a new file failed: {e}");
+            } else if carry_over {
+                read.document.mark_clean();
+            }
+        }
+        let crate::file_open::Read {
+            document: new_doc,
+            is_new,
+            text: initial_text,
+            fingerprint,
+        } = read;
+        let lang = lattice_syntax::Lang::detect_from_path(new_doc.path());
+        let initial_text_version = new_doc.text_version();
+        // Freeze fix: small files parse synchronously (instant colour, sub-
+        // frame); files above SYNC_PARSE_MAX_BYTES parse asynchronously so
+        // opening a huge file (e.g. this 36k-line dispatch.rs, ~118 ms to
+        // parse) never blocks the actor thread. `parsed_sync` drives the
+        // version stamp below.
+        let (syntax, parsed_sync) =
+            self.build_open_syntax(lang, &initial_text, initial_text_version);
+        // M.2.b.0.A: allocate BufferId first so the handle
+        // carries it (used by `MotionContext::buffer_id` for
+        // kind-specific motion handlers).
+        let new_id = lattice_core::BufferId::next();
+        let new_handle = lattice_runtime::spawn_document(new_id, new_doc, self.registry.clone());
+        // The on-disk fingerprint at load, against the freshly read text: the
+        // baseline the autoread watcher compares later filesystem events to.
+        self.on_disk_fingerprints.insert(new_id, fingerprint);
+        self.install_opened_document(new_id, new_handle, matches!(action, DoEditOpenAction::Open));
+        self.syntax = syntax;
+        // Sync parse ⇒ stamp the current version so `maybe_reparse_syntax`
+        // no-ops. Async (deferred, large-file) parse ⇒ leave a deliberate
+        // mismatch so `activate_buffer_state`'s `maybe_reparse_syntax` kicks
+        // the full parse off the actor thread; it re-stamps on completion.
+        self.last_parsed_text_version = if parsed_sync {
+            self.document.text_version()
+        } else {
+            self.document.text_version().wrapping_sub(1)
+        };
         let signals = self.activate_buffer_state();
         tracing::info!(
             path = %target.display(),
@@ -21303,6 +21355,9 @@ impl Editor {
         // else; the O(major-modes × open buffers) walk runs on plugin load /
         // reload only.
         self.drain_catalog_changes();
+        // A file read off the actor that has landed fills its buffer here,
+        // on the wake its reader sent.
+        signals.extend(self.drain_file_loads());
         signals.extend(self.drain_pending_config_reload());
         signals.extend(self.activate_late_registered_minors());
         self.maybe_refold();
@@ -22870,16 +22925,14 @@ impl Editor {
         // No major yet: resolve from kind + lang. Document buffers
         // consult `Lang::detect_from_path`; other kinds have a fixed
         // mode regardless of content.
+        // The buffer's own path, not the active document's: a buffer can be
+        // given its major while another is shown (a read landing in a pane
+        // that is not focused).
+        let doc_path = self.buffers.document_path(buffer_id);
         let lang = match kind {
-            BufferKind::Document => {
-                let snap = self.document.snapshot();
-                let path_owned = snap.path.as_ref().map(|p| (**p).clone());
-                let path_ref = path_owned.as_deref();
-                lattice_syntax::Lang::detect_from_path(path_ref)
-            }
+            BufferKind::Document => lattice_syntax::Lang::detect_from_path(doc_path.as_deref()),
             _ => lattice_syntax::Lang::Plain,
         };
-        let doc_path = self.buffers.document_path(buffer_id);
         let major_id = crate::modes::resolve_major_mode(
             &self.mode_registry.load(),
             kind,
@@ -22958,13 +23011,34 @@ impl Editor {
     /// `app.publish_document_opened_for_active()` call site in
     /// `App::new`.
     pub fn publish_document_opened_for_active(&mut self) {
-        let snap = self.document.snapshot();
+        let document = self.document.as_arc();
+        self.publish_document_opened(self.document_buffer_id, document.as_ref());
+    }
+
+    /// `DocumentOpened` for `buffer_id`, whose document is `document`, and
+    /// the URI the language servers will know it by.
+    pub(crate) fn publish_document_opened(
+        &mut self,
+        buffer_id: BufferId,
+        document: &dyn lattice_runtime::Document,
+    ) {
+        let snap = document.snapshot();
         let path_opt = snap.path().map(std::path::Path::to_path_buf);
         let version = snap.text_version;
         let text = snap.buffer.as_string();
-        let buffer_id = self.document_buffer_id;
         drop(snap);
+        self.publish_document_opened_text(buffer_id, path_opt, version, text);
+    }
 
+    /// [`Self::publish_document_opened`] from text already copied out of the
+    /// document, at its text `version`.
+    pub(crate) fn publish_document_opened_text(
+        &mut self,
+        buffer_id: BufferId,
+        path_opt: Option<std::path::PathBuf>,
+        version: u64,
+        text: String,
+    ) {
         if let Some(ref path) = path_opt {
             let uri = lattice_lsp::actor::uri_from_path(path);
             self.buffer_uris.insert(buffer_id, uri);
@@ -23498,7 +23572,14 @@ impl Editor {
         // (itself no-op-when-already-active). This is what makes
         // `lsp-mode` follow the user across buffer switches.
         let active_id = self.pane_tree.active().buffer_id;
-        let signals = self.activate_major_for_buffer_kind(active_id, BufferKind::Document);
+        // A buffer whose file has not been read gets its major when the text
+        // arrives, and one whose read failed never does: a major reads the
+        // text it activates on.
+        let signals = if self.is_unread(active_id) {
+            Vec::new()
+        } else {
+            self.activate_major_for_buffer_kind(active_id, BufferKind::Document)
+        };
         // Re-resolve the buffer's options against the *current*
         // global typed-option layer. `apply_option_cascade` only
         // refreshes the ACTIVE buffer's `resolved_options` entry on
@@ -25558,7 +25639,7 @@ impl Editor {
     /// rebase over an append is skipped (`appends_since` refuses a span with a
     /// non-append edit in it), so the document's old selection wins over the
     /// caret.
-    fn record_seen_text_version(&mut self) {
+    pub(crate) fn record_seen_text_version(&mut self) {
         let pre_append = self.document.snapshot().pre_append_version;
         self.last_seen_text_version
             .insert(self.document_buffer_id, pre_append);
@@ -31350,7 +31431,7 @@ pub fn autoread_watch_fingerprint(
 }
 
 /// The position just past the last character of `text`.
-fn end_of_text(text: &str) -> lattice_protocol::position::Position {
+pub(crate) fn end_of_text(text: &str) -> lattice_protocol::position::Position {
     let line = text.matches('\n').count() as u32;
     let start = text.rfind('\n').map_or(0, |i| i + 1);
     lattice_protocol::position::Position {
@@ -33749,6 +33830,15 @@ impl Editor {
         // place, which is the shape worth fearing: the write reports success
         // and the file the user meant never changes.
         let path = path.map(|p| normalize_user_path_with_cwd(&p, self.current_dir.as_deref()));
+        // A buffer whose file has not been read holds none of the file, so no
+        // write of it is one the user meant, to its own path or another.
+        if self.is_unread(self.document_buffer_id) {
+            self.set_message(
+                EchoLevel::Error,
+                crate::file_open::unread_refusal().to_string(),
+            );
+            return;
+        }
         // vim's E45: a `:w` with no argument writes the buffer's OWN file, and
         // a read-only buffer refuses. `:w <other>` is still allowed, as in vim
         // — that writes somewhere the user explicitly named.
@@ -33821,6 +33911,9 @@ impl Editor {
     /// (BeforeSave / willSave / willSaveWaitUntil / didSave /
     /// didCreateFiles) intact.
     pub fn save_blocking(&mut self) -> Result<std::path::PathBuf, lattice_runtime::RuntimeError> {
+        if self.is_unread(self.document_buffer_id) {
+            return Err(crate::file_open::unread_refusal());
+        }
         let snap = self.document.snapshot();
         if let Some(path) = snap.path.as_ref() {
             self.event_bus.publish(Event::BeforeSave {
@@ -33873,6 +33966,9 @@ impl Editor {
     ) -> Result<std::path::PathBuf, lattice_runtime::RuntimeError> {
         if id == self.document_buffer_id {
             return self.save_blocking();
+        }
+        if self.is_unread(id) {
+            return Err(crate::file_open::unread_refusal());
         }
         let Some(handle) = self.buffers.document_handle(id) else {
             return Err(lattice_runtime::RuntimeError::Core(
@@ -47766,11 +47862,12 @@ fn display_file_name(path: &std::path::Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// A fixed one-line headerline: the review prompt, for as long as the
-/// diff is open. Its text never changes, so its version never moves.
-struct ReviewHeaderline(String);
+/// A fixed one-line headerline: the review prompt for as long as a diff is
+/// open, a loading buffer's status. Its text never changes, so its version
+/// never moves; a new text is a new provider.
+pub(crate) struct FixedHeaderline(pub(crate) String);
 
-impl lattice_cells::Headerline for ReviewHeaderline {
+impl lattice_cells::Headerline for FixedHeaderline {
     fn version(&self) -> u64 {
         1
     }

@@ -23,7 +23,7 @@ would notice it.
 | LY.4 | Apply + snapshot | host | ✅ |
 | LY.4c | Command panes fill their own pane: host-applied opens | host, both peers | ✅ |
 | LY.4b.1 | `Document::fill`: a document's text arrives whole | core, runtime | ✅ |
-| LY.4b.2 | Read off the actor with a bounded wait; the loading buffer and its fill | host | 📝 |
+| LY.4b.2 | Read off the actor with a bounded wait; the loading buffer and its fill | host | ✅ |
 | LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | 📝 |
 | LY.4b.4 | Layouts read their files at once, under one deadline | host | 📝 |
 | LY.4b.5 | `:e!` re-reads in place | host | 📝 |
@@ -197,9 +197,28 @@ timer). Carved into five slices:
   waits up to the grace, then either finishes as today or shows a loading
   buffer: read-only, `:w` refused, a headerline, no major. The fill is
   drained from `run_tick_pending` with the editor woken by the reader. A
-  failed read closes the buffer and echoes. The test-only
+  failed read echoes and leaves the buffer read-only, its headerline
+  saying why. The test-only
   `deterministic-open` feature. Bench: the actor's time on a cold, large
   open.
+  **Landed 2026-12-27.** The first test run hung for five hours: a second
+  `:e` of the loading file is a reload, which read the pipe synchronously
+  with no writer yet. Opening or reloading a loading file now reads nothing,
+  and each test has a watchdog that fails a hang in a minute. Review found
+  that an unread buffer (loading, or its read failed) could be written by
+  `:w <its path>` or by a language server's workspace edit and save, which
+  would replace the file with the empty text; every write and save of one is
+  refused and workspace edits skip it. It also found the major went missing
+  when the read landed with the pane unfocused or the command line open:
+  the fill activates it by buffer id, and the language is read from that
+  buffer's path, not the active document's. The fill publishes
+  `DocumentChanged`, so a diff against the buffer sees the file. A failed
+  read gets no major when shown again. The bench found the fill at 22 ms
+  for 8 MiB, two text copies and a hash on the actor; the reader does them
+  now, and the fill is 9 ms. A slow file that turns out not to be text
+  stays a read-only buffer saying so (`gf`'s hand-off to the system opener
+  needs the answer within the grace). The cursor a `:e +N` asks for is
+  still lost on a slow open: LY.4b.3.
 - **LY.4b.3:** `land_cursor_at` on a loading buffer holds the position for
   the fill. Minor activations asked for on it (`open_buffer_at`'s
   `activate_minor`) are deferred to the fill. Covers `:e +N`, pickers, links

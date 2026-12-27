@@ -5895,6 +5895,7 @@ dependencies = [
  "lattice-format",
  "lattice-grammar",
  "lattice-help",
+ "lattice-host",
  "lattice-keymap",
  "lattice-listing",
  "lattice-lsp",

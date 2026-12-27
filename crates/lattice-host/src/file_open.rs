@@ -1,0 +1,462 @@
+//! Opening a file without reading it on the editor actor.
+//!
+//! An open reads its file on a blocking thread and waits for it for at most
+//! a grace period, [`OPEN_GRACE`]. A read that lands in time finishes the open
+//! as it always has. One that does not shows a *loading buffer*: the file's
+//! buffer, with its path and no text, read-only, saying it is loading in its
+//! headerline. When the read lands its document is moved into that buffer
+//! ([`lattice_core::Document::fill`]), so the buffer keeps its id and nothing
+//! has to find a pane to land in. Design:
+//! `docs/dev/architecture/async-open.md` §6.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use lattice_core::on_disk::OnDiskFingerprint;
+use lattice_core::{BufferId, CoreError, CoreResult, Document};
+use lattice_mode::{CapabilitySet, LifecycleFuture, Mode, ModeContext, ModeId, ModeKind};
+use tokio::sync::Notify;
+
+use crate::action::EchoLevel;
+use crate::dispatch::RendererSignal;
+use crate::editor::Editor;
+
+/// How long an open waits for its file before showing a loading buffer.
+///
+/// One frame at 120 Hz, under one at 60 Hz. A fixed time rather than the
+/// display's rate, which the terminal peer cannot know. An open that lands
+/// within it looks exactly as it did before opens were read off the actor.
+pub const OPEN_GRACE: Duration = Duration::from_millis(8);
+
+/// What a read gives back.
+pub(crate) type ReadResult = CoreResult<Read>;
+
+/// A file read, with what every open derives from its text worked out
+/// where it was read. On a large file the text copy and its hash cost more
+/// than the read; done here, neither is the actor's, and an open that waits
+/// within its grace does not wait for them twice.
+pub(crate) struct Read {
+    pub(crate) document: Document,
+    /// The file did not exist; the document is empty and new.
+    pub(crate) is_new: bool,
+    /// The document's text, for the parse and `DocumentOpened`.
+    pub(crate) text: String,
+    /// The file as read, the baseline autoread compares changes against.
+    pub(crate) fingerprint: OnDiskFingerprint,
+}
+
+impl Read {
+    /// Take `document` as `path`'s, working out its text and fingerprint.
+    pub(crate) fn new(document: Document, is_new: bool, path: &Path) -> Self {
+        let text = document.text();
+        let fingerprint = OnDiskFingerprint::from_path_and_text(path, &text);
+        Self {
+            document,
+            is_new,
+            text,
+            fingerprint,
+        }
+    }
+
+    /// Put `seed` into a new file's document, as `do_edit_seeded` asks, and
+    /// work its text out again. An ordinary edit, so the buffer is modified.
+    pub(crate) fn seed(&mut self, seed: &str, path: &Path) -> CoreResult<()> {
+        let insert =
+            lattice_protocol::edit::Edit::insert(lattice_protocol::position::Position::ZERO, seed);
+        self.document.apply_edit(insert)?;
+        self.text = self.document.text();
+        self.fingerprint = OnDiskFingerprint::from_path_and_text(path, &self.text);
+        Ok(())
+    }
+}
+
+/// A file being read on a blocking thread.
+pub(crate) struct FileRead {
+    rx: mpsc::Receiver<ReadResult>,
+    /// When the open stops waiting. `None` waits however long the read takes.
+    deadline: Option<Instant>,
+}
+
+/// Whether a read landed within its grace period.
+pub(crate) enum Waited {
+    Ready(Box<ReadResult>),
+    Pending(FileRead),
+}
+
+impl FileRead {
+    /// Start reading `path` and wake the editor when it lands.
+    ///
+    /// The wake is sent by the reader itself, after the result, so a read
+    /// that outlasts the grace period reaches the screen without a keypress.
+    /// A read that lands in time wakes the editor once for nothing, which
+    /// costs one idle tick.
+    pub(crate) fn start(path: PathBuf, grace: Duration, wake: Arc<Notify>) -> Self {
+        let (tx, rx) = mpsc::sync_channel(1);
+        lattice_runtime::runtime::spawn_blocking_on_lsp_runtime(move || {
+            let read = Document::open_or_new(&path)
+                .map(|(document, is_new)| Read::new(document, is_new, &path));
+            if tx.send(read).is_ok() {
+                wake.notify_one();
+            }
+        });
+        Self {
+            rx,
+            deadline: Instant::now().checked_add(grace),
+        }
+    }
+
+    /// Wait for the read until its deadline.
+    pub(crate) fn wait(self) -> Waited {
+        let landed = match self.deadline {
+            None => self.rx.recv().map_err(|_| ()),
+            Some(deadline) => {
+                match self
+                    .rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                {
+                    Ok(result) => Ok(result),
+                    Err(mpsc::RecvTimeoutError::Timeout) => return Waited::Pending(self),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
+                }
+            }
+        };
+        Waited::Ready(Box::new(landed.unwrap_or_else(|()| Err(reader_stopped()))))
+    }
+
+    /// The read's result if it has landed.
+    fn try_take(&self) -> Option<ReadResult> {
+        match self.rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(reader_stopped())),
+        }
+    }
+}
+
+/// A reader thread that ended without sending: it panicked, or the runtime
+/// is shutting down.
+fn reader_stopped() -> CoreError {
+    CoreError::Io(std::io::Error::other(
+        "the file reader stopped before it finished",
+    ))
+}
+
+/// Why a buffer whose file has not been read refuses to be written.
+pub(crate) fn unread_refusal() -> lattice_runtime::RuntimeError {
+    lattice_runtime::RuntimeError::Core(CoreError::Io(std::io::Error::other(
+        "the file has not been read into this buffer; nothing written",
+    )))
+}
+
+/// A buffer shown before its file was read.
+struct Loading {
+    buffer: BufferId,
+    handle: lattice_runtime::RopeDocumentHandle,
+    read: FileRead,
+    path: PathBuf,
+    /// Text for a file that turns out not to exist yet (`do_edit_seeded`).
+    seed: Option<String>,
+}
+
+/// The editor's opens that have not landed, and how long an open waits.
+pub struct FileOpens {
+    grace: Duration,
+    loading: Vec<Loading>,
+}
+
+impl std::fmt::Debug for FileOpens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileOpens")
+            .field("grace", &self.grace)
+            .field("loading", &self.loading.len())
+            .finish()
+    }
+}
+
+impl Default for FileOpens {
+    fn default() -> Self {
+        Self {
+            grace: default_grace(),
+            loading: Vec::new(),
+        }
+    }
+}
+
+/// [`OPEN_GRACE`], except in a test build, where an open waits for its read
+/// however long it takes. Thousands of tests open a file and read it at
+/// once; on a loaded machine any of them could otherwise land in the slow
+/// path. The slow path is tested by setting the grace to zero, which is as
+/// deterministic.
+fn default_grace() -> Duration {
+    if cfg!(any(test, feature = "deterministic-open")) {
+        Duration::MAX
+    } else {
+        OPEN_GRACE
+    }
+}
+
+/// The minor on a buffer whose file has not been read, or could not be.
+///
+/// It makes the buffer read-only: `ReadOnly` gates typing and a plain `:w`,
+/// and the read-only runner registered for this mode refuses the operators.
+/// A save matters most: the buffer's text is empty, and writing it would
+/// truncate the file.
+pub struct LoadingMode;
+
+impl LoadingMode {
+    pub fn mode_id() -> ModeId {
+        ModeId::new("loading-mode")
+    }
+}
+
+impl Mode for LoadingMode {
+    type Guard = ();
+    fn id(&self) -> ModeId {
+        Self::mode_id()
+    }
+    fn kind(&self) -> ModeKind {
+        ModeKind::Minor
+    }
+    fn options(&self) -> lattice_config::OptionOverrideSet {
+        lattice_config::overrides! {
+            lattice_config::ReadOnly = true,
+        }
+    }
+    fn required_capabilities(&self) -> CapabilitySet {
+        CapabilitySet::empty()
+    }
+    fn on_activate(&self, _ctx: ModeContext) -> LifecycleFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The headerline provider a loading buffer carries.
+const LOADING_HEADERLINE_PROVIDER_ID: lattice_cells::ProviderId = 0x6c6f_6164_696e_6768; // "loadingh"
+
+impl Editor {
+    /// How long an open waits for its file before showing a loading buffer.
+    /// [`OPEN_GRACE`] unless changed; a test sets zero to take the slow path.
+    pub fn set_open_grace(&mut self, grace: Duration) {
+        self.file_opens.grace = grace;
+    }
+
+    /// Whether `buffer` is still waiting for its file.
+    pub fn is_loading(&self, buffer: BufferId) -> bool {
+        self.file_opens.loading.iter().any(|l| l.buffer == buffer)
+    }
+
+    /// Whether `buffer` does not hold its file's text: still loading, or its
+    /// read failed. Such a buffer refuses writes and edits made to the
+    /// file's text, which would land in, or be saved from, the empty text
+    /// in its place.
+    pub fn is_unread(&self, buffer: BufferId) -> bool {
+        self.active_modes
+            .get(&buffer)
+            .is_some_and(|modes| modes.is_active(LoadingMode::mode_id()))
+    }
+
+    /// Start reading `path` off the actor, under this editor's grace period.
+    pub(crate) fn start_file_read(&self, path: PathBuf) -> FileRead {
+        FileRead::start(path, self.file_opens.grace, self.async_landed.clone())
+    }
+
+    /// Show `target` in the active pane before its read has landed.
+    ///
+    /// The buffer is the file's own from the start: it has the path, so `:ls`
+    /// names it and a second `:e` of the file finds it instead of reading
+    /// again. It has no major until its text arrives, since a major reads
+    /// the text it activates on.
+    pub(crate) fn show_loading_document(
+        &mut self,
+        target: PathBuf,
+        read: FileRead,
+        seed: Option<&str>,
+    ) -> Vec<RendererSignal> {
+        let document = lattice_core::DocumentBuilder::default()
+            .with_path(target.clone())
+            .build();
+        let id = BufferId::next();
+        let handle = lattice_runtime::spawn_document(id, document, self.registry.clone());
+        self.install_opened_document(id, handle.clone(), true);
+        self.syntax = None;
+        self.last_parsed_text_version = self.document.text_version();
+        self.file_opens.loading.push(Loading {
+            buffer: id,
+            handle,
+            read,
+            path: target.clone(),
+            seed: seed.map(str::to_string),
+        });
+        let mut signals = self.activate_mode_by_id(id, LoadingMode::mode_id());
+        self.show_loading_headerline(id, format!("loading {}…", file_name(&target)));
+        signals.extend(self.activate_buffer_state());
+        self.set_message(EchoLevel::Info, format!("\"{}\" loading", target.display()));
+        signals
+    }
+
+    /// Fill every loading buffer whose read has landed. Called from the
+    /// editor's tick, which the reader's wake runs off-keystroke.
+    pub fn drain_file_loads(&mut self) -> Vec<RendererSignal> {
+        if self.file_opens.loading.is_empty() {
+            return Vec::new();
+        }
+        let mut landed = Vec::new();
+        let mut i = 0;
+        while i < self.file_opens.loading.len() {
+            match self.file_opens.loading[i].read.try_take() {
+                Some(result) => landed.push((self.file_opens.loading.swap_remove(i), result)),
+                None => i += 1,
+            }
+        }
+        let mut signals = Vec::new();
+        for (loading, result) in landed {
+            signals.extend(self.fill_loading(loading, result));
+        }
+        signals
+    }
+
+    /// Give a loading buffer the document its read produced, then do what an
+    /// open does once it has the text.
+    fn fill_loading(&mut self, loading: Loading, result: ReadResult) -> Vec<RendererSignal> {
+        let Loading {
+            buffer,
+            handle,
+            path,
+            seed,
+            ..
+        } = loading;
+        // Closed while it loaded: the read has nowhere to go.
+        if self.buffers.kind_of(buffer).is_none() {
+            return Vec::new();
+        }
+        let mut read = match result {
+            Ok(read) => read,
+            Err(e) => {
+                // The buffer stays, read-only, and says why it is empty. A
+                // writable empty buffer here would let the first `:w`
+                // overwrite a file that could not be read.
+                self.set_message(EchoLevel::Error, format!("open error: {e}"));
+                self.show_loading_headerline(
+                    buffer,
+                    format!("could not read {}: {e}", file_name(&path)),
+                );
+                return Vec::new();
+            }
+        };
+        if let Some(text) = seed.filter(|t| read.is_new && !t.is_empty())
+            && let Err(e) = read.seed(&text, &path)
+        {
+            tracing::warn!(path = %path.display(), "seeding a new file failed: {e}");
+        }
+        let Read {
+            document,
+            is_new,
+            text,
+            fingerprint,
+        } = read;
+        if let Err(e) = lattice_runtime::block_on(handle.fill(document)) {
+            tracing::warn!(path = %path.display(), "filling a loaded buffer failed: {e}");
+            self.set_message(EchoLevel::Error, format!("open error: {e}"));
+            return Vec::new();
+        }
+        self.virtual_row_providers
+            .unregister(buffer, LOADING_HEADERLINE_PROVIDER_ID);
+        let mut signals = self.deactivate_mode_by_id(buffer, LoadingMode::mode_id());
+        let snapshot = lattice_runtime::Document::snapshot(&handle);
+        let version = snapshot.text_version;
+        let snapshot_id = snapshot.id;
+        let snapshot_version = snapshot.version;
+        drop(snapshot);
+        self.on_disk_fingerprints.insert(buffer, fingerprint);
+        let lang = lattice_syntax::Lang::detect_from_path(Some(&path));
+        let (syntax, parsed_sync) = self.build_open_syntax(lang, &text, version);
+        let parsed = if parsed_sync {
+            version
+        } else {
+            version.wrapping_sub(1)
+        };
+        let active = buffer == self.document_buffer_id
+            && matches!(self.active_buffer, lattice_core::BufferKind::Document);
+        if active {
+            self.syntax = syntax;
+            self.last_parsed_text_version = parsed;
+            self.last_synced_syntax_version = version.wrapping_sub(1);
+            self.folds.clear();
+            self.record_seen_text_version();
+            self.clamp_cursor_to_active_buffer();
+            signals.extend(self.activate_buffer_state());
+            self.resync_hlsearch_to_active_buffer();
+        } else {
+            // Shown elsewhere or nowhere: its syntax waits in its own slot,
+            // where showing it finds it, and so does its major, which
+            // activates when the buffer is next made active.
+            let locals = self.buffer_locals.entry(buffer).or_default();
+            locals.insert(crate::modes::DocumentSyntax(syntax));
+            locals.insert(crate::modes::DocumentLastParsedTextVersion(parsed));
+            locals.insert(crate::modes::DocumentLastSyncedSyntaxVersion(
+                version.wrapping_sub(1),
+            ));
+            // By its id, so it holds however the buffer is next shown: a
+            // pane focus, the command line closing, `:b`.
+            signals.extend(
+                self.activate_major_for_buffer_kind(buffer, lattice_core::BufferKind::Document),
+            );
+        }
+        // The text changed from empty to the file's, as any edit would
+        // change it, so what follows the buffer's text (a diff against it,
+        // an excerpt of it) sees the file and not the empty text it saw.
+        self.event_bus
+            .publish(lattice_protocol::Event::DocumentChanged {
+                id: snapshot_id,
+                path: Some(path.clone()),
+                version: snapshot_version,
+                edits: vec![lattice_protocol::event::AppliedEdit {
+                    original_range: lattice_protocol::position::Range::empty(
+                        lattice_protocol::position::Position::ZERO,
+                    ),
+                    inserted_range: lattice_protocol::position::Range {
+                        start: lattice_protocol::position::Position::ZERO,
+                        end: crate::dispatch::end_of_text(&text),
+                    },
+                    replaced_text: String::new(),
+                    inserted_text: text.clone(),
+                }],
+            });
+        // From the read's text, unless activating the modes changed it.
+        if lattice_runtime::Document::snapshot(&handle).text_version == version {
+            self.publish_document_opened_text(buffer, Some(path.clone()), version, text);
+        } else {
+            self.publish_document_opened(buffer, &handle);
+        }
+        let message = if is_new {
+            format!("\"{}\" [New]", path.display())
+        } else {
+            format!("\"{}\" opened", path.display())
+        };
+        self.set_message(EchoLevel::Info, message);
+        self.push_recent_file(&path);
+        self.refresh_autoread_watcher();
+        signals
+    }
+
+    /// Put a one-line headerline on a loading buffer, replacing any it had.
+    fn show_loading_headerline(&mut self, buffer: BufferId, text: String) {
+        self.virtual_row_providers
+            .unregister(buffer, LOADING_HEADERLINE_PROVIDER_ID);
+        self.virtual_row_providers.register(
+            buffer,
+            Arc::new(lattice_cells::HeaderlineProvider::new(
+                LOADING_HEADERLINE_PROVIDER_ID,
+                Arc::new(crate::dispatch::FixedHeaderline(text)),
+            )),
+        );
+    }
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}

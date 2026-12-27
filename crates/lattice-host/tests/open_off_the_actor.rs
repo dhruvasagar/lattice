@@ -418,3 +418,268 @@ async fn a_workspace_edit_leaves_a_loading_file_alone() {
     landed(&mut editor, id).await;
     assert_eq!(editor.document.text(), "fn main() {}\n");
 }
+
+fn active(editor: &Editor, buffer: BufferId, mode: &str) -> bool {
+    editor
+        .active_modes
+        .get(&buffer)
+        .is_some_and(|m| m.is_active(lattice_mode::ModeId::new(mode)))
+}
+
+fn lines(n: usize) -> &'static [u8] {
+    let text: String = (0..n).map(|i| format!("line {i}\n")).collect();
+    Box::leak(text.into_bytes().into_boxed_slice())
+}
+
+#[tokio::test]
+async fn a_jump_into_a_slow_file_lands_when_its_text_does() {
+    let _watchdog = Watchdog::start("a_jump_into_a_slow_file_lands_when_its_text_does");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let target = lattice_protocol::position::Position::new(30, 2);
+    let _ = editor.open_buffer_at(
+        Some(path.clone()),
+        target,
+        false,
+        None,
+        Some("read-only-mode"),
+    );
+    let id = editor.active_pane_buffer_id();
+    assert!(editor.is_loading(id));
+    assert_eq!(editor.cursor, lattice_protocol::position::Position::ZERO);
+    assert!(
+        !active(&editor, id, "read-only-mode"),
+        "a minor waits for the text it activates on"
+    );
+
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    assert_eq!(
+        editor.cursor, target,
+        "where the jump asked, without a keypress"
+    );
+    assert!(
+        editor.scroll > 0,
+        "and scrolled to it: line 30 is below a 20-row view"
+    );
+    assert!(active(&editor, id, "read-only-mode"));
+    assert_eq!(major(&editor, id).as_deref(), Some("rust-mode"));
+}
+
+#[tokio::test]
+async fn a_language_server_jump_counts_its_column_in_the_text_that_arrives() {
+    let _watchdog =
+        Watchdog::start("a_language_server_jump_counts_its_column_in_the_text_that_arrives");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    // `ü` is one UTF-16 unit and two bytes: UTF-16 column 6 is byte 7.
+    let location = lattice_lsp::lsp_types::Location {
+        uri: lattice_lsp::actor::uri_from_path(&path),
+        range: lattice_lsp::lsp_types::Range {
+            start: lattice_lsp::lsp_types::Position {
+                line: 1,
+                character: 6,
+            },
+            end: lattice_lsp::lsp_types::Position {
+                line: 1,
+                character: 7,
+            },
+        },
+    };
+    let _ = editor.jump_to_lsp_location(&location);
+    let id = editor.active_pane_buffer_id();
+    assert!(editor.is_loading(id));
+
+    feed(&path, "fn a() {}\nlet ü = b;\n".as_bytes());
+    landed(&mut editor, id).await;
+    assert_eq!(
+        editor.cursor,
+        lattice_protocol::position::Position::new(1, 7)
+    );
+}
+
+#[tokio::test]
+async fn a_jump_lands_in_every_pane_still_showing_the_buffer() {
+    let _watchdog = Watchdog::start("a_jump_lands_in_every_pane_still_showing_the_buffer");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let target = lattice_protocol::position::Position::new(30, 0);
+    let _ = editor.open_buffer_at(Some(path.clone()), target, false, None, None);
+    let id = editor.active_pane_buffer_id();
+    press(&mut editor, "<C-w>v");
+    let focused = editor.pane_tree.active().id;
+    assert_eq!(
+        editor
+            .pane_tree
+            .leaves()
+            .iter()
+            .filter(|l| l.buffer_id == id)
+            .count(),
+        2
+    );
+
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    assert_eq!(editor.cursor, target, "the focused pane");
+    let other = editor
+        .pane_tree
+        .leaves()
+        .iter()
+        .find(|l| l.buffer_id == id && l.id != focused)
+        .unwrap();
+    assert_eq!(other.cursor, target, "and the one beside it");
+    assert!(other.scroll > 0, "scrolled to it");
+}
+
+#[tokio::test]
+async fn a_jump_is_left_behind_by_a_pane_that_moved_on() {
+    let _watchdog = Watchdog::start("a_jump_is_left_behind_by_a_pane_that_moved_on");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let other = dir.path().join("other.txt");
+    std::fs::write(&other, "other\n").unwrap();
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.open_buffer_at(
+        Some(path.clone()),
+        lattice_protocol::position::Position::new(30, 0),
+        false,
+        None,
+        None,
+    );
+    let id = editor.active_pane_buffer_id();
+    editor.set_open_grace(Duration::from_secs(5));
+    let _ = editor.do_edit(Some(other.clone()), false);
+
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    assert_eq!(
+        editor.document.text(),
+        "other\n",
+        "the pane stays where it went"
+    );
+    let _ = editor.do_edit(Some(path.clone()), false);
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(
+        editor.cursor,
+        lattice_protocol::position::Position::ZERO,
+        "the jump was left behind with the pane"
+    );
+}
+
+#[test]
+fn a_cursor_target_is_worked_out_against_the_text() {
+    use lattice_host::dispatch::CursorTarget;
+    use lattice_protocol::position::Position;
+    let buffer = lattice_core::Buffer::from_text("  ab\nü x\n");
+    assert_eq!(
+        CursorTarget::Byte(Position::new(9, 9)).resolve(&buffer),
+        Position::new(1, 4)
+    );
+    assert_eq!(
+        CursorTarget::Char {
+            line: 0,
+            column: None
+        }
+        .resolve(&buffer),
+        Position::new(0, 2),
+        "the first non-blank"
+    );
+    assert_eq!(
+        CursorTarget::Char {
+            line: 1,
+            column: Some(2)
+        }
+        .resolve(&buffer),
+        Position::new(1, 2),
+        "the second character, after a two-byte one"
+    );
+    assert_eq!(
+        CursorTarget::Utf16 {
+            line: 1,
+            character: 2
+        }
+        .resolve(&buffer),
+        Position::new(1, 3)
+    );
+}
+
+#[tokio::test]
+async fn a_jump_lands_behind_the_command_line_and_stays_when_it_closes() {
+    let _watchdog =
+        Watchdog::start("a_jump_lands_behind_the_command_line_and_stays_when_it_closes");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let target = lattice_protocol::position::Position::new(30, 0);
+    let _ = editor.open_buffer_at(Some(path.clone()), target, false, None, None);
+    let id = editor.active_pane_buffer_id();
+
+    press(&mut editor, ":");
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    press(&mut editor, "<Esc>");
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(
+        editor.cursor, target,
+        "closing the `:` line restores the jump"
+    );
+    assert!(editor.scroll > 0);
+}
+
+#[tokio::test]
+async fn a_jump_lands_in_a_pane_on_another_tab() {
+    let _watchdog = Watchdog::start("a_jump_lands_in_a_pane_on_another_tab");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let target = lattice_protocol::position::Position::new(30, 0);
+    let _ = editor.open_buffer_at(Some(path.clone()), target, false, None, None);
+    let id = editor.active_pane_buffer_id();
+    press(&mut editor, ":tabnew<CR>");
+    assert_ne!(
+        editor.active_pane_buffer_id(),
+        id,
+        "a new tab, on another buffer"
+    );
+
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    press(&mut editor, "gT");
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(editor.cursor, target);
+}
+
+#[tokio::test]
+async fn a_jump_that_opens_nothing_leaves_a_loading_buffer_alone() {
+    let _watchdog = Watchdog::start("a_jump_that_opens_nothing_leaves_a_loading_buffer_alone");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.rs");
+    let binary = dir.path().join("binary.rs");
+    std::fs::write(&binary, b"\xff\xfe not utf-8").unwrap();
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.do_edit(Some(path.clone()), false);
+    let id = editor.active_pane_buffer_id();
+
+    // Read within its grace and found not to be text: nothing opens.
+    editor.set_open_grace(Duration::from_secs(5));
+    let _ = editor.jump_to_file_line_col(&binary, 30, 0);
+    assert_eq!(editor.active_pane_buffer_id(), id);
+
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    assert_eq!(
+        editor.cursor,
+        lattice_protocol::position::Position::ZERO,
+        "the line was the other file's"
+    );
+}

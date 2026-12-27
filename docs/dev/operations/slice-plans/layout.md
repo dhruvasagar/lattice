@@ -24,7 +24,7 @@ would notice it.
 | LY.4c | Command panes fill their own pane: host-applied opens | host, both peers | ✅ |
 | LY.4b.1 | `Document::fill`: a document's text arrives whole | core, runtime | ✅ |
 | LY.4b.2 | Read off the actor with a bounded wait; the loading buffer and its fill | host | ✅ |
-| LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | 📝 |
+| LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | ✅ |
 | LY.4b.4 | Layouts read their files at once, under one deadline | host | 📝 |
 | LY.4b.5 | `:e!` re-reads in place | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
@@ -223,6 +223,20 @@ timer). Carved into five slices:
   the fill. Minor activations asked for on it (`open_buffer_at`'s
   `activate_minor`) are deferred to the fill. Covers `:e +N`, pickers, links
   and language-server jumps.
+  **Landed 2026-12-27.** The callers each clamped their line and column
+  against the loaded text before landing, so a hold inside `land_cursor_at`
+  would have held 0:0. A jump now says where in the terms it was given
+  (`CursorTarget`: a byte column, a character column or first non-blank, a
+  UTF-16 column), and `land_cursor` works it out against the text, or holds
+  it for the fill. Six callers moved onto it, and the two helpers that did
+  their own conversion went (`move_cursor_to_utf16_column`, `gf`'s
+  `land_at_line`). There is no `:e +N` to cover; the plan named it in error. Review: a jump was lost
+  if the `:` line or a popup was open when the read landed (closing it
+  restored the 0:0 it saved), and in a pane on another tab; both now get it.
+  A jump whose own open failed fell through and held its line on the
+  loading buffer it started in; a caller lands only on an open that
+  succeeded. A UTF-16 column on a line past the text lands at the last
+  line's start, as a language-server jump did.
 - **LY.4b.4:** `apply_layout` starts every `file` leaf's read before
   building the tree, and each open waits on the one shared deadline.
   Placement-chosen opens already go through `do_edit`; a test pins that.

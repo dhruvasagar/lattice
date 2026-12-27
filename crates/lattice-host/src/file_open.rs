@@ -20,7 +20,7 @@ use lattice_mode::{CapabilitySet, LifecycleFuture, Mode, ModeContext, ModeId, Mo
 use tokio::sync::Notify;
 
 use crate::action::EchoLevel;
-use crate::dispatch::RendererSignal;
+use crate::dispatch::{CursorTarget, RendererSignal};
 use crate::editor::Editor;
 
 /// How long an open waits for its file before showing a loading buffer.
@@ -158,6 +158,11 @@ struct Loading {
     path: PathBuf,
     /// Text for a file that turns out not to exist yet (`do_edit_seeded`).
     seed: Option<String>,
+    /// Where a jump into the buffer asked the cursor to go; the last one
+    /// asked for wins, as it would have on loaded text.
+    cursor: Option<CursorTarget>,
+    /// Minors asked for on the buffer, activated after its major.
+    minors: Vec<ModeId>,
 }
 
 /// The editor's opens that have not landed, and how long an open waits.
@@ -257,6 +262,39 @@ impl Editor {
             .is_some_and(|modes| modes.is_active(LoadingMode::mode_id()))
     }
 
+    /// Hold `target` for `buffer`'s fill if it is still loading. `false` when
+    /// it is not, and the caller lands the cursor itself.
+    pub(crate) fn hold_cursor_for_fill(&mut self, buffer: BufferId, target: CursorTarget) -> bool {
+        match self.loading_mut(buffer) {
+            Some(loading) => {
+                loading.cursor = Some(target);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Hold `minor` for `buffer`'s fill if it is still loading. `false` when
+    /// it is not, and the caller activates it itself.
+    pub(crate) fn hold_minor_for_fill(&mut self, buffer: BufferId, minor: ModeId) -> bool {
+        match self.loading_mut(buffer) {
+            Some(loading) => {
+                if !loading.minors.contains(&minor) {
+                    loading.minors.push(minor);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn loading_mut(&mut self, buffer: BufferId) -> Option<&mut Loading> {
+        self.file_opens
+            .loading
+            .iter_mut()
+            .find(|loading| loading.buffer == buffer)
+    }
+
     /// Start reading `path` off the actor, under this editor's grace period.
     pub(crate) fn start_file_read(&self, path: PathBuf) -> FileRead {
         FileRead::start(path, self.file_opens.grace, self.async_landed.clone())
@@ -288,6 +326,8 @@ impl Editor {
             read,
             path: target.clone(),
             seed: seed.map(str::to_string),
+            cursor: None,
+            minors: Vec::new(),
         });
         let mut signals = self.activate_mode_by_id(id, LoadingMode::mode_id());
         self.show_loading_headerline(id, format!("loading {}…", file_name(&target)));
@@ -325,6 +365,8 @@ impl Editor {
             handle,
             path,
             seed,
+            cursor,
+            minors,
             ..
         } = loading;
         // Closed while it loaded: the read has nowhere to go.
@@ -404,6 +446,12 @@ impl Editor {
                 self.activate_major_for_buffer_kind(buffer, lattice_core::BufferKind::Document),
             );
         }
+        for minor in minors {
+            signals.extend(self.activate_mode_by_id(buffer, minor));
+        }
+        if let Some(target) = cursor {
+            self.land_held_cursor(buffer, &handle, target);
+        }
         // The text changed from empty to the file's, as any edit would
         // change it, so what follows the buffer's text (a diff against it,
         // an excerpt of it) sees the file and not the empty text it saw.
@@ -441,6 +489,57 @@ impl Editor {
         signals
     }
 
+    /// Land a cursor a jump asked for while `buffer` loaded, wherever the
+    /// buffer is still shown with its cursor unmoved: the focused pane, any
+    /// other pane in any tab, and the view a `:` line or popup will restore
+    /// when it closes. A pane that has gone on to another buffer has left
+    /// the jump behind. The focused pane lands it as any jump lands (folds
+    /// opened, centred); elsewhere the position is put in place, scrolled to
+    /// if it was below the view.
+    fn land_held_cursor(
+        &mut self,
+        buffer: BufferId,
+        handle: &lattice_runtime::RopeDocumentHandle,
+        target: CursorTarget,
+    ) {
+        let position = target.resolve(&lattice_runtime::Document::snapshot(handle).buffer);
+        let focused = buffer == self.document_buffer_id
+            && matches!(self.active_buffer, lattice_core::BufferKind::Document)
+            && self.pane_tree.active().buffer_id == buffer;
+        let focused_pane = focused.then(|| self.pane_tree.active().id);
+        let height = self.pane_tree.active().viewport_height;
+        let active_tab = self.active_tab;
+        let stashed = self
+            .tabs
+            .iter_mut()
+            .enumerate()
+            .filter(|(i, _)| *i != active_tab)
+            .flat_map(|(_, tab)| tab.panes.leaves_mut().iter_mut());
+        for leaf in self.pane_tree.leaves_mut().iter_mut().chain(stashed) {
+            if leaf.buffer_id == buffer && Some(leaf.id) != focused_pane {
+                put_unmoved(
+                    &mut leaf.cursor,
+                    &mut leaf.scroll,
+                    leaf.viewport_height,
+                    position,
+                );
+            }
+        }
+        for frame in &mut self.focus_stack {
+            if frame.prior_buffer_id == buffer {
+                put_unmoved(
+                    &mut frame.prior_cursor,
+                    &mut frame.prior_scroll,
+                    height,
+                    position,
+                );
+            }
+        }
+        if focused && self.cursor == lattice_protocol::position::Position::ZERO {
+            self.land_cursor_at(position);
+        }
+    }
+
     /// Put a one-line headerline on a loading buffer, replacing any it had.
     fn show_loading_headerline(&mut self, buffer: BufferId, text: String) {
         self.virtual_row_providers
@@ -452,6 +551,23 @@ impl Editor {
                 Arc::new(crate::dispatch::FixedHeaderline(text)),
             )),
         );
+    }
+}
+
+/// Move a cursor that has not moved from the top of an empty buffer to
+/// `position`, scrolling a view `height` rows tall to it if it is below.
+fn put_unmoved(
+    cursor: &mut lattice_protocol::position::Position,
+    scroll: &mut u32,
+    height: u32,
+    position: lattice_protocol::position::Position,
+) {
+    if *cursor != lattice_protocol::position::Position::ZERO {
+        return;
+    }
+    *cursor = position;
+    if position.line >= scroll.saturating_add(height) {
+        *scroll = position.line.saturating_sub(height / 2);
     }
 }
 

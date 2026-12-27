@@ -22,7 +22,6 @@
 use std::path::{Component, Path, PathBuf};
 
 use lattice_grammar::{GotoFile, ModalState};
-use lattice_protocol::position::Position;
 use lattice_protocol::selection::VisualMode;
 
 use crate::action::EchoLevel;
@@ -453,7 +452,11 @@ impl Editor {
         if matches!(how, GotoFile::AtLine)
             && let Some(line) = line
         {
-            self.land_at_line(line, column);
+            // `line` is from 1, as `:12` counts.
+            self.land_cursor(crate::dispatch::CursorTarget::Char {
+                line: line.saturating_sub(1),
+                column,
+            });
         }
         signals
     }
@@ -568,25 +571,6 @@ impl Editor {
             self.do_close_pane();
         }
         *self.jump_list.lock() = history;
-    }
-
-    /// The cursor on `line` (from 1), at `column` (from 1, in characters)
-    /// or else at the line's first non-blank, as `:12` puts it.
-    fn land_at_line(&mut self, line: u32, column: Option<u32>) {
-        let snapshot = self.document.snapshot();
-        let line = line
-            .saturating_sub(1)
-            .min(crate::dispatch::last_addressable_line(&snapshot.buffer));
-        let text = snapshot.buffer.line(line).unwrap_or_default();
-        let text = text.trim_end_matches(['\n', '\r']);
-        let byte = match column {
-            Some(column) => text
-                .char_indices()
-                .nth(column.saturating_sub(1) as usize)
-                .map_or(text.len(), |(b, _)| b),
-            None => text.len() - text.trim_start().len(),
-        };
-        self.land_cursor_at(Position::new(line, byte as u32));
     }
 }
 

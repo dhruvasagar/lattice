@@ -5168,17 +5168,22 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             column,
             force,
         } => {
-            match editor.do_edit(path, force) {
+            let opened = match editor.do_edit(path, force) {
                 DoEditOutcome::Opened(s)
                 | DoEditOutcome::Activated(s)
-                | DoEditOutcome::Reloaded(s) => out.renderer_signals.extend(s),
-                _ => {}
-            }
-            // Convert the UTF-16 column to a byte offset against the now-
-            // open line (the conversion the handler couldn't do pre-open).
-            if let Some(lattice_grammar::Utf16Pos { line, col }) = column {
-                editor.move_cursor_to_utf16_column(line, col);
-                editor.land_cursor_at(editor.cursor);
+                | DoEditOutcome::Reloaded(s) => {
+                    out.renderer_signals.extend(s);
+                    true
+                }
+                _ => false,
+            };
+            // The UTF-16 column is worked out against the opened line, which
+            // the handler could not see. Nothing opened: nowhere to land.
+            if opened && let Some(lattice_grammar::Utf16Pos { line, col }) = column {
+                editor.land_cursor(CursorTarget::Utf16 {
+                    line,
+                    character: col,
+                });
             }
         }
         // I5.1 (Claude Code IDE peer): host-applied terminal spawn with
@@ -18155,20 +18160,6 @@ impl Editor {
         );
     }
 
-    /// BC.8c: move cursor to a UTF-16 code-unit column on `line`,
-    /// converting to a byte offset against the now-open line. Best-effort:
-    /// an out-of-buffer line leaves the cursor put. Host-side because the
-    /// conversion needs the opened line's text (generalises the retired
-    /// `move_cursor_to_lsp_position`; no `lsp_types` dependency).
-    pub fn move_cursor_to_utf16_column(&mut self, line: u32, col: u32) {
-        let snapshot = self.document.snapshot();
-        let line_text = snapshot.buffer.line(line).unwrap_or_default();
-        let byte = lattice_lsp::position::utf16_column_to_utf8_byte(&line_text, col);
-        if snapshot.buffer.line(line).is_some() {
-            self.cursor = lattice_protocol::Position { line, byte };
-        }
-    }
-
     /// BC.8c: open `uri` via the OS handler (`open` / `xdg-open` /
     /// `explorer`). Host-applied arm of
     /// [`lattice_grammar::Effect::OpenExternalUri`], and the shared helper
@@ -18219,19 +18210,17 @@ impl Editor {
                 DoEditOutcome::Opened(s)
                 | DoEditOutcome::Activated(s)
                 | DoEditOutcome::Reloaded(s) => s,
-                _ => Vec::new(),
+                // Nothing opened: the location is not in the buffer that is
+                // focused, so the cursor stays where it is.
+                _ => return Vec::new(),
             }
         } else {
             Vec::new()
         };
-        let snap = self.document.snapshot();
-        let line_text = snap.buffer.line(loc.range.start.line).unwrap_or_default();
-        let byte =
-            lattice_lsp::position::utf16_column_to_utf8_byte(&line_text, loc.range.start.character);
-        self.land_cursor_at(lattice_protocol::position::Position::new(
-            loc.range.start.line,
-            byte,
-        ));
+        self.land_cursor(CursorTarget::Utf16 {
+            line: loc.range.start.line,
+            character: loc.range.start.character,
+        });
         signals
     }
 
@@ -18288,11 +18277,15 @@ impl Editor {
         };
         if let Some(minor) = activate_minor {
             let id = self.active_pane_buffer_id();
-            signals.extend(self.activate_mode_by_id(id, lattice_mode::ModeId::new(minor)));
+            let minor = lattice_mode::ModeId::new(minor);
+            // A minor reads the text it activates on, as a major does.
+            if !self.hold_minor_for_fill(id, minor) {
+                signals.extend(self.activate_mode_by_id(id, minor));
+            }
         }
-        // `land_cursor_at`, not a bare cursor write: an org file opens at
+        // Landed, not a bare cursor write: an org file opens at
         // `foldlevel=0`, and a jump must reveal its target.
-        self.land_cursor_at(position);
+        self.land_cursor(CursorTarget::Byte(position));
         outcome
     }
 
@@ -27346,6 +27339,19 @@ impl Editor {
         self.reveal_cursor_centred();
     }
 
+    /// Land the cursor at `target` in the focused buffer, as
+    /// [`Self::land_cursor_at`] does, working the target out against the
+    /// buffer's text. A buffer whose text has not arrived yet holds the
+    /// target and lands it when its read does: worked out against the empty
+    /// text, every jump would land at the top and stay there.
+    pub fn land_cursor(&mut self, target: CursorTarget) {
+        if self.hold_cursor_for_fill(self.document_buffer_id, target) {
+            return;
+        }
+        let position = target.resolve(&self.document.snapshot().buffer);
+        self.land_cursor_at(position);
+    }
+
     /// Bring the cursor into view after a jump: centred (`zz`) when it is
     /// off-screen or inside the `scrolloff` margin, untouched when it is
     /// already comfortably visible — moving content the user was reading to
@@ -31428,6 +31434,64 @@ pub fn autoread_watch_fingerprint(
     let mut h = std::collections::hash_map::DefaultHasher::new();
     items.hash(&mut h);
     h.finish()
+}
+
+/// Where a jump puts the cursor, in the terms the jump was given. It is
+/// worked out against a buffer's text by [`Self::resolve`] when the cursor
+/// lands, so a jump into a buffer still loading can be held until its text
+/// arrives ([`Editor::land_cursor`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorTarget {
+    /// A line and a byte column, each clamped to the text.
+    Byte(lattice_protocol::position::Position),
+    /// A line (from 0) and a column in characters (from 1), or the line's
+    /// first non-blank when `column` is `None`, as `:12` puts it.
+    Char { line: u32, column: Option<u32> },
+    /// A line and a column in UTF-16 code units, as a language server
+    /// counts them.
+    Utf16 { line: u32, character: u32 },
+}
+
+impl CursorTarget {
+    /// Where the target is in `buffer`'s text. The line is clamped to the
+    /// text's last line; the column to the line. A UTF-16 column on a line
+    /// past the text lands at the last line's start.
+    pub fn resolve(self, buffer: &lattice_core::Buffer) -> lattice_protocol::position::Position {
+        let clamp_line = |line: u32| line.min(last_addressable_line(buffer));
+        let line_text = |line: u32| {
+            let text = buffer.line(line).unwrap_or_default();
+            text.trim_end_matches(['\n', '\r']).to_string()
+        };
+        match self {
+            Self::Byte(position) => {
+                let line = clamp_line(position.line);
+                let byte = position.byte.min(buffer.line_byte_len(line));
+                lattice_protocol::position::Position::new(line, byte)
+            }
+            Self::Char { line, column } => {
+                let line = clamp_line(line);
+                let text = line_text(line);
+                let byte = match column {
+                    Some(column) => text
+                        .char_indices()
+                        .nth(column.saturating_sub(1) as usize)
+                        .map_or(text.len(), |(b, _)| b),
+                    None => text.len() - text.trim_start().len(),
+                };
+                lattice_protocol::position::Position::new(line, byte as u32)
+            }
+            // Past the text, the column was counted in a line that is not
+            // there: the last line's start, rather than that column of it.
+            Self::Utf16 { line, .. } if line > last_addressable_line(buffer) => {
+                lattice_protocol::position::Position::new(clamp_line(line), 0)
+            }
+            Self::Utf16 { line, character } => {
+                let byte =
+                    lattice_lsp::position::utf16_column_to_utf8_byte(&line_text(line), character);
+                lattice_protocol::position::Position::new(line, byte)
+            }
+        }
+    }
 }
 
 /// The position just past the last character of `text`.
@@ -35901,15 +35965,16 @@ impl Editor {
                 DoEditOutcome::Opened(s)
                 | DoEditOutcome::Activated(s)
                 | DoEditOutcome::Reloaded(s) => signals.extend(s),
-                DoEditOutcome::Directory(d) => signals.extend(self.do_open_oil(Some(d))),
-                DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
+                // Not the file: the line and column are not this buffer's.
+                DoEditOutcome::Directory(d) => return self.do_open_oil(Some(d)),
+                DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {
+                    return signals;
+                }
             }
         }
-        let snap = self.document.snapshot();
-        let line = line.min(last_addressable_line(&snap.buffer));
-        let line_len = snap.buffer.line_byte_len(line);
-        let col = col.min(line_len);
-        self.land_cursor_at(lattice_protocol::Position::new(line, col));
+        self.land_cursor(CursorTarget::Byte(lattice_protocol::Position::new(
+            line, col,
+        )));
         signals
     }
 
@@ -35967,11 +36032,9 @@ impl Editor {
                         .extend(self.prepare_open_target_pane(target));
                     let _ = self.activate_buffer(id);
                 }
-                let snap = self.document.snapshot();
-                let line = line.min(last_addressable_line(&snap.buffer));
-                let len = snap.buffer.line_byte_len(line);
-                let col = col.min(len);
-                self.land_cursor_at(lattice_protocol::Position::new(line, col));
+                self.land_cursor(CursorTarget::Byte(lattice_protocol::Position::new(
+                    line, col,
+                )));
             }
             JumpToLocation { path, line, col } => {
                 out.renderer_signals

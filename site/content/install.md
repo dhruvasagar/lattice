@@ -127,7 +127,8 @@ lattice --version
 
 Prints the version. To confirm the bundled plugins were found, open the
 editor and run `:plugins` — `auto-pair`, `treesitter-context`, `project`,
-`comment`, `lighthouse` and `refactor` should each be listed as `bundled`.
+`comment`, `lighthouse`, `refactor` and `layout` should each be listed as
+`bundled`.
 
 ## Not yet available
 

@@ -19,8 +19,8 @@ already uses internally. A plugin that contributes a picker source, a completion
 source, a motion, or an event hook plugs into the *same* seam the built-in
 feature uses — it is not a second-class bolt-on.
 
-**Six core plugins ship with the editor** — `auto-pair`, `treesitter-context`,
-`project`, `comment`, `lighthouse` and `refactor` — prebuilt, on by default,
+**Seven core plugins ship with the editor** — `auto-pair`, `treesitter-context`,
+`project`, `comment`, `lighthouse`, `refactor` and `layout` — prebuilt, on by default,
 and each with its own `:help` page ([`core-plugins`](help:core-plugins)).
 Others you install yourself; the [plugin
 catalogue](https://dhruvasagar.github.io/lattice/plugins/) lists both kinds.

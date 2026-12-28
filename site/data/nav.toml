@@ -91,6 +91,7 @@ description = "Buffers and panes, the file views, finding anything with the pick
 title = "Buffers & files"
 docs = [
   "buffers",
+  "loading-mode",
   "jump-list-mode",
   "change-list-mode",
   "goto-file",
@@ -505,6 +506,7 @@ docs = [
 "troubleshooting-keys" = "When a key does nothing"
 "init"                 = "init.rs"
 "buffers"              = "Buffers & panes"
+"loading-mode"         = "A file still loading"
 "picker"               = "Picker & marginalia"
 "modeline"             = "Modeline"
 "mouse"                = "Mouse"

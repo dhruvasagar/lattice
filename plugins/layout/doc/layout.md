@@ -97,8 +97,9 @@ output, such as `compilation`, `help.describe` or `picker.result`),
 `major` (the buffer's major mode), `name` (a glob over the buffer's name)
 and `path` (a glob over its file, read as a `.gitignore` line), and every
 one given must match. `place` is `active-pane`, `split` (with
-`orientation`, `horizontal` or `vertical`), `side` (with `edge`, and a
-`size` in cells or as a percentage) or `tab`. `reuse = true` opens the
+`orientation`, `horizontal` or `vertical`), `side` (with `edge`:
+`left`, `right`, `top` or `bottom`, and a `size` in cells or as a
+percentage) or `tab`. `reuse = true` opens the
 next match in the pane this rule last placed one in, and `focus` says
 whether focus goes with it.
 
@@ -134,6 +135,68 @@ whose rules they were and the rule's number. `:layout-rules` lists the
 rules as the files read now, numbered and in order, with the line each came
 from, and publishes them again: use it after making a layouts directory
 outside the editor, which no watch could see.
+
+### What a rule can match by source
+
+With no rule of yours, each kind of output opens where the last column says.
+
+| `source` | What it is | Opens in |
+|---|---|---|
+| `help.topic` | `:help` pages | a centred popup |
+| `help.describe` | `:describe-*` | a centred popup |
+| `help.apropos` | `:apropos` | a centred popup |
+| `help.list` | listings: `:keymap`, `:options`, `:marks`, `:registers` | a centred popup |
+| `lsp.status` | `:lsp-status` | a centred popup |
+| `hover` | hover (`K`) | a floating popup at the cursor |
+| `signature` | signature help | a floating popup at the cursor |
+| `diagnostics.line` | the line's diagnostics (`gl`) | a floating popup at the cursor |
+| `picker.result` | what a picker's `<CR>` opens | the active pane |
+| `file-tree` | `:Tree` | the active pane |
+| `terminal` | `:terminal` | the active pane |
+| `compilation` | `:compile`, `:recompile` | the active pane |
+| `shell-command` | `:!cmd` output | the active pane |
+| `messages` | `:messages` | the active pane |
+| `lsp.log`, `lsp.trace-log` | `:lsp-log`, `:lsp-trace-log` | the active pane |
+| `ai.log` | `:ai-log` | the active pane |
+| `command` | a view a command opens by name: magit's, `*plugins*`, a plugin's | the active pane |
+| `llm.chat` | an LLM answer | a split beside |
+| `llm.inspect` | the LLM request inspector | a split beside |
+| `plugin` | output of a plugin that names no source of its own | where the plugin asks |
+
+A plugin may name sources of its own; its documentation says which. The
+`command` views share one source, so tell them apart by `major` or `name`:
+`major = "magit-status-mode"`.
+
+### Which pane it lands in
+
+`active-pane` shows the buffer in the pane you are in. For any other `place`,
+the first of these that applies is used, so output does not pile up panes:
+
+1. A pane already showing the buffer, in this tab or another.
+2. With `reuse = true`, the pane this rule last placed one in, while it is
+   still in the tab.
+3. For a buffer with no file, another pane of this tab whose buffer has the
+   same major mode. A terminal is left alone, since it is a running process.
+4. A new pane or tab, as the rule says.
+
+### What a rule cannot do
+
+- **Ask for a popup.** `place` names panes and tabs only. Help and hover are
+  popups because the editor's defaults make them so; a rule can move one into
+  a pane or a tab, but cannot turn a floating popup into a centred one, or
+  give a buffer a popup.
+- **Set `focus` or `reuse` on help.** For the `help.*` sources, `lsp.status`,
+  `hover`, `signature` and `diagnostics.line`, only `place` counts. Moved to a
+  pane, each takes focus and opens a pane of its own, so a rule for `hover`
+  takes you out of your code at every `K`.
+- **See what a picker chose.** `picker.result` is matched on `source` alone, so
+  a rule that also gives `major`, `name` or `path` never matches. The result
+  always takes focus, and `reuse` works only with `place = "side"`.
+
+### From `init.rs`
+
+`init.rs` can publish rules too, for ones you would rather compute than write
+down. See [placement rules in `init.rs`](help:init#placement-rules).
 
 ## Cycling
 

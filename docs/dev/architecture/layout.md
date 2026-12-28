@@ -62,11 +62,11 @@ feature: capture and re-tile both need to read, and a layout applied as a
 sequence of focus-relative steps gets its sizes wrong and depends on where
 focus happened to be.
 
-Placement is decided in three places today, in three vocabularies; §8
-replaces them with one:
+Placement was decided in three places, in three vocabularies, before §8
+replaced them with one:
 
 - **`DisplayTarget`** (`split` / `vsplit` / `tab`), carried by
-  `Effect::DisplayBuffer`: the host's `display-buffer`. It shows a buffer in
+  `Effect::DisplayBuffer`: the host's `display-buffer`. It showed a buffer in
   a pane other than the active one, in a fixed order: a pane already showing
   it, then a non-active pane of the same major, then a new pane at the
   `DisplayTarget`, through `Editor::display_elsewhere`.
@@ -75,7 +75,7 @@ replaces them with one:
   picker results), each with its own option (`help.topic.display`,
   `messages.display`, `hover.display`, …) choosing popup, floating popup,
   active pane or split, resolved by `Editor::display_buffer`.
-- **Everything else** opens in the active pane.
+- **Everything else** opened in the active pane.
 
 `<C-w>=` (`PaneTree::equalize_ratios`) gives every pane an equal area. That
 is right for panes split one way (three columns get thirds), but not vim's
@@ -508,17 +508,17 @@ layout files the tab can see, so naming it directly reaches nothing else.
 ## 8. Placement
 
 **One mechanism decides where every buffer goes when the host picks the
-pane.** Today three things answer that question (§2): `DisplayTarget` on
+pane.** Three things used to answer that question (§2): `DisplayTarget` on
 `Effect::DisplayBuffer`, the ten `BufferDisplayCategory` options, and the
 active-pane default, in three vocabularies and through two functions. A
-rule for help placement written against the first would do nothing, because
-help never reaches it. This feature replaces all three with one placement
+rule for help placement written against the first would have done nothing,
+because help never reached it. This feature replaced all three with one placement
 type, one entry point and one rule table. Nothing else in the host decides
 placement.
 
 ### 8.1 One vocabulary
 
-`DisplayTarget`, `BufferDisplayPreference` and `BufferDisplay` merge into one
+`DisplayTarget`, `BufferDisplayPreference` and `BufferDisplay` merged into one
 `lattice-core` type:
 
 ```rust
@@ -532,14 +532,18 @@ pub enum Placement {
 }
 ```
 
-The rule TOML, `:set`-style values and the WIT all spell it the same way.
+The rule TOML and the WIT spell it the same way, less the two overlays: only
+the host's own default rules use `Popup` and `Floating`. So a user's rule can
+move help or hover into a pane, and cannot choose between a centred and a
+floating popup, which the removed `*.display` options could (§8.4).
 `Side` is new: it is what keeps a side pane at the tab's edge however the
 middle is split, which `Split` cannot.
 
 ### 8.2 One entry point
 
-Every host-chosen open goes through one function, which replaces both
-`Editor::display_elsewhere` and `Editor::display_buffer`:
+Every host-chosen open goes through one function, which replaced
+`Editor::display_elsewhere` and the category-driven `Editor::display_buffer`
+(today's `display_buffer` is a shorthand that calls it):
 
 ```rust
 impl Editor {
@@ -547,7 +551,7 @@ impl Editor {
 }
 
 pub struct DisplayRequest {
-	pub content: DisplayContent,	// file, synthetic buffer, or popup content
+	pub content: Displayed,	// file, synthetic or existing buffer, or help content
 	pub source: DisplaySource,	// what kind of output this is, for matching
 	pub fallback: Placement,	// what the producer would choose itself
 	pub focus: bool,
@@ -560,7 +564,10 @@ shows it, even if another pane has it too: that is where every `ActivePane`
 open in §8.5 landed before rules existed, so with no rule nothing moves.
 Going anywhere else, a pane already showing the buffer (any tab) is left as
 it is, and focused if the request or its rule asks for focus; else a `reuse`
-rule's last pane takes it, while that pane is still in the tab. The order is
+rule's last pane takes it, while that pane is still in the tab; else, for a
+buffer with no file, a non-active pane of this tab whose buffer has the same
+major, so repeated output replaces itself (not a terminal, a running process
+the user would lose sight of); else a new pane or tab is made. The order is
 one function, so it cannot drift between callers.
 
 An open the user aimed at a pane runs pinned to it
@@ -593,7 +600,8 @@ prefix to guard against that.
 A request's content is a buffer (a file or a named synthetic buffer) or help
 content, which has no buffer until it is shown. Help placed in a pane takes
 focus there, as `:help` in vim does; in a popup it takes focus, floating it
-leaves it. A buffer's focus is the request's, or its rule's.
+leaves it. A help rule's `focus` and `reuse` are not read. A buffer's focus is
+the request's, or its rule's.
 
 ### 8.3 Rules
 
@@ -690,23 +698,25 @@ box nothing moves. The rules are the defaults, not a copy of them: a help
 request's own fallback (a centred popup) is only reached by a source the host
 has no rule for.
 
-**The ten `*.display` options are retired** (`lsp.status.display`,
+**The ten `*.display` options are gone** (`lsp.status.display`,
 `lsp.log.display`, `messages.display`, `help.topic.display`,
 `help.describe.display`, `help.apropos.display`, `help.list.display`,
 `hover.display`, `signature.display`, `picker.result.display`). Keeping them
 as a layer beneath rules would leave two ways to say one thing, and the
 second is where a user's setting would silently lose to a rule they forgot.
-Setting a retired option, by `:set` or in `lattice.toml`, is refused with a
-message naming the source its rule matches; it is never silently ignored, and
-a file's retired key is not held as some unloaded plugin's option. Three of
-them were already dead: `:lsp-log` and `:messages` open in the current pane
-whatever their option said, and signature help read hover's. Those two say so
-rather than naming a rule that would not move them.
+The names are plain unknown options now, with no list of old names to
+maintain. Three of them were already dead: `:lsp-log` and `:messages` opened
+in the current pane whatever their option said, and signature help read
+hover's.
 
 The cost, named: configuring help placement now takes a rule in
 `rules.toml` (read by the bundled `layout` plugin, which is on by default) or
 in `init.rs`, where today it takes one `:set`. With the plugin off the host's
 defaults still apply; only customising them needs a publisher.
+Also given up: choosing the kind of popup. The options could make hover a
+focused popup, or help a floating one; a rule names panes and tabs only (§8.1).
+Offering it means adding the overlays to the rule file and to the WIT
+`placement`, which plugins' display requests share.
 `picker.display` stays: it places the picker's own overlay, which is not a
 buffer and not part of this question.
 
@@ -724,7 +734,7 @@ moved by a rule that matches it), so a new open path has to choose.
 
 | Open | Side | Source | With no rule |
 |---|---|---|---|
-| `Effect::DisplayBuffer` (llm chat, a plugin's output) | host-chosen | the producer's (`llm.chat`, `plugin`) | its fallback, often a split |
+| `Effect::DisplayBuffer` (llm chat, a plugin's output) | host-chosen | the producer's (`llm.chat`, `llm.inspect`, `plugin`) | its fallback, often a split |
 | Help, describe, apropos, listings, `:lsp-status` | host-chosen | `help.*`, `lsp.status` | focused centred popup |
 | Hover, signature help, `gl` | host-chosen | `hover`, `signature`, `diagnostics.line` | floating at the cursor |
 | `Effect::OpenSyntheticBuffer` / `OpenSyntheticBufferAt` (magit, `*plugins*`, a plugin's buffers) | host-chosen | `command` | active pane |

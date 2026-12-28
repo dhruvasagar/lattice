@@ -691,6 +691,56 @@ impl Guest for Component {
 export!(Component);
 ```
 
+## Placement rules
+
+A placement rule says where the editor puts a buffer it opens itself: the file
+tree, `*compilation*`, help. Write fixed rules in `layouts/rules.toml`, which
+needs no code (`:help layout` has the format and every `source`). Publish them
+from `init.rs` when you would rather compute them.
+
+They are published by posting an effect, so `wit/init.wit` needs one more
+import than the scaffold has, `import host-services;`. Nothing is added to
+`provides`.
+
+```rust
+use lattice::plugin_host::host_services;
+use lattice::plugin_host::types::{
+    Edge, Effect, Placement, PlacementRule, RuleMatch, RuleTier, SetPlacementRulesPayload,
+    SidePlacement, Size,
+};
+
+fn register_events() {
+    // `*compilation*` along the bottom, focus staying where you are typing.
+    let compilation = PlacementRule {
+        matches: RuleMatch {
+            source: Some("compilation".to_string()),
+            major: None,
+            name: None,
+            path: None,
+        },
+        place: Placement::Side(SidePlacement {
+            edge: Edge::Bottom,
+            size: Some(Size::Fraction(0.3)), // or Size::Cells(12)
+        }),
+        focus: Some(false),
+        reuse: true,
+    };
+    let rules = Effect::SetPlacementRules(SetPlacementRulesPayload {
+        tier: RuleTier::User, // always published as init.rs's own, whatever this says
+        rules: vec![compilation],
+    });
+    if let Err(why) = host_services::post_effects(&[rules]) {
+        eprintln!("init: placement rules not published: {why}");
+    }
+}
+```
+
+Each publish replaces the set before it, so send the whole list every time. A
+set with a rule the editor cannot read (a bad glob, a rule that matches
+nothing) is refused whole, and the message says which rule. A project's
+`rules.toml` and yours are tried before these, and the editor's defaults after.
+`:layout-rules` lists the files' rules, not these.
+
 ## Installing plugins
 
 `register_plugins` names the plugins your config wants; lattice installs them

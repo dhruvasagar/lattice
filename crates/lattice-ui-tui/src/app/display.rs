@@ -99,26 +99,6 @@ mod tests {
         assert_eq!(a.editor.pane_tree.len(), 1, "no split");
     }
 
-    /// The `*.display` options are retired: setting one says what replaced
-    /// it, and changes nothing.
-    #[test]
-    fn a_retired_display_option_is_refused() {
-        let mut a = app_with("hi", 5);
-        a.do_set("hover.display=popup-cursor");
-        let said = a.editor.last_message.as_ref().map(|m| m.text.clone());
-        assert!(
-            said.as_deref()
-                .is_some_and(|t| t.contains("retired") && t.contains("source = \"hover\"")),
-            "{said:?}"
-        );
-        let content = HelpContent::from_lines("hover", vec!["doc string".into()]);
-        a.display(DisplayRequest::help(content, source::HOVER));
-        assert_eq!(
-            a.active_popup_placement(),
-            Some(PopupPlacement::CursorAnchored)
-        );
-    }
-
     #[test]
     fn picker_result_active_pane_default_is_noop() {
         let mut a = app_with("hi", 5);

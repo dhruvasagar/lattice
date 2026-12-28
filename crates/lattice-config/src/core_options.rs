@@ -761,8 +761,7 @@ crate::options! {
 //
 // Where host-chosen output goes (help, hover, `:lsp-status`, a picker's
 // result) is not an option: it is a placement rule, held by the host and
-// published by the `layout` plugin or `init.rs`. The ten `*.display`
-// options that used to say it are retired; see `retired.rs`.
+// published by the `layout` plugin or `init.rs`.
 crate::options! {
     group = crate::Display;
 

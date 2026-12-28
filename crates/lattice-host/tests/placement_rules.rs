@@ -632,27 +632,6 @@ async fn an_overlay_rule_does_not_shadow_a_later_pane_rule() {
     assert_eq!(editor.tabs.len(), 2, "the later rule's tab");
 }
 
-/// Every way of naming a retired option says it is retired and what
-/// replaced it, never that it is unknown.
-#[tokio::test]
-async fn a_retired_option_is_named_retired_everywhere() {
-    let mut editor = working_editor();
-    for line in [
-        "setlocal hover.display?",
-        "setlocal hover.display&",
-        "setglobal hover.display?",
-        "describe-option hover.display",
-    ] {
-        let mut out = lattice_host::dispatch::DispatchOutcome::default();
-        editor.execute_ex_line(line, &mut out);
-        let said = editor.last_message.as_ref().map(|m| m.text.clone());
-        assert!(
-            said.as_deref().is_some_and(|t| t.contains("is retired")),
-            "{line}: {said:?}"
-        );
-    }
-}
-
 fn side_rule(matches: RuleMatch, reuse: bool) -> PlacementRule {
     PlacementRule {
         matches,

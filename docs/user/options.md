@@ -100,9 +100,8 @@ count; the main built-in ones are:
 - **`display`** — visual-presentation options across modes:
   gutter contents, current-line highlight, indent guides. Where
   help, hover and a picker's result open is not an option but a
-  placement rule, matched on the output's `source`; the
-  `*.display` options that used to say it are retired, and setting
-  one says which rule replaces it.
+  placement rule, matched on the output's `source` (see
+  `:help layout`).
 - **`editing`** — search / indent / auto-pair behavior.
 - **`completion`** — insert-completion knobs (sources,
   priorities, commit chars, ghost text).

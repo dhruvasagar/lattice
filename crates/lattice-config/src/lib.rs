@@ -186,7 +186,6 @@ mod registry;
 mod reload_event;
 mod resolved;
 mod resolver;
-mod retired;
 
 // Re-export `linkme` so the proc macros can reference
 // `::lattice_config::linkme::distributed_slice` reliably when
@@ -233,7 +232,6 @@ pub use loader::{
     cache_home_from, config_home, default_user_config_path, lattice_home, load_default_paths,
     load_file, load_paths, lookup_dotted_path, migrate_path, project_config_path,
 };
-pub use retired::retired_option;
 // ML.5: the modeline zone-layout value type (`ui.modeline.{left,center,
 // right}`). The first list-valued option; see `modeline_zone`.
 pub use modeline_zone::ModelineZone;
@@ -285,7 +283,7 @@ pub use overrides::{OptionKey, OptionOverride, OptionOverrideSet, OverridePriori
 pub use parse::{ParsedSet, parse_set};
 pub use registry::{
     ConfigError, ConfigRegistry, EventPublisher, HeldSource, HeldValue, OptionContribution,
-    PendingRestart, missing_option, plugin_option_groups,
+    PendingRestart, plugin_option_groups,
 };
 pub use reload_event::ConfigFilesReloaded;
 pub use resolved::ResolvedOptions;

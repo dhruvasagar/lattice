@@ -339,6 +339,7 @@ Design §8.2, §8.4.
   The parity tests stay green.
 - Retire the ten `*.display` options; setting one is refused with a message
   naming its replacement rule, with TOML to paste. `picker.display` stays.
+  (The message was dropped on 2026-12-28: a removed option is simply unknown.)
 - Delete `Editor::display_buffer`, `resolve_display`, `BufferDisplay`,
   `BufferDisplayPreference`, `BufferDisplayCategory` (`DisplayTarget` went
   in LY.5a).

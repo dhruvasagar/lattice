@@ -48,10 +48,11 @@ pub(crate) struct Read {
 }
 
 impl Read {
-    /// Take `document` as `path`'s, working out its text and fingerprint.
-    pub(crate) fn new(document: Document, is_new: bool, path: &Path) -> Self {
+    /// Take `document` as the file's, working out its text and its
+    /// fingerprint from `stat`, the file's metadata taken before the read.
+    pub(crate) fn new(document: Document, is_new: bool, stat: Option<&std::fs::Metadata>) -> Self {
         let text = document.text();
-        let fingerprint = OnDiskFingerprint::from_path_and_text(path, &text);
+        let fingerprint = OnDiskFingerprint::from_metadata_and_text(stat, &text);
         Self {
             document,
             is_new,
@@ -102,8 +103,9 @@ impl FileRead {
     pub(crate) fn start_until(path: PathBuf, deadline: Option<Instant>, wake: Arc<Notify>) -> Self {
         let (tx, rx) = mpsc::sync_channel(1);
         lattice_runtime::runtime::spawn_blocking_on_lsp_runtime(move || {
+            let stat = std::fs::metadata(&path).ok();
             let read = Document::open_or_new(&path)
-                .map(|(document, is_new)| Read::new(document, is_new, &path));
+                .map(|(document, is_new)| Read::new(document, is_new, stat.as_ref()));
             if tx.send(read).is_ok() {
                 wake.notify_one();
             }
@@ -147,6 +149,15 @@ fn reader_stopped() -> CoreError {
     ))
 }
 
+/// Whether `a` and `b` name one file. The watcher reports canonical paths;
+/// a buffer's may not be.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || std::fs::canonicalize(a)
+            .ok()
+            .is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a))
+}
+
 /// Why a buffer whose file has not been read refuses to be written.
 pub(crate) fn unread_refusal() -> lattice_runtime::RuntimeError {
     lattice_runtime::RuntimeError::Core(CoreError::Io(std::io::Error::other(
@@ -178,10 +189,24 @@ struct Opening {
     minors: Vec<ModeId>,
 }
 
+/// A changed file autoread is reading, to weigh against its buffer.
+struct Check {
+    buffer: BufferId,
+    path: PathBuf,
+    read: FileRead,
+    /// The buffer's fingerprint when the read started. A buffer that has
+    /// synced with disk since (a save, a reload) has moved past the read.
+    since: Option<OnDiskFingerprint>,
+}
+
 /// The editor's opens that have not landed, and how long an open waits.
 pub struct FileOpens {
     grace: Duration,
     loading: Vec<Loading>,
+    /// Autoread's reads of changed files. Their buffers are not marked
+    /// loading: one may be being typed in, and its edits are what the read
+    /// is weighed against.
+    checks: Vec<Check>,
     /// Reads started ahead of their opens, by the path the open will name.
     prestarted: std::collections::HashMap<PathBuf, FileRead>,
 }
@@ -191,6 +216,7 @@ impl std::fmt::Debug for FileOpens {
         f.debug_struct("FileOpens")
             .field("grace", &self.grace)
             .field("loading", &self.loading.len())
+            .field("checks", &self.checks.len())
             .field("prestarted", &self.prestarted.len())
             .finish()
     }
@@ -201,6 +227,7 @@ impl Default for FileOpens {
         Self {
             grace: default_grace(),
             loading: Vec::new(),
+            checks: Vec::new(),
             prestarted: std::collections::HashMap::new(),
         }
     }
@@ -454,10 +481,116 @@ impl Editor {
         }
     }
 
-    /// Fill every loading buffer whose read has landed. Called from the
-    /// editor's tick, which the reader's wake runs off-keystroke.
+    /// Whether autoread is reading `buffer`'s file to weigh a change to it.
+    pub fn is_checking(&self, buffer: BufferId) -> bool {
+        self.file_opens.checks.iter().any(|c| c.buffer == buffer)
+    }
+
+    /// Weigh an external change to `path`, the file of the focused `buffer`,
+    /// against what the buffer holds. The file is read off the actor; a read
+    /// that lands within the grace is weighed before this returns, a slower
+    /// one when it lands.
+    pub(crate) fn check_autoread_change(
+        &mut self,
+        buffer: BufferId,
+        path: PathBuf,
+    ) -> Vec<RendererSignal> {
+        match self.start_file_read(path.clone()).wait() {
+            Waited::Ready(result) => self.weigh_autoread_change(buffer, path, *result),
+            Waited::Pending(read) => {
+                let since = self.on_disk_fingerprints.get(&buffer).cloned();
+                self.file_opens.checks.push(Check {
+                    buffer,
+                    path,
+                    read,
+                    since,
+                });
+                Vec::new()
+            }
+        }
+    }
+
+    /// The autoread policy, given the file as read now: the same text as
+    /// last read is nothing to do; a buffer with unsaved edits opens a
+    /// resolver rather than lose them; a clean buffer takes the text read,
+    /// as `:e!` would, without reading the file again.
+    fn weigh_autoread_change(
+        &mut self,
+        buffer: BufferId,
+        path: PathBuf,
+        result: ReadResult,
+    ) -> Vec<RendererSignal> {
+        if self.buffers.kind_of(buffer).is_none() {
+            return Vec::new();
+        }
+        // No longer the focused buffer, or being read by `:e!`: the change
+        // waits, as a background buffer's change does, and is weighed again
+        // when the buffer is next focused.
+        if buffer != self.document_buffer_id || self.is_loading(buffer) {
+            self.autoread_pending.insert(
+                buffer,
+                crate::autoread::AutoreadChange {
+                    path,
+                    kind: crate::autoread::AutoreadChangeKind::Modified,
+                },
+            );
+            return Vec::new();
+        }
+        let read = match result {
+            Ok(read) if !read.is_new => read,
+            Ok(_) => {
+                // Gone between the event and the read.
+                self.set_message(
+                    EchoLevel::Warn,
+                    format!(
+                        "\"{}\" no longer available on disk (buffer kept)",
+                        path.display()
+                    ),
+                );
+                return Vec::new();
+            }
+            Err(e) => {
+                self.set_message(
+                    EchoLevel::Warn,
+                    format!(
+                        "\"{}\" changed on disk and could not be read: {e} (buffer kept)",
+                        path.display()
+                    ),
+                );
+                return Vec::new();
+            }
+        };
+        // Our own write, or a touch: nothing to reload.
+        if self
+            .on_disk_fingerprints
+            .get(&buffer)
+            .is_some_and(|fp| fp.same_content(&read.fingerprint))
+        {
+            return Vec::new();
+        }
+        if self.buffers.document_dirty(buffer) {
+            return self.open_autoread_conflict_diff(buffer, &path, read.text);
+        }
+        let Some(handle) = self.buffers.document_handle(buffer) else {
+            return Vec::new();
+        };
+        let opening = Opening {
+            buffer,
+            handle,
+            path,
+            reload: true,
+            seed: None,
+            cursor: None,
+            minors: Vec::new(),
+        };
+        self.fill_loading(opening, Ok(read)).unwrap_or_default()
+    }
+
+    /// Fill every loading buffer whose read has landed, and weigh every
+    /// autoread check whose read has. Called from the editor's tick, which
+    /// the reader's wake runs off-keystroke.
     pub fn drain_file_loads(&mut self) -> Vec<RendererSignal> {
-        if self.file_opens.loading.is_empty() {
+        if self.file_opens.loading.is_empty() && self.file_opens.checks.is_empty() {
             return Vec::new();
         }
         let mut landed = Vec::new();
@@ -474,6 +607,36 @@ impl Editor {
                 self.fill_loading(loading.opening, result)
                     .unwrap_or_default(),
             );
+        }
+        let mut weighed = Vec::new();
+        let mut i = 0;
+        while i < self.file_opens.checks.len() {
+            match self.file_opens.checks[i].read.try_take() {
+                Some(result) => weighed.push((self.file_opens.checks.swap_remove(i), result)),
+                None => i += 1,
+            }
+        }
+        for (check, result) in weighed {
+            if self.on_disk_fingerprints.get(&check.buffer) != check.since.as_ref() {
+                // Saved or read again while this read was out: what it read
+                // may be older than the buffer. The change is weighed again,
+                // against a fresh read, unless the buffer is now another
+                // file's.
+                let still_its = self
+                    .buffers
+                    .document_path(check.buffer)
+                    .is_some_and(|held| same_file(&held, &check.path));
+                if still_its {
+                    self.autoread_pending.entry(check.buffer).or_insert(
+                        crate::autoread::AutoreadChange {
+                            path: check.path,
+                            kind: crate::autoread::AutoreadChangeKind::Modified,
+                        },
+                    );
+                }
+                continue;
+            }
+            signals.extend(self.weigh_autoread_change(check.buffer, check.path, result));
         }
         signals
     }

@@ -9984,9 +9984,9 @@ impl Editor {
     /// no-op touches are suppressed by the fingerprint gate before any reload.
     fn apply_pending_autoread_for_active(&mut self) -> Vec<RendererSignal> {
         let id = self.document_buffer_id;
-        // A read of the file is out: its change waits for the fill, which
-        // stores what was read for the gate below to compare against.
-        if self.is_loading(id) {
+        // A read of the file is out: its change waits for it to land, which
+        // stores what was read for the check to compare against.
+        if self.is_loading(id) || self.is_checking(id) {
             return Vec::new();
         }
         let Some(change) = self.autoread_pending.remove(&id) else {
@@ -10056,41 +10056,10 @@ impl Editor {
                 _ => Vec::new(),
             };
         }
-        let Ok(disk_text) = std::fs::read_to_string(&change.path) else {
-            // Vanished between event and read — treat as a delete.
-            self.set_message(
-                EchoLevel::Warn,
-                format!(
-                    "\"{}\" no longer available on disk (buffer kept)",
-                    change.path.display()
-                ),
-            );
-            return Vec::new();
-        };
-        // Precise gate: content identical to what we last synced ⇒ self-write /
-        // no-op, nothing to reload.
-        let disk_fp =
-            crate::autoread::OnDiskFingerprint::from_path_and_text(&change.path, &disk_text);
-        if self
-            .on_disk_fingerprints
-            .get(&id)
-            .is_some_and(|fp| fp.same_content(&disk_fp))
-        {
-            return Vec::new();
-        }
-        if self.buffers.document_dirty(id) {
-            // Conflict: on-disk changed AND the buffer has unsaved edits. Never
-            // clobber — open a diff resolver (disk vs ours) instead (AR.5).
-            return self.open_autoread_conflict_diff(id, &change.path);
-        }
-        // Clean reload — reuse the tested force-reload path (preserves
-        // cursor + scroll, re-stamps the fingerprint, echoes "reloaded").
-        match self.do_edit(Some(change.path.clone()), true) {
-            DoEditOutcome::Reloaded(s) | DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) => {
-                s
-            }
-            _ => Vec::new(),
-        }
+        // The text is compared with what was read last, which takes a read
+        // of the file, and the read is off the actor as an open's is
+        // (`file_open.rs`).
+        self.check_autoread_change(id, change.path)
     }
 
     /// AR.5: open a diff conflict resolver for buffer `id` — the on-disk file
@@ -10101,11 +10070,14 @@ impl Editor {
     /// verdict" primitive the IDE peer's openDiff uses); the verdict is
     /// fire-and-forget for v1 — after resolving, the user reloads with `:e!`.
     /// The buffer is flagged `autoread_conflict_open` so the drain won't
-    /// re-open or reload it until it's reloaded/closed.
-    fn open_autoread_conflict_diff(
+    /// re-open or reload it until it's reloaded/closed. `theirs` is the file
+    /// as autoread read it: the text it weighed, and read off the actor, so
+    /// the diff does not read the file again.
+    pub(crate) fn open_autoread_conflict_diff(
         &mut self,
         id: BufferId,
         path: &std::path::Path,
+        theirs: String,
     ) -> Vec<RendererSignal> {
         let ours = self.document.text();
         // v1: the user resolves + saves in the diff; the outcome isn't awaited,
@@ -10117,7 +10089,7 @@ impl Editor {
             new_contents: ours,
             tab_name: format!("autoread conflict: {}", path.display()),
             origin_session: 0,
-            baseline: lattice_diff::DiffBaseline::Disk,
+            baseline: lattice_diff::DiffBaseline::Text(theirs),
             on_accept: lattice_diff::OnAccept::Save,
             response,
         };
@@ -18729,17 +18701,21 @@ impl Editor {
         //
         // An open reads off the actor and waits for at most the grace period
         // (`file_open.rs`); a read that outlasts it shows a loading buffer.
-        // A presented file reads nothing, and a reload stays synchronous.
+        // A presented file is read by its major, on an open and a reload
+        // alike; a text file's reload reads in place (`reload_in_place`).
         let presented = self
             .mode_registry
             .load()
             .presenting_major_for_path(&target)
             .is_some();
         let opened = if presented || !matches!(action, DoEditOpenAction::Open) {
+            let stat = std::fs::metadata(&target).ok();
             self.mode_registry
                 .load()
                 .open_document(&target)
-                .map(|(document, is_new)| crate::file_open::Read::new(document, is_new, &target))
+                .map(|(document, is_new)| {
+                    crate::file_open::Read::new(document, is_new, stat.as_ref())
+                })
         } else {
             match self.start_file_read(target.clone()).wait() {
                 crate::file_open::Waited::Ready(result) => *result,

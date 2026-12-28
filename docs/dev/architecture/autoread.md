@@ -100,13 +100,35 @@ Beyond the `(mtime, size)` gate, a **content hash** compares the freshly-read
 bytes against the last-known content before any reload — killing false reloads
 from writes that don't change content.
 
+That read is an open's read (`async-open.md` §6): on the reader thread, the
+editor waiting at most the open grace for it. A check that lands in time is
+weighed at once; a slower one when it lands, and until then the buffer is
+neither marked loading nor read-only, because a buffer being typed in is the
+conflict case and its edits are what the read is weighed against. A change
+reported while a read of the file is out (a check, or `:e!`'s re-read) waits
+for that read. The policy below runs on the text the check read: a clean
+reload fills the buffer with it, and a resolver shows it as the disk side,
+so nothing reads the file a second time.
+
+A check that lands after its buffer synced with disk (a `:w`, a reload) is
+older than the buffer and is not weighed; its change is read again, against
+the new fingerprint, unless the buffer is now another file. So a `:w` made
+while a check is out wins over the change the check was reading, as it
+would have had the user saved a moment before the change was reported.
+
+A read stats the file before reading it, and the fingerprint carries that
+stat. A write landing during the read then leaves the stored `(mtime,
+size)` behind the file's, and the pre-gate reads it; stat after the read,
+and the old text would pair with the new stat and the pre-gate would drop
+the write.
+
 ## 5. Reload / conflict policy — DECIDED
 
 Applied host-side after the runtime drains a validated change event:
 
 | Buffer state | Action |
 |---|---|
-| **Not dirty** | Silent reload via `open_fresh_into_active_slot(_, Reload)` (cursor + scroll preserved, already clamps to new content). One-line echo `"<file>" reloaded`. |
+| **Not dirty** | Silent reload: the buffer is filled with the text the check read, keeping its id, modes, cursor and scroll (clamped to the new content), as `:e!` does. One-line echo `"<file>" reloaded`. |
 | **Dirty (conflict)** | Open a **diff resolver** (`ProgrammaticDiffRequest`, ours ∣ disk). User reconciles per hunk (`do`/`dp` / `:diffget`/`:diffput`), then `:diff-accept` writes the merge to disk and `:e!` reconciles the buffer. Never clobbers local edits. Full flow below. |
 | **Deleted on disk** | Keep the buffer as-is, warn. Reload only on modify; never wipe on delete. |
 
@@ -182,7 +204,7 @@ with the pre-conflict edits and still out of sync with the now-resolved file**.
 `autoread_conflict_open` keeps autoread hands-off for that buffer so a
 resolve-then-save can't loop (accept writes disk → watcher fires → the still-dirty
 original would re-open a resolver forever). The user reconciles their buffer with
-`:e!`, which reloads from disk, mints a **new** buffer id (clearing the guard), and
+`:e!`, which reads the file again into the buffer, clears the guard, and
 re-stamps the fingerprint — autoread re-engages. The warning message points at
 this: *"…resolve in the diff (`:e!` to discard local)"*.
 
@@ -255,7 +277,7 @@ another split stays stale until it is focused.
 - **Auto-reload on the `Accept` verdict** — hold the completion oneshot (instead of
   dropping it), spawn a tiny actor-side await that reloads the original buffer on
   `Accept`. Removes the manual `:e!` step and clears the conflict guard
-  automatically (the reload mints a new id). The single biggest conflict-flow UX
+  automatically (a reload clears it). The single biggest conflict-flow UX
   win; see §5's friction list #3.
 - **Resolve against the live buffer** — a 2-way variant whose editable (right) side
   *is* the user's document buffer, not an in-memory copy, so per-hunk transfers land

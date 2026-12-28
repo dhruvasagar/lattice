@@ -47,9 +47,10 @@ impl Drop for Watchdog {
 fn editor() -> Editor {
     let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
     editor.viewport_height = 20;
-    // Autoread compares a changed file's text with what was read, and reads
-    // it on the editor's thread to do so: a pipe the watcher saw appear would
-    // block that read. The one test about autoread turns it back on.
+    // Autoread reads a file the watcher saw change, and a pipe the watcher
+    // saw appear would be read by its check as well as by the open, the two
+    // racing for what the test writes. The tests about autoread turn it on
+    // and stop the watcher.
     editor
         .config
         .set_typed::<lattice_config::core_options::Autoread>(false)
@@ -83,10 +84,11 @@ fn press(editor: &mut Editor, keys: &str) {
 }
 
 /// Wait for `buffer`'s read to land, the way the editor actor does: on its
-/// wake, then a tick. No key is pressed.
+/// wake, then a tick. No key is pressed. An autoread check of its file is a
+/// read too.
 async fn landed(editor: &mut Editor, buffer: BufferId) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while editor.is_loading(buffer) {
+    while editor.is_loading(buffer) || editor.is_checking(buffer) {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the read never filled the buffer"
@@ -1081,5 +1083,165 @@ async fn autoread_waits_for_a_read_that_is_out() {
         editor.document.text(),
         "later\n",
         "a write made while the read was out is not lost"
+    );
+}
+
+/// `editor` with autoread on and its watcher stopped: the test says what
+/// changed, so nothing else reports it.
+fn autoread_by_hand(editor: &mut Editor) {
+    editor
+        .config
+        .set_typed::<lattice_config::core_options::Autoread>(true)
+        .unwrap();
+}
+
+fn report_change(editor: &mut Editor, buffer: BufferId, path: &Path) {
+    if let Some(watcher) = editor.autoread_watcher.take() {
+        watcher.shutdown();
+    }
+    editor.autoread_changes = None;
+    editor.autoread_pending.insert(
+        buffer,
+        lattice_host::autoread::AutoreadChange {
+            path: path.to_path_buf(),
+            kind: lattice_host::autoread::AutoreadChangeKind::Modified,
+        },
+    );
+}
+
+#[tokio::test]
+async fn autoread_reads_a_changed_file_off_the_actor() {
+    let _watchdog = Watchdog::start("autoread_reads_a_changed_file_off_the_actor");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let mut editor = editor();
+    autoread_by_hand(&mut editor);
+    let id = open_then_slow(&mut editor, &path, "before\n");
+    editor.set_open_grace(Duration::ZERO);
+    report_change(&mut editor, id, &path);
+
+    let _ = editor.drain_autoread_changes();
+    assert!(editor.is_checking(id), "the read is out, the editor is not");
+    assert_eq!(editor.document.text(), "before\n");
+    assert!(!read_only(&editor, id), "a check does not stop typing");
+
+    feed(&path, b"after\n");
+    landed(&mut editor, id).await;
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(editor.document.text(), "after\n");
+    assert!(!editor.document.dirty());
+    let echo = editor.last_message.as_ref().map(|m| m.text.clone());
+    assert!(
+        echo.as_deref().is_some_and(|t| t.ends_with("reloaded")),
+        "{echo:?}"
+    );
+}
+
+#[tokio::test]
+async fn autoread_weighs_a_slow_change_against_edits_made_meanwhile() {
+    let _watchdog = Watchdog::start("autoread_weighs_a_slow_change_against_edits_made_meanwhile");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let mut editor = editor();
+    autoread_by_hand(&mut editor);
+    let id = open_then_slow(&mut editor, &path, "before\n");
+    editor.set_open_grace(Duration::ZERO);
+    report_change(&mut editor, id, &path);
+    let _ = editor.drain_autoread_changes();
+    assert!(editor.is_checking(id));
+
+    press(&mut editor, "Oours<Esc>");
+    assert!(editor.document.dirty(), "typed while the read was out");
+
+    feed(&path, b"theirs\n");
+    landed(&mut editor, id).await;
+    assert!(
+        editor.autoread_conflict_open.contains(&id),
+        "unsaved edits and a changed file: a resolver, not a reload"
+    );
+    let ours = editor.buffers.document_handle(id).map(|h| h.text());
+    assert_eq!(
+        ours.as_deref(),
+        Some("ours\nbefore\n"),
+        "the edits are kept"
+    );
+}
+
+fn ex(editor: &mut Editor, line: &str) {
+    let mut out = lattice_host::dispatch::DispatchOutcome::default();
+    editor.execute_ex_line(line, &mut out);
+}
+
+#[tokio::test]
+async fn a_save_made_while_autoread_reads_is_not_undone_by_the_read() {
+    let _watchdog = Watchdog::start("a_save_made_while_autoread_reads_is_not_undone_by_the_read");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let held = dir.path().join("held");
+    let mut editor = editor();
+    autoread_by_hand(&mut editor);
+    let id = open_then_slow(&mut editor, &path, "before\n");
+    std::fs::hard_link(&path, &held).unwrap();
+    editor.set_open_grace(Duration::ZERO);
+    report_change(&mut editor, id, &path);
+    let _ = editor.drain_autoread_changes();
+    assert!(editor.is_checking(id));
+
+    // Once the check is reading the pipe, the path becomes a plain file
+    // again and the user saves over it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut writer = loop {
+        if let Some(file) = writer_if_read(&held) {
+            break file;
+        }
+        assert!(std::time::Instant::now() < deadline, "the check never read");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    std::fs::remove_file(&path).unwrap();
+    press(&mut editor, "Oours<Esc>");
+    ex(&mut editor, "w");
+    assert!(!editor.document.dirty(), "saved");
+
+    // The check's read then gets what the file held before the save.
+    std::io::Write::write_all(&mut writer, b"external\n").unwrap();
+    drop(writer);
+    landed(&mut editor, id).await;
+    assert_eq!(
+        editor.document.text(),
+        "ours\nbefore\n",
+        "the buffer is what was saved"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "ours\nbefore\n",
+        "and so is the file"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_read_fingerprints_the_file_as_it_was_before_the_read() {
+    let _watchdog = Watchdog::start("a_read_fingerprints_the_file_as_it_was_before_the_read");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "slow.txt");
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.do_edit(Some(path.clone()), false);
+    let id = editor.active_pane_buffer_id();
+
+    // Writing a pipe moves its mtime, as a write landing during a read of
+    // a file would. The fingerprint must carry the stat from before, so
+    // autoread's pre-gate sees that write as a change, not as what was read.
+    feed(&path, b"text\n");
+    landed(&mut editor, id).await;
+    assert!(
+        std::fs::metadata(&path).unwrap().modified().unwrap() > before,
+        "the write moved the mtime"
+    );
+    assert_eq!(
+        editor.on_disk_fingerprints.get(&id).and_then(|fp| fp.mtime),
+        Some(before)
     );
 }

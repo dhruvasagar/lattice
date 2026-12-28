@@ -27,7 +27,7 @@ would notice it.
 | LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | ✅ |
 | LY.4b.4 | Layouts read their files at once, under one deadline | host | ✅ |
 | LY.4b.5 | `:e!` re-reads in place | runtime, host | ✅ |
-| LY.4b.6 | Autoread's content check reads off the actor | host | 📝 |
+| LY.4b.6 | Autoread's content check reads off the actor | host | ✅ |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
@@ -271,7 +271,22 @@ timer). Carved into five slices:
   a slow file holds the editor up as an open used to. The read moves to the
   reader thread; the gate (same content, clean reload, dirty conflict)
   runs when it lands, without marking the buffer loading, since a dirty
-  buffer is being typed in. Then the pipe tests can leave autoread on.
+  buffer is being typed in.
+  **Landed 2026-12-28.** `check_autoread_change` starts the read and waits
+  the grace; `drain_file_loads` weighs checks that land later. A clean
+  buffer is filled with the text read (no second read); a dirty one opens
+  the resolver with that text as its disk side (`DiffBaseline::Text`), since
+  the `Disk` baseline read the file on the actor too. A check landing after
+  the user left the buffer re-queues its change. The pipe tests keep
+  autoread off for another reason: a pipe the watcher saw appear would be
+  read by a check and the open at once. Mutations: waiting on the actor for
+  the check, and the resolver reading disk, each hang a test. Review
+  (Sonnet) found two, both fixed and tested: a check landing after a `:w`
+  or reload replaced the buffer with older text (a check now records the
+  fingerprint it started from and is re-queued if the buffer synced since);
+  the reader stat the file after reading it, so a write during the read
+  got the old hash with the new stat and the pre-gate dropped it (it stats
+  first now, `OnDiskFingerprint::from_metadata_and_text`).
 
 ## LY.5a — One placement vocabulary, one entry point, rule table
 

@@ -22,6 +22,7 @@ const CORE_PLUGINS: &[&str] = &[
     "comment",
     "lighthouse",
     "refactor",
+    "layout",
 ];
 
 fn main() -> ExitCode {

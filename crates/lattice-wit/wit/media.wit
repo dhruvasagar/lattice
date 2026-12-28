@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// The inline-media **producer** API (IM.6, `inline-media.md` §7).
 ///
@@ -59,5 +59,6 @@ world media-plugin {
     import host-services;
     import logging;
     import project;
+    import layout;
     export media;
 }

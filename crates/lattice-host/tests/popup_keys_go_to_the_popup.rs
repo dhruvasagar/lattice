@@ -78,10 +78,10 @@ fn published_gate(editor: &mut Editor) -> Vec<ModeId> {
 
 fn open_describe_buffer_popup(editor: &mut Editor) {
     let content = editor.build_describe_buffer_content();
-    let _ = editor.display_buffer(
+    let _ = editor.display(lattice_host::placement::DisplayRequest::help(
         content,
-        lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-    );
+        lattice_host::placement::source::HELP_DESCRIBE,
+    ));
     assert!(
         editor.popup_focused,
         "`:describe-buffer` opens a focused (Steal) popup by default — if that \

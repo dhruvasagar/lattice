@@ -71,6 +71,97 @@ target rather than just a slower number.
 
 ---
 
+## LY.4b.2 — opening a file off the actor (2026-12-27)
+
+`cargo bench -p lattice-host --bench file_open` (release, WSL2, warm page
+cache, plain-text files of 80-column lines). Design:
+`docs/dev/architecture/async-open.md` §6.
+
+| File | `read` (now off the actor) | `show_loading` | `fill` |
+|---|---|---|---|
+| 1 MiB | 0.32 ms | 0.36 ms | 2.80 ms |
+| 8 MiB | 3.30 ms | 0.31 ms | 9.15 ms |
+
+`read` is `Document::open_or_new` alone, the work an open no longer does on
+the actor. `show_loading` is what the actor pays on the keystroke of an open
+that outlasts its grace: a loading buffer, its mode and headerline, the pane
+swap. It does not grow with the file. `fill` is the tick that moves the
+landed read into the buffer.
+
+**The slow path costs the keystroke a third of a millisecond however slow
+the file.** On a warm cache at these sizes the read lands inside the 8 ms
+grace and the open takes the fast path; the slow path is for a cold disk, a
+network mount, a file in the hundreds of megabytes.
+
+**The fill was 22 ms at 8 MiB, measured with each step timed, and is 9 ms.**
+It copied the rope to a string twice (3.7 ms each: once for the fingerprint
+and parse, once inside `DocumentOpened`) and hashed it (1.1 ms), all on the
+actor. The reader thread now does the copy and the hash once, and both the
+fill and the fast path use them; the fast path's wait already included that
+thread's work, so it gained nothing from doing it again. What is left at
+8 MiB is the two events that carry the whole text, `DocumentChanged` and
+`DocumentOpened`, cloned once per subscriber by the bus (most of what is
+left: about 4 ms and 3.5 ms in the per-step timing), and the open's tail
+(recent files, the autoread watch set, about 2 ms). Under a frame at 60 Hz, over one at 120 Hz, once per open of a file
+this size; an `Arc<str>` text in those events is what would take it lower.
+
+---
+
+## LY.1, LY.3, LY.4, LY.5a — layout specs, pinned splits, applying a layout, placement rules (2026-12-24)
+
+⚠️ **AMD Ryzen 7 9700X, WSL2 on Windows, rustc 1.94.0.** `cargo bench -p
+lattice-core --bench pane_layout`. Not the M1 Pro the ZP.5 rows below were
+taken on, so the unzoomed column is re-measured here as the baseline rather
+than read across. Design: [`../architecture/layout.md`](../architecture/layout.md)
+§4.2, §5.3.
+
+| Leaves | `compute_rects` unzoomed | outermost split pinned |
+|---|---|---|
+| 2 | 12.1 ns | 13.5 ns |
+| 4 | 30.0 ns | 30.3 ns |
+| 8 | 64.1 ns | 65.1 ns |
+
+**A pinned split costs what a ratio split costs.** `compute_rects` is on the
+per-frame path in both peers, so this is the number that decides whether a
+sidebar layout may pin freely. A pin is sized by dividing its cells by the
+extent, one step more than a ratio. The 1.4 ns gap at two leaves is outside
+the run's confidence intervals; at four and eight leaves the walk dominates
+and the two columns are within a nanosecond.
+
+| 12 panes | time |
+|---|---|
+| `capture` (pane tree → spec) | 300 ns |
+| `lower` (spec → pane tree) | 455 ns |
+
+Both run once per layout apply, save or history step, never per frame. They
+are benched at 12 panes, a large hand-written layout, so that a lowering
+which went quadratic in pane count would show here.
+
+| `Editor::apply_layout` (`cargo bench -p lattice-host --bench layout_apply`) | time |
+|---|---|
+| 12 open buffers, 3 tabs of 4 panes | 2.78 ms |
+
+**About 230 µs a pane, inside one frame at 120 Hz.** An apply runs once per
+layout command and publishes once, so the user sees the old frame until the
+new layout appears whole. The cost was not profiled; each pane is given its
+buffer through `activate_buffer`, the full activation a `:b` does (mode
+activation, the option cache, the live-document swap), and the lowering and
+capture above are a fraction of a microsecond of it. A layout of dozens of
+panes would be the reason to look at it.
+
+| `PlacementRules::find` (`cargo bench -p lattice-host --bench placement`) | time |
+|---|---|
+| 50 rules, every match field, only the last matching | 1.59 µs |
+
+**About 32 ns a rule, once per host-chosen open.** The walk runs when a
+producer shows a buffer (help, an LLM answer, an exported file), never per
+keystroke or frame. Globs are compiled when a rule set is published, so an
+open only runs matchers; the last-rule-matches case is the worst an open
+pays. A rule file of hundreds of entries would still be under a frame by
+three orders of magnitude.
+
+---
+
 ## SH.3 — opening the shell-history picker (2026-12-05)
 
 ⚠️ **WSL2 dev box, release.** `cargo bench -p lattice-compilation --bench

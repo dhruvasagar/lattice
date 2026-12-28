@@ -241,6 +241,29 @@ pub fn cache_home() -> Option<PathBuf> {
     cache_home_from(config_home().as_deref())
 }
 
+/// The user's lattice directory, `<config-home>/lattice/`: where
+/// `lattice.toml`, `init.rs` and the user's layouts live. `None` when no config
+/// home resolves.
+pub fn lattice_home() -> Option<PathBuf> {
+    config_home().map(|d| d.join("lattice"))
+}
+
+/// The entries of [`lattice_home`] the editor itself owns: its settings, the
+/// user's `init` crate, installed plugins and their data, compiled-module
+/// caches, snippets and tutor scores. A plugin's `{config}/<dir>` grant may
+/// not name one, since writing there would rewrite the user's config or
+/// another plugin. A new path the editor keeps here is added here too.
+pub const LATTICE_HOME_RESERVED: &[&str] = &[
+    "lattice.toml",
+    "init",
+    "init.rs",
+    "plugins",
+    "cache",
+    "snippets",
+    "snippet-packs",
+    "tutor-scores.toml",
+];
+
 /// Pure resolver behind [`cache_home`].
 pub fn cache_home_from(config_home: Option<&Path>) -> Option<PathBuf> {
     config_home.map(|d| d.join("lattice").join("cache"))
@@ -894,6 +917,21 @@ fn apply_assignment(
     if project_refuses(registry, source, out, dotted) {
         return;
     }
+    // A retired name is refused naming its replacement before anything can
+    // hold it as a plugin's option-to-be: the namespace it sat in may have
+    // nothing else registered, and a held value would only be reported, much
+    // later, as an option no plugin declared.
+    if let Some(replacement) = crate::retired_option(dotted)
+        && registry.lookup(dotted).is_none()
+    {
+        out.messages.push(LoadMessage {
+            level: LoadMessageLevel::Warning,
+            source: source.to_path_buf(),
+            body: format!("`{dotted}` is retired: {replacement}"),
+            option: Some(dotted.to_string()),
+        });
+        return;
+    }
     // PMF.16: a plugin's option. The plugin has not loaded yet — this file is
     // read before any does — so its options do not exist; the value is held
     // and applied when the plugin registers the option, and again if it
@@ -917,6 +955,9 @@ fn apply_assignment(
         Err(err) => {
             let body = match err {
                 ConfigError::UnknownOption(name) => format!("unknown option `{name}`"),
+                ConfigError::Retired(name, replacement) => {
+                    format!("`{name}` is retired: {replacement}")
+                }
                 ConfigError::Validation(msg) => format!("`{dotted}`: {msg}"),
                 ConfigError::Parse(msg) => format!("`{dotted}`: parse error: {msg}"),
                 other => format!("`{dotted}`: {other}"),
@@ -1011,7 +1052,9 @@ fn awaits_plugin(registry: &ConfigRegistry, dotted: &str) -> bool {
     let Some((namespace, _)) = dotted.split_once('.') else {
         return false;
     };
-    registry.lookup(dotted).is_none() && !registry.namespace_in_use(namespace)
+    registry.lookup(dotted).is_none()
+        && !registry.namespace_in_use(namespace)
+        && !crate::retired::is_retired_namespace(namespace)
 }
 
 /// Hold a list or a table for a plugin that has not loaded. `true` when it
@@ -1677,6 +1720,43 @@ mod tests {
         assert!(out.messages[0].body.contains("parse failed"));
         // Default unchanged: no scalars applied past the parse error.
         assert_eq!(r.lookup("number").unwrap().get_formatted(), "true");
+    }
+
+    /// The same, written as a table: the table is not held for a plugin
+    /// either, though nothing else is registered under `help.`.
+    #[test]
+    fn a_retired_key_in_a_table_names_its_replacement() {
+        let r = registry_with_options();
+        let p = write_temp("retired-table", "[help.topic]\ndisplay = \"split-v\"\n");
+        let out = load_file(&r, &p, &[]);
+        assert_eq!(out.messages.len(), 1, "{:?}", out.messages);
+        assert!(
+            out.messages[0]
+                .body
+                .contains("`help.topic.display` is retired"),
+            "{}",
+            out.messages[0].body
+        );
+        assert!(r.unclaimed_held().is_empty(), "not held for a plugin");
+    }
+
+    /// A retired option in a file is refused naming its replacement, and is
+    /// not held as some plugin's option that has yet to load.
+    #[test]
+    fn a_retired_key_names_its_replacement() {
+        let r = registry_with_options();
+        let p = write_temp("retired", "hover.display = \"split-v\"\ntabstop = 2\n");
+        let out = load_file(&r, &p, &[]);
+        assert_eq!(out.messages.len(), 1, "{:?}", out.messages);
+        assert_eq!(out.messages[0].level, LoadMessageLevel::Warning);
+        assert!(
+            out.messages[0].body.contains("`hover.display` is retired")
+                && out.messages[0].body.contains("source = \"hover\""),
+            "{}",
+            out.messages[0].body
+        );
+        assert!(r.unclaimed_held().is_empty(), "not held for a plugin");
+        assert_eq!(r.lookup("tabstop").unwrap().get_formatted(), "2");
     }
 
     #[test]

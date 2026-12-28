@@ -72,7 +72,9 @@ pub use coords::{
     ConcealRange, display_col_to_source_byte, source_byte_to_display_col, subtract_conceals,
 };
 pub use edit_delta::EditDelta;
-pub use headerline::{Headerline, HeaderlineProvider, HeaderlineRow, SimpleHeaderlineHandle};
+pub use headerline::{
+    FixedHeaderline, Headerline, HeaderlineProvider, HeaderlineRow, SimpleHeaderlineHandle,
+};
 pub use matrix::{
     CHUNK_SIZE_WHOLE_DOC, CellMatrix, CellSlice, CellSliceIter, DisplayRowEntry, DisplaySlice,
     DisplaySliceIter, wrap_segments,

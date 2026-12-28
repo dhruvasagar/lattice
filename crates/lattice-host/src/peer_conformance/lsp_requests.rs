@@ -240,8 +240,15 @@ fn attach<P: PeerUnderTest>(peer: &mut P, path: &Path) -> Server {
     }
 }
 
-/// Every feature has an answer for the text the buffer holds now, and
-/// nothing left to ask about.
+/// Every feature has an answer for the text the buffer holds now, nothing
+/// left to ask about, and no request on its way.
+///
+/// The last is what makes a count of requests taken now exact. A refetch
+/// clears its feature's mark when it is sent, not when it is answered, so
+/// without it the editor can look settled while the server has a request
+/// still to read, which it then counts against whatever comes next. A
+/// request ends only once its answer has been handled, so the server has
+/// read every request that has ended.
 fn all_answered(editor: &Editor) -> bool {
     let buffer = editor.document_buffer_id;
     let text_version = editor.document.text_version();
@@ -256,6 +263,15 @@ fn all_answered(editor: &Editor) -> bool {
         ]
         .iter()
         .any(|pending| pending.contains(&buffer))
+        && [
+            editor.pending_semantic_tokens.as_ref(),
+            editor.pending_inlay_hints.as_ref().map(|p| &p.request),
+            editor.pending_pull_diagnostics.as_ref(),
+            editor.pending_code_lens.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(crate::lsp_request::PendingLspRequest::has_ended)
 }
 
 /// Wake the editor several times, as answers and parses do.

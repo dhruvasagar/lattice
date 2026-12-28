@@ -180,6 +180,88 @@ async fn mark_quarantined_flips_health_and_is_ignored_for_unknown_ids() {
     );
 }
 
+fn multiseam_guest_wasm() -> Option<Vec<u8>> {
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lattice-plugin-host/tests/fixtures/multiseam-guest/target/wasm32-wasip2/release/multiseam_guest.wasm"
+    ))
+    .ok()
+}
+
+/// Every seam id the loader reports for a plugin, as `:plugins` provenance
+/// learns them.
+#[derive(Default)]
+struct SeamIds(std::sync::Mutex<Vec<u32>>);
+
+impl lattice_mode::PluginMetaSink for SeamIds {
+    fn register_plugin(&self, _id: u32, _name: String, _doc: String) {}
+    fn register_seam_ids(&self, _primary: u32, seam_ids: &[u32]) {
+        self.0.lock().unwrap().extend_from_slice(seam_ids);
+    }
+    fn unregister_plugin(&self, _id: u32) {}
+}
+
+/// A crash in any of a plugin's seams quarantines it, not only one in the
+/// seam it is known by: each seam is its own instance with its own id, and a
+/// trap reports the trapping instance's. An open `:plugins` view is told
+/// once the record has flipped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_crash_in_a_later_seam_quarantines_the_plugin() {
+    let Some(wasm) = multiseam_guest_wasm() else {
+        eprintln!("skipping: multiseam-guest wasm not built (no wasm32-wasip2 target)");
+        return;
+    };
+    let base = tempfile::tempdir().unwrap();
+    let plugins_dir = base.path().join("plugins");
+    let dir = plugins_dir.join("multi");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.toml"),
+        "id = \"multi\"\nprovides = [\"modes\", \"grammar\"]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("component.wasm"), &wasm).unwrap();
+
+    let bus = Arc::new(EventBus::new());
+    let commands = command_registry_with_builtins();
+    let seams = Arc::new(SeamIds::default());
+    let loader = PluginLoader::with_services(
+        temp_host(base.path()),
+        LoaderServices {
+            runtime: Some(tokio::runtime::Handle::current()),
+            bus: Some(bus.clone()),
+            command_registry: Some(commands),
+            mode_registry: Some(empty_mode_registry()),
+            keymap: Some(KeymapHandle::new()),
+            meta_sink: Some(seams.clone()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        loader
+            .discover_and_load(&plugins_dir, TrustTier::Bundled)
+            .await,
+        1
+    );
+    let known_by = loader.plugin_status()[0].id;
+    let later = *seams.0.lock().unwrap().last().unwrap();
+    assert_ne!(later, known_by, "two seams, two ids");
+
+    let (tx, mut changed) =
+        tokio::sync::mpsc::unbounded_channel::<lattice_plugin_loader::PluginStatusChanged>();
+    bus.subscribe_typed(tx);
+    loader.mark_quarantined(later, "apply-ex-command".into(), "epoch".into());
+    assert_eq!(
+        loader.plugin_status()[0].health,
+        PluginHealth::Quarantined {
+            func: "apply-ex-command".into(),
+            kind: "epoch".into()
+        }
+    );
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), changed.recv()).await;
+    assert!(matches!(told, Ok(Some(_))), "the view is told: {told:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plugin_crashed_event_flips_health_through_the_subscription() {
     let Some(wasm) = modes_guest_wasm() else {

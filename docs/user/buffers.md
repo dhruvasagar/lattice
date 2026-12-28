@@ -53,6 +53,16 @@ came from ([`jump-list-mode`](help:jump-list-mode)). To get back to where you
 *changed* something rather than where you looked, `g;` / `g,` walk the
 buffer's change list ([`change-list-mode`](help:change-list-mode)).
 
+### Arranging a tab
+
+The bundled `layout` plugin (`:help layout`) arranges a whole tab at once.
+`:layout main-left` re-tiles the panes you have as a preset and
+`<C-w><Space>` cycles through presets. A layout file says what each pane
+shows, `:layout-save` keeps the tab as one, and `:layout-undo` puts the
+panes back as they were before the last change. A `rules.toml` beside your
+layouts says where the editor puts the buffers it opens itself: the file
+tree on the left, `*compilation*` along the bottom.
+
 ### Zooming a pane
 
 A split layout keeps two things in view, and is occasionally in the

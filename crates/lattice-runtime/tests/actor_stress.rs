@@ -349,3 +349,40 @@ async fn a_range_behind_an_edit_that_shortens_the_text_does_not_end_the_actor() 
         .unwrap();
     assert_eq!(handle.snapshot().buffer.as_string(), "Zchat\n");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fill_is_published_before_its_reply_and_keeps_the_buffer_id() {
+    // A buffer shown before its file was read: the actor holds an empty
+    // document, and the read lands as a whole document.
+    let handle = spawn_document(
+        lattice_core::BufferId(7),
+        lattice_core::DocumentBuilder::default()
+            .with_path("/tmp/fill.txt")
+            .build(),
+        empty_registry(),
+    );
+    // Dirty it, so the fill's clean baseline is visible.
+    handle
+        .apply_edit(Edit::insert(Position::ZERO, "x"))
+        .await
+        .unwrap();
+    assert!(handle.snapshot().dirty);
+    let before = handle.snapshot().text_version;
+    let loaded = lattice_core::DocumentBuilder::default()
+        .with_path("/tmp/fill.txt")
+        .with_text("read on another thread\n")
+        .build();
+    handle.fill(loaded).await.unwrap();
+    let snap = handle.snapshot();
+    assert_eq!(snap.text(), "read on another thread\n");
+    assert!(
+        snap.text_version > before,
+        "the filled text is a new version"
+    );
+    assert!(!snap.dirty, "a read is not an edit");
+    assert_eq!(
+        snap.id,
+        lattice_protocol::ids::DocumentId::new(7),
+        "the document keeps the id its buffer is addressed by"
+    );
+}

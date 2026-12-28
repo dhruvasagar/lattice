@@ -114,3 +114,19 @@ fn args_are_the_named_commands_args() {
     assert_eq!(*calls.lock().unwrap(), vec!["%d", "!sh -c id"]);
     assert_eq!(text(&editor), "a\nb\n", "nothing else ran");
 }
+
+/// An alias runs the command it stands for, as the plugin host's gate
+/// resolved it (`CommandRegistry::resolve`): `Tree` is `ex:filetree`.
+#[test]
+fn an_alias_runs_the_command_it_stands_for() {
+    let mut editor = Editor::boot(CoreDocument::from_text("keep\n"));
+    editor.handle_effect(Effect::InvokeCommand {
+        id: "Tree".to_string(),
+        args: Args::None,
+    });
+    assert_eq!(
+        editor.buffers.kind_of(editor.pane_tree.active().buffer_id),
+        Some(lattice_core::buffers::BufferKind::FileTree),
+        "the file tree opened"
+    );
+}

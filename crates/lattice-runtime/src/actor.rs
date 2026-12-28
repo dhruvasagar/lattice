@@ -109,6 +109,13 @@ pub(crate) enum ActorMsg {
     MarkClean {
         reply: oneshot::Sender<Result<(), RuntimeError>>,
     },
+    /// Take a document read elsewhere as this one's content
+    /// (`lattice_core::Document::fill`). Boxed: it is sent once per slow
+    /// open, and the mailbox slot stays the size of an edit.
+    Fill {
+        loaded: Box<Document>,
+        reply: oneshot::Sender<Result<(), RuntimeError>>,
+    },
     /// Open / close an undo-coalescing group on the owned document
     /// (vim's insert session = one undo unit). Fire-and-forget: no
     /// reply and no snapshot mutation -- opening a group changes no
@@ -284,6 +291,11 @@ impl DocumentActor {
             }
             ActorMsg::MarkClean { reply } => {
                 self.document.mark_clean();
+                self.publish();
+                let _ = reply.send(Ok(()));
+            }
+            ActorMsg::Fill { loaded, reply } => {
+                self.document.fill(*loaded);
                 self.publish();
                 let _ = reply.send(Ok(()));
             }

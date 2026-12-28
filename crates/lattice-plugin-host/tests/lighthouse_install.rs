@@ -1094,3 +1094,30 @@ async fn a_row_chord_acts_on_its_server_and_the_list_redraws_itself() {
     );
     assert_eq!(editor.tree(), Vec::<String>::new());
 }
+
+/// Another plugin may ask for a server by naming lighthouse's commands: the
+/// shipped component exports exactly the verbs that install, update and
+/// remove, and none of the view's row actions.
+#[test]
+fn another_plugin_may_ask_for_a_server() {
+    let Some(wasm) = plugin_wasm() else {
+        eprintln!("SKIP: lighthouse plugin not built");
+        return;
+    };
+    let bytes = std::fs::read(wasm).expect("read the lighthouse component");
+    let manifest = PluginManifest::from_component_bytes(&bytes)
+        .expect("the embedded manifest parses")
+        .expect("lighthouse embeds its manifest");
+    assert_eq!(manifest.id, PLUGIN_ID);
+    let mut exported = manifest.exported_commands.clone();
+    exported.sort();
+    assert_eq!(
+        exported,
+        [
+            "lsp-install",
+            "lsp-uninstall",
+            "lsp-update",
+            "lsp-update-all"
+        ],
+    );
+}

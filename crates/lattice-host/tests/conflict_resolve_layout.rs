@@ -12,7 +12,7 @@
 
 use lattice_core::Document as CoreDocument;
 use lattice_core::FoldMethod;
-use lattice_core::ui::pane::PaneNode;
+use lattice_core::ui::pane::{PaneNode, SplitSize};
 use lattice_host::editor::Editor;
 use lattice_host::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS;
 use lattice_mode::ModeId;
@@ -47,7 +47,12 @@ async fn the_three_panes_share_the_width_equally() {
         3,
         "ours | working | theirs"
     );
-    let PaneNode::VerticalSplit { ratio, right, .. } = editor.pane_tree.root() else {
+    let PaneNode::VerticalSplit {
+        size: SplitSize::Ratio(ratio),
+        right,
+        ..
+    } = editor.pane_tree.root()
+    else {
         panic!(
             "expected a vertical split, got {:?}",
             editor.pane_tree.root()
@@ -57,7 +62,11 @@ async fn the_three_panes_share_the_width_equally() {
         (*ratio - 1.0 / 3.0).abs() < 1e-4,
         "ours takes a third, got {ratio}"
     );
-    let PaneNode::VerticalSplit { ratio: inner, .. } = &**right else {
+    let PaneNode::VerticalSplit {
+        size: SplitSize::Ratio(inner),
+        ..
+    } = &**right
+    else {
         panic!("expected working | theirs, got {right:?}");
     };
     assert!(

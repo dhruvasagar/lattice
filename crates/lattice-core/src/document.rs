@@ -1121,6 +1121,54 @@ impl Document {
         self.clean_position = Some(self.undo.undo_depth());
     }
 
+    /// Take `loaded`, a document read somewhere else, as this document's
+    /// content: its text, path, selections and history, all of it.
+    ///
+    /// For a buffer that is shown before its file has been read. The read
+    /// builds a whole document on another thread, and this moves it in, so
+    /// a large rope is never rebuilt where the fill runs.
+    ///
+    /// The document keeps its own id, the one its buffer is addressed by.
+    /// Both versions move past the higher of the two documents', so nothing
+    /// that remembers a version (a parse, a highlight cache, a language
+    /// server's sync) can take the filled text for the text it replaced.
+    /// Like any freshly read document it is clean, with nothing to undo:
+    /// the read is not an edit.
+    ///
+    /// Everything else of the document it replaces is gone: its text, its
+    /// undo history, the ranges tracked on it. So the caller keeps the
+    /// document from being written to or saved until the fill: an edit made
+    /// before it would be lost, and a save would write the empty text over
+    /// the file. The one thing carried over is an open undo group, since
+    /// the insert session that opened it is still running.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lattice_core::Document;
+    ///
+    /// let mut shown = Document::empty();
+    /// let before = shown.text_version();
+    /// shown.fill(Document::from_text("read elsewhere\n"));
+    /// assert_eq!(shown.text(), "read elsewhere\n");
+    /// assert!(shown.text_version() > before);
+    /// assert!(!shown.dirty());
+    /// ```
+    pub fn fill(&mut self, loaded: Document) {
+        let id = self.id;
+        let version = self.version.max(loaded.version) + 1;
+        let text_version = self.text_version.max(loaded.text_version) + 1;
+        let coalescing = self.coalescing;
+        *self = loaded;
+        self.id = id;
+        self.version = version;
+        self.text_version = text_version;
+        // The group's first edit after the fill pushes the entry the rest
+        // fold into: nothing of the old history is left to amend.
+        self.coalescing = coalescing;
+        self.group_has_entry = false;
+    }
+
     /// Called after an `apply_edit` that just pushed a new undo entry
     /// (and cleared the redo stack as a side effect). If the saved-clean
     /// depth lived past `pre_push_depth`, it was reachable only via the
@@ -1950,5 +1998,61 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(changes(&doc), vec![Position::new(2, 0)]);
+    }
+
+    #[test]
+    fn a_fill_keeps_the_id_and_moves_the_versions_on() {
+        let mut shown = DocumentBuilder::default().with_path("/tmp/x.rs").build();
+        shown.set_id(DocumentId::new(42));
+        shown
+            .apply_edit(Edit::insert(Position::new(0, 0), "typed"))
+            .unwrap();
+        let (version, text_version) = (shown.version(), shown.text_version());
+        // A document read elsewhere starts at version 0, below the shown one.
+        let loaded = DocumentBuilder::default()
+            .with_path("/tmp/x.rs")
+            .with_text("fn main() {}\n")
+            .build();
+        shown.fill(loaded);
+        assert_eq!(shown.id(), DocumentId::new(42), "the buffer's id stays");
+        assert_eq!(shown.text(), "fn main() {}\n");
+        assert!(shown.version() > version);
+        assert!(shown.text_version() > text_version);
+        assert!(!shown.dirty(), "a read is not an edit");
+        assert!(
+            matches!(shown.undo(), Err(crate::CoreError::NothingToUndo)),
+            "nothing to undo back to the text it replaced"
+        );
+    }
+
+    #[test]
+    fn a_fill_moves_past_a_loaded_document_that_is_further_on() {
+        let mut shown = Document::empty();
+        let mut loaded = Document::from_text("a");
+        for _ in 0..5 {
+            loaded
+                .apply_edit(Edit::insert(Position::new(0, 0), "b"))
+                .unwrap();
+        }
+        let (loaded_version, loaded_text_version) = (loaded.version(), loaded.text_version());
+        shown.fill(loaded);
+        assert!(shown.version() > loaded_version);
+        assert!(shown.text_version() > loaded_text_version);
+    }
+
+    #[test]
+    fn an_insert_session_open_across_a_fill_stays_one_undo_step() {
+        let mut shown = Document::empty();
+        shown.begin_undo_group(); // `i`, before the file has been read
+        shown.fill(Document::from_text("x\n"));
+        shown
+            .apply_edit(Edit::insert(Position::new(0, 0), "a"))
+            .unwrap();
+        shown
+            .apply_edit(Edit::insert(Position::new(0, 1), "b"))
+            .unwrap();
+        shown.end_undo_group();
+        shown.undo().unwrap();
+        assert_eq!(shown.text(), "x\n", "one `u` removes the whole session");
     }
 }

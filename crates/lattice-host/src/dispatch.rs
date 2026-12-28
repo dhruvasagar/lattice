@@ -459,55 +459,19 @@ pub enum RendererSignal {
     /// can't drive this without owning the LSP actor pool, which
     /// stays renderer-side through 5.5.
     LspConfigChanged(String),
-    /// 5.5.F.1: a host-side `do_*` arm built a [`lattice_help::HelpContent`]
-    /// and wants the renderer to display it under a given category
-    /// (e.g. `Effect::ListBuffers` → `HelpList`,
-    /// `Effect::DescribeBuffer` → `HelpDescribe`). The renderer
-    /// runs its existing `display_buffer` dispatch: resolve the
-    /// category to a [`lattice_core::ui::display::BufferDisplay`]
-    /// preference, then route into the matching surface (popup,
-    /// active-pane swap, split). Boxed because [`lattice_help::HelpContent`]
-    /// is ~6 fields including a parsed markdown highlight cache,
-    /// and most signals don't carry one — keeping the variant
-    /// small keeps the common-case `Vec<RendererSignal>` cheap.
-    /// `PartialEq` / `Eq` derives drop on `RendererSignal` because
-    /// [`lattice_help::HelpContent`] doesn't implement them (the
-    /// syntax-highlight cache is renderer-neutral but not value-
-    /// equatable). Signals are produced at `:` / Effect-arm rate,
-    /// not per-frame, so the `Box` allocation is well below any
-    /// perf gate.
-    DisplayBuffer(Box<DisplayBufferRequest>),
+    /// A host-side producer wants something shown where the host chooses:
+    /// help, hover, a listing. The peer hands it back to
+    /// [`Editor::display`], which places it by the rules; it travels as a
+    /// signal so output produced off a keystroke still lands through the
+    /// peer's apply path. Boxed because help content carries its parsed
+    /// highlight cache and most signals carry nothing like it.
+    DisplayBuffer(Box<crate::placement::DisplayRequest>),
     // 5.5.F.5.5: `BufferActivated` retired. The Bucket-A
     // `visible_highlights` / `pane_highlights` cache clear lives on
     // `Editor` as plain field writes, so the post-activation tail
     // (`activate_buffer_state`) runs entirely host-side; cascading
     // mode-lifecycle signals stream back through the same
     // `Vec<RendererSignal>` the `handle_effect` arm already returns.
-}
-
-/// 5.5.F.1: payload for [`RendererSignal::DisplayBuffer`]. Carries
-/// the [`lattice_help::HelpContent`] the host built + the category
-/// the renderer should dispatch it under. The renderer resolves
-/// the category to a [`lattice_core::ui::display::BufferDisplay`]
-/// (via its existing `resolve_display`) and routes through the
-/// matching surface. Why a struct instead of inline variant
-/// fields: keeps the [`RendererSignal`] variant size constant
-/// when more host-side `do_*` arms migrate over and want to
-/// attach side-channel data (e.g. a buffer-id token the renderer
-/// should mirror into its registry on completion); subsequent
-/// slices can add fields here without churning every
-/// `RendererSignal` match arm in every renderer.
-#[derive(Debug, Clone)]
-pub struct DisplayBufferRequest {
-    /// The help-style content the renderer should surface. Built
-    /// host-side from `editor.*` reads; never includes renderer-
-    /// specific data.
-    pub content: lattice_help::HelpContent,
-    /// The category the renderer dispatches under. The renderer's
-    /// `resolve_display(category)` reads the per-category typed
-    /// option (`:set <category>.display = ...`) to pick the
-    /// concrete surface.
-    pub category: lattice_core::ui::display::BufferDisplayCategory,
 }
 
 /// RF.5: which rung of a `format.reformat` chain actually applies.
@@ -733,6 +697,68 @@ impl Editor {
             .publish_batch_depth -= 1;
         self.publish_render_state();
         out
+    }
+
+    /// Publish `Event::LayoutChanged` for each tab whose panes changed shape
+    /// or size, or show other buffers, since the last call, and for each tab
+    /// opened since. Run on the real
+    /// publish, once per outermost dispatch, so a dispatch that splits and
+    /// then resizes tells the tab once, and after the render state is
+    /// stored, so the snapshot a subscriber reads already has the change.
+    /// One atomic load and a pointer compare when nothing changed, which is
+    /// nearly every keystroke: the snapshot is rebuilt only when what it
+    /// reads moved, and only then are its panes compared.
+    fn publish_layout_changes(&mut self) {
+        let now = lattice_core::ui::pane::shape_clock();
+        let seen = std::mem::replace(&mut self.layout_clock_seen, now);
+        let active = self.active_tab;
+        let mut changed: Vec<u32> = if now == seen {
+            Vec::new()
+        } else {
+            self.tabs
+                .iter()
+                .enumerate()
+                .filter(|(i, tab)| {
+                    let tree = if *i == active {
+                        &*self.pane_tree
+                    } else {
+                        &tab.panes
+                    };
+                    tree.shape_stamp() > seen
+                })
+                .map(|(_, tab)| tab.id.0)
+                .collect()
+        };
+        let layout = self.render_state.load().layout.clone();
+        let before = std::mem::replace(&mut self.layout_seen, layout.clone());
+        if let (Some(before), Some(after)) = (before, layout)
+            && !std::sync::Arc::ptr_eq(&before, &after)
+        {
+            let shown = |tab: &lattice_core::ui::layout::TabSnapshot| {
+                tab.panes
+                    .iter()
+                    .map(|p| (p.id, p.buffer))
+                    .collect::<Vec<_>>()
+            };
+            for tab in &after.tabs {
+                if changed.contains(&tab.id.0) {
+                    continue;
+                }
+                // A tab the last snapshot did not have is new, and is told
+                // so, for a history to start from its first arrangement: a
+                // new tab's tree carries no stamp, so the clock cannot say.
+                let new = match before.tabs.iter().find(|t| t.id == tab.id) {
+                    Some(old) => shown(old) != shown(tab),
+                    None => true,
+                };
+                if new {
+                    changed.push(tab.id.0);
+                }
+            }
+        }
+        for tab in changed {
+            self.event_bus.publish(Event::LayoutChanged { tab });
+        }
     }
 
     /// AW.2: cancel every in-flight *position-anchored* LSP lookup — the
@@ -1028,6 +1054,36 @@ impl Editor {
             self.pane_tree.version().hash(&mut h);
             self.buffers.version().hash(&mut h);
             h.finish()
+        };
+        // What a layout snapshot reads beyond the tabs key (which covers
+        // tabs, the active tree, and each buffer's name through the
+        // registry's version): every tree's shape and sizes (each tree's
+        // stamp, taken from the shape clock at its last such change; the
+        // clock itself is process-wide, and another editor's change is not
+        // this one's), each pane's file path, the major modes, and the
+        // screen size.
+        let layout_v = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            tabs_input_v.hash(&mut h);
+            self.pane_tree.shape_stamp().hash(&mut h);
+            for tab in self.tabs.iter() {
+                tab.panes.shape_stamp().hash(&mut h);
+            }
+            self.hash_pane_paths(&mut h);
+            modes_v.hash(&mut h);
+            let area = self.buffer_area_rect();
+            (area.width, area.height).hash(&mut h);
+            h.finish()
+        };
+        let layout_arc = {
+            let mut cache = self
+                .publish_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::render_state::cached_or_build(&mut cache.layout, layout_v, || {
+                std::sync::Arc::new(self.layout_snapshot())
+            })
         };
         let (panes_arc, modes_arc, buffer_locals_arc, buffers_arc, tabs_arc, resolved_opts_arc) = {
             let mut cache = self
@@ -1610,6 +1666,7 @@ impl Editor {
             // (tabs.version + active_tab + pane_tree.version +
             // buffers.version) is unchanged.
             tabs: tabs_arc,
+            layout: Some(layout_arc),
             // Slice 3b.0/3b.1: clone the per-subsystem cache
             // slot Arcs. Cheap (one Arc bump each) and shares the
             // underlying ArcSwap/PerBufferCache with the editor's
@@ -2384,6 +2441,7 @@ impl Editor {
                 return false;
             }
             c.publish_pending = false;
+            c.published += 1;
         }
         // L4a.2: recompute the inline cursor-line diagnostic gate
         // before `build_render_state` reads `inline_diag_visible` /
@@ -2454,6 +2512,10 @@ impl Editor {
         // at the tail to decide whether the off-keystroke arms paint.
         let paint_revision = next.paint_revision;
         self.render_state.store(std::sync::Arc::new(next));
+        // After the store: a handler that reads `layout.snapshot` on hearing
+        // the change must find it there, and it runs on its own task, so it
+        // may read before this publish returns.
+        self.publish_layout_changes();
         // Phase 5.8.AF.5 / Slice X2: wake the overlay worker.
         // `Notify::notify_one` is "permit-style" — if no one is
         // waiting, it stores a permit so the next `notified().await`
@@ -3347,7 +3409,9 @@ fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchO
         Action::GoToTab(n) => editor.do_goto_tab(n),
         Action::NewTab => editor.do_new_tab(),
         Action::NewTabAt(path) => editor.do_new_tab_at(std::path::PathBuf::from(path)),
-        Action::TerminalSpawn(cmd) => editor.do_terminal_spawn(cmd, Vec::new(), None),
+        Action::TerminalSpawn(cmd) => {
+            editor.do_terminal_spawn(cmd, Vec::new(), None);
+        }
         Action::TerminalInput(bytes) => editor.do_terminal_input(&bytes),
         Action::EnterTerminalInsert => editor.do_enter_terminal_insert(),
         Action::ExitTerminalInsert => editor.do_exit_terminal_insert(),
@@ -3764,9 +3828,9 @@ fn handle_action_inner(editor: &mut Editor, action: Action, _out: &mut DispatchO
         // document), produces an `Effect`, and flushes it through
         // `apply_effect_host` (recursive `Effect::Many` flatten +
         // host migrated-arm pass + `out.effects` push for the
-        // renderer-coupled tail). The renderer-coupled tail still
-        // runs through `App::apply_effect_app_arms` (drained by the
-        // dispatch wrapper after `editor.dispatch` returns).
+        // renderer-coupled tail). What is left for a renderer runs in
+        // the peers' arms (`App::apply_effect_app_arms`,
+        // `apply_effect_gpui`) after `editor.dispatch` returns.
         Action::Invoke(inv) => editor.dispatch_invocation(inv, _out),
         // 5.5.G.23.insert: Insert-mode text input. Host applies the
         // edit + drives insert-completion / sigHelp / onTypeFormatting
@@ -3998,10 +4062,13 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             out.renderer_signals
                 .extend(editor.open_oil_from_source(&source, dir, focus));
         }
+        // The pane is the user's choice, so the open inside it does not
+        // consult placement rules: one moving it elsewhere would leave the
+        // pane just made empty.
         Effect::InTarget { target, effect } => {
             out.renderer_signals
                 .extend(editor.prepare_open_target_pane(target));
-            handle_effect(editor, *effect, out);
+            editor.in_explicit_pane(|editor| handle_effect(editor, *effect, out));
         }
         // 3W.4: host-applied, so a `Many` that opens a synthetic buffer and
         // then acts on it (magit's `dv`: open the index copy, then
@@ -4026,10 +4093,82 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
         }
         // Host-applied for the same ordering reason as the open above;
         // focus never moves.
-        Effect::DisplayBuffer { source, target } => {
+        Effect::DisplayBuffer {
+            content,
+            source,
+            placement,
+        } => {
             out.renderer_signals
-                .extend(editor.display_elsewhere(*source, target));
+                .extend(editor.display(crate::placement::DisplayRequest {
+                    content: crate::placement::Displayed::Buffer(*content),
+                    source,
+                    fallback: placement,
+                    focus: false,
+                }));
         }
+        Effect::ApplyLayout {
+            spec,
+            target,
+            if_unchanged,
+        } => editor.apply_layout_and_run(&spec, target, if_unchanged, out),
+        Effect::SetPlacementRules {
+            publisher,
+            tier,
+            rules,
+        } => editor.set_placement_rules(&publisher, tier, rules),
+        Effect::WithdrawPlacementRules { publisher } => {
+            editor.placement_rules.withdraw(&publisher);
+        }
+        // The opens that name a buffer and nothing else about the screen.
+        // Host-applied, in effect order, so what opens lands in the pane
+        // focused when the effect is applied: a layout's command pane, the
+        // second step of a `Many`, a posted open with no renderer to hand it
+        // to. The peers' arms for these are no-ops.
+        Effect::OpenBuffer { path, force } => {
+            let outcome = editor.do_edit(path, force);
+            out.renderer_signals.extend(editor.finish_do_edit(outcome));
+        }
+        Effect::OpenBufferAt {
+            path,
+            position,
+            force,
+            content,
+            activate_minor,
+        } => {
+            let outcome = editor.open_buffer_at(
+                path,
+                position,
+                force,
+                content.as_deref(),
+                activate_minor.as_deref(),
+            );
+            out.renderer_signals.extend(editor.finish_do_edit(outcome));
+        }
+        Effect::OpenInTarget {
+            path,
+            position,
+            target,
+        } => {
+            out.renderer_signals
+                .extend(editor.prepare_open_target_pane(target));
+            let outcome = editor.open_buffer_at(path, position, false, None, None);
+            out.renderer_signals.extend(editor.finish_do_edit(outcome));
+        }
+        Effect::OpenMessages => out.renderer_signals.extend(editor.do_open_messages()),
+        Effect::OpenFileTree { root } => {
+            out.renderer_signals.extend(editor.do_open_file_tree(root));
+        }
+        Effect::OpenOil { dir } => out.renderer_signals.extend(editor.do_open_oil(dir)),
+        Effect::OpenHelpTopic { topic } => {
+            out.renderer_signals
+                .extend(editor.do_open_help_topic(topic.as_deref()));
+        }
+        Effect::OpenLspLog { server_id } => editor.do_open_lsp_log(server_id.as_deref()),
+        Effect::OpenLspTraceLog { server_id } => {
+            editor.do_open_lsp_trace_log(server_id.as_deref());
+        }
+        Effect::OpenAiLog { session } => editor.do_open_ai_log(session.as_deref()),
+        Effect::Tutor { lesson } => out.renderer_signals.extend(editor.do_tutor(lesson)),
         Effect::ReloadConfig => editor.start_config_reload(),
         // MG.50: open, THEN position against the now-active buffer.
         Effect::OpenSyntheticBufferAt {
@@ -4038,7 +4177,9 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             position,
         } => {
             editor.open_synthetic_buffer(&name, &mode_id);
-            editor.set_cursor_clamped(position);
+            if let Some(id) = editor.buffers.by_name(&name) {
+                editor.put_cursor_where_shown(id, position);
+            }
         }
         Effect::RecordJump => {
             // M.10.3 (2026-06-03): record the current cursor +
@@ -4221,10 +4362,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
                 let content = lattice_help::HelpContent::from_lines("diagnostics", texts);
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-                        },
+                            crate::placement::source::DIAGNOSTICS_LINE,
+                        ),
                     )));
             }
         }
@@ -4377,10 +4518,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_buffers_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeBuffer => {
@@ -4391,10 +4532,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_buffer_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                    },
+                        crate::placement::source::HELP_DESCRIBE,
+                    ),
                 )));
         }
         Effect::DescribeCommand { name, anchor } => {
@@ -4404,11 +4545,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_command_content(&name, anchor.as_deref()) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4419,10 +4559,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_apropos_content(&pattern) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category: lattice_core::ui::display::BufferDisplayCategory::HelpApropos,
-                        },
+                            crate::placement::source::HELP_APROPOS,
+                        ),
                     )));
             }
         }
@@ -4432,10 +4572,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_key_content(&chord);
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                    },
+                        crate::placement::source::HELP_DESCRIBE,
+                    ),
                 )));
         }
         Effect::ListKeymap => {
@@ -4444,10 +4584,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_keymap_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeOption { name } => {
@@ -4457,11 +4597,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_option_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4474,11 +4613,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_element_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4489,10 +4627,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_options_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribePluginApi { seam } => {
@@ -4504,11 +4642,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_plugin_api_content(seam.as_deref()) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4518,10 +4655,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_plugin_apis_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::ListCommands => {
@@ -4530,10 +4667,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_commands_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribePlugin { name } => {
@@ -4542,11 +4679,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_plugin_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4555,10 +4691,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_plugins_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeOptionResolution { name } => {
@@ -4570,11 +4706,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_option_resolution_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4585,10 +4720,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_events_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeDiff => {
@@ -4600,10 +4735,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = lattice_help::HelpContent::from_lines("describe-diff", lines);
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DiffOpen => {
@@ -4727,11 +4862,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_event_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4823,10 +4957,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_list_modes_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeMode { name } => {
@@ -4835,11 +4969,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             if let Some(content) = editor.build_describe_mode_content(&name) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
         }
@@ -4850,10 +4983,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_active_bindings_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-                    },
+                        crate::placement::source::HELP_LIST,
+                    ),
                 )));
         }
         Effect::DescribeActiveModes => {
@@ -4863,10 +4996,10 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             let content = editor.build_describe_active_modes_content();
             out.renderer_signals
                 .push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                    },
+                        crate::placement::source::HELP_DESCRIBE,
+                    ),
                 )));
         }
         Effect::ListDiagnostics => {
@@ -5035,17 +5168,22 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             column,
             force,
         } => {
-            match editor.do_edit(path, force) {
+            let opened = match editor.do_edit(path, force) {
                 DoEditOutcome::Opened(s)
                 | DoEditOutcome::Activated(s)
-                | DoEditOutcome::Reloaded(s) => out.renderer_signals.extend(s),
-                _ => {}
-            }
-            // Convert the UTF-16 column to a byte offset against the now-
-            // open line (the conversion the handler couldn't do pre-open).
-            if let Some(lattice_grammar::Utf16Pos { line, col }) = column {
-                editor.move_cursor_to_utf16_column(line, col);
-                editor.land_cursor_at(editor.cursor);
+                | DoEditOutcome::Reloaded(s) => {
+                    out.renderer_signals.extend(s);
+                    true
+                }
+                _ => false,
+            };
+            // The UTF-16 column is worked out against the opened line, which
+            // the handler could not see. Nothing opened: nowhere to land.
+            if opened && let Some(lattice_grammar::Utf16Pos { line, col }) = column {
+                editor.land_cursor(CursorTarget::Utf16 {
+                    line,
+                    character: col,
+                });
             }
         }
         // I5.1 (Claude Code IDE peer): host-applied terminal spawn with
@@ -5060,9 +5198,8 @@ pub(crate) fn handle_effect(editor: &mut Editor, effect: Effect, out: &mut Dispa
             activate_minor,
             cwd,
         } => {
-            editor.do_terminal_spawn(cmd_line, env, cwd);
-            if let Some(name) = activate_minor {
-                let buf = editor.active_pane_buffer_id();
+            let spawned = editor.do_terminal_spawn(cmd_line, env, cwd);
+            if let (Some(buf), Some(name)) = (spawned, activate_minor) {
                 let signals = editor.activate_mode_by_id(buf, lattice_mode::ModeId::new(&name));
                 out.renderer_signals.extend(signals);
             }
@@ -7462,7 +7599,7 @@ impl Editor {
     /// new `BufferId`. The buffer-creation half of [`Self::do_edit`]'s Opened
     /// path, minus the disk read + active-document swap — the caller activates it
     /// into a pane via [`Self::activate_buffer`].
-    fn create_inmemory_document(
+    pub(crate) fn create_inmemory_document(
         &mut self,
         content: &str,
         path: Option<std::path::PathBuf>,
@@ -8098,10 +8235,10 @@ impl Editor {
             return signals;
         }
 
-        // Equal-area the layout so claude | baseline | proposed each get a
-        // third (the two 0.5 `split_active`s would otherwise leave the claude
-        // pane at 50% and the two diff panes at 25% each — the unequal-widths
-        // complaint). Leaf-weighted `equalize_ratios` makes every pane equal.
+        // Equalize so claude | baseline | proposed each get a third: the two
+        // 0.5 `split_active`s would otherwise leave the claude pane at 50% and
+        // the two diff panes at 25% each. Three panes side by side span three
+        // columns, so `equalize_ratios` gives each one of them.
         self.pane_tree.equalize_ratios();
 
         // Bind the completion oneshot to the session (primary = the right /
@@ -8176,7 +8313,7 @@ impl Editor {
                 buffer,
                 std::sync::Arc::new(lattice_cells::HeaderlineProvider::new(
                     REVIEW_HEADERLINE_PROVIDER_ID,
-                    std::sync::Arc::new(ReviewHeaderline(text)),
+                    std::sync::Arc::new(lattice_cells::FixedHeaderline(text)),
                 )),
             );
         }
@@ -9847,6 +9984,11 @@ impl Editor {
     /// no-op touches are suppressed by the fingerprint gate before any reload.
     fn apply_pending_autoread_for_active(&mut self) -> Vec<RendererSignal> {
         let id = self.document_buffer_id;
+        // A read of the file is out: its change waits for it to land, which
+        // stores what was read for the check to compare against.
+        if self.is_loading(id) || self.is_checking(id) {
+            return Vec::new();
+        }
         let Some(change) = self.autoread_pending.remove(&id) else {
             return Vec::new();
         };
@@ -9914,41 +10056,10 @@ impl Editor {
                 _ => Vec::new(),
             };
         }
-        let Ok(disk_text) = std::fs::read_to_string(&change.path) else {
-            // Vanished between event and read — treat as a delete.
-            self.set_message(
-                EchoLevel::Warn,
-                format!(
-                    "\"{}\" no longer available on disk (buffer kept)",
-                    change.path.display()
-                ),
-            );
-            return Vec::new();
-        };
-        // Precise gate: content identical to what we last synced ⇒ self-write /
-        // no-op, nothing to reload.
-        let disk_fp =
-            crate::autoread::OnDiskFingerprint::from_path_and_text(&change.path, &disk_text);
-        if self
-            .on_disk_fingerprints
-            .get(&id)
-            .is_some_and(|fp| fp.same_content(&disk_fp))
-        {
-            return Vec::new();
-        }
-        if self.buffers.document_dirty(id) {
-            // Conflict: on-disk changed AND the buffer has unsaved edits. Never
-            // clobber — open a diff resolver (disk vs ours) instead (AR.5).
-            return self.open_autoread_conflict_diff(id, &change.path);
-        }
-        // Clean reload — reuse the tested force-reload path (preserves
-        // cursor + scroll, re-stamps the fingerprint, echoes "reloaded").
-        match self.do_edit(Some(change.path.clone()), true) {
-            DoEditOutcome::Reloaded(s) | DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) => {
-                s
-            }
-            _ => Vec::new(),
-        }
+        // The text is compared with what was read last, which takes a read
+        // of the file, and the read is off the actor as an open's is
+        // (`file_open.rs`).
+        self.check_autoread_change(id, change.path)
     }
 
     /// AR.5: open a diff conflict resolver for buffer `id` — the on-disk file
@@ -9959,11 +10070,14 @@ impl Editor {
     /// verdict" primitive the IDE peer's openDiff uses); the verdict is
     /// fire-and-forget for v1 — after resolving, the user reloads with `:e!`.
     /// The buffer is flagged `autoread_conflict_open` so the drain won't
-    /// re-open or reload it until it's reloaded/closed.
-    fn open_autoread_conflict_diff(
+    /// re-open or reload it until it's reloaded/closed. `theirs` is the file
+    /// as autoread read it: the text it weighed, and read off the actor, so
+    /// the diff does not read the file again.
+    pub(crate) fn open_autoread_conflict_diff(
         &mut self,
         id: BufferId,
         path: &std::path::Path,
+        theirs: String,
     ) -> Vec<RendererSignal> {
         let ours = self.document.text();
         // v1: the user resolves + saves in the diff; the outcome isn't awaited,
@@ -9975,7 +10089,7 @@ impl Editor {
             new_contents: ours,
             tab_name: format!("autoread conflict: {}", path.display()),
             origin_session: 0,
-            baseline: lattice_diff::DiffBaseline::Disk,
+            baseline: lattice_diff::DiffBaseline::Text(theirs),
             on_accept: lattice_diff::OnAccept::Save,
             response,
         };
@@ -10842,7 +10956,7 @@ impl Editor {
             );
             return;
         };
-        let Some(cmd_id) = cmd_reg.load().id_by_name(&on_submit_action) else {
+        let Some(cmd_id) = cmd_reg.load().resolve(&on_submit_action) else {
             self.set_message(
                 EchoLevel::Error,
                 format!("prompt: unknown action `{on_submit_action}`"),
@@ -11185,7 +11299,7 @@ impl Editor {
                     );
                     return;
                 };
-                let Some(cmd_id) = cmd_reg.load().id_by_name(&command) else {
+                let Some(cmd_id) = cmd_reg.load().resolve(&command) else {
                     // Named, not silent. A picked value that vanishes with no
                     // message is indistinguishable from a picker that did
                     // nothing, and the fix — a command that is not registered
@@ -11753,7 +11867,7 @@ impl Editor {
         let query = picker.query.clone();
         let selected = picker.selected;
 
-        let Some(cmd_id) = self.registry.load().id_by_name(&command) else {
+        let Some(cmd_id) = self.registry.load().resolve(&command) else {
             // Named, not silent. A declared verb that is not registered is a
             // plugin that failed to load, and only this message can point at
             // it — the row simply staying put is indistinguishable from a key
@@ -12328,11 +12442,10 @@ impl Editor {
             if let Some(content) = self.build_describe_command_content(&name, None) {
                 out.renderer_signals
                     .push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category:
-                                lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                        },
+                            crate::placement::source::HELP_DESCRIBE,
+                        ),
                     )));
             }
             return;
@@ -12354,12 +12467,11 @@ impl Editor {
                     {
                         out.renderer_signals
                             .push(RendererSignal::DisplayBuffer(Box::new(
-                            DisplayBufferRequest {
-                                content,
-                                category:
-                                    lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                            },
-                        )));
+                                crate::placement::DisplayRequest::help(
+                                    content,
+                                    crate::placement::source::HELP_DESCRIBE,
+                                ),
+                            )));
                         return;
                     }
                 }
@@ -12369,11 +12481,10 @@ impl Editor {
                 {
                     out.renderer_signals
                         .push(RendererSignal::DisplayBuffer(Box::new(
-                            DisplayBufferRequest {
+                            crate::placement::DisplayRequest::help(
                                 content,
-                                category:
-                                    lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                            },
+                                crate::placement::source::HELP_DESCRIBE,
+                            ),
                         )));
                 }
             }
@@ -12692,9 +12803,11 @@ impl Editor {
             // T4 (2026-05-25): :tabterminal — fold to do_new_tab
             // + TerminalSpawn so the tab handler runs synchronously
             // before the terminal spawn lands its buffer in it.
+            // The user named the tab, so the terminal lands in it whatever
+            // the placement rules say.
             AppEffect::TerminalSpawnInNewTab(cmd) => {
                 self.do_new_tab();
-                out.next_actions.push(Action::TerminalSpawn(cmd));
+                self.in_explicit_pane(|editor| editor.do_terminal_spawn(cmd, Vec::new(), None));
             }
             AppEffect::MovePaneToNewTab => {
                 out.next_actions.push(Action::MovePaneToNewTab);
@@ -12900,7 +13013,7 @@ impl Editor {
                 // `ModeActivator::ensure_named_document` seam (establishing the
                 // drain) and runs the service. `self` coerces to
                 // `&mut dyn ModeActivator`. The host's only role is generic:
-                // activate the returned buffer + repaint.
+                // show the returned buffer where the placement rules say.
                 //
                 // `target` picks which output buffer and which run state:
                 // the build's, or `:!cmd`'s own.
@@ -12912,9 +13025,16 @@ impl Editor {
                         ("command started", "shell-command: service not registered")
                     }
                 };
+                let source = match target {
+                    lattice_grammar::RunTarget::Compilation => {
+                        crate::placement::source::COMPILATION
+                    }
+                    lattice_grammar::RunTarget::Shell => crate::placement::source::SHELL_COMMAND,
+                };
                 match lattice_compilation::start_compilation(self, target, cmdline, cwd) {
                     Some((id, refused)) => {
-                        let _ = self.activate_buffer(id);
+                        let signals = self.display_buffer(id, source);
+                        self.enqueue_renderer_signals(signals);
                         // CG.8: refused when the same command is running —
                         // its buffer is shown, and the echo says why no new
                         // run started.
@@ -17113,27 +17233,6 @@ impl Editor {
             } => {
                 signals.extend(self.open_picker_for_effect(source, args, root, fill_action, query));
             }
-            Effect::OpenBufferAt {
-                path,
-                position,
-                force,
-                content,
-                activate_minor,
-            } => {
-                let outcome = self.open_buffer_at(
-                    path,
-                    position,
-                    force,
-                    content.as_deref(),
-                    activate_minor.as_deref(),
-                );
-                if let DoEditOutcome::Opened(s)
-                | DoEditOutcome::Activated(s)
-                | DoEditOutcome::Reloaded(s) = outcome
-                {
-                    signals.extend(s);
-                }
-            }
             // OR.7c: a link resolved by the picker and applied at the caret.
             //
             // Applied INLINE rather than deferred onto `next_actions` the way
@@ -17934,6 +18033,15 @@ impl Editor {
                     }
                 },
             };
+            // Edits positioned in the file's text cannot land in a buffer that
+            // does not hold it yet: the read would replace them, or, saved,
+            // they would be written over the file in its place.
+            if self.is_unread(target) {
+                report
+                    .failed
+                    .push(format!("{}: not read yet, not edited", path.display()));
+                continue;
+            }
             let edit_count = edits.len();
             if let Err(e) = self.apply_lsp_text_edits_to(target, edits) {
                 report.failed.push(format!("{}: {e}", path.display()));
@@ -18029,20 +18137,6 @@ impl Editor {
         );
     }
 
-    /// BC.8c: move cursor to a UTF-16 code-unit column on `line`,
-    /// converting to a byte offset against the now-open line. Best-effort:
-    /// an out-of-buffer line leaves the cursor put. Host-side because the
-    /// conversion needs the opened line's text (generalises the retired
-    /// `move_cursor_to_lsp_position`; no `lsp_types` dependency).
-    pub fn move_cursor_to_utf16_column(&mut self, line: u32, col: u32) {
-        let snapshot = self.document.snapshot();
-        let line_text = snapshot.buffer.line(line).unwrap_or_default();
-        let byte = lattice_lsp::position::utf16_column_to_utf8_byte(&line_text, col);
-        if snapshot.buffer.line(line).is_some() {
-            self.cursor = lattice_protocol::Position { line, byte };
-        }
-    }
-
     /// BC.8c: open `uri` via the OS handler (`open` / `xdg-open` /
     /// `explorer`). Host-applied arm of
     /// [`lattice_grammar::Effect::OpenExternalUri`], and the shared helper
@@ -18093,31 +18187,37 @@ impl Editor {
                 DoEditOutcome::Opened(s)
                 | DoEditOutcome::Activated(s)
                 | DoEditOutcome::Reloaded(s) => s,
-                _ => Vec::new(),
+                // Nothing opened: the location is not in the buffer that is
+                // focused, so the cursor stays where it is.
+                _ => return Vec::new(),
             }
         } else {
             Vec::new()
         };
-        let snap = self.document.snapshot();
-        let line_text = snap.buffer.line(loc.range.start.line).unwrap_or_default();
-        let byte =
-            lattice_lsp::position::utf16_column_to_utf8_byte(&line_text, loc.range.start.character);
-        self.land_cursor_at(lattice_protocol::position::Position::new(
-            loc.range.start.line,
-            byte,
-        ));
+        self.land_cursor(CursorTarget::Utf16 {
+            line: loc.range.start.line,
+            character: loc.range.start.character,
+        });
         signals
     }
 
-    /// Outcome of [`Editor::do_edit`]. Renderer peers act on:
-    ///   - `Directory(path)` → open the file-tree (oil) view —
-    ///     caller-side because the oil-view machinery is still
-    ///     App-resident.
-    ///   - `Activated(signals)` / `Reloaded(signals)` /
-    ///     `Opened(signals)` → fan signals through the peer's
-    ///     `handle_renderer_signal`.
-    ///   - `Failed` / `NoFileName` → host already echoed via
-    ///     `set_message`; nothing else to do.
+    /// The signals an open's outcome leaves for the renderer: a directory
+    /// opens as an oil listing, as `:e dir/` does in vim with netrw.
+    pub fn finish_do_edit(&mut self, outcome: DoEditOutcome) -> Vec<RendererSignal> {
+        match outcome {
+            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {
+                Vec::new()
+            }
+            DoEditOutcome::Directory(dir) => self.do_open_oil(Some(dir)),
+            DoEditOutcome::Reloaded(signals)
+            | DoEditOutcome::Activated(signals)
+            | DoEditOutcome::Opened(signals) => signals,
+        }
+    }
+
+    /// `:e [path]`. A directory, an activation and a fresh open each come
+    /// back as a [`DoEditOutcome`]; [`Self::finish_do_edit`] turns one into
+    /// the signals the renderer needs. A failure has already been echoed.
     pub fn do_edit(&mut self, path: Option<std::path::PathBuf>, force: bool) -> DoEditOutcome {
         self.do_edit_seeded(path, force, None)
     }
@@ -18154,11 +18254,15 @@ impl Editor {
         };
         if let Some(minor) = activate_minor {
             let id = self.active_pane_buffer_id();
-            signals.extend(self.activate_mode_by_id(id, lattice_mode::ModeId::new(minor)));
+            let minor = lattice_mode::ModeId::new(minor);
+            // A minor reads the text it activates on, as a major does.
+            if !self.hold_minor_for_fill(id, minor) {
+                signals.extend(self.activate_mode_by_id(id, minor));
+            }
         }
-        // `land_cursor_at`, not a bare cursor write: an org file opens at
+        // Landed, not a bare cursor write: an org file opens at
         // `foldlevel=0`, and a jump must reveal its target.
-        self.land_cursor_at(position);
+        self.land_cursor(CursorTarget::Byte(position));
         outcome
     }
 
@@ -18190,6 +18294,16 @@ impl Editor {
             return DoEditOutcome::Directory(target);
         }
         if let Some(existing_id) = self.find_document_by_path(&target) {
+            // A buffer still being read: the read in flight is the newest
+            // the file can be, so opening it again, or reloading it, reads
+            // nothing more.
+            if existing_id == self.document_buffer_id && self.is_loading(existing_id) {
+                self.set_message(
+                    EchoLevel::Info,
+                    format!("\"{}\" still loading", target.display()),
+                );
+                return DoEditOutcome::Activated(Vec::new());
+            }
             if existing_id == self.document_buffer_id {
                 if !force && self.document.dirty() {
                     self.set_message(
@@ -18198,25 +18312,16 @@ impl Editor {
                     );
                     return DoEditOutcome::Failed;
                 }
-                // M.0 (2026-05-31): slot-replacement model — a
-                // reload opens a fresh buffer from disk and swaps the
-                // active slot to it. 2026-06-03 fix: under that model
-                // the OLD buffer lingered in the registry, so every
-                // `:e!` left a duplicate of the same file in `:ls` /
-                // `:b`. Reload is a *refresh*, not a new listing, so
-                // remove the abandoned old buffer after the swap —
-                // unless another pane still shows it (then it's a
-                // live buffer and dropping it would orphan that pane).
+                // A presented file reloads by opening a fresh buffer from
+                // disk and swapping the active slot to it. The abandoned
+                // buffer is removed after the swap, so `:ls` does not list
+                // the file twice, unless another pane still shows it.
                 let old_id = self.document_buffer_id;
-                // 2026-06-03: `:e!` is a refresh, not a jump — preserve
-                // the cursor (and scroll, so the row keeps its screen
-                // position). `open_fresh_into_active_slot` resets both to
-                // ZERO for the brand-new-file case; capture here and
-                // restore after the swap, clamped to the freshly-loaded
-                // content (the file may have shrunk on disk).
+                // `:e!` is a refresh, not a jump: the cursor and scroll are
+                // restored after the swap, clamped to the new content.
                 let saved_cursor = self.cursor;
                 let saved_scroll = self.scroll;
-                // PF.5: a PRESENTED file reopens as one empty line, and its
+                // A PRESENTED file reopens as one empty line, and its
                 // major writes the real text later (a PDF's page labels,
                 // read off the actor). Restored against one line, the cursor
                 // would clamp to page 1 and the scroll to the top: every
@@ -18228,6 +18333,13 @@ impl Editor {
                     .load()
                     .presenting_major_for_path(&target)
                     .is_some();
+                // A text file is read again into the buffer it is in, which
+                // keeps its id, its modes and its cursor, and is read off the
+                // actor as any open is (`file_open.rs`). A presented file's
+                // major writes its text its own way, so it reopens below.
+                if !presented {
+                    return self.reload_in_place(old_id, target);
+                }
                 let carried = presented.then(|| self.document.text());
                 let outcome = self.open_fresh_into_active_slot(
                     target,
@@ -18302,7 +18414,7 @@ impl Editor {
     /// to the current version (sync — `maybe_reparse_syntax` then no-ops) or
     /// leave a deliberate mismatch so `activate_buffer_state`'s
     /// `maybe_reparse_syntax` kicks the async full parse off the actor thread.
-    fn build_open_syntax(
+    pub(crate) fn build_open_syntax(
         &self,
         lang: lattice_syntax::Lang,
         text: &str,
@@ -18467,85 +18579,17 @@ impl Editor {
         Vec::new()
     }
 
-    /// M.0 (2026-05-31): the shared body of `:edit foo.rs`'s
-    /// "open fresh + slot-replace" path. Both the brand-new-file
-    /// case and the reload-current-buffer case route through
-    /// here. Spawns a new document actor, registers the buffer,
-    /// swaps `self.document` to the new handle, and resets the
-    /// per-buffer ephemeral state (cursor, scroll, search,
-    /// folds, position history). The previous slot's handle
-    /// drops at the end of this method — its actor task exits
-    /// cleanly through its mailbox-close branch when no other
-    /// caller holds it.
-    fn open_fresh_into_active_slot(
+    /// Make a freshly spawned document the active pane's buffer: register it,
+    /// record the visit, and reset the per-buffer state an open starts
+    /// afresh (cursor, scroll, search, folds). `is_open` is false for `:e!`,
+    /// which repoints the pane's history rather than pushing to it. The
+    /// caller then gives the active slot its syntax.
+    pub(crate) fn install_opened_document(
         &mut self,
-        target: std::path::PathBuf,
-        action: DoEditOpenAction,
-        seed: Option<&str>,
-    ) -> DoEditOutcome {
-        // A file type some major PRESENTS is never read as text: its buffer
-        // holds one empty line and the major renders the file some other way
-        // (`image-mode`, through a media block). `Document::open` is
-        // `read_to_string`, so without this `:e diagram.png` fails on the
-        // UTF-8 read and the picture is unreachable.
-        //
-        // The placeholder is what makes `:w` dangerous rather than merely
-        // useless, which is why the major declares read-only twice and
-        // `do_write` refuses a third time.
-        //
-        // CD.2: a path with nothing on disk opens an empty buffer that the
-        // first `:w` creates — vim's `:e newfile`. This refused before, and so
-        // did `lattice newfile`. `open_document` is shared with the command
-        // line, so the two cannot disagree about either rule.
-        let (mut new_doc, is_new) = match self.mode_registry.load().open_document(&target) {
-            Ok(opened) => opened,
-            Err(e) => {
-                self.set_message(EchoLevel::Error, format!("open error: {e}"));
-                // A read that is not valid UTF-8 is a file lattice cannot
-                // show; anything else (permissions, a vanished file) is a
-                // failure to read it at all.
-                if let lattice_core::CoreError::Io(io) = &e
-                    && io.kind() == std::io::ErrorKind::InvalidData
-                {
-                    return DoEditOutcome::NotText(target);
-                }
-                return DoEditOutcome::Failed;
-            }
-        };
-        // Seeded BEFORE the actor spawns, so syntax is built from the real
-        // text and the first frame shows it. An ordinary edit, so the buffer
-        // is modified and the dirty-buffer guard protects it.
-        //
-        // PF.5: a reload of a presented file carries its old text over
-        // instead (see `do_edit_seeded`). That text is its major's, not the
-        // user's, so it is the clean baseline, as the major's own write is.
-        let carry_over = matches!(action, DoEditOpenAction::Reload) && !is_new;
-        if let Some(text) = seed.filter(|t| (is_new || carry_over) && !t.is_empty()) {
-            let insert = lattice_protocol::edit::Edit::insert(
-                lattice_protocol::position::Position::ZERO,
-                text,
-            );
-            if let Err(e) = new_doc.apply_edit(insert) {
-                tracing::warn!(path = %target.display(), "seeding a new file failed: {e}");
-            } else if carry_over {
-                new_doc.mark_clean();
-            }
-        }
-        let lang = lattice_syntax::Lang::detect_from_path(new_doc.path());
-        let initial_text = new_doc.text();
-        let initial_text_version = new_doc.text_version();
-        // Freeze fix: small files parse synchronously (instant colour, sub-
-        // frame); files above SYNC_PARSE_MAX_BYTES parse asynchronously so
-        // opening a huge file (e.g. this 36k-line dispatch.rs, ~118 ms to
-        // parse) never blocks the actor thread. `parsed_sync` drives the
-        // version stamp below.
-        let (syntax, parsed_sync) =
-            self.build_open_syntax(lang, &initial_text, initial_text_version);
-        // M.2.b.0.A: allocate BufferId first so the handle
-        // carries it (used by `MotionContext::buffer_id` for
-        // kind-specific motion handlers).
-        let new_id = lattice_core::BufferId::next();
-        let new_handle = lattice_runtime::spawn_document(new_id, new_doc, self.registry.clone());
+        new_id: lattice_core::BufferId,
+        new_handle: lattice_runtime::RopeDocumentHandle,
+        is_open: bool,
+    ) {
         let new_handle_arc: std::sync::Arc<dyn lattice_runtime::Document> =
             std::sync::Arc::new(new_handle.clone());
         self.buffers.insert(crate::buffer_registry::BufferEntry {
@@ -18560,10 +18604,6 @@ impl Editor {
             name: None,
         });
         self.seed_empty_document_locals(new_id);
-        // AR.0: stamp the on-disk fingerprint at load, against the freshly
-        // read text. This is the baseline the autoread watcher (AR.2)
-        // compares later filesystem events to.
-        self.stamp_on_disk_fingerprint(new_id, &target, &initial_text);
         // PBH.2 (corrected again): this function swaps the document BY
         // HAND — `document_buffer_id` / `document` are assigned directly
         // rather than through `activate_document` — so it is a third
@@ -18571,19 +18611,16 @@ impl Editor {
         // common one: opening a not-yet-open file is the primary way a
         // user changes buffers, and it was recording nothing.
         //
-        // `Open` is a real navigation and pushes. `Reload` (`:e!`) is
+        // An open is a real navigation and pushes. A reload (`:e!`) is
         // not: the pane still shows the same *file*, it just gets a
         // fresh actor and a new id, so the current entry is repointed
         // instead. Pushing there would put the same path in the trail
         // twice for what the user experiences as a refresh.
-        match action {
-            DoEditOpenAction::Open => {
-                let outgoing = self.active_cursor();
-                self.record_pane_history_visit(new_id, outgoing);
-            }
-            DoEditOpenAction::Reload => {
-                self.active_pane_history_mut().repoint_current(new_id);
-            }
+        if is_open {
+            let outgoing = self.active_cursor();
+            self.record_pane_history_visit(new_id, outgoing);
+        } else {
+            self.active_pane_history_mut().repoint_current(new_id);
         }
         self.snapshot_active_pane();
         self.snapshot_active_document();
@@ -18591,16 +18628,6 @@ impl Editor {
         self.document_buffer_id = new_id;
         self.document = lattice_runtime::ActiveDocument::new(new_handle);
         self.snapshot_cache = self.document.snapshot_cache();
-        self.syntax = syntax;
-        // Sync parse ⇒ stamp the current version so `maybe_reparse_syntax`
-        // no-ops. Async (deferred, large-file) parse ⇒ leave a deliberate
-        // mismatch so `activate_buffer_state`'s `maybe_reparse_syntax` kicks
-        // the full parse off the actor thread; it re-stamps on completion.
-        self.last_parsed_text_version = if parsed_sync {
-            self.document.text_version()
-        } else {
-            self.document.text_version().wrapping_sub(1)
-        };
         self.cursor = lattice_protocol::position::Position::ZERO;
         self.scroll = 0;
         self.search_line = None;
@@ -18639,6 +18666,128 @@ impl Editor {
         // `do_edit` hand-swaps the document rather than going through
         // `load_active_pane`, so it needs its own call to the seam.
         self.resync_hlsearch_to_active_buffer();
+    }
+
+    /// M.0 (2026-05-31): the shared body of `:edit foo.rs`'s
+    /// "open fresh + slot-replace" path. Both the brand-new-file
+    /// case and the reload-current-buffer case route through
+    /// here. Spawns a new document actor, registers the buffer,
+    /// swaps `self.document` to the new handle, and resets the
+    /// per-buffer ephemeral state (cursor, scroll, search,
+    /// folds, position history). The previous slot's handle
+    /// drops at the end of this method — its actor task exits
+    /// cleanly through its mailbox-close branch when no other
+    /// caller holds it.
+    fn open_fresh_into_active_slot(
+        &mut self,
+        target: std::path::PathBuf,
+        action: DoEditOpenAction,
+        seed: Option<&str>,
+    ) -> DoEditOutcome {
+        // A file type some major PRESENTS is never read as text: its buffer
+        // holds one empty line and the major renders the file some other way
+        // (`image-mode`, through a media block). `Document::open` is
+        // `read_to_string`, so without this `:e diagram.png` fails on the
+        // UTF-8 read and the picture is unreachable.
+        //
+        // The placeholder is what makes `:w` dangerous rather than merely
+        // useless, which is why the major declares read-only twice and
+        // `do_write` refuses a third time.
+        //
+        // CD.2: a path with nothing on disk opens an empty buffer that the
+        // first `:w` creates — vim's `:e newfile`. This refused before, and so
+        // did `lattice newfile`. `open_document` is shared with the command
+        // line, so the two cannot disagree about either rule.
+        //
+        // An open reads off the actor and waits for at most the grace period
+        // (`file_open.rs`); a read that outlasts it shows a loading buffer.
+        // A presented file is read by its major, on an open and a reload
+        // alike; a text file's reload reads in place (`reload_in_place`).
+        let presented = self
+            .mode_registry
+            .load()
+            .presenting_major_for_path(&target)
+            .is_some();
+        let opened = if presented || !matches!(action, DoEditOpenAction::Open) {
+            let stat = std::fs::metadata(&target).ok();
+            self.mode_registry
+                .load()
+                .open_document(&target)
+                .map(|(document, is_new)| {
+                    crate::file_open::Read::new(document, is_new, stat.as_ref())
+                })
+        } else {
+            match self.start_file_read(target.clone()).wait() {
+                crate::file_open::Waited::Ready(result) => *result,
+                crate::file_open::Waited::Pending(read) => {
+                    return DoEditOutcome::Opened(self.show_loading_document(target, read, seed));
+                }
+            }
+        };
+        let mut read = match opened {
+            Ok(read) => read,
+            Err(e) => {
+                self.set_message(EchoLevel::Error, format!("open error: {e}"));
+                // A read that is not valid UTF-8 is a file lattice cannot
+                // show; anything else (permissions, a vanished file) is a
+                // failure to read it at all.
+                if let lattice_core::CoreError::Io(io) = &e
+                    && io.kind() == std::io::ErrorKind::InvalidData
+                {
+                    return DoEditOutcome::NotText(target);
+                }
+                return DoEditOutcome::Failed;
+            }
+        };
+        // Seeded BEFORE the actor spawns, so syntax is built from the real
+        // text and the first frame shows it. An ordinary edit, so the buffer
+        // is modified and the dirty-buffer guard protects it.
+        //
+        // PF.5: a reload of a presented file carries its old text over
+        // instead (see `do_edit_seeded`). That text is its major's, not the
+        // user's, so it is the clean baseline, as the major's own write is.
+        let carry_over = matches!(action, DoEditOpenAction::Reload) && !read.is_new;
+        if let Some(text) = seed.filter(|t| (read.is_new || carry_over) && !t.is_empty()) {
+            if let Err(e) = read.seed(text, &target) {
+                tracing::warn!(path = %target.display(), "seeding a new file failed: {e}");
+            } else if carry_over {
+                read.document.mark_clean();
+            }
+        }
+        let crate::file_open::Read {
+            document: new_doc,
+            is_new,
+            text: initial_text,
+            fingerprint,
+        } = read;
+        let lang = lattice_syntax::Lang::detect_from_path(new_doc.path());
+        let initial_text_version = new_doc.text_version();
+        // Freeze fix: small files parse synchronously (instant colour, sub-
+        // frame); files above SYNC_PARSE_MAX_BYTES parse asynchronously so
+        // opening a huge file (e.g. this 36k-line dispatch.rs, ~118 ms to
+        // parse) never blocks the actor thread. `parsed_sync` drives the
+        // version stamp below.
+        let (syntax, parsed_sync) =
+            self.build_open_syntax(lang, &initial_text, initial_text_version);
+        // M.2.b.0.A: allocate BufferId first so the handle
+        // carries it (used by `MotionContext::buffer_id` for
+        // kind-specific motion handlers).
+        let new_id = lattice_core::BufferId::next();
+        let new_handle = lattice_runtime::spawn_document(new_id, new_doc, self.registry.clone());
+        // The on-disk fingerprint at load, against the freshly read text: the
+        // baseline the autoread watcher compares later filesystem events to.
+        self.on_disk_fingerprints.insert(new_id, fingerprint);
+        self.install_opened_document(new_id, new_handle, matches!(action, DoEditOpenAction::Open));
+        self.syntax = syntax;
+        // Sync parse ⇒ stamp the current version so `maybe_reparse_syntax`
+        // no-ops. Async (deferred, large-file) parse ⇒ leave a deliberate
+        // mismatch so `activate_buffer_state`'s `maybe_reparse_syntax` kicks
+        // the full parse off the actor thread; it re-stamps on completion.
+        self.last_parsed_text_version = if parsed_sync {
+            self.document.text_version()
+        } else {
+            self.document.text_version().wrapping_sub(1)
+        };
         let signals = self.activate_buffer_state();
         tracing::info!(
             path = %target.display(),
@@ -21178,6 +21327,9 @@ impl Editor {
         // else; the O(major-modes × open buffers) walk runs on plugin load /
         // reload only.
         self.drain_catalog_changes();
+        // A file read off the actor that has landed fills its buffer here,
+        // on the wake its reader sent.
+        signals.extend(self.drain_file_loads());
         signals.extend(self.drain_pending_config_reload());
         signals.extend(self.activate_late_registered_minors());
         self.maybe_refold();
@@ -21725,10 +21877,10 @@ impl Editor {
                     let lines: Vec<String> = body.split('\n').map(String::from).collect();
                     let content = lattice_help::HelpContent::from_lines("hover", lines);
                     signals.push(RendererSignal::DisplayBuffer(Box::new(
-                        DisplayBufferRequest {
+                        crate::placement::DisplayRequest::help(
                             content,
-                            category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-                        },
+                            crate::placement::source::HOVER,
+                        ),
                     )));
                 }
                 HoverOutcome::NoBody { servers_tried } => {
@@ -21795,19 +21947,15 @@ impl Editor {
             }
             SignatureHelpOutcome::Body(body) => {
                 let lines: Vec<String> = body.split('\n').map(String::from).collect();
-                // Title matches the pre-migration `do_open_hover`
-                // shape — signature help renders into the same
-                // floating-popup surface as hover, so the title
-                // stays consistent with the hover popup. A future
-                // slice could differentiate.
+                // Titled as hover is: by default both float at the
+                // cursor, and a popup that changed its title between
+                // them would read as two different things.
                 let content = lattice_help::HelpContent::from_lines("hover", lines);
                 signals.push(RendererSignal::DisplayBuffer(Box::new(
-                    DisplayBufferRequest {
+                    crate::placement::DisplayRequest::help(
                         content,
-                        // Same category as hover — both render as
-                        // cursor-anchored floating popups by default.
-                        category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-                    },
+                        crate::placement::source::SIGNATURE,
+                    ),
                 )));
             }
         }
@@ -22749,16 +22897,14 @@ impl Editor {
         // No major yet: resolve from kind + lang. Document buffers
         // consult `Lang::detect_from_path`; other kinds have a fixed
         // mode regardless of content.
+        // The buffer's own path, not the active document's: a buffer can be
+        // given its major while another is shown (a read landing in a pane
+        // that is not focused).
+        let doc_path = self.buffers.document_path(buffer_id);
         let lang = match kind {
-            BufferKind::Document => {
-                let snap = self.document.snapshot();
-                let path_owned = snap.path.as_ref().map(|p| (**p).clone());
-                let path_ref = path_owned.as_deref();
-                lattice_syntax::Lang::detect_from_path(path_ref)
-            }
+            BufferKind::Document => lattice_syntax::Lang::detect_from_path(doc_path.as_deref()),
             _ => lattice_syntax::Lang::Plain,
         };
-        let doc_path = self.buffers.document_path(buffer_id);
         let major_id = crate::modes::resolve_major_mode(
             &self.mode_registry.load(),
             kind,
@@ -22837,13 +22983,34 @@ impl Editor {
     /// `app.publish_document_opened_for_active()` call site in
     /// `App::new`.
     pub fn publish_document_opened_for_active(&mut self) {
-        let snap = self.document.snapshot();
+        let document = self.document.as_arc();
+        self.publish_document_opened(self.document_buffer_id, document.as_ref());
+    }
+
+    /// `DocumentOpened` for `buffer_id`, whose document is `document`, and
+    /// the URI the language servers will know it by.
+    pub(crate) fn publish_document_opened(
+        &mut self,
+        buffer_id: BufferId,
+        document: &dyn lattice_runtime::Document,
+    ) {
+        let snap = document.snapshot();
         let path_opt = snap.path().map(std::path::Path::to_path_buf);
         let version = snap.text_version;
         let text = snap.buffer.as_string();
-        let buffer_id = self.document_buffer_id;
         drop(snap);
+        self.publish_document_opened_text(buffer_id, path_opt, version, text);
+    }
 
+    /// [`Self::publish_document_opened`] from text already copied out of the
+    /// document, at its text `version`.
+    pub(crate) fn publish_document_opened_text(
+        &mut self,
+        buffer_id: BufferId,
+        path_opt: Option<std::path::PathBuf>,
+        version: u64,
+        text: String,
+    ) {
         if let Some(ref path) = path_opt {
             let uri = lattice_lsp::actor::uri_from_path(path);
             self.buffer_uris.insert(buffer_id, uri);
@@ -23377,7 +23544,14 @@ impl Editor {
         // (itself no-op-when-already-active). This is what makes
         // `lsp-mode` follow the user across buffer switches.
         let active_id = self.pane_tree.active().buffer_id;
-        let signals = self.activate_major_for_buffer_kind(active_id, BufferKind::Document);
+        // A buffer whose file has not been read gets its major when the text
+        // arrives, and one whose read failed never does: a major reads the
+        // text it activates on.
+        let signals = if self.is_unread(active_id) {
+            Vec::new()
+        } else {
+            self.activate_major_for_buffer_kind(active_id, BufferKind::Document)
+        };
         // Re-resolve the buffer's options against the *current*
         // global typed-option layer. `apply_option_cascade` only
         // refreshes the ACTIVE buffer's `resolved_options` entry on
@@ -25437,7 +25611,7 @@ impl Editor {
     /// rebase over an append is skipped (`appends_since` refuses a span with a
     /// non-append edit in it), so the document's old selection wins over the
     /// caret.
-    fn record_seen_text_version(&mut self) {
+    pub(crate) fn record_seen_text_version(&mut self) {
         let pre_append = self.document.snapshot().pre_append_version;
         self.last_seen_text_version
             .insert(self.document_buffer_id, pre_append);
@@ -27144,6 +27318,19 @@ impl Editor {
         self.reveal_cursor_centred();
     }
 
+    /// Land the cursor at `target` in the focused buffer, as
+    /// [`Self::land_cursor_at`] does, working the target out against the
+    /// buffer's text. A buffer whose text has not arrived yet holds the
+    /// target and lands it when its read does: worked out against the empty
+    /// text, every jump would land at the top and stay there.
+    pub fn land_cursor(&mut self, target: CursorTarget) {
+        if self.hold_cursor_for_fill(self.document_buffer_id, target) {
+            return;
+        }
+        let position = target.resolve(&self.document.snapshot().buffer);
+        self.land_cursor_at(position);
+    }
+
     /// Bring the cursor into view after a jump: centred (`zz`) when it is
     /// off-screen or inside the `scrolloff` margin, untouched when it is
     /// already comfortably visible — moving content the user was reading to
@@ -28695,12 +28882,12 @@ impl Editor {
             }
         };
         if let Some(existing_id) = self.file_tree_with_root(&root) {
-            self.activate_file_tree(existing_id);
+            let signals = self.display_buffer(existing_id, crate::placement::source::FILE_TREE);
             self.set_message(
                 EchoLevel::Info,
                 format!("tree: {} (already open)", root.display()),
             );
-            return Vec::new();
+            return signals;
         }
         // T.6.t: `nerd_fonts` reads from the typed-options registry
         // (was the deleted host `Theme.nerd_fonts`).
@@ -28719,13 +28906,6 @@ impl Editor {
                 return Vec::new();
             }
         };
-        if matches!(
-            self.active_buffer,
-            BufferKind::Document | BufferKind::Messages | BufferKind::Multibuffer
-        ) {
-            let cur = self.cursor;
-            self.push_position_history(cur, crate::state::PositionSource::AutoJump);
-        }
         // DL.4: the tree is an actor-backed synthetic Document, built
         // through the same seam `Help` uses since PU.1a. `new_id` must
         // exist in the registry BEFORE the entries chokepoint runs —
@@ -28737,17 +28917,14 @@ impl Editor {
         self.set_file_tree_root(new_id, root.clone());
         self.set_file_tree_nerd_fonts(new_id, nerd_fonts);
         self.set_file_tree_entries(new_id, entries);
-        let signals = self.activate_major_for_buffer_kind(new_id, BufferKind::FileTree);
-        // DL.4: activate it the way every other document-backed kind is
-        // activated. The hand-rolled tail this replaces set
-        // `active_buffer` and the pane fields but never swapped
-        // `self.document`, so the shared compose path — which the tree
-        // now uses — painted the buffer *behind* it and put the caret
-        // on row 0.
-        self.activate_document(new_id);
-        self.cursor = lattice_protocol::Position::ZERO;
-        self.scroll = 0;
-        {
+        let mut signals = self.activate_major_for_buffer_kind(new_id, BufferKind::FileTree);
+        // Shown where the placement rules say: the active pane by default,
+        // which records the jump there. A tree lands at its top, whichever
+        // pane it is given.
+        signals.extend(self.display_buffer(new_id, crate::placement::source::FILE_TREE));
+        if self.pane_tree.active().buffer_id == new_id {
+            self.cursor = lattice_protocol::Position::ZERO;
+            self.scroll = 0;
             let pane = self.pane_tree.active_mut();
             pane.cursor = lattice_protocol::Position::ZERO;
             pane.scroll = 0;
@@ -31238,8 +31415,66 @@ pub fn autoread_watch_fingerprint(
     h.finish()
 }
 
+/// Where a jump puts the cursor, in the terms the jump was given. It is
+/// worked out against a buffer's text by [`Self::resolve`] when the cursor
+/// lands, so a jump into a buffer still loading can be held until its text
+/// arrives ([`Editor::land_cursor`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorTarget {
+    /// A line and a byte column, each clamped to the text.
+    Byte(lattice_protocol::position::Position),
+    /// A line (from 0) and a column in characters (from 1), or the line's
+    /// first non-blank when `column` is `None`, as `:12` puts it.
+    Char { line: u32, column: Option<u32> },
+    /// A line and a column in UTF-16 code units, as a language server
+    /// counts them.
+    Utf16 { line: u32, character: u32 },
+}
+
+impl CursorTarget {
+    /// Where the target is in `buffer`'s text. The line is clamped to the
+    /// text's last line; the column to the line. A UTF-16 column on a line
+    /// past the text lands at the last line's start.
+    pub fn resolve(self, buffer: &lattice_core::Buffer) -> lattice_protocol::position::Position {
+        let clamp_line = |line: u32| line.min(last_addressable_line(buffer));
+        let line_text = |line: u32| {
+            let text = buffer.line(line).unwrap_or_default();
+            text.trim_end_matches(['\n', '\r']).to_string()
+        };
+        match self {
+            Self::Byte(position) => {
+                let line = clamp_line(position.line);
+                let byte = position.byte.min(buffer.line_byte_len(line));
+                lattice_protocol::position::Position::new(line, byte)
+            }
+            Self::Char { line, column } => {
+                let line = clamp_line(line);
+                let text = line_text(line);
+                let byte = match column {
+                    Some(column) => text
+                        .char_indices()
+                        .nth(column.saturating_sub(1) as usize)
+                        .map_or(text.len(), |(b, _)| b),
+                    None => text.len() - text.trim_start().len(),
+                };
+                lattice_protocol::position::Position::new(line, byte as u32)
+            }
+            // Past the text, the column was counted in a line that is not
+            // there: the last line's start, rather than that column of it.
+            Self::Utf16 { line, .. } if line > last_addressable_line(buffer) => {
+                lattice_protocol::position::Position::new(clamp_line(line), 0)
+            }
+            Self::Utf16 { line, character } => {
+                let byte =
+                    lattice_lsp::position::utf16_column_to_utf8_byte(&line_text(line), character);
+                lattice_protocol::position::Position::new(line, byte)
+            }
+        }
+    }
+}
+
 /// The position just past the last character of `text`.
-fn end_of_text(text: &str) -> lattice_protocol::position::Position {
+pub(crate) fn end_of_text(text: &str) -> lattice_protocol::position::Position {
     let line = text.matches('\n').count() as u32;
     let start = text.rfind('\n').map_or(0, |i| i + 1);
     lattice_protocol::position::Position {
@@ -32950,7 +33185,7 @@ impl Editor {
         cmd_line: Option<String>,
         env: Vec<(String, String)>,
         cwd: Option<std::path::PathBuf>,
-    ) {
+    ) -> Option<BufferId> {
         // A plain whitespace split: quotes are not special. A blank command
         // line has no first word and opens the user's shell.
         let mut parts = cmd_line
@@ -33047,7 +33282,7 @@ impl Editor {
                     "do_terminal_spawn: spawn failed",
                 );
                 self.set_message(EchoLevel::Error, format!("terminal: spawn failed: {e}"));
-                return;
+                return None;
             }
         };
         tracing::info!(
@@ -33082,8 +33317,9 @@ impl Editor {
             name: Some(label),
         });
 
-        // Activate in the active pane.
-        let _ = self.activate_buffer(id);
+        // Shown where the placement rules say: the active pane by default.
+        let signals = self.display_buffer(id, crate::placement::source::TERMINAL);
+        self.enqueue_renderer_signals(signals);
         // T-scrollback-fix (2026-07-03): freshly-spawned terminals land
         // in Terminal-Insert (Job) mode — matching vim `:terminal`,
         // tmux, and kitty, where a new terminal is focused for input.
@@ -33108,11 +33344,16 @@ impl Editor {
         // so its deactivate step is a no-op. No `SyntheticDoc` exists in
         // Insert, so cursor-seeding is deferred to the first Normal entry
         // (`do_exit_terminal_insert` seeds it then).
-        self.do_enter_terminal_insert();
+        // Only a terminal that took focus is typed into; one placed beside the
+        // user's buffer leaves them where they were.
+        if self.active_pane_buffer_id() == id {
+            self.do_enter_terminal_insert();
+        }
         self.set_message(
             EchoLevel::Info,
             format!("terminal: spawned `{program}` (#{} )", id.0),
         );
+        Some(id)
     }
 
     /// T-cursor-1 (2026-05-28): copy the SyntheticDoc's cursor
@@ -33481,7 +33722,7 @@ impl Editor {
 
     /// Internal: switch from `self.active_tab` to `target`.
     /// `target` must be a valid tab index and != active_tab.
-    fn do_switch_to_tab(&mut self, target: usize) {
+    pub(crate) fn do_switch_to_tab(&mut self, target: usize) {
         debug_assert!(target < self.tabs.len());
         debug_assert!(target != self.active_tab);
         self.snapshot_active_pane();
@@ -33632,6 +33873,15 @@ impl Editor {
         // place, which is the shape worth fearing: the write reports success
         // and the file the user meant never changes.
         let path = path.map(|p| normalize_user_path_with_cwd(&p, self.current_dir.as_deref()));
+        // A buffer whose file has not been read holds none of the file, so no
+        // write of it is one the user meant, to its own path or another.
+        if self.is_unread(self.document_buffer_id) {
+            self.set_message(
+                EchoLevel::Error,
+                crate::file_open::unread_refusal().to_string(),
+            );
+            return;
+        }
         // vim's E45: a `:w` with no argument writes the buffer's OWN file, and
         // a read-only buffer refuses. `:w <other>` is still allowed, as in vim
         // — that writes somewhere the user explicitly named.
@@ -33704,6 +33954,9 @@ impl Editor {
     /// (BeforeSave / willSave / willSaveWaitUntil / didSave /
     /// didCreateFiles) intact.
     pub fn save_blocking(&mut self) -> Result<std::path::PathBuf, lattice_runtime::RuntimeError> {
+        if self.is_unread(self.document_buffer_id) {
+            return Err(crate::file_open::unread_refusal());
+        }
         let snap = self.document.snapshot();
         if let Some(path) = snap.path.as_ref() {
             self.event_bus.publish(Event::BeforeSave {
@@ -33756,6 +34009,9 @@ impl Editor {
     ) -> Result<std::path::PathBuf, lattice_runtime::RuntimeError> {
         if id == self.document_buffer_id {
             return self.save_blocking();
+        }
+        if self.is_unread(id) {
+            return Err(crate::file_open::unread_refusal());
         }
         let Some(handle) = self.buffers.document_handle(id) else {
             return Err(lattice_runtime::RuntimeError::Core(
@@ -35255,22 +35511,43 @@ impl Editor {
         (id, signals)
     }
 
-    /// Open `content` in a fresh split alongside the active pane.
-    /// Phase 5.8.AE.
+    /// Open `content` in a fresh split alongside the active pane, and focus
+    /// it, as vim's `:help` does.
     pub fn open_help_in_split(
         &mut self,
         content: lattice_help::HelpContent,
         orientation: lattice_core::ui::pane::SplitOrientation,
     ) -> (BufferId, Vec<RendererSignal>) {
+        self.open_help_in_new_pane(content, |tree| tree.split_active(orientation))
+    }
+
+    /// Open `content` in a new pane along `edge` of the whole tab, and focus
+    /// it.
+    pub fn open_help_at_edge(
+        &mut self,
+        content: lattice_help::HelpContent,
+        edge: lattice_core::ui::display::Edge,
+        size: Option<lattice_core::ui::layout::Size>,
+    ) -> (BufferId, Vec<RendererSignal>) {
+        self.open_help_in_new_pane(content, |tree| tree.add_at_edge(edge, size))
+    }
+
+    /// Make a pane with `make`, which returns its index, and open `content`
+    /// in it.
+    fn open_help_in_new_pane(
+        &mut self,
+        content: lattice_help::HelpContent,
+        make: impl FnOnce(&mut lattice_core::ui::pane::PaneTree) -> usize,
+    ) -> (BufferId, Vec<RendererSignal>) {
         self.snapshot_active_pane();
-        let new_idx = self.pane_tree.split_active(orientation);
+        let new_idx = make(&mut self.pane_tree);
         self.pane_tree.set_active(new_idx);
-        let split_pane = self.pane_tree.active().id;
+        let made = self.pane_tree.active().id;
         let result = self.open_help_in_pane(content);
         // Mark this pane as help-owned so `<Esc>` CLOSES it (help brought it
         // into being) rather than restoring a buffer into it — set AFTER
         // `open_help_in_pane`, which clears the marker for the active-pane case.
-        self.help_split_pane = Some(split_pane);
+        self.help_split_pane = Some(made);
         result
     }
 
@@ -35569,9 +35846,7 @@ impl Editor {
         Vec::new()
     }
 
-    /// Route a `HelpContent` to the resolved [`BufferDisplay`]
-    /// surface for `category`. Phase 5.8.AE: hoisted from TUI App.
-    /// AW.4: host-apply the popup-opening (`DisplayBuffer`) signals produced by
+    /// Host-apply the popup-opening (`DisplayBuffer`) signals produced by
     /// an async drain (hover / signature-help / async picker) so `popup_buffer`
     /// (and the pane tree, for pane/split displays) becomes host state — both
     /// peers then render the popup from the published `RenderState`. Returns the
@@ -35579,7 +35854,7 @@ impl Editor {
     /// channel. Called from the editor actor's `async_landed` arm, whose signals
     /// the TUI peer never consumes; leaving a `DisplayBuffer` there drops the
     /// popup (`docs/dev/architecture/lsp-architecture.md` §12, AW.4). Idempotent
-    /// with the renderer-side handler: `display_buffer` returns only
+    /// with the renderer-side handler: `display` returns only
     /// mode-activation / theme cascade signals, never a further `DisplayBuffer`,
     /// so there is no recursion.
     pub fn absorb_async_display_signals(
@@ -35589,106 +35864,11 @@ impl Editor {
         let mut forward = Vec::with_capacity(signals.len());
         for sig in signals {
             match sig {
-                RendererSignal::DisplayBuffer(req) => {
-                    let DisplayBufferRequest { content, category } = *req;
-                    let (_id, cascade) = self.display_buffer(content, category);
-                    forward.extend(cascade);
-                }
+                RendererSignal::DisplayBuffer(req) => forward.extend(self.display(*req)),
                 other => forward.push(other),
             }
         }
         forward
-    }
-
-    pub fn display_buffer(
-        &mut self,
-        content: lattice_help::HelpContent,
-        category: lattice_core::ui::display::BufferDisplayCategory,
-    ) -> (Option<BufferId>, Vec<RendererSignal>) {
-        use lattice_core::ui::display::BufferDisplay;
-        let display = self.resolve_display(category);
-        match display {
-            BufferDisplay::Popup(placement) => {
-                let signals = self.open_popup(content, placement);
-                (self.popup_buffer, signals)
-            }
-            BufferDisplay::FloatingPopup(placement) => {
-                let signals = self.open_floating_popup(content, placement);
-                (self.popup_buffer, signals)
-            }
-            BufferDisplay::ActivePane => {
-                let (id, signals) = self.open_help_in_pane(content);
-                (Some(id), signals)
-            }
-            BufferDisplay::Split(orientation) => {
-                let (id, signals) = self.open_help_in_split(content, orientation);
-                (Some(id), signals)
-            }
-        }
-    }
-
-    /// Resolve a `BufferDisplayCategory` to a concrete
-    /// `BufferDisplay`. Reads the per-category typed option;
-    /// falls back to the category's default. Phase 5.8.AD.6:
-    /// hoisted from TUI App.
-    pub fn resolve_display(
-        &self,
-        category: lattice_core::ui::display::BufferDisplayCategory,
-    ) -> lattice_core::ui::display::BufferDisplay {
-        use lattice_core::ui::display::{BufferDisplayCategory, BufferDisplayPreference};
-        let pref: BufferDisplayPreference = match category {
-            BufferDisplayCategory::LspStatus => self
-                .config
-                .get_typed::<lattice_config::LspStatusDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::LspLog => self
-                .config
-                .get_typed::<lattice_config::LspLogDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::Messages => self
-                .config
-                .get_typed::<lattice_config::MessagesDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpTopic => self
-                .config
-                .get_typed::<lattice_config::HelpTopicDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpDescribe => self
-                .config
-                .get_typed::<lattice_config::HelpDescribeDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpApropos => self
-                .config
-                .get_typed::<lattice_config::HelpAproposDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::HelpList => self
-                .config
-                .get_typed::<lattice_config::HelpListDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::Hover => self
-                .config
-                .get_typed::<lattice_config::HoverDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::Signature => self
-                .config
-                .get_typed::<lattice_config::SignatureDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-            BufferDisplayCategory::PickerResult => self
-                .config
-                .get_typed::<lattice_config::PickerResultDisplay>()
-                .map(|v| *v)
-                .unwrap_or_default(),
-        };
-        pref.resolve(category)
     }
 
     /// Issue #32 (2026-05-22): set up the destination pane for
@@ -35746,28 +35926,6 @@ impl Editor {
         signals
     }
 
-    /// Apply the `PickerResult` display preference to the active
-    /// pane *before* a picker jump / buffer-switch runs. Phase 5.8.AD.6.
-    pub fn prepare_pane_for_picker_result(&mut self) {
-        use lattice_core::ui::display::{BufferDisplay, BufferDisplayCategory};
-        let display = self.resolve_display(BufferDisplayCategory::PickerResult);
-        match display {
-            BufferDisplay::Split(orientation) => {
-                // PI.5: no preview-origin restore — the active pane is
-                // committed to its own buffer (preview was a projection,
-                // cleared at accept), so the split already shows
-                // committed | candidate.
-                self.snapshot_active_pane();
-                let new_idx = self.pane_tree.split_active(orientation);
-                self.pane_tree.set_active(new_idx);
-                self.load_active_pane();
-            }
-            BufferDisplay::ActivePane
-            | BufferDisplay::Popup(_)
-            | BufferDisplay::FloatingPopup(_) => {}
-        }
-    }
-
     /// Jump to `(path, line, col)` opening the file if needed.
     /// Pushes the pre-jump cursor onto position history.
     /// Phase 5.8.AD.6: hoisted from TUI App.
@@ -35786,15 +35944,16 @@ impl Editor {
                 DoEditOutcome::Opened(s)
                 | DoEditOutcome::Activated(s)
                 | DoEditOutcome::Reloaded(s) => signals.extend(s),
-                DoEditOutcome::Directory(d) => signals.extend(self.do_open_oil(Some(d))),
-                DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
+                // Not the file: the line and column are not this buffer's.
+                DoEditOutcome::Directory(d) => return self.do_open_oil(Some(d)),
+                DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {
+                    return signals;
+                }
             }
         }
-        let snap = self.document.snapshot();
-        let line = line.min(last_addressable_line(&snap.buffer));
-        let line_len = snap.buffer.line_byte_len(line);
-        let col = col.min(line_len);
-        self.land_cursor_at(lattice_protocol::Position::new(line, col));
+        self.land_cursor(CursorTarget::Byte(lattice_protocol::Position::new(
+            line, col,
+        )));
         signals
     }
 
@@ -35852,11 +36011,9 @@ impl Editor {
                         .extend(self.prepare_open_target_pane(target));
                     let _ = self.activate_buffer(id);
                 }
-                let snap = self.document.snapshot();
-                let line = line.min(last_addressable_line(&snap.buffer));
-                let len = snap.buffer.line_byte_len(line);
-                let col = col.min(len);
-                self.land_cursor_at(lattice_protocol::Position::new(line, col));
+                self.land_cursor(CursorTarget::Byte(lattice_protocol::Position::new(
+                    line, col,
+                )));
             }
             JumpToLocation { path, line, col } => {
                 out.renderer_signals
@@ -36056,10 +36213,7 @@ impl Editor {
             content.scroll_to_anchor(&anchor);
         }
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpTopic,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::HELP_TOPIC),
         ))]
     }
 
@@ -36067,10 +36221,10 @@ impl Editor {
     pub fn do_describe_command(&mut self, name: &str, anchor: Option<&str>) -> Vec<RendererSignal> {
         if let Some(content) = self.build_describe_command_content(name, anchor) {
             vec![RendererSignal::DisplayBuffer(Box::new(
-                DisplayBufferRequest {
+                crate::placement::DisplayRequest::help(
                     content,
-                    category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                },
+                    crate::placement::source::HELP_DESCRIBE,
+                ),
             ))]
         } else {
             Vec::new()
@@ -36081,10 +36235,10 @@ impl Editor {
     pub fn do_describe_key(&mut self, chord: &str) -> Vec<RendererSignal> {
         let content = self.build_describe_key_content(chord);
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
+            crate::placement::DisplayRequest::help(
                 content,
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-            },
+                crate::placement::source::HELP_DESCRIBE,
+            ),
         ))]
     }
 
@@ -36093,10 +36247,7 @@ impl Editor {
         let lines: Vec<String> = markdown.split('\n').map(String::from).collect();
         let content = lattice_help::HelpContent::from_lines("hover", lines);
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::HOVER),
         ))]
     }
 
@@ -36104,10 +36255,7 @@ impl Editor {
     pub fn do_describe_events(&mut self) -> Vec<RendererSignal> {
         let content = self.build_describe_events_content();
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::HELP_LIST),
         ))]
     }
 
@@ -36115,10 +36263,10 @@ impl Editor {
     pub fn do_describe_event(&mut self, name: &str) -> Vec<RendererSignal> {
         if let Some(content) = self.build_describe_event_content(name) {
             vec![RendererSignal::DisplayBuffer(Box::new(
-                DisplayBufferRequest {
+                crate::placement::DisplayRequest::help(
                     content,
-                    category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                },
+                    crate::placement::source::HELP_DESCRIBE,
+                ),
             ))]
         } else {
             Vec::new()
@@ -36129,10 +36277,10 @@ impl Editor {
     pub fn do_describe_mode(&mut self, name: &str) -> Vec<RendererSignal> {
         if let Some(content) = self.build_describe_mode_content(name) {
             vec![RendererSignal::DisplayBuffer(Box::new(
-                DisplayBufferRequest {
+                crate::placement::DisplayRequest::help(
                     content,
-                    category: lattice_core::ui::display::BufferDisplayCategory::HelpDescribe,
-                },
+                    crate::placement::source::HELP_DESCRIBE,
+                ),
             ))]
         } else {
             Vec::new()
@@ -38242,7 +38390,8 @@ impl Editor {
             lattice_lsp::modes::LspServerLogMode::mode_id(),
             crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
         );
-        self.activate_buffer(id);
+        let signals = self.display_buffer(id, crate::placement::source::LSP_LOG);
+        self.enqueue_renderer_signals(signals);
     }
 
     /// Snapshot the AI subsystem's known sessions into pure-data
@@ -38275,35 +38424,29 @@ impl Editor {
             lattice_ai::AiLogMode::mode_id(),
             crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
         );
-        self.activate_buffer(id);
+        let signals = self.display_buffer(id, crate::placement::source::AI_LOG);
+        self.enqueue_renderer_signals(signals);
     }
 
-    /// Open (or focus) a named synthetic buffer under `mode_id` -- the generic
+    /// Open (or focus) a named synthetic buffer under `mode_id`: the generic
     /// primitive behind
     /// [`Effect::OpenSyntheticBuffer`](lattice_grammar::Effect::OpenSyntheticBuffer).
-    /// The emitting mode's command supplies the name + mode id; the host only
-    /// runs the generic open, so no provider-specific host method is needed. The
-    /// mode must be registered at boot.
-    /// Pre-OC.7a shape, kept so the dozen native emitters that want nothing
-    /// seeded read as they did.
+    /// The emitting mode's command supplies the name and mode id; the host
+    /// only runs the generic open. The mode must be registered at boot.
     pub fn open_synthetic_buffer(&mut self, name: &str, mode_id: &str) {
         self.open_synthetic_buffer_seeded(name, mode_id, None, None, None);
     }
 
-    /// OC.7a: [`Self::open_synthetic_buffer`] plus the three things a PLUGIN
-    /// mode cannot do for itself.
+    /// [`Self::open_synthetic_buffer`] plus the three things a plugin mode
+    /// cannot do for itself: seed the text, put the caret, and turn on a
+    /// minor. A native mode fills its buffer from `on_activate`; the `modes`
+    /// WIT seam is declaration-only, so without these a guest could make a
+    /// buffer it could not put a character into.
     ///
-    /// A native mode fills its buffer from `on_activate`. The `modes` WIT seam
-    /// is declaration-only, so a plugin mode has no such hook — and
-    /// `Effect::ApplyEdit` is not a way round it, because that names a
-    /// `buffer-id` the open does not hand back. Without these a guest could
-    /// create a buffer it was then unable to put a single character into.
-    ///
-    /// Order matters and is the same order [`Effect::OpenSyntheticBufferAt`]
-    /// already argues for: seed and activate the minor BEFORE showing the
-    /// buffer, so the first painted frame is the finished one rather than an
-    /// empty buffer that fills a tick later — the content-jump the UX contract
-    /// vetoes.
+    /// Shown as [`crate::placement::source::COMMAND`] through
+    /// [`Self::display`], in the active pane unless a rule says otherwise.
+    /// The text and the caret apply to a fresh buffer only, so reopening one
+    /// never overwrites what is in it.
     pub fn open_synthetic_buffer_seeded(
         &mut self,
         name: &str,
@@ -38312,278 +38455,25 @@ impl Editor {
         cursor: Option<lattice_protocol::position::Position>,
         activate_minor: Option<&str>,
     ) {
-        // Was this buffer already around? `ensure_named_synthetic_document`
-        // returns an existing buffer by name WITHOUT re-activating its major,
-        // so the mode's `on_activate` — which is what fills the buffer — runs
-        // on the first open only. For a view whose content is a snapshot of
-        // external state that made every later open a time capsule: `C-x g`
-        // on an open `*magit:status*` showed the repo as it was when the
-        // buffer was created. Asked before the ensure, since after it the
-        // two cases are indistinguishable.
-        let reused = self.buffers.by_name(name).is_some();
-        let id = self.ensure_named_synthetic_document(
-            name,
-            lattice_mode::ModeId::new(mode_id),
-            crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
-        );
-        // Mark it an in-pane view, so a later `Effect::BuryBuffer`
-        // (magit's `q`, inherited by every magit buffer) can return the
-        // pane from it instead of reaching for `Effect::QuitEditor` —
-        // which, with one pane open, quit the whole editor. Where it
-        // returns to is read from the pane's trail at bury time, not
-        // stashed here; see `Editor::in_pane_views` for why a stash went
-        // stale.
-        self.in_pane_views.insert(id);
-        // OC.7a: seed BEFORE activating, so the first frame the user sees is
-        // the finished buffer.
-        //
-        // Only on a fresh buffer. A re-open must not overwrite what is already
-        // there: the same `*org-capture*` name is reused every capture, and
-        // clobbering it would silently discard a note the user was part-way
-        // through writing. `reused` is asked above for the neighbouring
-        // reason, and this is the sharper case of it.
-        if let Some(text) = content
-            && !reused
-        {
-            self.replace_owned_buffer(id, text);
-        }
-        // The minor rides the major, and is activated before the buffer shows
-        // so its keymap is live on the first keystroke rather than the second.
-        if let Some(minor) = activate_minor {
-            let signals = self.activate_mode_by_id(id, lattice_mode::ModeId::new(minor));
-            self.enqueue_renderer_signals(signals);
-        }
-        self.activate_buffer(id);
-        // AFTER `activate_buffer`, which is what makes this buffer the one
-        // `set_cursor_clamped` addresses — the same ordering
-        // `Effect::OpenSyntheticBufferAt` documents, and for the same reason.
-        // Clamped rather than refused: a template whose `%?` sits past its own
-        // text is a template bug that must not cost the user the capture.
-        if let Some(pos) = cursor {
-            self.set_cursor_clamped(pos);
-        }
-        // The buffer's language came from its major when the major was
-        // activated, inside `ensure_named_synthetic_document` above
-        // (`activate_major_by_id`), and `activate_buffer` promoted it. OC.7c
-        // re-ran the rebuild here because that activation used to skip a
-        // buffer that was not yet the active document.
-        if reused {
-            self.refresh_reopened_view(id);
-        }
-    }
-
-    /// [`Effect::DisplayBuffer`](lattice_grammar::Effect::DisplayBuffer):
-    /// show `source` in a pane other than the active one and leave focus
-    /// where it is. See the effect for the pane-choice order.
-    ///
-    /// A buffer that exists already (every synthetic source, and a file
-    /// that is open) is placed by setting the chosen pane's fields directly,
-    /// so nothing a focus change runs (pane snapshot / load, buffer
-    /// activation, position history) touches the active pane. A synthetic
-    /// buffer's major is activated when it is created, so it is set up
-    /// before it is first painted.
-    ///
-    /// A file that is not open yet can only be loaded into the active slot,
-    /// so the new pane is focused, the file opened there as `:e` opens it,
-    /// and focus returned, all before this returns, so nothing is drawn in
-    /// between. When that open fails, the pane made for it is closed again.
-    pub fn display_elsewhere(
-        &mut self,
-        source: lattice_grammar::DisplaySource,
-        target: lattice_core::ui::pane::DisplayTarget,
-    ) -> Vec<RendererSignal> {
-        use lattice_grammar::DisplaySource;
-        let mut signals = Vec::new();
-        let (id, reused) = match source {
-            DisplaySource::Synthetic {
-                name,
-                mode_id,
-                content,
-                cursor,
-                activate_minor,
-            } => {
-                let reused = self.buffers.by_name(&name).is_some();
-                let mode = lattice_mode::ModeId::new(&mode_id);
-                let id = self.ensure_named_synthetic_document(
-                    &name,
-                    mode,
-                    crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
-                );
-                if let Some(text) = content
-                    && !reused
-                {
-                    self.replace_owned_buffer(id, &text);
-                }
-                if let Some(minor) = activate_minor {
-                    signals.extend(self.activate_mode_by_id(id, lattice_mode::ModeId::new(&minor)));
-                }
-                let fresh_cursor = cursor.filter(|_| !reused);
-                self.display_existing(id, Some(mode), fresh_cursor, target);
-                (id, reused)
-            }
-            DisplaySource::File(path) => {
-                let path = normalize_user_path_with_cwd(&path, self.current_dir.as_deref());
-                match self.find_document_by_path(&path) {
-                    Some(id) => {
-                        self.display_existing(id, None, None, target);
-                        (id, true)
-                    }
-                    None => return self.display_unopened_file(path, target),
-                }
-            }
+        let request = crate::placement::DisplayRequest {
+            content: lattice_core::ui::display::DisplayContent::Synthetic(
+                lattice_core::ui::display::SyntheticBuffer {
+                    name: name.to_owned(),
+                    mode_id: mode_id.to_owned(),
+                    content: content.map(str::to_owned),
+                    cursor,
+                    activate_minor: activate_minor.map(str::to_owned),
+                },
+            )
+            .into(),
+            source: lattice_core::ui::display::DisplaySource::new(
+                crate::placement::source::COMMAND,
+            ),
+            fallback: lattice_core::ui::display::Placement::ActivePane,
+            focus: true,
         };
-        if reused {
-            self.refresh_reopened_view(id);
-        }
-        signals
-    }
-
-    /// Place buffer `id`, which exists, by the display rules: left where any
-    /// pane of any tab shows it; else into a non-active pane
-    /// of this tab whose major is `reuse_major`; else into a new pane at
-    /// `target`. `cursor` is where a pane given the buffer puts its caret.
-    fn display_existing(
-        &mut self,
-        id: BufferId,
-        reuse_major: Option<lattice_mode::ModeId>,
-        cursor: Option<lattice_protocol::position::Position>,
-        target: lattice_core::ui::pane::DisplayTarget,
-    ) {
-        use lattice_core::ui::pane::{DisplayTarget, SplitOrientation};
-        let active = self.pane_tree.active_index();
-        let others = || {
-            self.pane_tree
-                .leaves()
-                .iter()
-                .enumerate()
-                .filter(move |(i, _)| *i != active)
-        };
-        if self.pane_tree.active().buffer_id == id {
-            return;
-        }
-        if others().any(|(_, p)| p.buffer_id == id) {
-            // Under zoom only the active pane is drawn, so the pane showing
-            // it would stay hidden.
-            self.pane_tree.clear_zoom();
-            return;
-        }
-        let in_another_tab = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != self.active_tab)
-            .any(|(_, tab)| tab.panes.leaves().iter().any(|p| p.buffer_id == id));
-        if in_another_tab {
-            return;
-        }
-        let same_major = reuse_major.and_then(|mode| {
-            others().find_map(|(i, p)| {
-                self.active_modes
-                    .get(&p.buffer_id)
-                    .is_some_and(|m| m.is_active_major(mode))
-                    .then_some(i)
-            })
-        });
-        let pane = match (same_major, target) {
-            (Some(idx), _) => {
-                self.pane_tree.clear_zoom();
-                idx
-            }
-            // `split_active` keeps the active pane active, and clears zoom.
-            (None, DisplayTarget::Split) => {
-                self.pane_tree.split_active(SplitOrientation::Horizontal)
-            }
-            (None, DisplayTarget::VSplit) => {
-                self.pane_tree.split_active(SplitOrientation::Vertical)
-            }
-            (None, DisplayTarget::Tab) => {
-                let pane = lattice_core::ui::pane::PaneState {
-                    id: lattice_core::ui::pane::PaneId::next(),
-                    buffer: BufferKind::Document,
-                    buffer_id: id,
-                    cursor: cursor.unwrap_or_default(),
-                    scroll: 0,
-                    leftcol: 0,
-                    viewport_height: self.viewport_height,
-                    viewport_width: 0,
-                    committed_buffer_id: None,
-                    scroll_lines: None,
-                };
-                let mut tab = lattice_core::ui::tab::TabSlot::new();
-                tab.panes = lattice_core::ui::pane::PaneTree::single(pane);
-                self.tabs.insert(self.active_tab + 1, tab);
-                return;
-            }
-        };
-        let leaf = &mut self.pane_tree.leaves_mut()[pane];
-        leaf.buffer = BufferKind::Document;
-        leaf.buffer_id = id;
-        leaf.cursor = cursor.unwrap_or_default();
-        leaf.scroll = 0;
-        leaf.leftcol = 0;
-    }
-
-    /// Open `path`, which no buffer holds yet, in a new pane at `target`,
-    /// then return focus to the pane and tab it was in.
-    fn display_unopened_file(
-        &mut self,
-        path: std::path::PathBuf,
-        target: lattice_core::ui::pane::DisplayTarget,
-    ) -> Vec<RendererSignal> {
-        use lattice_core::ui::pane::{DisplayTarget, SplitOrientation};
-        if path.is_dir() {
-            self.set_message(
-                EchoLevel::Error,
-                format!("{} is a directory, not a file to show", path.display()),
-            );
-            return Vec::new();
-        }
-        let origin_tab = self.active_tab;
-        let origin_pane = self.pane_tree.active().id;
-        match target {
-            DisplayTarget::Split | DisplayTarget::VSplit => {
-                let orientation = if target == DisplayTarget::Split {
-                    SplitOrientation::Horizontal
-                } else {
-                    SplitOrientation::Vertical
-                };
-                self.snapshot_active_pane();
-                let made = self.pane_tree.split_active(orientation);
-                self.pane_tree.set_active(made);
-                self.load_active_pane();
-            }
-            DisplayTarget::Tab => self.do_new_tab(),
-        }
-        let (opened, signals) = match self.do_edit(Some(path), false) {
-            DoEditOutcome::Opened(s) | DoEditOutcome::Activated(s) | DoEditOutcome::Reloaded(s) => {
-                (true, s)
-            }
-            DoEditOutcome::Directory(_)
-            | DoEditOutcome::Failed
-            | DoEditOutcome::NotText(_)
-            | DoEditOutcome::NoFileName => (false, Vec::new()),
-        };
-        match target {
-            DisplayTarget::Split | DisplayTarget::VSplit => {
-                self.snapshot_active_pane();
-                if !opened {
-                    self.pane_tree.close_active();
-                }
-                if let Some(back) = self.pane_tree.index_of(origin_pane) {
-                    self.pane_tree.set_active(back);
-                }
-                self.load_active_pane();
-            }
-            DisplayTarget::Tab => {
-                if !opened {
-                    self.do_close_tab();
-                }
-                if self.active_tab != origin_tab && origin_tab < self.tabs.len() {
-                    self.do_switch_to_tab(origin_tab);
-                }
-            }
-        }
-        signals
+        let signals = self.display(request);
+        self.enqueue_renderer_signals(signals);
     }
 
     /// Re-run a reopened view's refresh, when its mode asked for that
@@ -38603,7 +38493,7 @@ impl Editor {
     /// is logged as one rather than partially honoured — the contract is
     /// documented on `refresh_on_open`, and magit's refresh (which
     /// spawns its git work and returns `None`) satisfies it.
-    fn refresh_reopened_view(&mut self, buffer_id: BufferId) {
+    pub(crate) fn refresh_reopened_view(&mut self, buffer_id: BufferId) {
         let wants = self
             .active_modes
             .get(&buffer_id)
@@ -38738,7 +38628,8 @@ impl Editor {
             lattice_lsp::modes::LspTraceLogMode::mode_id(),
             crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
         );
-        self.activate_buffer(id);
+        let signals = self.display_buffer(id, crate::placement::source::LSP_TRACE_LOG);
+        self.enqueue_renderer_signals(signals);
     }
 
     /// Build + open an LSP instance picker. Called by `:lsp-log`,
@@ -39029,7 +38920,8 @@ impl Editor {
                     lattice_lsp::modes::LspLogMode::mode_id(),
                     crate::synthetic_buffers::SYNTHETIC_BUFFER_FLAGS,
                 );
-                self.activate_buffer(id);
+                let signals = self.display_buffer(id, crate::placement::source::LSP_LOG);
+                self.enqueue_renderer_signals(signals);
             }
             Some(name) => {
                 self.open_lsp_picker(
@@ -39156,10 +39048,7 @@ impl Editor {
     pub fn do_lsp_status(&mut self) -> Vec<RendererSignal> {
         let content = lattice_lsp::help_views::lsp_status_help(&self.lsp);
         vec![RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content,
-                category: lattice_core::ui::display::BufferDisplayCategory::LspStatus,
-            },
+            crate::placement::DisplayRequest::help(content, crate::placement::source::LSP_STATUS),
         ))]
     }
 
@@ -39878,7 +39767,7 @@ impl Editor {
             );
             return Vec::new();
         };
-        let Some(cmd_id) = cmd_reg.load().id_by_name(&yes_action) else {
+        let Some(cmd_id) = cmd_reg.load().resolve(&yes_action) else {
             self.set_message(
                 EchoLevel::Error,
                 format!("confirm: unknown action `{yes_action}`"),
@@ -39887,7 +39776,7 @@ impl Editor {
         };
         let no_id = match no_action {
             None => None,
-            Some(name) => match cmd_reg.load().id_by_name(&name) {
+            Some(name) => match cmd_reg.load().resolve(&name) {
                 Some(id) => Some(id),
                 // A question whose no cannot be answered is not asked: `n`
                 // would do nothing where the asker expects it to act.
@@ -42913,7 +42802,10 @@ impl Editor {
                     // dummy value, which a validated option (a closed set of
                     // words, say) would reject, leaving it impossible to clear.
                     let Some(key) = self.config.key_for_name(&canonical) else {
-                        self.set_message(EchoLevel::Error, format!("E518: Unknown option: {name}"));
+                        self.set_message(
+                            EchoLevel::Error,
+                            lattice_config::missing_option(&name).to_string(),
+                        );
                         return Vec::new();
                     };
                     // Remove the override for this TypeId.
@@ -42952,7 +42844,7 @@ impl Editor {
                         format!("{canonical_name}  not set locally (global: {global_fmt})")
                     }
                 } else {
-                    format!("E518: Unknown option: {name}")
+                    lattice_config::missing_option(&name).to_string()
                 };
                 self.set_message(EchoLevel::Info, msg);
                 Vec::new()
@@ -43028,7 +42920,7 @@ impl Editor {
                 let msg = if let Some(opt) = self.config.lookup(&name) {
                     format!("{}={}  (global)", opt.name(), opt.get_formatted())
                 } else {
-                    format!("E518: Unknown option: {name}")
+                    lattice_config::missing_option(&name).to_string()
                 };
                 self.set_message(EchoLevel::Info, msg);
                 Vec::new()
@@ -44790,7 +44682,10 @@ impl Editor {
         name: &str,
     ) -> Option<lattice_help::HelpContent> {
         let Some(spec) = self.config.lookup(name) else {
-            self.set_message(EchoLevel::Error, format!("E518: Unknown option: {name}"));
+            self.set_message(
+                EchoLevel::Error,
+                lattice_config::missing_option(name).to_string(),
+            );
             return None;
         };
         let mut lines: Vec<String> = Vec::new();
@@ -45010,7 +44905,10 @@ impl Editor {
         name: &str,
     ) -> Option<lattice_help::HelpContent> {
         let Some(spec) = self.config.lookup(name) else {
-            self.set_message(EchoLevel::Error, format!("E518: Unknown option: {name}"));
+            self.set_message(
+                EchoLevel::Error,
+                lattice_config::missing_option(name).to_string(),
+            );
             return None;
         };
         let canonical_name = spec.name();
@@ -45816,7 +45714,7 @@ impl Editor {
         id: &str,
         args: lattice_grammar::Args,
     ) -> DispatchOutcome {
-        let action = self.registry.load().id_by_name(id).filter(|cid| {
+        let action = self.registry.load().resolve(id).filter(|cid| {
             self.registry
                 .load()
                 .lookup(*cid)
@@ -45839,9 +45737,10 @@ impl Editor {
         match crate::excommand::parse_named(id, rest.trim(), &registry) {
             Some(Ok(inv)) => self.dispatch_invocation(inv, &mut inner),
             Some(Err(err)) => self.set_message(EchoLevel::Error, err.to_string()),
-            // Not a registered name: an alias (`w`) from a native caller, which
-            // the full line parser resolves. A plugin's never arrives here —
-            // the boundary refuses a name that is not registered.
+            // Neither a registered name nor an alias of one: a native
+            // caller's line (`w!`), which the full line parser reads. A
+            // plugin's never arrives here: the boundary resolves its name as
+            // `resolve` does, and refuses one that resolves to nothing.
             None => self.execute_ex_line(&ex_line_with_args(id, &args), &mut inner),
         }
         inner
@@ -47535,6 +47434,9 @@ pub fn effect_mutates_or_yanks(effect: &lattice_grammar::Effect) -> bool {
         | Effect::OpenOilSource { .. }
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         // LM.2: in-place re-list / toggle — like OpenOil, navigation, not a
         // user edit-mutation or yank.
         | Effect::OilNavigate { .. }
@@ -47715,6 +47617,9 @@ pub fn effect_mutates(effect: &lattice_grammar::Effect) -> bool {
         | Effect::OpenOilSource { .. }
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         // LM.2: in-place re-list / toggle — like OpenOil, navigation, not a
         // user edit-mutation or yank.
         | Effect::OilNavigate { .. }
@@ -47997,28 +47902,6 @@ fn display_file_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
-}
-
-/// A fixed one-line headerline: the review prompt, for as long as the
-/// diff is open. Its text never changes, so its version never moves.
-struct ReviewHeaderline(String);
-
-impl lattice_cells::Headerline for ReviewHeaderline {
-    fn version(&self) -> u64 {
-        1
-    }
-
-    fn render(&self) -> Option<lattice_cells::HeaderlineRow> {
-        let cells: Vec<lattice_cells::Cell> = self
-            .0
-            .chars()
-            .map(|ch| lattice_cells::Cell::with_codepoint(ch as u32))
-            .collect();
-        Some(lattice_cells::HeaderlineRow {
-            cells: cells.into(),
-            bg: None,
-        })
-    }
 }
 
 /// 5.5.G.23.cmdline: longest common prefix across a candidate set.
@@ -50112,20 +49995,43 @@ fn should_adopt_owner_write(
 /// time. The two are inverses by construction, which is what makes the
 /// round trip exact rather than approximate.
 ///
-/// Extra values beyond the schema are dropped rather than positioned
-/// arbitrarily: a caller passing more than the action declares has a
-/// bug, and silently binding them to the wrong names would be worse
-/// than losing them.
+/// A single `String` or `Char` is the one-value list it stands for: the
+/// first slot. Extra values beyond the schema are dropped rather than
+/// positioned arbitrarily, and so are opaque `Bytes`, which no slot can
+/// hold: a caller passing either has a bug, binding them to the wrong
+/// names would be worse than losing them, and the loss is logged so the
+/// yes-action's missing argument has a cause to find.
 pub(crate) fn seed_transient_state(
     schema: &[lattice_grammar::ArgSpec],
     args: &lattice_grammar::Args,
 ) -> lattice_picker::TransientState {
-    use lattice_grammar::ArgValue;
+    use lattice_grammar::{ArgValue, Args};
 
     let mut state = lattice_picker::TransientState::new();
-    let Some(list) = args.as_list() else {
-        return state;
+    let one;
+    let list: &[ArgValue] = match args {
+        Args::None => return state,
+        Args::List(list) => list,
+        Args::String(s) => {
+            one = [ArgValue::String(s.clone())];
+            &one
+        }
+        Args::Char(c) => {
+            one = [ArgValue::String(c.to_string())];
+            &one
+        }
+        Args::Bytes(_) => {
+            tracing::warn!("confirm: byte arguments cannot be carried to the yes-action; dropped");
+            return state;
+        }
     };
+    if list.len() > schema.len() {
+        tracing::warn!(
+            carried = list.len(),
+            declared = schema.len(),
+            "confirm: more arguments than the yes-action declares; the extra are dropped"
+        );
+    }
     for (spec, value) in schema.iter().zip(list.iter()) {
         let carried = match value {
             ArgValue::Bool(b) => lattice_picker::TransientValue::Bool(*b),
@@ -51642,7 +51548,7 @@ mod tests {
     /// caring about Drop semantics). 5.5.E.6 dropped `Copy` because
     /// `LspConfigChanged` (and the now-retired `MirrorOptionToModes`)
     /// carry an owned `String`; 5.5.F.1 dropped `PartialEq` / `Eq`
-    /// because `DisplayBuffer(Box<DisplayBufferRequest>)` carries a
+    /// because `DisplayBuffer(Box<DisplayRequest>)` carries a
     /// `lattice_help::HelpContent` that isn't value-equatable (the
     /// syntax-highlight cache is renderer-neutral but not
     /// `PartialEq`). Signals are produced at `:` / Effect-arm rate,
@@ -51753,10 +51659,10 @@ mod tests {
         assert_clone(RendererSignal::NerdFontsToggled);
         assert_clone(RendererSignal::LspConfigChanged("rust-analyzer".into()));
         assert_clone(RendererSignal::DisplayBuffer(Box::new(
-            DisplayBufferRequest {
-                content: lattice_help::HelpContent::from_lines("test", vec!["x".into()]),
-                category: lattice_core::ui::display::BufferDisplayCategory::HelpList,
-            },
+            crate::placement::DisplayRequest::help(
+                lattice_help::HelpContent::from_lines("test", vec!["x".into()]),
+                crate::placement::source::HELP_LIST,
+            ),
         )));
     }
 
@@ -59246,8 +59152,10 @@ mod tests {
         for c in seq {
             let (_action, outcome) = editor.dispatch_chord_with_outcome(c, &mut partial);
             for signal in outcome.renderer_signals {
-                if let RendererSignal::DisplayBuffer(req) = signal {
-                    found = Some(req.content);
+                if let RendererSignal::DisplayBuffer(req) = signal
+                    && let crate::placement::Displayed::Help(content) = req.content
+                {
+                    found = Some(*content);
                 }
             }
         }
@@ -63571,6 +63479,28 @@ mod tests {
             "a packed batch must arrive byte-identical — a mangled separator \
              would split a path in two and act on neither"
         );
+    }
+
+    /// A confirm carrying one plain string reaches the yes-action as the
+    /// one-value list it means, rather than as nothing.
+    #[test]
+    fn a_single_string_seeds_the_first_slot() {
+        use lattice_grammar::{ArgKind, ArgSpec, ArgValue, Args};
+
+        let schema = vec![ArgSpec::optional("path", ArgKind::String, "path")];
+        let seeded = seed_transient_state(&schema, &Args::String("/x/dev.toml".to_string()));
+        assert_eq!(
+            format!("{:?}", project_transient_state(&schema, &seeded)),
+            format!(
+                "{:?}",
+                Args::List(vec![ArgValue::String("/x/dev.toml".to_string())])
+            )
+        );
+        let seeded = seed_transient_state(&schema, &Args::Char('q'));
+        assert!(matches!(
+            seeded.get("path"),
+            Some(lattice_picker::TransientValue::String(s)) if s == "q"
+        ));
     }
 
     /// Values beyond the schema are dropped rather than bound to

@@ -129,6 +129,11 @@ pub struct RenderState {
     /// labels + active idx + the resolved `show`-decision so
     /// both peers paint the tabline from the same source.
     pub tabs: Arc<TabsRenderState>,
+    /// Every tab's layout and what each pane shows, for the plugin-facing
+    /// `layout.snapshot` (`HostLayoutQuery`). `None` until the first
+    /// publish. Rebuilt only when a tab, a tree, a pane's buffer, a buffer's
+    /// name or path, a major mode or the screen size changed.
+    pub layout: Option<Arc<lattice_core::ui::layout::LayoutSnapshot>>,
     /// Phase 5.8.AF.5 / Slice 3c.final.B (group 5): translator
     /// inputs — published so the renderer's input loop can build
     /// a `TranslateContext` from owned snapshots instead of
@@ -268,6 +273,7 @@ impl Default for RenderState {
             buffer_locals: Arc::new(BufferLocalsRenderState::default()),
             diagnostics: Arc::new(DiagnosticsRenderState::default()),
             tabs: Arc::new(TabsRenderState::default()),
+            layout: None,
             translator: Arc::new(TranslatorRenderState::default()),
             lifecycle: Arc::new(LifecycleRenderState::default()),
             resolved_theme: Arc::new(crate::ui::theme::ResolvedTheme::default()),
@@ -2106,6 +2112,12 @@ pub struct PublishCache {
     /// The composite is encoded into one `u64` via a small fold so
     /// the cache slot shape stays uniform with the other entries.
     pub tabs: Option<(u64, std::sync::Arc<TabsRenderState>)>,
+    /// Keyed on the tabs key folded with the shape clock, the buffer-path,
+    /// mode and screen-size inputs a snapshot also reads.
+    pub layout: Option<(
+        u64,
+        std::sync::Arc<lattice_core::ui::layout::LayoutSnapshot>,
+    )>,
     /// Slice I.4 (publish coalescing): depth of the in-flight
     /// `dispatch` / `handle_effect` batch. While `> 0`, intermediate
     /// `publish_render_state()` calls (from chained setters,
@@ -2132,6 +2144,11 @@ pub struct PublishCache {
     /// starts at 0 and the first publish (revision rarely 0) paints — a
     /// harmless extra first frame.
     pub last_paint_revision: u64,
+    /// How many real (un-suppressed) publishes have run. Nothing in the
+    /// editor reads it; a test reads it before and after a batch to prove
+    /// the batch published exactly once, which no other observable shows,
+    /// because each publish replaces the last one's render state.
+    pub published: u64,
 }
 
 impl PublishCache {

@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// The event/hook **subscription** API (plugin-host.md §5 `events`, PH7.8). The
 /// surface a plugin calls to *observe* editor state transitions — mirroring
@@ -89,6 +89,7 @@ world events-plugin {
     /// the guest asks — so core never depends on a plugin being alive.
     /// Inert for guests that don't call it.
     import project;
+    import layout;
 
     /// OA.15a: so a handler can act on a view this guest owns.
     ///

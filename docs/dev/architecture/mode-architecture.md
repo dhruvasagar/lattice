@@ -2718,6 +2718,10 @@ graceful error handling per CLAUDE.md.
     `pref.resolve(category)`, falls through to
     `default_display(category)` on `Default`. No behavioural
     change unless the user opts in.
+    *Retired 2026-12-24:* the categories became placement
+    `source` ids and the options were replaced by placement rules,
+    so there is one way to say where output goes
+    (`layout.md` §8).
   - **Bug 4: wrap behaviour for non-document buffers.**
     `HelpMode` and `HoverMode` contribute `Wrap = true` via
     `Mode::options()`; the resolver layers it over the editor

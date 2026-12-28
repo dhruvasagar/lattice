@@ -1349,6 +1349,23 @@ pub struct Editor {
     /// which retains only ids still present in the tree rather than
     /// hooking each pane-removal site. See
     /// `docs/dev/architecture/pane-buffer-history.md` §4.
+    /// Where host-chosen opens go: every publisher's placement rules, the
+    /// host's defaults last. Read by [`Editor::display`] and nothing else.
+    /// See `docs/dev/architecture/layout.md` §8.
+    pub placement_rules: crate::placement::PlacementRules,
+    /// Set while an open runs in a pane the user chose
+    /// ([`Editor::in_explicit_pane`]); displays then skip the rules.
+    pub(crate) placement_pinned: bool,
+    /// The pane-tree shape clock as the last dispatch tail read it; a tree
+    /// stamped later has changed since, and its tab is told so.
+    pub(crate) layout_clock_seen: u64,
+    /// The layout snapshot the last dispatch tail announced changes
+    /// against: a tab whose panes show other buffers in a newer one has
+    /// changed too.
+    pub(crate) layout_seen: Option<std::sync::Arc<lattice_core::ui::layout::LayoutSnapshot>>,
+    /// How many layouts are applying their command panes right now, so a
+    /// command pane that applies a layout cannot recurse without end.
+    pub(crate) layout_depth: u32,
     pub pane_buffer_history: std::collections::HashMap<
         lattice_core::ui::pane::PaneId,
         crate::pane_history::PaneBufferHistory,
@@ -2228,6 +2245,9 @@ pub struct Editor {
     /// Mutators (`buffer_uris.insert/remove`) autoref `&mut`,
     /// fire `DerefMut`, and bump.
     pub buffer_uris: Versioned<HashMap<BufferId, lattice_lsp::Uri>>,
+    /// Opens whose file is still being read off the actor, and how long an
+    /// open waits for its read (`file_open.rs`).
+    pub file_opens: crate::file_open::FileOpens,
     // ---- LSP server-initiated channels ----
     pub pending_apply_edit_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lattice_lsp::InboundApplyEdit>>,

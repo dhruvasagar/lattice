@@ -107,6 +107,7 @@ pub mod command;
 pub mod dispatcher;
 pub mod effect;
 pub mod error;
+pub mod ex_aliases;
 pub mod ex_commands;
 pub mod introspect;
 pub mod modal;
@@ -128,14 +129,14 @@ pub use crate::app_effect::{
 pub use crate::args::{ArgDefault, ArgKind, ArgSpec, ArgValue, Args};
 pub use crate::cancel::{CancellationToken, CheckCancelled};
 pub use crate::command::{
-    CommandInvocation, CommandKind, CommandSpec, Count, LatencyClass, kind_icon,
+    CommandInvocation, CommandKind, CommandSpec, Count, LatencyClass, PluginAccess, kind_icon,
 };
 pub use crate::dispatcher::{
     execute, execute_motion_only, execute_motion_only_reporting, execute_with_env, notice_text,
 };
 pub use crate::effect::{
-    CodeActionKindFilter, CommandRef, DisplaySource, EchoLevel, Effect, FileAnchor, FormOutcome,
-    LspRequest, PromptCompletion, QuitScope, SubstituteScope, Utf16Pos, YankKind,
+    CodeActionKindFilter, CommandRef, EchoLevel, Effect, FileAnchor, FormOutcome, LspRequest,
+    PromptCompletion, QuitScope, SubstituteScope, Utf16Pos, YankKind,
 };
 pub use crate::error::{CommandError, GrammarResult};
 pub use crate::introspect::{

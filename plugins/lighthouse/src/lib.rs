@@ -17,8 +17,9 @@
 //! directory and nothing else — not memory.
 //!
 //! All the work happens on the events instance. The command validates its
-//! argument, publishes a [`REQUEST_EVENT`], and returns the effect that opens
-//! the buffer; the events instance hears the request and runs the install.
+//! argument, hands the work to the events instance ([`request`]), and returns
+//! the effect that opens the buffer; the events instance hears the request
+//! and runs the install.
 //! Three things fall out of that:
 //!
 //! * The command returns at once, whatever the network is doing.
@@ -57,11 +58,17 @@
 // `grammar` before `modes`: the mode's chords name this plugin's own actions,
 // which have to exist when the bindings are made.
 //
-// The manifest is embedded in the component (PMF.11) — no `plugin.toml`.
+//   - `exported_commands` — another plugin may install, update or remove a
+//     server by naming the command, as the user would type it. The command
+//     checks its argument either way, and the work is still done by this
+//     plugin's own events instance.
+//
+// The manifest is embedded in the component — no `plugin.toml`.
 lattice_plugin_sdk::manifest!(
     r#"
 id = "lighthouse"
 provides = ["grammar", "events", "modes", "help"]
+exported_commands = ["lsp-install", "lsp-uninstall", "lsp-update", "lsp-update-all"]
 capabilities = [
     "net:http:github.com",
     "net:http:release-assets.githubusercontent.com",
@@ -72,10 +79,17 @@ capabilities = [
 "#
 );
 
-wit_bindgen::generate!({
-    world: "lighthouse-plugin",
-    path: "../../crates/lattice-wit/wit",
-});
+/// The world's bindings, in a module of their own so the allow below
+/// reaches the generated code and nothing written here: `on-event` takes
+/// its event flattened into more arguments than clippy's limit.
+#[allow(clippy::too_many_arguments)]
+mod bindings {
+    wit_bindgen::generate!({
+        world: "lighthouse-plugin",
+        path: "../../crates/lattice-wit/wit",
+    });
+}
+use bindings::*;
 
 use std::sync::Mutex;
 
@@ -167,10 +181,6 @@ const ROW_KEYS: [(&str, &str, u32, &str); 5] = [
 // Event-handler ids — a different namespace from the callbacks above.
 const ON_REQUEST: u32 = 1;
 const ON_JOB: u32 = 2;
-
-/// The plugin-defined event a command publishes to ask the events instance
-/// for work. The payload is `<verb> <server>` as UTF-8.
-const REQUEST_EVENT: &str = "lighthouse.request";
 
 /// The host's generic mode for a plugin's output buffer.
 const OUTPUT_MODE: &str = "plugin-output-mode";
@@ -379,10 +389,25 @@ fn cmd_install(ctx: &ExCommandContext) -> Vec<Effect> {
     ask("install", &name)
 }
 
-/// Publish a request for the events instance, and open the buffer it will
+/// Ask the events instance for work: `<verb> <server>`, deferred to this
+/// plugin's own `on-event`. Addressed by the host to this plugin alone, so
+/// no other plugin can send it; another plugin asks through the exported
+/// commands, which check the name first.
+fn request(verb: &str, name: &str) -> Result<(), Vec<Effect>> {
+    host_services::defer(format!("{verb} {name}").as_bytes()).map_err(|reason| {
+        echo(
+            EchoLevel::Warn,
+            format!("lighthouse: could not ask for `{verb} {name}`: {reason}"),
+        )
+    })
+}
+
+/// Request work from the events instance, and open the buffer it will
 /// report into.
 fn ask(verb: &str, name: &str) -> Vec<Effect> {
-    host_services::emit_event(REQUEST_EVENT, format!("{verb} {name}").as_bytes());
+    if let Err(said) = request(verb, name) {
+        return said;
+    }
     vec![Effect::OpenSyntheticBuffer(OpenSyntheticBufferPayload {
         name: install::buffer_name(name),
         mode_id: OUTPUT_MODE.to_string(),
@@ -485,7 +510,9 @@ fn cmd_update_all() -> Vec<Effect> {
         );
     }
     for name in &stale {
-        host_services::emit_event(REQUEST_EVENT, format!("install {name}").as_bytes());
+        if let Err(said) = request("install", name) {
+            return said;
+        }
     }
     echo(
         EchoLevel::Info,
@@ -500,7 +527,9 @@ fn cmd_update_all() -> Vec<Effect> {
 /// that knows what is in flight — so this asks for a redraw and opens the
 /// buffer, with the mode that owns its chords riding the output mode.
 fn cmd_servers() -> Vec<Effect> {
-    host_services::emit_event(REQUEST_EVENT, b"list -");
+    if let Err(said) = request("list", "-") {
+        return said;
+    }
     vec![Effect::OpenSyntheticBuffer(OpenSyntheticBufferPayload {
         name: list::BUFFER.to_string(),
         mode_id: OUTPUT_MODE.to_string(),
@@ -515,8 +544,7 @@ fn cmd_servers() -> Vec<Effect> {
 /// every keypress would take the user out of the view they are working in.
 fn row_action(action: u32, ctx: &ActionContext, doc: &Document) -> Vec<Effect> {
     if action == ROW_REFRESH {
-        host_services::emit_event(REQUEST_EVENT, b"list -");
-        return Vec::new();
+        return request("list", "-").err().unwrap_or_default();
     }
     let line = doc.line(ctx.cursor.line).unwrap_or_default();
     let Some(name) = list::server_on_line(&line) else {
@@ -526,9 +554,6 @@ fn row_action(action: u32, ctx: &ActionContext, doc: &Document) -> Vec<Effect> {
         );
     };
     let (registry, _) = registry();
-    let request = |verb: &str| {
-        host_services::emit_event(REQUEST_EVENT, format!("{verb} {name}").as_bytes());
-    };
     match action {
         ROW_INSTALL => {
             if registry.get(name).is_none() {
@@ -539,7 +564,9 @@ fn row_action(action: u32, ctx: &ActionContext, doc: &Document) -> Vec<Effect> {
                     ),
                 );
             }
-            request("install");
+            if let Err(said) = request("install", name) {
+                return said;
+            }
             echo(
                 EchoLevel::Info,
                 format!("lsp-servers: installing {name} \u{2014} <CR> shows its log"),
@@ -547,7 +574,9 @@ fn row_action(action: u32, ctx: &ActionContext, doc: &Document) -> Vec<Effect> {
         }
         ROW_UPDATE => match needs_update(&registry, name) {
             Ok(()) => {
-                request("install");
+                if let Err(said) = request("install", name) {
+                    return said;
+                }
                 echo(
                     EchoLevel::Info,
                     format!("lsp-servers: updating {name} \u{2014} <CR> shows its log"),
@@ -562,7 +591,9 @@ fn row_action(action: u32, ctx: &ActionContext, doc: &Document) -> Vec<Effect> {
                     format!("lsp-servers: '{name}' is not installed"),
                 );
             }
-            request("uninstall");
+            if let Err(said) = request("uninstall", name) {
+                return said;
+            }
             echo(EchoLevel::Info, format!("lsp-servers: uninstalling {name}"))
         }
         ROW_LOG => vec![Effect::OpenSyntheticBuffer(OpenSyntheticBufferPayload {
@@ -597,7 +628,7 @@ fn install_arg_spec() -> ExCommandSpec {
 
 fn server_arg_spec(prompt: &str) -> ExCommandSpec {
     ExCommandSpec {
-        // The command itself only publishes a request; the download is a host
+        // The command itself only defers the work; the download is a host
         // job reported through events.
         latency_class: LatencyClass::Reflex,
         accepts_bang: false,
@@ -648,8 +679,6 @@ fn on_request(payload: &[u8]) {
     let platform = platform();
     match verb {
         "uninstall" => installer.uninstall(&mut edge, &registry, name),
-        // The command checked the name; it is checked again because this is
-        // a bus event and anything may have published it.
         "install" => {
             if let Some(server) = registry.get(name) {
                 installer.request(&mut edge, server, &platform);
@@ -820,12 +849,7 @@ impl Guest for Component {
     }
 
     fn register_events() {
-        host_services::register_event(
-            REQUEST_EVENT,
-            "A lighthouse command asking its events instance to install, update \
-             or remove a language server. Payload: `<verb> <server>`, UTF-8.",
-        );
-        lattice::plugin_host::events::subscribe(&kinds(&[EventKind::Plugin]), ON_REQUEST);
+        lattice::plugin_host::events::subscribe(&kinds(&[EventKind::Deferred]), ON_REQUEST);
         lattice::plugin_host::events::subscribe(
             &kinds(&[
                 EventKind::JobProgress,
@@ -852,12 +876,8 @@ impl Guest for Component {
     fn on_event(handler: u32, ev: Event) {
         match handler {
             ON_REQUEST => {
-                // Every plugin-defined event shares one kind; the name is
-                // matched here.
-                if let Event::Plugin(p) = &ev {
-                    if p.name == REQUEST_EVENT {
-                        on_request(&p.payload);
-                    }
+                if let Event::Deferred(payload) = &ev {
+                    on_request(payload);
                 }
             }
             ON_JOB => on_job(&ev),
@@ -933,4 +953,4 @@ impl GrammarCallbacks for Component {
     }
 }
 
-export!(Component);
+export!(Component with_types_in bindings);

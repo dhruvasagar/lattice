@@ -92,6 +92,34 @@ fn caps_lines(p: &PluginStatus) -> Vec<(String, Option<lattice_cells::Style>)> {
                 None => c.to_string(),
             }
         }
+        Capability::FsReadConfig(within) | Capability::FsWriteConfig(within) => {
+            let kind = if matches!(c, Capability::FsWriteConfig(_)) {
+                "fs:write"
+            } else {
+                "fs:read"
+            };
+            match lattice_config::lattice_home() {
+                Some(home) => format!(
+                    "{kind} {}",
+                    lattice_core::home::contract_tilde(&home.join(within))
+                ),
+                None => format!("{kind} <config>/{} (no config directory)", within.display()),
+            }
+        }
+        Capability::FsReadProject(within) | Capability::FsWriteProject(within) => {
+            let kind = if matches!(c, Capability::FsWriteProject(_)) {
+                "fs:write"
+            } else {
+                "fs:read"
+            };
+            match &p.project_root {
+                Some(root) => format!(
+                    "{kind} {} (this project; the same in each)",
+                    lattice_core::home::contract_tilde(&root.join(within))
+                ),
+                None => format!("{kind} <project>/{} (in no project now)", within.display()),
+            }
+        }
         _ => c.to_string(),
     };
     let mut lines: Vec<(String, Option<lattice_cells::Style>)> =
@@ -659,6 +687,7 @@ mod tests {
             granted: vec![],
             denied: vec![],
             option_bound: vec![],
+            project_root: None,
             health,
             source: SourceRecord::Unknown,
             declared_by: None,
@@ -1382,6 +1411,32 @@ mod tests {
             row("hand").find('—'),
             Some(version_at),
             "nothing known is a dash: {out}"
+        );
+    }
+
+    /// A `{project}` grant shows where it reaches in the project the editor is
+    /// in, and says so when that is none.
+    #[test]
+    fn project_grants_show_where_they_reach_here() {
+        let within = std::path::PathBuf::from(".lattice/layouts");
+        let mut s = status("layout", TrustTier::Bundled, PluginHealth::Healthy);
+        s.granted = vec![
+            Capability::FsReadProject(within.clone()),
+            Capability::FsWriteProject(within),
+        ];
+        s.project_root = Some(std::path::PathBuf::from("/work/app"));
+        // The reach is a native path, so Windows spells it with `\`.
+        let out = render_status(&[s.clone()]).replace('\\', "/");
+        assert!(
+            out.contains("fs:read /work/app/.lattice/layouts (this project; the same in each)"),
+            "{out}"
+        );
+        assert!(out.contains("fs:write /work/app/.lattice/layouts"), "{out}");
+        s.project_root = None;
+        let out = render_status(&[s]);
+        assert!(
+            out.contains("fs:read <project>/.lattice/layouts (in no project now)"),
+            "{out}"
         );
     }
 

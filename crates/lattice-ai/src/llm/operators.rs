@@ -526,14 +526,19 @@ pub fn ask_effect(
     let session = target.unwrap_or_else(|| chats.create_for_source(source.buffer, &hint));
     chats.submit_source(&session, block, typed.trim().to_string(), overrides);
     let display = Effect::DisplayBuffer {
-        source: Box::new(lattice_grammar::DisplaySource::Synthetic {
-            name: session.name.clone(),
-            mode_id: LlmChatMode::mode_id().as_str().to_string(),
-            content: None,
-            cursor: None,
-            activate_minor: None,
-        }),
-        target: lattice_core::ui::pane::DisplayTarget::VSplit,
+        content: Box::new(lattice_core::ui::display::DisplayContent::Synthetic(
+            lattice_core::ui::display::SyntheticBuffer {
+                name: session.name.clone(),
+                mode_id: LlmChatMode::mode_id().as_str().to_string(),
+                content: None,
+                cursor: None,
+                activate_minor: None,
+            },
+        )),
+        source: lattice_core::ui::display::DisplaySource::new("llm.chat"),
+        placement: lattice_core::ui::display::Placement::Split {
+            orientation: lattice_core::ui::pane::SplitOrientation::Vertical,
+        },
     };
     match note {
         Some(text) => Effect::Many(vec![display, echo(EchoLevel::Info, text)]),

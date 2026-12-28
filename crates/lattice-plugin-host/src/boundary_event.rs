@@ -118,6 +118,8 @@ impl WitBoundary for NativeEventKind {
                         .to_string(),
                 );
             }
+            NativeEventKind::LayoutChanged => WitEventKind::LayoutChanged,
+            NativeEventKind::Deferred => WitEventKind::Deferred,
             // MG.41g: host-internal FOR NOW. The design intends plugins
             // to both publish and receive this (a plugin's async work
             // should get completion reporting for free), which needs a
@@ -162,6 +164,8 @@ impl WitBoundary for NativeEventKind {
             WitEventKind::JobProgress => NativeEventKind::JobProgress,
             WitEventKind::JobOutput => NativeEventKind::JobOutput,
             WitEventKind::JobFinished => NativeEventKind::JobFinished,
+            WitEventKind::LayoutChanged => NativeEventKind::LayoutChanged,
+            WitEventKind::Deferred => NativeEventKind::Deferred,
         })
     }
 }
@@ -271,6 +275,10 @@ impl WitBoundary for NativeEvent {
                     id: *id,
                 })
             }
+            NativeEvent::LayoutChanged { tab } => WitEvent::LayoutChanged(*tab),
+            // The address is dropped, as a job's is: a plugin is never told
+            // its own number.
+            NativeEvent::Deferred { payload, .. } => WitEvent::Deferred(payload.clone()),
             // CI.4: host-internal — never routed to a guest.
             NativeEvent::BufferOptionOverrideRequested { .. } => {
                 return Err(
@@ -425,6 +433,16 @@ impl WitBoundary for NativeEvent {
                 id: p.id,
                 result: p.outcome,
             },
+            WitEvent::LayoutChanged(tab) => NativeEvent::LayoutChanged { tab },
+            // A deferral's address is the host's to write, and the guest's
+            // copy has none: refused rather than given a made-up one, which
+            // would be some real plugin's.
+            WitEvent::Deferred(_) => {
+                return Err(
+                    "event `deferred` is addressed by the host, not built from a guest's"
+                        .to_string(),
+                );
+            }
         })
     }
 }
@@ -493,6 +511,25 @@ mod tests {
         let wit = ev.to_wit().unwrap();
         let back = NativeEvent::from_wit(wit).unwrap();
         assert_eq!(format!("{ev:?}"), format!("{back:?}"));
+    }
+
+    /// A deferral crosses to the guest as its payload alone, and a guest's
+    /// copy never comes back as a native one: it would need an address,
+    /// and any address made up here is some real plugin's.
+    #[test]
+    fn a_deferral_crosses_out_but_not_back() {
+        let wit = NativeEvent::Deferred {
+            plugin: 3,
+            payload: b"job".to_vec(),
+            asked: true,
+        }
+        .to_wit()
+        .unwrap();
+        assert!(
+            matches!(&wit, WitEvent::Deferred(p) if p == b"job"),
+            "{wit:?}"
+        );
+        assert!(NativeEvent::from_wit(wit).is_err());
     }
 
     #[test]

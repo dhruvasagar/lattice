@@ -341,6 +341,11 @@ pub const CAPABILITY_ANNOTATIONS: &[(&str, Capability)] = &[
     // not a file the guest names. Fetching a grammar from git is the plugin
     // MANAGER's job (`Proc`/net, that row), not this seam's.
     ("language", Capability::None),
+    // `None`: a read of the editor's own tabs and panes from the state it
+    // last published. No filesystem, no network; a pane's path is what the
+    // buffer already shows, and acting on the answer goes through
+    // `apply-layout`, which is checked on its own.
+    ("layout", Capability::None),
     // AT.5. `None`: a tool's descriptors and results are data both ways, and a
     // proposed edit is applied by the HOST through its own review. The seam's
     // store has every filesystem prefix made read-only, so a call reaches

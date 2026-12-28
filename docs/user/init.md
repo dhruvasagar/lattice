@@ -28,7 +28,7 @@ toolchain.
 ## What you need
 
 **The editor needs nothing.** A release archive, the `.deb`, the AppImage or
-`install.sh` gives you a complete lattice — the six bundled plugins are
+`install.sh` gives you a complete lattice — the seven bundled plugins are
 already compiled, and none of what follows applies until you want a
 programmable config.
 

@@ -142,7 +142,11 @@ pub(crate) fn watch_within_grant(
             "host-services watch denied: outside the plugin's fs grant"
         );
         return Err(format!(
-            "fs watch denied: '{path}' is outside the plugin's granted paths"
+            "fs watch denied: '{path}' is outside the plugin's granted paths{}",
+            grant
+                .project_refusal(&root)
+                .map(|why| format!("; {why}"))
+                .unwrap_or_default()
         ));
     }
     if !root.exists() {

@@ -7,7 +7,7 @@ related: [set, option, customize]
 
 Options are lattice's **typed configuration knobs**. Every
 toggle, threshold, and behavior selector — `number`, `tabstop`,
-`foldmethod`, `lsp.log.display` — is a registered option with a
+`foldmethod`, `picker.display` — is a registered option with a
 type, a default, a doc string, and an owning group. Options are
 the surface the user touches when they want to change how the
 editor behaves; modes, plugins, and the renderer all read the
@@ -98,9 +98,11 @@ count; the main built-in ones are:
   `wrap`, `foldmethod`, ...). Reserved namespace; plugins
   declare their options under their own prefix.
 - **`display`** — visual-presentation options across modes:
-  per-feature buffer-display preferences (`lsp.log.display`,
-  `hover.display`, ...), gutter contents, current-line
-  highlight.
+  gutter contents, current-line highlight, indent guides. Where
+  help, hover and a picker's result open is not an option but a
+  placement rule, matched on the output's `source`; the
+  `*.display` options that used to say it are retired, and setting
+  one says which rule replaces it.
 - **`editing`** — search / indent / auto-pair behavior.
 - **`completion`** — insert-completion knobs (sources,
   priorities, commit chars, ghost text).
@@ -155,11 +157,11 @@ verbatim:
 number = true
 tabstop = 4
 foldmethod = "syntax"
-"lsp.log.display" = "split-h"
-"hover.display" = "popup-cursor"
+"picker.display" = "popup"
+"ui.transient.max-rows" = 30
 ```
 
-Dotted names need quoting in TOML (`"lsp.log.display"`).
+Dotted names need quoting in TOML (`"picker.display"`).
 Unknown keys produce a startup warning rather than an error —
 the editor still launches.
 
@@ -232,7 +234,7 @@ rest of the session and is *not* persisted to TOML.
 ```vim
 :set wrap
 :set tabstop=4
-:set hover.display=active-pane
+:set picker.display=popup
 ```
 
 ### Programmable logic: `init.rs`

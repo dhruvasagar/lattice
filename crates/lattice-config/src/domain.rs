@@ -13,59 +13,9 @@
 
 use lattice_core::FoldMethod;
 use lattice_core::IndentMethod;
-use lattice_core::ui::display::BufferDisplayPreference;
 use lattice_core::{AutoWrap, ProviderChain};
 
 use crate::option_type::{EnumeratedValue, OptionType};
-
-impl OptionType for BufferDisplayPreference {
-    fn parse(s: &str) -> Result<Self, String> {
-        BufferDisplayPreference::parse_label(s)
-    }
-
-    fn format(&self) -> String {
-        self.label().to_string()
-    }
-
-    fn type_label() -> &'static str {
-        "display-preference"
-    }
-
-    fn enumerate() -> Option<Vec<&'static str>> {
-        Some(vec![
-            "default",
-            "popup-centered",
-            "popup-cursor",
-            "floating-cursor",
-            "active-pane",
-            "split-h",
-            "split-v",
-        ])
-    }
-
-    /// TC.1: closed — `parse` accepts these forms and nothing else, so
-    /// the schema is an `enum` and `:customize` can offer a picker.
-    fn enumerate_is_exhaustive() -> bool {
-        true
-    }
-
-    fn enumerate_with_docs() -> Option<Vec<EnumeratedValue>> {
-        // Slice `3c.unify.option-docs-builtin`: per-value
-        // marginalia pulled from the variant's own `doc()`
-        // accessor in `lattice-core`. Adding a new variant
-        // requires extending `label` / `doc` / `all` together;
-        // this method picks the docs up automatically.
-        Some(
-            BufferDisplayPreference::all()
-                .iter()
-                .map(|v| EnumeratedValue {
-                    form: v.label(),
-                    doc: v.doc(),
-                })
-                .collect(),
-        )
-    }
-}
 
 impl OptionType for FoldMethod {
     fn parse(s: &str) -> Result<Self, String> {

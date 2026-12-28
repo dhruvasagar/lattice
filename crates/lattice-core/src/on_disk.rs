@@ -57,12 +57,19 @@ impl OnDiskFingerprint {
     /// must never break a load or a save (paramount: never panic on the
     /// hot path; recover + lean on the content hash).
     pub fn from_path_and_text(path: &Path, text: &str) -> Self {
-        let meta = std::fs::metadata(path).ok();
-        let mtime = meta.as_ref().and_then(|m| m.modified().ok());
-        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        Self::from_metadata_and_text(std::fs::metadata(path).ok().as_ref(), text)
+    }
+
+    /// [`Self::from_path_and_text`] with the metadata taken already. A read
+    /// stats the file BEFORE reading it: a write landing between the two
+    /// then pairs the new text with the old `(mtime, size)`, which the
+    /// pre-gate sees as changed and reads again. Stat after, and the old
+    /// text would pair with the new stat, and the pre-gate would wave the
+    /// write through as nothing.
+    pub fn from_metadata_and_text(meta: Option<&std::fs::Metadata>, text: &str) -> Self {
         Self {
-            mtime,
-            size,
+            mtime: meta.and_then(|m| m.modified().ok()),
+            size: meta.map(|m| m.len()).unwrap_or(0),
             content_hash: hash_text(text),
         }
     }

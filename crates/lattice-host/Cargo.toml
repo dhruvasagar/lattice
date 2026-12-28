@@ -201,6 +201,9 @@ fancy-regex = { workspace = true }
 memchr = { workspace = true }
 
 [dev-dependencies]
+# Integration tests build this crate without `cfg(test)`, so they get
+# `deterministic-open` the way the peers' tests do (`file_open.rs`).
+lattice-host = { path = ".", features = ["deterministic-open"] }
 # IM.7a: `wasm_media_rows.rs` writes real PNGs so the sizing pass has genuine
 # headers to read. Same codec set as `lattice-media`, which is what actually
 # probes them.
@@ -326,6 +329,23 @@ harness = false
 name = "pane_group"
 harness = false
 
+# Applying a 12-pane, 3-tab layout of open buffers: once per layout
+# command, never per keystroke. See `benches/layout_apply.rs`.
+[[bench]]
+name = "layout_apply"
+harness = false
+
+[[bench]]
+name = "placement"
+harness = false
+
+# What an open costs the editor actor once the file is read elsewhere: the
+# read itself, showing a loading buffer, and the fill when the read lands.
+# See `benches/file_open.rs`.
+[[bench]]
+name = "file_open"
+harness = false
+
 # ML.1a-render: modeline build cost stays O(elements). See
 # `benches/modeline.rs`.
 [[bench]]
@@ -385,6 +405,12 @@ system-clipboard = ["dep:arboard"]
 # The completion scenarios attach an in-process language server over a
 # `tokio::io::duplex` pipe, on a runtime of their own.
 peer-conformance = ["tokio/io-util", "tokio/rt-multi-thread"]
+# Test-only: an open waits for its file however long the read takes,
+# instead of showing a loading buffer after `file_open::OPEN_GRACE`. A test
+# that opens a file and reads it at once must not depend on the scheduler.
+# Enabled from `[dev-dependencies]` (this crate's own and the peers'), so it
+# is never in a shipped build.
+deterministic-open = []
 
 [lints]
 workspace = true

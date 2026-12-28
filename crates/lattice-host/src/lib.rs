@@ -66,6 +66,7 @@ pub mod decline;
 pub mod diagnostics_query;
 pub mod dispatch;
 pub mod editor;
+pub(crate) mod layout_query;
 // BC.5: `emacs-keys-mode` moved to `lattice-mode` (a builtin). The host keeps
 // only its keymap-layer push (editor_boot keymap block + dispatch `:set`).
 pub mod visual;
@@ -178,6 +179,8 @@ pub mod keymap_visual;
 // Boot wiring in `editor_boot.rs` calls into the new home directly;
 // the K.2.4 translation pass picks up the `Mode::keymap()`
 // contributions and inserts them into the matcher trie.
+pub mod file_open;
+pub mod layout;
 pub mod lsp_helpers;
 pub mod lsp_request;
 pub mod lsp_watcher;
@@ -196,6 +199,7 @@ pub mod pane_render;
 /// support: compiled only for this crate's tests and for a peer's.
 #[cfg(any(test, feature = "peer-conformance"))]
 pub mod peer_conformance;
+pub mod placement;
 pub mod popup;
 pub mod preview;
 // SI.12: the text ranges active modes tint (snippet placeholders).

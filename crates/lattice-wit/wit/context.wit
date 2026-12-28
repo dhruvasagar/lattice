@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// The structural-**context** producer API (treesitter-context.md, TC.2): the
 /// scopes a pane pins above its text once their own header lines have scrolled
@@ -58,6 +58,7 @@ world context-plugin {
     /// the guest asks — so core never depends on a plugin being alive.
     /// Inert for guests that don't call it.
     import project;
+    import layout;
     export context;
 }
 

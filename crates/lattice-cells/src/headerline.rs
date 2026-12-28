@@ -150,10 +150,7 @@ impl<S: Send + Sync + 'static> SimpleHeaderlineHandle<S> {
     /// Construct a [`HeaderlineProvider`] backed by this handle.  Register the
     /// result with `register_virtual_row_provider`; keep the handle for updates.
     pub fn provider(&self, provider_id: ProviderId) -> HeaderlineProvider {
-        HeaderlineProvider {
-            provider_id,
-            inner: Arc::clone(&self.0) as Arc<dyn Headerline>,
-        }
+        HeaderlineProvider::new(provider_id, Arc::clone(&self.0) as Arc<dyn Headerline>)
     }
 }
 
@@ -167,6 +164,7 @@ impl<S: Send + Sync + 'static> SimpleHeaderlineHandle<S> {
 pub struct HeaderlineProvider {
     provider_id: ProviderId,
     inner: Arc<dyn Headerline>,
+    placeholder: bool,
 }
 
 impl std::fmt::Debug for HeaderlineProvider {
@@ -182,7 +180,50 @@ impl HeaderlineProvider {
     /// Wrap any [`Headerline`] impl directly (e.g. when the mode implements
     /// the trait on its own existing state struct).
     pub fn new(provider_id: ProviderId, inner: Arc<dyn Headerline>) -> Self {
-        Self { provider_id, inner }
+        Self {
+            provider_id,
+            inner,
+            placeholder: false,
+        }
+    }
+
+    /// A headerline that stands in until the buffer has one of its own
+    /// ([`VirtualRowProvider::placeholder`]).
+    pub fn placeholder(provider_id: ProviderId, inner: Arc<dyn Headerline>) -> Self {
+        Self {
+            provider_id,
+            inner,
+            placeholder: true,
+        }
+    }
+}
+
+/// A fixed one-line headerline: a diff's review prompt for as long as it is
+/// open, a buffer's loading status. Its text never changes; a new text is a
+/// new provider, often under the same id (`loading x…` becoming `could not
+/// read x…`), so the version is the text's hash: the worker, which caches
+/// by id and version, sees the new text as new.
+#[derive(Debug, Clone)]
+pub struct FixedHeaderline(pub String);
+
+impl Headerline for FixedHeaderline {
+    fn version(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.0.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn render(&self) -> Option<HeaderlineRow> {
+        let cells: Vec<Cell> = self
+            .0
+            .chars()
+            .map(|ch| Cell::with_codepoint(ch as u32))
+            .collect();
+        Some(HeaderlineRow {
+            cells: cells.into(),
+            bg: None,
+        })
     }
 }
 
@@ -193,6 +234,10 @@ impl VirtualRowProvider for HeaderlineProvider {
 
     fn version(&self) -> u64 {
         self.inner.version()
+    }
+
+    fn placeholder(&self) -> bool {
+        self.placeholder
     }
 
     fn collect(&self) -> Vec<VirtualRow> {

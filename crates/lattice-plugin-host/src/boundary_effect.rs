@@ -17,11 +17,12 @@ use crate::WitBoundary;
 use crate::boundary::path_to_wit;
 use crate::lattice::plugin_host::types::{
     AppliedEdit as WitAppliedEdit, ApplyEditPayload as WitApplyEditPayload,
+    ApplyLayoutPayload as WitApplyLayoutPayload,
     CloseSessionDiffsPayload as WitCloseSessionDiffsPayload, ConfirmPayload as WitConfirmPayload,
     DescribeCommandPayload as WitDescribeCommandPayload, DiffsplitPayload as WitDiffsplitPayload,
-    DisplayBufferPayload as WitDisplayBufferPayload, DisplaySource as WitDisplaySource,
-    DisplayTarget as WitDisplayTarget, EchoLevel as WitEchoLevel, EchoPayload as WitEchoPayload,
-    Edit as WitEdit, EditDelta as WitEditDelta, EditKind as WitEditKind, Effect as WitEffect,
+    DisplayBufferPayload as WitDisplayBufferPayload, DisplayContent as WitDisplayContent,
+    EchoLevel as WitEchoLevel, EchoPayload as WitEchoPayload, Edit as WitEdit,
+    EditDelta as WitEditDelta, EditKind as WitEditKind, Effect as WitEffect,
     ExpandSnippetOverPayload as WitExpandSnippetOverPayload, FileAnchor as WitFileAnchor,
     FormOutcome as WitFormOutcome, FormSettledPayload as WitFormSettledPayload,
     LspRequest as WitLspRequest, ModalState as WitModalState,
@@ -36,6 +37,7 @@ use crate::lattice::plugin_host::types::{
     QuitScope as WitQuitScope, Range as WitRange, Register as WitRegister,
     SearchDirection as WitSearchDirection, Selection as WitSelection,
     SelectionSet as WitSelectionSet, SetLspLogLevelPayload as WitSetLspLogLevelPayload,
+    SetPlacementRulesPayload as WitSetPlacementRulesPayload,
     SpawnTerminalPayload as WitSpawnTerminalPayload, SubstitutePayload as WitSubstitutePayload,
     SubstituteScope as WitSubstituteScope, Utf16Pos as WitUtf16Pos, VisualKind as WitVisualKind,
     VisualMode as WitVisualMode, WriteToFilePayload as WitWriteToFilePayload,
@@ -67,6 +69,39 @@ use lattice_protocol::selection::{
     Selection as NativeSelection, SelectionSet as NativeSelectionSet,
     VisualMode as NativeVisualMode,
 };
+
+/// A synthetic buffer across the boundary, as `display-buffer` and a layout
+/// pane both carry one.
+pub(crate) fn synthetic_to_wit(
+    buffer: &lattice_core::ui::display::SyntheticBuffer,
+) -> WitOpenSyntheticBufferPayload {
+    WitOpenSyntheticBufferPayload {
+        name: buffer.name.clone(),
+        mode_id: buffer.mode_id.clone(),
+        content: buffer.content.clone(),
+        cursor: buffer.cursor.map(|p| WitPosition {
+            line: p.line,
+            byte: p.byte,
+        }),
+        activate_minor: buffer.activate_minor.clone(),
+    }
+}
+
+/// [`synthetic_to_wit`]'s inverse.
+pub(crate) fn synthetic_from_wit(
+    payload: WitOpenSyntheticBufferPayload,
+) -> lattice_core::ui::display::SyntheticBuffer {
+    lattice_core::ui::display::SyntheticBuffer {
+        name: payload.name,
+        mode_id: payload.mode_id,
+        content: payload.content,
+        cursor: payload.cursor.map(|p| NativePosition {
+            line: p.line,
+            byte: p.byte,
+        }),
+        activate_minor: payload.activate_minor,
+    }
+}
 
 impl WitBoundary for NativePosition {
     type Wit = WitPosition;
@@ -1157,28 +1192,49 @@ fn effect_to_wit(e: &NativeEffect) -> Result<WitEffect, String> {
                         (host-only oil listing from a registered source)"
                 .to_string());
         }
-        NativeEffect::DisplayBuffer { source, target } => {
-            WitEffect::DisplayBuffer(WitDisplayBufferPayload {
-                source: match source.as_ref() {
-                    lattice_grammar::DisplaySource::File(path) => {
-                        WitDisplaySource::File(path.to_string_lossy().into_owned())
-                    }
-                    lattice_grammar::DisplaySource::Synthetic {
-                        name,
-                        mode_id,
-                        content,
-                        cursor,
-                        activate_minor,
-                    } => WitDisplaySource::Synthetic(WitOpenSyntheticBufferPayload {
-                        name: name.clone(),
-                        mode_id: mode_id.clone(),
-                        content: content.clone(),
-                        cursor: cursor.as_ref().map(NativePosition::to_wit).transpose()?,
-                        activate_minor: activate_minor.clone(),
-                    }),
-                },
-                target: display_target_to_wit(*target),
+        NativeEffect::DisplayBuffer {
+            content,
+            source,
+            placement,
+        } => WitEffect::DisplayBuffer(WitDisplayBufferPayload {
+            content: match content.as_ref() {
+                lattice_core::ui::display::DisplayContent::File(path) => {
+                    WitDisplayContent::File(path.to_string_lossy().into_owned())
+                }
+                lattice_core::ui::display::DisplayContent::Synthetic(buffer) => {
+                    WitDisplayContent::Synthetic(synthetic_to_wit(buffer))
+                }
+            },
+            placement: crate::boundary_layout::placement_to_wit(*placement)?,
+            source: (source.as_str() != PLUGIN_DISPLAY_SOURCE).then(|| source.as_str().to_string()),
+        }),
+        NativeEffect::ApplyLayout {
+            spec,
+            target,
+            if_unchanged,
+        } => WitEffect::ApplyLayout(WitApplyLayoutPayload {
+            tabs: crate::boundary_layout::layout_to_wit(spec)?,
+            target: crate::boundary_layout::apply_target_to_wit(*target),
+            if_unchanged: if_unchanged.map(|v| crate::lattice::plugin_host::types::TabVersion {
+                tab: v.tab.0,
+                shape: v.shape,
+            }),
+        }),
+        NativeEffect::SetPlacementRules { tier, rules, .. } => {
+            WitEffect::SetPlacementRules(WitSetPlacementRulesPayload {
+                tier: crate::boundary_layout::rule_tier_to_wit(tier)?,
+                rules: rules
+                    .iter()
+                    .map(crate::boundary_layout::rule_to_wit)
+                    .collect::<Result<_, _>>()?,
             })
+        }
+        NativeEffect::WithdrawPlacementRules { .. } => {
+            return Err(
+                "Effect::WithdrawPlacementRules is the host's own (a plugin's \
+                        rules go when it unloads)"
+                    .to_string(),
+            );
         }
         NativeEffect::InTarget { .. } => {
             return Err("Effect::InTarget has no WIT mirror yet \
@@ -1541,41 +1597,50 @@ fn effect_from_wit(w: WitEffect) -> Result<NativeEffect, String> {
             activate_minor: p.activate_minor,
         },
         WitEffect::DisplayBuffer(p) => NativeEffect::DisplayBuffer {
-            source: Box::new(match p.source {
-                WitDisplaySource::File(path) => {
-                    lattice_grammar::DisplaySource::File(std::path::PathBuf::from(path))
+            content: Box::new(match p.content {
+                WitDisplayContent::File(path) => {
+                    lattice_core::ui::display::DisplayContent::File(std::path::PathBuf::from(path))
                 }
-                WitDisplaySource::Synthetic(s) => lattice_grammar::DisplaySource::Synthetic {
-                    name: s.name,
-                    mode_id: s.mode_id,
-                    content: s.content,
-                    cursor: s.cursor.map(NativePosition::from_wit).transpose()?,
-                    activate_minor: s.activate_minor,
-                },
+                WitDisplayContent::Synthetic(s) => {
+                    lattice_core::ui::display::DisplayContent::Synthetic(synthetic_from_wit(s))
+                }
             }),
-            target: display_target_from_wit(p.target),
+            source: lattice_core::ui::display::DisplaySource::new(
+                p.source
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| PLUGIN_DISPLAY_SOURCE.to_string()),
+            ),
+            placement: crate::boundary_layout::placement_from_wit(p.placement),
+        },
+        WitEffect::ApplyLayout(p) => NativeEffect::ApplyLayout {
+            spec: Box::new(crate::boundary_layout::layout_from_wit(p.tabs)?),
+            target: crate::boundary_layout::apply_target_from_wit(p.target),
+            if_unchanged: p
+                .if_unchanged
+                .map(|v| lattice_core::ui::layout::TabVersion {
+                    tab: lattice_core::ui::tab::TabId(v.tab),
+                    shape: v.shape,
+                }),
+        },
+        // The publisher is left for the effect authorizer to set to the
+        // plugin's own id; a guest does not say whose rules these are.
+        WitEffect::SetPlacementRules(p) => NativeEffect::SetPlacementRules {
+            publisher: String::new(),
+            tier: crate::boundary_layout::rule_tier_from_wit(p.tier)?,
+            rules: p
+                .rules
+                .into_iter()
+                .map(crate::boundary_layout::rule_from_wit)
+                .collect(),
         },
     })
 }
 
-/// `display-buffer`'s target across the boundary.
-fn display_target_to_wit(t: lattice_core::ui::pane::DisplayTarget) -> WitDisplayTarget {
-    use lattice_core::ui::pane::DisplayTarget as N;
-    match t {
-        N::Split => WitDisplayTarget::Split,
-        N::VSplit => WitDisplayTarget::Vsplit,
-        N::Tab => WitDisplayTarget::Tab,
-    }
-}
-
-fn display_target_from_wit(t: WitDisplayTarget) -> lattice_core::ui::pane::DisplayTarget {
-    use lattice_core::ui::pane::DisplayTarget as N;
-    match t {
-        WitDisplayTarget::Split => N::Split,
-        WitDisplayTarget::Vsplit => N::VSplit,
-        WitDisplayTarget::Tab => N::Tab,
-    }
-}
+/// The [`DisplaySource`](lattice_core::ui::display::DisplaySource) id of a
+/// display request that names none: placement rules see all such output, from
+/// every plugin, as one source.
+pub const PLUGIN_DISPLAY_SOURCE: &str = "plugin";
 
 /// RF.3b: the code-action kind family across the boundary.
 fn code_action_kind_to_wit(
@@ -1706,40 +1771,186 @@ mod tests {
     /// `display-buffer` crosses both ways with every field, for either source.
     #[test]
     fn display_buffer_crosses_the_boundary_in_both_directions() {
-        use lattice_core::ui::pane::DisplayTarget;
-        use lattice_grammar::DisplaySource;
-        for (source, target) in [
+        use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+        use lattice_core::ui::pane::SplitOrientation;
+        for (content, placement) in [
             (
-                DisplaySource::File(std::path::PathBuf::from("/notes/plan.html")),
-                DisplayTarget::VSplit,
+                DisplayContent::File(std::path::PathBuf::from("/notes/plan.html")),
+                Placement::Split {
+                    orientation: SplitOrientation::Vertical,
+                },
             ),
             (
-                DisplaySource::Synthetic {
+                DisplayContent::Synthetic(lattice_core::ui::display::SyntheticBuffer {
                     name: "*Org HTML Export*".to_string(),
                     mode_id: "html-mode".to_string(),
                     content: Some("<p>hi</p>".to_string()),
                     cursor: Some(NativePosition { line: 0, byte: 3 }),
                     activate_minor: Some("org-export-html-output-mode".to_string()),
+                }),
+                Placement::Tab,
+            ),
+            (
+                DisplayContent::File(std::path::PathBuf::from("/notes/plan.html")),
+                Placement::Split {
+                    orientation: SplitOrientation::Horizontal,
                 },
-                DisplayTarget::Tab,
+            ),
+            (
+                DisplayContent::File(std::path::PathBuf::from("/notes/plan.html")),
+                Placement::Side {
+                    edge: lattice_core::ui::display::Edge::Right,
+                    size: Some(lattice_core::ui::layout::Size::Cells(40)),
+                },
+            ),
+            (
+                DisplayContent::File(std::path::PathBuf::from("/notes/plan.html")),
+                Placement::ActivePane,
             ),
         ] {
             let native = NativeEffect::DisplayBuffer {
-                source: Box::new(source.clone()),
-                target,
+                content: Box::new(content.clone()),
+                source: DisplaySource::new(PLUGIN_DISPLAY_SOURCE),
+                placement,
             };
-            let back = effect_from_wit(effect_to_wit(&native).unwrap()).unwrap();
-            match back {
+            match effect_from_wit(effect_to_wit(&native).unwrap()).unwrap() {
                 NativeEffect::DisplayBuffer {
+                    content: c,
                     source: s,
-                    target: t,
+                    placement: p,
                 } => {
-                    assert_eq!(*s, source);
-                    assert_eq!(t, target);
+                    assert_eq!(*c, content);
+                    assert_eq!(s.as_str(), PLUGIN_DISPLAY_SOURCE);
+                    assert_eq!(p, placement);
                 }
                 other => panic!("expected DisplayBuffer, got {other:?}"),
             }
         }
+    }
+
+    /// A source the plugin names reaches the rules as it wrote it; an empty
+    /// one is the shared `plugin` source.
+    #[test]
+    fn a_display_source_crosses_as_named() {
+        use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+        let native = NativeEffect::DisplayBuffer {
+            content: Box::new(DisplayContent::File("/notes/plan.html".into())),
+            source: DisplaySource::new("org.export"),
+            placement: Placement::Tab,
+        };
+        let WitEffect::DisplayBuffer(mut wit) = effect_to_wit(&native).unwrap() else {
+            panic!("not a display-buffer");
+        };
+        assert_eq!(wit.source.as_deref(), Some("org.export"));
+        wit.source = Some("  ".into());
+        let NativeEffect::DisplayBuffer { source, .. } =
+            effect_from_wit(WitEffect::DisplayBuffer(wit)).unwrap()
+        else {
+            panic!("not a display-buffer");
+        };
+        assert_eq!(source.as_str(), PLUGIN_DISPLAY_SOURCE);
+    }
+
+    #[test]
+    fn apply_layout_crosses_the_boundary_in_both_directions() {
+        use lattice_core::ui::layout::{
+            ApplyTarget, LayoutSpec, NodeSpec, PaneContent, PaneSpec, SizedNode, TabSpec,
+        };
+        let spec = LayoutSpec {
+            tabs: vec![TabSpec {
+                label: Some("main".into()),
+                root: NodeSpec::Split {
+                    orientation: lattice_core::ui::pane::SplitOrientation::Horizontal,
+                    children: vec![
+                        SizedNode {
+                            size: Some(lattice_core::ui::layout::Size::Fraction(0.6)),
+                            node: NodeSpec::Pane(PaneSpec::new(PaneContent::Empty)),
+                        },
+                        SizedNode {
+                            size: None,
+                            node: NodeSpec::Pane(PaneSpec::new(PaneContent::Command(
+                                "terminal".into(),
+                            ))),
+                        },
+                    ],
+                },
+            }],
+        };
+        let version = lattice_core::ui::layout::TabVersion {
+            tab: lattice_core::ui::tab::TabId(4),
+            shape: 9,
+        };
+        let native = NativeEffect::ApplyLayout {
+            spec: Box::new(spec.clone()),
+            target: ApplyTarget::NewTab,
+            if_unchanged: Some(version),
+        };
+        match effect_from_wit(effect_to_wit(&native).unwrap()).unwrap() {
+            NativeEffect::ApplyLayout {
+                spec: s,
+                target,
+                if_unchanged,
+            } => {
+                assert_eq!(*s, spec);
+                assert_eq!(target, ApplyTarget::NewTab);
+                assert_eq!(if_unchanged, Some(version));
+            }
+            other => panic!("expected ApplyLayout, got {other:?}"),
+        }
+    }
+
+    /// A rule set crosses without a publisher, which the authorizer sets;
+    /// withdrawing one is the host's own and never crosses.
+    #[test]
+    fn placement_rules_cross_and_withdrawing_them_does_not() {
+        use lattice_core::ui::display::{Placement, PlacementRule, RuleMatch, RuleTier};
+        let rules = vec![PlacementRule {
+            matches: RuleMatch {
+                source: Some("terminal".into()),
+                ..RuleMatch::default()
+            },
+            place: Placement::Tab,
+            focus: None,
+            reuse: false,
+        }];
+        let root = std::env::temp_dir().join("repo");
+        let native = NativeEffect::SetPlacementRules {
+            publisher: "layout".into(),
+            tier: RuleTier::Project(root.clone()),
+            rules: rules.clone(),
+        };
+        let back = effect_from_wit(effect_to_wit(&native).unwrap()).unwrap();
+        assert!(
+            matches!(
+                &back,
+                NativeEffect::SetPlacementRules {
+                    publisher,
+                    tier: RuleTier::Project(crossed_root),
+                    rules: crossed,
+                } if publisher.is_empty() && *crossed == rules && *crossed_root == root
+            ),
+            "the rules cross, and the guest does not say whose they are: {back:?}"
+        );
+        assert!(
+            effect_to_wit(&NativeEffect::WithdrawPlacementRules {
+                publisher: "layout".into()
+            })
+            .is_err()
+        );
+    }
+
+    /// The overlays are the host's own; a placement the WIT cannot carry is
+    /// refused on the way out, never sent as some other placement.
+    #[test]
+    fn a_placement_the_wit_cannot_name_is_refused() {
+        use lattice_core::ui::display::{DisplayContent, DisplaySource, Placement};
+        let native = NativeEffect::DisplayBuffer {
+            content: Box::new(DisplayContent::File("/notes/plan.html".into())),
+            source: DisplaySource::new(PLUGIN_DISPLAY_SOURCE),
+            placement: Placement::Popup(Default::default()),
+        };
+        let err = effect_to_wit(&native).unwrap_err();
+        assert!(err.contains("no WIT mirror"), "{err}");
     }
 
     #[test]

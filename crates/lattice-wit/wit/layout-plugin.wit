@@ -1,0 +1,49 @@
+package lattice:plugin-host@0.12.0;
+
+/// The `layout` bundled plugin's world.
+///
+/// Arranges a tab's panes: presets that re-tile the panes a tab has, layout
+/// files, and cycling through them. Design: `docs/dev/architecture/layout.md`.
+///
+/// The seams, and why each is here:
+///   - **grammar**: the `:layout*` ex-commands, whose effects (an
+///     `apply-layout`) are returned rather than posted. `apply-ex-command`
+///     takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so
+///     `buffer` and `tree-sitter` are imported for the signature; the plugin
+///     reads the document only to check a held pane's text.
+///   - **layout**: `snapshot`, the tabs and panes a preset re-tiles.
+///   - **modes / config / help**: `layout-mode`, which owns the commands'
+///     key, the `layout.*` options, and `:help layout`.
+///   - **host-services / project**: reading layout files (`config-dir`,
+///     `list-dir`, `read-file`), and the active buffer's project for its
+///     `.lattice/layouts`. No `logging`: the plugin's commands run on the
+///     synchronous grammar linker, which does not carry it.
+///   - **picker-registry / picker-source**: the `layouts` picker a bare
+///     `:layout` opens, over the presets and the layout files.
+world layout-plugin {
+    use types.{event};
+    use events.{wake-id};
+
+    import grammar;
+    import buffer;
+    import tree-sitter;
+    import layout;
+    import modes;
+    import config;
+    import help;
+    import host-services;
+    import project;
+    import picker-registry;
+    import events;
+
+    export register-grammar: func();
+    export grammar-callbacks;
+    export register-modes: func();
+    export register-options: func();
+    export register-help-topics: func();
+    export register-picker-sources: func();
+    export picker-source;
+    export register-events: func();
+    export on-event: func(handler: u32, ev: event);
+    export on-wake: func(id: wake-id);
+}

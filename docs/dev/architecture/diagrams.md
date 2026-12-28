@@ -282,9 +282,9 @@ Source crates own their events:
    App::drain_pending_hover:
         ├── try_recv from rx
         ├── compose markdown body
-        ├── App::do_open_hover (display_buffer with Hover category)
-        │     → resolves to FloatingPopup(CursorAnchored) by
-        │        default (or `hover.display` typed option)
+        ├── App::do_open_hover (Editor::display, source `hover`)
+        │     → floats at the cursor by the host's default rule
+        │        (or wherever a user's placement rule says)
         ▼
    render frame paints the popup
 ```

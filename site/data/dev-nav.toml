@@ -249,6 +249,8 @@ docs = [
   "architecture/pane-groups",
   "architecture/pane-buffer-history",
   "architecture/pane-zoom",
+  "architecture/layout",
+  "architecture/async-open",
   "architecture/focused-surface",
 ]
 

@@ -972,32 +972,17 @@ impl GpuiApp {
             RendererSignal::LspConfigChanged(server_id) => {
                 self.mutate_editor(move |e| e.fan_out_did_change_configuration(&server_id));
             }
-            // 5.7.B.10: surface the help content as a centered
-            // popup overlay. Renderer-side state is just
-            // `popup_content`; the binary's render reads the
-            // field each frame and draws the overlay when
-            // `Some`. The user dismisses with `Esc` (binary-
-            // side pre-empt before chord dispatch). Future
-            // refinement: resolve the request's `category` to a
-            // typed `BufferDisplay` preference (popup vs
-            // active-pane vs split) -- today's GPUI peer only
-            // implements the popup surface, so every category
-            // collapses to a popup overlay.
+            // A host-side producer wants output shown where the host
+            // chooses. The host places it by the placement rules (a popup,
+            // a pane, a tab), so the popup and pane state land on the
+            // editor and this peer renders them from the published state,
+            // as the TUI does.
             RendererSignal::DisplayBuffer(req) => {
-                // Phase 5.8.AE: route through host's display_buffer
-                // so the popup state lands on `editor.popup_buffer`.
-                // The binary's render reads `editor.popup_buffer` +
-                // `editor.popup_help()` instead of the now-retired
-                // `popup_content` field — keeping the popup state
-                // unified across both peers.
-                let lattice_host::dispatch::DisplayBufferRequest { content, category } = *req;
                 tracing::debug!(
-                    category = ?category,
-                    title = %content.buffer.title,
-                    "DisplayBuffer signal: routing through editor.display_buffer"
+                    source = req.source.as_str(),
+                    "DisplayBuffer signal: routing through editor.display"
                 );
-                let (_id, mode_signals) =
-                    self.mutate_editor_with(move |e| e.display_buffer(content, category));
+                let mode_signals = self.mutate_editor_with(move |e| e.display(*req));
                 // The cascade from activating the displayed buffer's
                 // modes. These were logged and dropped; a mode whose
                 // activation changes the theme or an LSP setting then
@@ -1424,8 +1409,8 @@ impl GpuiApp {
         }
 
         // The host already ran `handle_effect` on each of these; what is left
-        // is the renderer-coupled half (`OpenBuffer` → `do_edit`,
-        // `QuitEditor` → `do_quit`, …). Effects before signals, so a signal
+        // is the renderer-coupled half (`QuitEditor` → `do_quit`, a picker
+        // or a prompt opening, …). Effects before signals, so a signal
         // handler (a theme rebuild) observes the final state.
         for effect in outcome.effects.iter().cloned() {
             self.apply_effect_gpui(effect);
@@ -1486,15 +1471,11 @@ impl GpuiApp {
 
     /// Renderer-coupled effect handler for the GPUI peer.
     ///
-    /// Phase 5.8.AC.1: mirrors the role of TUI's
-    /// `App::apply_effect_app_arms`. For ex-effects whose
-    /// renderer-coupled tail lives host-side today
-    /// (`OpenBuffer`, `QuitEditor`, `OpenBufferPicker`), call
-    /// the host method and fan signals through the existing
-    /// `RendererSignal` handler. For the rest (file-tree, oil,
-    /// hover, picker open, LSP requests, diagnostics navigation),
-    /// log a one-line trace + continue; those light up as the
-    /// matching host methods land in subsequent slices.
+    /// The role of the TUI's `App::apply_effect_app_arms`: the renderer's
+    /// half of an effect the host has already run `handle_effect` on. Most
+    /// arms call a host method (`do_quit`, `do_open_buffer_picker`) and fan
+    /// its signals through `handle_renderer_signal`; an effect the host
+    /// finishes alone, the opens of a buffer among them, is a no-op here.
     fn apply_effect_gpui(&mut self, effect: lattice_grammar::Effect) {
         use lattice_grammar::Effect;
         match effect {
@@ -1631,44 +1612,6 @@ impl GpuiApp {
             Effect::QuitEditor { force, scope } => {
                 self.mutate_editor(move |e| e.do_quit(force, scope))
             }
-            Effect::OpenBuffer { path, force } => self.apply_open_buffer(path, force),
-            // M.10.3 bug fix (2026-06-03): atomic open-and-position.
-            // GPUI parity with TUI per [[feedback_tui_gpui_parity]].
-            // CD.2: the same host body as the TUI peer — seed, minor, and
-            // position-with-reveal. One method is what keeps the peers from
-            // drifting, which is how the reveal came to be missing from both.
-            Effect::OpenBufferAt {
-                path,
-                position,
-                force,
-                content,
-                activate_minor,
-            } => {
-                let outcome = self.mutate_editor_with(move |e| {
-                    e.open_buffer_at(
-                        path,
-                        position,
-                        force,
-                        content.as_deref(),
-                        activate_minor.as_deref(),
-                    )
-                });
-                self.handle_do_edit_outcome(outcome);
-            }
-            // LM.0: open in a target pane — GPUI parity with the TUI peer
-            // ([[feedback_tui_gpui_parity]]). Same host body as OpenBufferAt,
-            // preceded by the picker-accept split sequence.
-            Effect::OpenInTarget {
-                path,
-                position,
-                target,
-            } => {
-                let outcome = self.mutate_editor_with(move |e| {
-                    e.prepare_open_target_pane(target);
-                    e.open_buffer_at(path, position, false, None, None)
-                });
-                self.handle_do_edit_outcome(outcome);
-            }
             // I3/BC.8c follow-up: `SaveBuffer` is now HOST-applied in
             // `Editor::handle_effect` (reuses `do_write`; works on the
             // off-keystroke inbound tick path) — the peer arm is retired to the
@@ -1716,12 +1659,6 @@ impl GpuiApp {
             Effect::LspSupertypes => self.mutate_editor(|e| e.do_lsp_type_hierarchy_request(false)),
             Effect::LspSubtypes => self.mutate_editor(|e| e.do_lsp_type_hierarchy_request(true)),
             Effect::LspMoniker => self.mutate_editor(|e| e.do_lsp_moniker_request()),
-            Effect::OpenLspLog { server_id } => {
-                self.mutate_editor(move |e| e.do_open_lsp_log(server_id.as_deref()));
-            }
-            Effect::OpenAiLog { session } => {
-                self.mutate_editor(move |e| e.do_open_ai_log(session.as_deref()));
-            }
             Effect::ExportPluginApi { format } => {
                 self.mutate_editor(move |e| e.do_export_plugin_api(format.as_deref()));
             }
@@ -1730,10 +1667,23 @@ impl GpuiApp {
             Effect::OpenSyntheticBuffer { .. }
             | Effect::OpenSyntheticBufferAt { .. }
             | Effect::ReloadConfig
-            | Effect::DisplayBuffer { .. } => {}
-            Effect::OpenLspTraceLog { server_id } => {
-                self.mutate_editor(move |e| e.do_open_lsp_trace_log(server_id.as_deref()));
-            }
+            | Effect::DisplayBuffer { .. }
+            | Effect::ApplyLayout { .. }
+            | Effect::SetPlacementRules { .. }
+            | Effect::WithdrawPlacementRules { .. }
+            // Host-applied in `handle_effect`, in effect order, so each lands
+            // in the pane focused when it is applied.
+            | Effect::OpenBuffer { .. }
+            | Effect::OpenBufferAt { .. }
+            | Effect::OpenInTarget { .. }
+            | Effect::OpenMessages
+            | Effect::OpenFileTree { .. }
+            | Effect::OpenOil { .. }
+            | Effect::OpenHelpTopic { .. }
+            | Effect::OpenLspLog { .. }
+            | Effect::OpenLspTraceLog { .. }
+            | Effect::OpenAiLog { .. }
+            | Effect::Tutor { .. } => {}
             Effect::ToggleLspTrace { server_id } => {
                 self.mutate_editor(move |e| e.do_toggle_lsp_trace(&server_id));
             }
@@ -1759,13 +1709,6 @@ impl GpuiApp {
             }
             // Phase 5.8.AD.5: describe / hover / tutor / customize
             // entries now host-resident.
-            Effect::OpenHelpTopic { topic } => {
-                let signals =
-                    self.mutate_editor_with(move |e| e.do_open_help_topic(topic.as_deref()));
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
             Effect::OpenHover { markdown } => {
                 let signals = self.mutate_editor_with(move |e| e.do_open_hover(&markdown));
                 for s in signals {
@@ -1817,22 +1760,8 @@ impl GpuiApp {
                     e.open_popup_named(&name, &mode_id, placement, focus);
                 });
             }
-            Effect::Tutor { lesson } => {
-                let signals = self.mutate_editor_with(move |e| e.do_tutor(lesson));
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
             Effect::OpenBufferPicker => {
                 let signals = self.mutate_editor_with(|e| e.do_open_buffer_picker());
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
-            // Phase 5.8.AF.3: `:messages` activates the
-            // `*messages*` Document buffer host-side.
-            Effect::OpenMessages => {
-                let signals = self.mutate_editor_with(|e| e.do_open_messages());
                 for s in signals {
                     self.handle_renderer_signal(s);
                 }
@@ -1935,20 +1864,6 @@ impl GpuiApp {
                     self.handle_renderer_signal(s);
                 }
             }
-            // Phase 5.8.AD.1: oil + file-tree migrated host-side
-            // so `:e .` / `:Oil` / `:Tree` work in GPUI.
-            Effect::OpenOil { dir } => {
-                let signals = self.mutate_editor_with(move |e| e.do_open_oil(dir));
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
-            Effect::OpenFileTree { root } => {
-                let signals = self.mutate_editor_with(move |e| e.do_open_file_tree(root));
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
             // LM.2: in-place re-list / toggle — GPUI parity with the TUI
             // peer ([[feedback_tui_gpui_parity]]). Peer-applied like OpenOil.
             Effect::OilNavigate { view, dir, focus } => {
@@ -1996,28 +1911,12 @@ impl GpuiApp {
         self.handle_do_edit_outcome(outcome);
     }
 
-    /// Route a host `DoEditOutcome` through the peer's follow-ups — shared by
-    /// `:e` and `Effect::OpenBufferAt`, as in the TUI peer.
+    /// Fan an open's outcome, as `Editor::finish_do_edit` turns it into
+    /// signals, through the renderer: for a file the OS asked to open.
     fn handle_do_edit_outcome(&mut self, outcome: lattice_host::dispatch::DoEditOutcome) {
-        use lattice_host::dispatch::DoEditOutcome;
-        match outcome {
-            DoEditOutcome::NoFileName | DoEditOutcome::Failed | DoEditOutcome::NotText(_) => {}
-            DoEditOutcome::Directory(dir) => {
-                // Phase 5.8.AD.1: oil is now host-side; route the
-                // directory `:e` through the same path the TUI peer
-                // uses.
-                let signals = self.mutate_editor_with(move |e| e.do_open_oil(Some(dir)));
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
-            DoEditOutcome::Reloaded(signals)
-            | DoEditOutcome::Activated(signals)
-            | DoEditOutcome::Opened(signals) => {
-                for s in signals {
-                    self.handle_renderer_signal(s);
-                }
-            }
+        let signals = self.mutate_editor_with(move |e| e.finish_do_edit(outcome));
+        for s in signals {
+            self.handle_renderer_signal(s);
         }
     }
 }
@@ -2342,10 +2241,10 @@ mod tests {
         assert!(!app.esc_dismisses_popup(), "no popup, nothing to dismiss");
 
         app.handle_renderer_signal(RendererSignal::DisplayBuffer(Box::new(
-            lattice_host::dispatch::DisplayBufferRequest {
-                content: lattice_help::HelpContent::from_lines("hover", vec!["text".to_string()]),
-                category: lattice_core::ui::display::BufferDisplayCategory::Hover,
-            },
+            lattice_host::placement::DisplayRequest::help(
+                lattice_help::HelpContent::from_lines("hover", vec!["text".to_string()]),
+                lattice_host::placement::source::HOVER,
+            ),
         )));
         assert!(app.render_state.load().popup.is_open(), "test premise");
         assert!(

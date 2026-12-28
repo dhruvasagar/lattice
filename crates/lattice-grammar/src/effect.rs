@@ -289,11 +289,11 @@ pub enum LspRequest {
 /// command id because a plugin cannot hold a host id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandRef {
-    /// A registered command name; an action is dispatched with `args`, any
-    /// other registered command with `args` parsed as its arguments. A name
-    /// that is not registered (an alias, `w`) runs as an ex line — for native
-    /// callers only: a plugin's name must be registered, and open to plugins
-    /// (OB.3a).
+    /// A command name, resolved as `CommandRegistry::resolve` does (an ex
+    /// alias such as `w` included); an action is dispatched with `args`, any
+    /// other command with `args` parsed as its arguments. A name that
+    /// resolves to nothing runs as an ex line, for native callers only: a
+    /// plugin's name must resolve, to a command open to plugins.
     pub id: String,
     /// The command's arguments.
     pub args: crate::Args,
@@ -441,28 +441,6 @@ impl FileAnchor {
             FileAnchor::Whole => 0,
         }
     }
-}
-
-/// What [`Effect::DisplayBuffer`] shows.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DisplaySource {
-    /// A file, opened as `:e` opens it (or found, when already open).
-    File(PathBuf),
-    /// A named synthetic buffer, with [`Effect::OpenSyntheticBuffer`]'s
-    /// fields and meaning: `content` seeds a fresh buffer only, `cursor`
-    /// places a fresh buffer's caret, and `activate_minor` joins the major.
-    Synthetic {
-        /// Buffer name; an existing buffer of that name is shown, not made.
-        name: String,
-        /// Major mode id; must be registered at boot. Also rule 2's key.
-        mode_id: String,
-        /// Seed text for a fresh buffer.
-        content: Option<String>,
-        /// Where a fresh buffer's caret starts.
-        cursor: Option<lattice_protocol::position::Position>,
-        /// A minor activated beside the major.
-        activate_minor: Option<String>,
-    },
 }
 
 /// What a command asks the host to do. See the [module docs](self) for
@@ -1027,9 +1005,9 @@ pub enum Effect {
     /// L4b (lsp-architecture.md §15): show a cursor-anchored popup with
     /// the pre-formatted diagnostic lines for the cursor's line. The
     /// owning mode (`lsp-diagnostics-mode`) formats `lines` in its
-    /// `gl` handler; the host renders them through the hover popup
-    /// pipeline (`HelpContent` → `DisplayBufferRequest`,
-    /// `PopupPlacement::CursorAnchored`). Empty `lines` → host echoes
+    /// `gl` handler; the host shows them as help content under the
+    /// `diagnostics.line` placement source, which floats at the cursor
+    /// by default. Empty `lines` → host echoes
     /// "no diagnostics on line" instead of an empty popup. Each line is
     /// `(text, severity_rank)` where rank is Error = 0 … Hint = 3
     /// (matching `lattice_lsp`'s severity_rank); the host colours each
@@ -1604,34 +1582,76 @@ pub enum Effect {
         /// reason — the interesting behaviour rides a general-purpose major.
         activate_minor: Option<String>,
     },
-    /// Show a buffer in a pane **other than the active one, leaving focus
-    /// where it is**: emacs's `display-buffer`, where the opens are
-    /// `switch-to-buffer`.
+    /// Show a buffer **without moving focus to it**: emacs's
+    /// `display-buffer`, where the opens are `switch-to-buffer`.
     ///
     /// For output that lands while the user works somewhere else: an LLM
     /// answer about the code under the caret, or an export finishing seconds
-    /// after its chord. A window that moves under the keys loses them. The
-    /// pane is chosen, in order:
+    /// after its chord. A window that moves under the keys loses them.
     ///
-    /// 1. any pane already showing the buffer, the active one included, in
-    ///    this tab or another, left as it is;
-    /// 2. for a synthetic source, a non-active pane in this tab whose
-    ///    buffer's major is the source's `mode_id`, reused, so a second
-    ///    answer replaces the first instead of adding a split per request;
-    /// 3. otherwise a new pane at `target`.
+    /// It is a host-chosen open, so it is placed as every one is
+    /// (`Editor::display`): a pane already showing the buffer, in any tab, is
+    /// left as it is; else the first placement rule matching `source` and the
+    /// buffer places it; else `placement`. A synthetic buffer placed in a new
+    /// pane reuses a non-active pane of this tab whose major is its own, so a
+    /// second answer replaces the first instead of adding a split per
+    /// request.
     ///
-    /// The buffer is opened in that pane through the ordinary open (modes,
-    /// autoread and language servers as for any open), then focus returns
-    /// to the pane and tab it was in, within one application, so nothing is
-    /// drawn in between. A file that cannot be opened leaves the layout as it
-    /// was. Host-applied: posts drain host-side, where peer arms never run.
+    /// The buffer is opened through the ordinary open (modes, autoread and
+    /// language servers as for any open), then focus returns to the pane and
+    /// tab it was in, within one application, so nothing is drawn in between.
+    /// A file that cannot be opened leaves the layout as it was. Host-applied:
+    /// posts drain host-side, where peer arms never run.
     DisplayBuffer {
-        /// What to show. Boxed: a synthetic source carries five fields, and
+        /// What to show. Boxed: a synthetic buffer carries five fields, and
         /// inline it would make this the largest variant and every `Effect`
         /// the size of it.
-        source: Box<DisplaySource>,
-        /// Where, when rule 3 applies.
-        target: lattice_core::ui::pane::DisplayTarget,
+        content: Box<lattice_core::ui::display::DisplayContent>,
+        /// What kind of output it is, for placement rules to match on.
+        source: lattice_core::ui::display::DisplaySource,
+        /// Where, when no pane shows it and no rule places it.
+        placement: lattice_core::ui::display::Placement,
+    },
+    /// Replace the current tab's panes, or open new tabs, with a layout, in
+    /// one publish (`Editor::apply_layout`). A spec that does not validate is
+    /// refused whole and echoed; a pane whose content cannot be shown gets an
+    /// empty buffer and is reported, the rest applying regardless. Each
+    /// `Command` pane's command runs in that pane after the layout is built.
+    /// Host-applied, so a `Many` that applies and then acts runs in order.
+    ApplyLayout {
+        /// The layout. Boxed: a tree of panes is far larger than the other
+        /// variants.
+        spec: Box<lattice_core::ui::layout::LayoutSpec>,
+        /// Where its tabs go.
+        target: lattice_core::ui::layout::ApplyTarget,
+        /// Apply only over the current tab as this version: set by a layout
+        /// computed from a snapshot of it, so one that changed since is
+        /// refused rather than losing the panes the snapshot did not see.
+        if_unchanged: Option<lattice_core::ui::layout::TabVersion>,
+    },
+    /// Publish `publisher`'s placement rules for one tier, replacing the set
+    /// it last published there (`PlacementRules::publish`); an empty list
+    /// leaves it none in that tier. A set that does not compile is refused
+    /// whole and echoed, the one before it staying in force. Host-applied:
+    /// rules are matched on the host's open path, never by calling a plugin.
+    SetPlacementRules {
+        /// Whose set this is; for a plugin, its manifest id, set by the
+        /// boundary rather than the guest. A set goes when its publisher
+        /// unloads.
+        publisher: String,
+        /// Which tier it is consulted in.
+        tier: lattice_core::ui::display::RuleTier,
+        /// The rules, in the order they are tried.
+        rules: Vec<lattice_core::ui::display::PlacementRule>,
+    },
+    /// Withdraw every rule set `publisher` published, in every tier but the
+    /// host's. Host-only, with no WIT mirror: the plugin loader sends it
+    /// when a plugin unloads, through the same ordered path as a plugin's
+    /// posted effects, so a reloaded plugin's new rules always land after
+    /// its old ones are gone.
+    WithdrawPlacementRules {
+        /// Whose sets go.
+        publisher: String,
     },
     /// MG.50: [`Effect::OpenSyntheticBuffer`] + cursor placement, in one
     /// step.

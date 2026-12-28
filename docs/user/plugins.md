@@ -19,8 +19,8 @@ already uses internally. A plugin that contributes a picker source, a completion
 source, a motion, or an event hook plugs into the *same* seam the built-in
 feature uses — it is not a second-class bolt-on.
 
-**Six core plugins ship with the editor** — `auto-pair`, `treesitter-context`,
-`project`, `comment`, `lighthouse` and `refactor` — prebuilt, on by default,
+**Seven core plugins ship with the editor** — `auto-pair`, `treesitter-context`,
+`project`, `comment`, `lighthouse`, `refactor` and `layout` — prebuilt, on by default,
 and each with its own `:help` page ([`core-plugins`](help:core-plugins)).
 Others you install yourself; the [plugin
 catalogue](https://dhruvasagar.github.io/lattice/plugins/) lists both kinds.
@@ -439,6 +439,8 @@ are explicit and prefix-scoped:
 |---|---|
 | `fs:read:<path>` / `fs:write:<path>` | Read/write access under a specific path prefix only. `fs:write` also authorises a plugin to **file text into another buffer** — see below. |
 | `fs:read:{<option>\|<default>}` / `fs:write:{…}` | The same, under the path one of the plugin's options is set to — see [Capabilities and your configuration](#capabilities-and-your-configuration). |
+| `fs:read:{project}/<dir>` / `fs:write:{project}/<dir>` | One directory inside **whichever project** a file is in, and nothing else there — see below. |
+| `fs:read:{config}/<dir>` / `fs:write:{config}/<dir>` | One directory inside your lattice config directory (`~/.config/lattice/<dir>`, or under `$XDG_CONFIG_HOME`), never your `init.rs` or `lattice.toml`. |
 | `net:http:<host>` | HTTP to a named host (serviced through a gated host-service, not raw sockets). |
 | `proc:spawn` | Spawn any subprocess — **bundled plugins only**. |
 | `proc:spawn:{<option>:<field>}` / `proc:spawn:{<option>}` | Spawn **only the programs one of the plugin's options lists** — any plugin, see below. |
@@ -490,6 +492,16 @@ the option: *"spawn denied: 'python3' is not in org.babel.languages; add it
 there to allow it."* Listing a program trusts it with whatever it can do —
 listing `sh` lets the plugin run any shell script — so list only what you mean
 the plugin to use.
+
+**A grant can follow the project, too.** `fs:read:{project}/.lattice/layouts`
+lets a plugin read that one directory in each project, and nothing else in it:
+not your sources, not `.lattice/llm.toml`. Which project a file is in is
+decided when the plugin asks, by the same project detection `:project-root`
+reports, and a file in no project is refused. A link out of that directory
+is never followed, so a cloned repository cannot point it at your home
+directory; the same rule refuses a `.lattice` you symlinked elsewhere, so
+copy it into the project instead. `:plugins` shows where the grant reaches in the
+project you are in now.
 
 A plugin's own help page names the options that carry its grants.
 

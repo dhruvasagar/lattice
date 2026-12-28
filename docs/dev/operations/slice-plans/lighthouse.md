@@ -232,8 +232,8 @@ events).
   in place, so an installed directory existing *means* the install finished.
   Scratch names left by an editor exit are swept at startup. 17 tests.
 - `lib.rs` — the adapter, and one decision: **the command does no work.** It
-  validates, publishes a `lighthouse.request` event and opens the buffer; the
-  events instance installs. So a job is started and stepped by one instance
+  validates, defers `<verb> <server>` to its own events instance with
+  `host-services.defer`, and opens the buffer; the events instance installs. So a job is started and stepped by one instance
   (its in-flight table is plain memory), and its `job-finished` is queued
   behind the call that started it. It also keeps WASI file calls off the
   grammar instance, where they cannot be driven — found by the first run of

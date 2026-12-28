@@ -71,7 +71,7 @@ written in Rust.
 | **Writing** | Markdown with readable links and [table editing](https://dhruvasagar.github.io/lattice/docs/editing/table-mode/). [Org-mode](#plugins-org-mode-and-your-own) is a plugin you install in two lines |
 | **Language models** | [Ask about any text, or rewrite it, with a vim operator](#language-models-and-agents), or chat in a buffer. Works with Anthropic, Gemini, or any OpenAI-compatible server, including a local one. Add tools for your project, the web and MCP servers, and review edits as diffs |
 | **AI agents** | [Claude Code](https://dhruvasagar.github.io/lattice/docs/llm/claude-code-mode/) with its edits reviewed as diffs, [opencode](https://dhruvasagar.github.io/lattice/docs/llm/opencode-mode/) in a conversation buffer, and pi in a terminal buffer. Agents can also use your plugins' tools [over MCP](https://dhruvasagar.github.io/lattice/docs/llm/llm-tools-mode/) |
-| **Plugins and config** | Sandboxed [WebAssembly plugins](https://dhruvasagar.github.io/lattice/docs/config/plugins/), six of them [bundled](https://dhruvasagar.github.io/lattice/docs/config/core-plugins/). Settings go in [TOML](https://dhruvasagar.github.io/lattice/docs/config/options/), and anything programmable goes in an [`init.rs`](https://dhruvasagar.github.io/lattice/docs/config/init/). `:reload-config` applies both without a restart |
+| **Plugins and config** | Sandboxed [WebAssembly plugins](https://dhruvasagar.github.io/lattice/docs/config/plugins/), seven of them [bundled](https://dhruvasagar.github.io/lattice/docs/config/core-plugins/). Settings go in [TOML](https://dhruvasagar.github.io/lattice/docs/config/options/), and anything programmable goes in an [`init.rs`](https://dhruvasagar.github.io/lattice/docs/config/init/). `:reload-config` applies both without a restart |
 | **Built-in help** | Every command, option, mode and key [describes itself](https://dhruvasagar.github.io/lattice/docs/start/help/). [Which-key](https://dhruvasagar.github.io/lattice/docs/start/which-key-mode/) shows what can follow a prefix, and `:tutor` teaches by doing |
 | **Two renderers** | A GPU window and a full terminal UI, running the same editor. [21 themes](https://dhruvasagar.github.io/lattice/docs/appearance/themes/) with live preview, mouse support, and ligatures in the window |
 
@@ -194,9 +194,9 @@ out this repository:
 
 ```toml
 [build-dependencies]
-lattice-wit = "0.11"          # the API version your plugin is built for
+lattice-wit = "0.12"          # the API version your plugin is built for
 [dependencies]
-lattice-plugin-sdk = "0.11"   # optional: typed config shapes
+lattice-plugin-sdk = "0.12"   # optional: typed config shapes
 ```
 
 You can share a plugin as source, as a prebuilt release, or both. Source is
@@ -269,7 +269,7 @@ command. The same pages are the editor's own `:help`.
 | [Plugin authoring guide](docs/dev/guides/plugin-authoring.md)                                                            | Toolchain, ABI and versions, the `plugin.toml` manifest, sync vs async seams, the runtime contract. Read first.                                                                            |
 | [Plugin patterns](docs/dev/guides/plugin-patterns.md)                                                                    | Recipes: an operator, an action, a motion, an ex-command, a mode with options, a picker, events, reading the buffer and syntax tree, persistent state. Code quoted from plugins CI builds. |
 | [Plugin-API reference](docs/dev/reference/plugin-api.md) ([site](https://dhruvasagar.github.io/lattice/dev/plugin-api/)) | Generated from the WIT: every world and its entry points, every seam, function signature, type and field, with examples. As JSON: [`plugin-api.json`](docs/dev/reference/plugin-api.json). |
-| [Bundled plugins](plugins/)                                                                                              | `comment`, `auto-pair`, `project`, `treesitter-context`, `lighthouse`, `refactor` — small, complete templates.                                                                                                       |
+| [Bundled plugins](plugins/)                                                                                              | `comment`, `auto-pair`, `project`, `treesitter-context`, `lighthouse`, `refactor`, `layout` — small, complete templates.                                                                   |
 
 **Contributing to the editor**
 

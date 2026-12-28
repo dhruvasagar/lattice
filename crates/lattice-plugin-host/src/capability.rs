@@ -99,6 +99,159 @@ pub struct CapabilityGrant {
     /// Deliberately not an entry in `fs`: that list is also the preopen list,
     /// and the directory is already mounted.
     pub data_dir: Option<PathBuf>,
+    /// The directories `{project}/<dir>` grants reach in each project. Not
+    /// preopened: which project a path is in is known only when the path is
+    /// asked about, so the host-side seams check these per call.
+    pub project_fs: Vec<ProjectFsGrant>,
+    /// What answers "which project is this path in?" for `project_fs`. Set by
+    /// the host when it builds the plugin's store; with none, a project grant
+    /// reaches nothing.
+    pub projects: ProjectRoots,
+}
+
+/// One `{project}/<dir>` grant: `within` is `<dir>`, relative to a root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFsGrant {
+    /// The directory under each project's root the grant reaches.
+    pub within: PathBuf,
+    /// Whether the plugin may mutate there (`fs:write`) or only read.
+    pub write: bool,
+}
+
+/// The editor's project resolver, as a grant carries it. Two are equal when
+/// they are the same resolver, which is all a grant comparison needs: every
+/// store the host builds is handed the one it was booted with.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectRoots(pub Option<lattice_core::ProjectResolverHandle>);
+
+impl PartialEq for ProjectRoots {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ProjectRoots {}
+
+impl ProjectRoots {
+    /// The root of the project `path` is in, canonicalized, or `None` when it
+    /// is in no project (only the working directory stands in for one) or no
+    /// resolver is wired. `path` should already be canonical, so a symlink
+    /// into a project does not borrow that project's grant.
+    pub fn root_of(&self, path: &Path) -> Option<PathBuf> {
+        let project = self.0.as_ref()?.for_path(path);
+        match project.kind {
+            lattice_core::ProjectKind::Pwd => None,
+            lattice_core::ProjectKind::Marker(_) => {
+                Some(std::fs::canonicalize(&project.root).unwrap_or(project.root))
+            }
+        }
+    }
+}
+
+/// `path` with `.` dropped and `..` taken back, without touching the disk.
+fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+impl CapabilityGrant {
+    /// Does a `{project}` grant reach `canonical` (already resolved, symlinks
+    /// followed)? Only `write` grants count when `write` is asked.
+    ///
+    /// The granted directory is `<canonical root>/<within>` as written, NOT
+    /// canonicalized, and that is the security property: the directory is in
+    /// a repository someone else may have written, and following a
+    /// `.lattice/layouts -> ~/.ssh` link would hand the plugin whatever it
+    /// points at. Since `canonical` has no links left, it can only start
+    /// with that directory when every component of it is a real directory.
+    /// The price is that a `.lattice` the user symlinked elsewhere is refused.
+    /// A link to another project's `.lattice/layouts` is followed to that
+    /// project, which is still only a layouts directory.
+    pub fn project_permits(&self, canonical: &Path, write: bool) -> bool {
+        if self.project_fs.is_empty() {
+            return false;
+        }
+        let Some(root) = self.projects.root_of(canonical) else {
+            return false;
+        };
+        self.project_fs
+            .iter()
+            .filter(|g| g.write || !write)
+            .any(|g| canonical.starts_with(root.join(&g.within)))
+    }
+
+    /// Is `spelled`, as the plugin wrote it, inside a project's granted
+    /// directory, while `canonical`, where it really leads, is outside that
+    /// grant's reach?
+    ///
+    /// Such a path went through a link in a directory someone else may have
+    /// written, and every gate refuses it, whatever else the plugin is
+    /// granted. Without this a `.lattice/layouts` committed as a link to
+    /// `~/.config/lattice/layouts` would pass on the plugin's `{config}`
+    /// grant, and a project save would land among the user's own layouts,
+    /// which run their commands without asking. A plugin may still reach any
+    /// granted directory by its own name; it is a project's links that do
+    /// not lend it another grant's reach.
+    pub fn project_link_escapes(&self, spelled: &Path, canonical: &Path, write: bool) -> bool {
+        if self.project_fs.is_empty() {
+            return false;
+        }
+        // A relative path is read against the working directory, as the
+        // gates resolve it; with none to read it against, it is refused.
+        let spelled = if spelled.is_relative() {
+            match std::env::current_dir() {
+                Ok(cwd) => cwd.join(spelled),
+                Err(_) => return true,
+            }
+        } else {
+            spelled.to_path_buf()
+        };
+        let spelled = lexical(&spelled);
+        let in_a_project = self.project_fs.iter().any(|g| {
+            spelled.ancestors().any(|dir| {
+                spelled.starts_with(dir.join(&g.within))
+                    && std::fs::canonicalize(dir).is_ok_and(|real| {
+                        self.projects.root_of(&real).as_deref() == Some(real.as_path())
+                    })
+            })
+        });
+        in_a_project && !self.project_permits(canonical, write)
+    }
+
+    /// Why a `{project}` grant did not reach `path`, for a refusal to name:
+    /// the directory it does reach in that path's project, or that the path
+    /// is in no project. `None` when the plugin has no project grant.
+    pub fn project_refusal(&self, path: &Path) -> Option<String> {
+        let first = self.project_fs.first()?;
+        let canonical = crate::effect_authorizer::resolve_for_compare(path);
+        Some(match self.projects.root_of(&canonical) {
+            Some(root) => format!(
+                "its `{}/{}` grant reaches {} in this project",
+                crate::manifest::PROJECT_TEMPLATE,
+                first.within.display(),
+                lattice_core::home::contract_tilde(&root.join(&first.within))
+            ),
+            None => format!(
+                "its `{}/{}` grant reaches nothing here: the path is in no project",
+                crate::manifest::PROJECT_TEMPLATE,
+                first.within.display()
+            ),
+        })
+    }
 }
 
 impl CapabilityGrant {
@@ -231,6 +384,20 @@ pub fn grant_with(
                     from_default,
                     write,
                 }));
+            }
+            Capability::FsReadConfig(within) | Capability::FsWriteConfig(within) => {
+                if let Some(home) = lattice_config::lattice_home() {
+                    g.fs.push(FsGrant {
+                        prefix: home.join(within),
+                        write: matches!(cap, Capability::FsWriteConfig(_)),
+                    });
+                }
+            }
+            Capability::FsReadProject(within) | Capability::FsWriteProject(within) => {
+                g.project_fs.push(ProjectFsGrant {
+                    within: within.clone(),
+                    write: matches!(cap, Capability::FsWriteProject(_)),
+                });
             }
             Capability::NetHttp(h) => g.net_http.push(h.clone()),
             // OR.1: granted at either tier. The store reaches only the
@@ -557,6 +724,32 @@ mod tests {
                 },
             ]
         );
+        assert!(out.denied.is_empty());
+    }
+
+    /// A `{config}` grant is the directory under the user's lattice
+    /// directory, at either tier; with no config directory, nothing.
+    #[test]
+    fn a_config_grant_reaches_its_directory_under_the_lattice_directory() {
+        let m = manifest(vec![
+            Capability::FsReadConfig(PathBuf::from("layouts")),
+            Capability::FsWriteConfig(PathBuf::from("themes")),
+        ]);
+        let out = grant(&m, TrustTier::UserInstalled);
+        let expected: Vec<FsGrant> = match lattice_config::lattice_home() {
+            Some(home) => vec![
+                FsGrant {
+                    prefix: home.join("layouts"),
+                    write: false,
+                },
+                FsGrant {
+                    prefix: home.join("themes"),
+                    write: true,
+                },
+            ],
+            None => Vec::new(),
+        };
+        assert_eq!(out.grant.fs, expected);
         assert!(out.denied.is_empty());
     }
 

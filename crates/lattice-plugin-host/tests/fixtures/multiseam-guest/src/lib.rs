@@ -227,6 +227,30 @@ impl Guest for Component {
             &spec(),
             53,
         );
+        // List a directory from the sync grammar seam. Args `"<dir>"`; echoes
+        // the file names, `,`-joined, or the host's error text.
+        grammar::register_action(
+            "multiseam-list-dir",
+            "list a directory's files from the sync grammar seam",
+            &spec(),
+            55,
+        );
+        // Defer work from the sync grammar seam. Args `"<payload>"`; echoes
+        // `deferred` or the host's error text.
+        grammar::register_action(
+            "multiseam-defer",
+            "hand work to this plugin's own event handler",
+            &spec(),
+            57,
+        );
+        // Make a directory from the sync grammar seam. Args `"<dir>"`;
+        // echoes `made` or the host's error text.
+        grammar::register_action(
+            "multiseam-make-dir",
+            "make a directory from the sync grammar seam",
+            &spec(),
+            56,
+        );
         // Write a file from the sync grammar seam. Args `"<path>\n<text>"`;
         // echoes `wrote` or the host's error text.
         grammar::register_action(
@@ -759,6 +783,64 @@ impl GrammarCallbacks for Component {
                     text,
                 })])
                 // @end-example
+            }
+            55 => {
+                let dir = match &ctx.args {
+                    Args::String(s) => s.clone(),
+                    other => {
+                        return Err(format!("multiseam: list-dir wants a path, got {other:?}"));
+                    }
+                };
+                // @example host-services.list-dir: List the files directly in a directory, by name
+                let text = match host_services::list_dir(&dir) {
+                    Ok(paths) => paths
+                        .iter()
+                        .filter_map(|p| p.rsplit(['/', '\\']).next())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    Err(e) => format!("error: {e}"),
+                };
+                // @end-example
+                Ok(vec![Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text,
+                })])
+            }
+            57 => {
+                let payload = match &ctx.args {
+                    Args::String(s) => s.clone(),
+                    other => {
+                        return Err(format!("multiseam: defer wants a payload, got {other:?}"));
+                    }
+                };
+                // @example host-services.defer: Hand slow work from a keystroke's command to this plugin's own event handler
+                let text = match host_services::defer(payload.as_bytes()) {
+                    Ok(()) => "deferred".to_string(),
+                    Err(e) => format!("error: {e}"),
+                };
+                // @end-example
+                Ok(vec![Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text,
+                })])
+            }
+            56 => {
+                let dir = match &ctx.args {
+                    Args::String(s) => s.clone(),
+                    other => {
+                        return Err(format!("multiseam: make-dir wants a path, got {other:?}"));
+                    }
+                };
+                // @example host-services.make-dir: Make a directory of the plugin's own before saving into it
+                let text = match host_services::make_dir(&dir) {
+                    Ok(()) => "made".to_string(),
+                    Err(e) => format!("error: {e}"),
+                };
+                // @end-example
+                Ok(vec![Effect::Echo(EchoPayload {
+                    level: EchoLevel::Info,
+                    text,
+                })])
             }
             50 => {
                 let path = match &ctx.args {

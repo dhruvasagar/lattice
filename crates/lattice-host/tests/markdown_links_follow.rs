@@ -113,7 +113,17 @@ fn a_file_link_opens_the_file_relative_to_the_document() {
     let (path, pos) = opened(&out).expect("<CR> on a file link opens it");
     assert_eq!(path, dir.path().join("sub/guide.md"));
     assert_eq!(pos, Position::new(0, 0));
+    assert_eq!(
+        editor.document.path(),
+        Some(dir.path().join("sub/guide.md")),
+        "the open is the host's, so it has happened by now"
+    );
 
+    let mut editor = open_md(
+        dir.path(),
+        "index.md",
+        "[guide](sub/guide.md) and [install](sub/guide.md#install)\n",
+    );
     let col = "[guide](sub/guide.md) and [".len() as u32;
     editor.cursor = Position::new(0, col);
     let out = press_enter(&mut editor);

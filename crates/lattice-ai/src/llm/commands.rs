@@ -416,14 +416,19 @@ pub fn register(registry: &mut CommandRegistry, chats: LlmChatsHandle) {
             apply: Arc::new(move |_ctx| {
                 Ok(match last.last_ask() {
                     Some(name) => Effect::DisplayBuffer {
-                        source: Box::new(lattice_grammar::DisplaySource::Synthetic {
-                            name,
-                            mode_id: LlmChatMode::mode_id().as_str().to_string(),
-                            content: None,
-                            cursor: None,
-                            activate_minor: None,
-                        }),
-                        target: lattice_core::ui::pane::DisplayTarget::VSplit,
+                        content: Box::new(lattice_core::ui::display::DisplayContent::Synthetic(
+                            lattice_core::ui::display::SyntheticBuffer {
+                                name,
+                                mode_id: LlmChatMode::mode_id().as_str().to_string(),
+                                content: None,
+                                cursor: None,
+                                activate_minor: None,
+                            },
+                        )),
+                        source: lattice_core::ui::display::DisplaySource::new("llm.chat"),
+                        placement: lattice_core::ui::display::Placement::Split {
+                            orientation: lattice_core::ui::pane::SplitOrientation::Vertical,
+                        },
                     },
                     None => echo(
                         EchoLevel::Info,

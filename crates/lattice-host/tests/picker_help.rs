@@ -145,12 +145,15 @@ fn press_help(editor: &mut Editor) -> Option<String> {
     let (_, outcome) = editor.dispatch_chord_with_outcome(KeyChord::ctrl('h'), &mut partial);
     outcome.renderer_signals.iter().find_map(|s| match s {
         RendererSignal::DisplayBuffer(req)
-            if matches!(
-                req.category,
-                lattice_core::ui::display::BufferDisplayCategory::HelpTopic
-            ) =>
+            if req.source.as_str() == lattice_host::placement::source::HELP_TOPIC =>
         {
-            Some(req.content.buffer.title.clone())
+            match &req.content {
+                lattice_host::placement::Displayed::Help(content) => {
+                    Some(content.buffer.title.clone())
+                }
+                lattice_host::placement::Displayed::Buffer(_)
+                | lattice_host::placement::Displayed::Existing(_) => None,
+            }
         }
         _ => None,
     })

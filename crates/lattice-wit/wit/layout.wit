@@ -1,0 +1,70 @@
+package lattice:plugin-host@0.12.0;
+
+/// Guest→host: the editor's tabs and panes as they stand.
+///
+/// What capture (`:layout-save`), presets (re-tiling the panes a tab has)
+/// and layout history start from. A plugin reads a snapshot here and acts
+/// through `apply-layout`; it never edits the pane tree directly.
+///
+/// ## As of the last frame
+///
+/// The answer is read from the state the host last published, the same one
+/// every renderer draws from, so a call never waits on the editor and never
+/// blocks it. It is current to the last keystroke: a command the user just
+/// typed sees the panes as they were when they typed it.
+///
+/// Sync, and available in every world.
+interface layout {
+    use types.{layout-node};
+
+    /// What one pane shows.
+    record pane-info {
+        /// The pane, as an `existing` leaf of an applied layout names it.
+        /// Process-unique, so it identifies the pane in any tab.
+        id: u32,
+        /// The buffer in it.
+        buffer: u32,
+        /// The buffer's synthetic name (`*messages*`), for one that has one.
+        name: option<string>,
+        /// The buffer's file, for one that has one.
+        path: option<string>,
+        /// The buffer's major mode, once one is active.
+        major: option<string>,
+        /// Whether this is the tab's active pane.
+        active: bool,
+    }
+
+    /// One tab.
+    record tab-snapshot {
+        /// The tab's id: stable while the tab lives, never reused, and the
+        /// one `event.layout-changed` names. Key per-tab state on it, not on
+        /// the tab's position, which moves when a tab before it closes.
+        id: u32,
+        /// The tab's shape stamp: it moves whenever the tab's panes change
+        /// shape or size. With `id`, the `tab-version` to hand
+        /// `apply-layout` as `if-unchanged` when re-arranging this tab.
+        shape: u64,
+        /// The tab's own label; `none` when the tabline derives one.
+        label: option<string>,
+        /// The tab's tree as `apply-layout` takes it, root first, every leaf
+        /// an `existing` pane and the active one focused; so applying it
+        /// back restores the shape and the sizes and touches no pane.
+        nodes: list<layout-node>,
+        /// Each pane, in tree order.
+        panes: list<pane-info>,
+    }
+
+    record layout-snapshot {
+        /// The tabs in order.
+        tabs: list<tab-snapshot>,
+        /// The active tab's index into `tabs`.
+        active-tab: u32,
+        /// The size, in cells, the tabs are laid out in.
+        width: u16,
+        height: u16,
+    }
+
+    /// The tabs and panes. `none` before the editor has drawn its first
+    /// frame, or in a host with no editor.
+    snapshot: func() -> option<layout-snapshot>;
+}

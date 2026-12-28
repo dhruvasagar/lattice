@@ -117,6 +117,15 @@ async fn a_guest_names_its_data_dir_to_the_host_with_no_fs_capability() {
         "the host-side call acted on the file the guest wrote"
     );
 
+    let expected = lattice_config::lattice_home()
+        .map(|home| format!("config-dir:{}/layouts", home.display()))
+        .unwrap_or_else(|| "config-dir:none".to_string());
+    assert_eq!(
+        wait_for(&data_dir, "config-dir:").await,
+        Some(expected),
+        "`config-dir` is the user's lattice directory, where `lattice.toml` is"
+    );
+
     assert_eq!(
         wait_for(&data_dir, "escape:").await.as_deref(),
         Some("escape:denied"),

@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// MV.1 — the seam by which a plugin **owns a multibuffer view**.
 ///
@@ -126,6 +126,7 @@ world multibuffer-view-plugin {
 
     /// PR.6: guest→host project resolution, as everywhere else.
     import project;
+    import layout;
 
     /// Called once at load. The guest registers each view it owns.
     export register-multibuffer-views: func();

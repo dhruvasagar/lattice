@@ -3,7 +3,7 @@
 
 # `host-services`
 
-**Direction:** guest calls into the host through it · **Capability:** filesystem · **Worlds:** `completion-source-plugin` (imports), `context-plugin` (imports), `decorations-plugin` (imports), `events-plugin` (imports), `lighthouse-plugin` (imports), `llm-tools-plugin` (imports), `media-plugin` (imports), `multibuffer-view-plugin` (imports), `picker-source-plugin` (imports), `plugin` (imports), `project-plugin` (imports)
+**Direction:** guest calls into the host through it · **Capability:** filesystem · **Worlds:** `completion-source-plugin` (imports), `context-plugin` (imports), `decorations-plugin` (imports), `events-plugin` (imports), `layout-plugin` (imports), `lighthouse-plugin` (imports), `llm-tools-plugin` (imports), `media-plugin` (imports), `multibuffer-view-plugin` (imports), `picker-source-plugin` (imports), `plugin` (imports), `project-plugin` (imports)
 
 Guest→host services (plugin-host.md §5). Capability-gated calls a plugin
 makes INTO the host, checked against its `CapabilityGrant` (PH7.2). Unlike
@@ -29,7 +29,7 @@ does — a bounded `walk` covers the fuzzy-finder.
 - [`position`](types.md#record-position) from [`types`](types.md)
 - [`effect`](types.md#variant-effect) from [`types`](types.md)
 
-## Functions (38)
+## Functions (42)
 
 ### `buffer-text`
 
@@ -180,6 +180,31 @@ sees end of file. Later writes are `err`. The same `err` cases as
 let closed = host_services::close_job_stdin(id);
 ```
 
+### `config-dir`
+
+```wit
+config-dir: func() -> option<string>
+```
+
+The user's lattice directory, as a host path: where `lattice.toml`
+and `init.rs` live, `~/.config/lattice` unless `$XDG_CONFIG_HOME`
+moves it. A plugin keeps files the user writes for it under here
+(`<config-dir>/layouts`), and names them to `read-file` and `walk`.
+
+Knowing the path grants nothing. Reaching a directory under it takes
+a `fs:read:{config}/<dir>` (or `fs:write:`) capability, which names
+one directory and never the lattice directory itself.
+
+`none` when no config directory resolves, or its path is not UTF-8.
+
+**Example — Find the files a user writes for this plugin, wherever their config directory is** · [`crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs)
+
+```rust
+// `fs:read:{config}/layouts` in the manifest is what then lets
+// `read-file` and `walk` reach them.
+let layouts = host_services::config_dir().map(|dir| format!("{dir}/layouts"));
+```
+
 ### `data-dir`
 
 ```wit
@@ -207,6 +232,41 @@ let outcome = match host_services::data_dir() {
     Some(dir) => host_services::set_executable(&format!("{dir}/tool"))
         .map(|()| dir),
     None => Err("no data dir".to_string()),
+};
+```
+
+### `defer`
+
+```wit
+defer: func(payload: list<u8>) -> result<_, string>
+```
+
+Hand `payload` to this plugin's own event handler: an `on-event` with
+`event.deferred(payload)`, on the plugin's events task, after the
+current call returns. For work a keystroke's command must not do
+itself (writing a file, which can take longer on a slow disk than a
+command's time budget allows, and would hold up the keystroke while
+it did): the command checks what it can, defers the rest, and the
+handler does it and posts what it has to say (`post-effects`). A
+deferral made from a command, motion or operator is one the user
+asked for, and the handler's first post may finish it in the tab the
+user is in (`post-effects` says how far).
+
+Heard only by a plugin that subscribes to the `deferred` event kind,
+and only by this one: the host addresses it to the plugin, so another
+plugin never sees it, and no plugin can publish one, so a handler
+acting on its deferrals acts only on its own. The payload is the
+plugin's own bytes; the host does not read them. At most 4 MiB.
+
+`err` for a payload past that, or on a seam with no event bus wired
+(it would never be heard).
+
+**Example — Hand slow work from a keystroke's command to this plugin's own event handler** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let text = match host_services::defer(payload.as_bytes()) {
+    Ok(()) => "deferred".to_string(),
+    Err(e) => format!("error: {e}"),
 };
 ```
 
@@ -447,6 +507,39 @@ let outcome = match host_services::http_download(url, sha256, dest) {
 record(&outcome);
 ```
 
+### `list-dir`
+
+```wit
+list-dir: func(dir: string) -> result<list<string>, string>
+```
+
+The files directly in `dir`, as absolute UTF-8 paths, sorted: a
+directory's own entries, for a plugin that keeps a few files of its
+own there (its layouts, its templates) rather than searching a tree.
+
+Unlike `walk`, no picker policy applies: a dotfile is listed, an
+ignore file is not consulted, and a symbolic link is listed when what
+it points at is a file (reading it is still checked against the grant
+by where it leads). Subdirectories are not listed or entered. A
+directory that is not there holds no files, so it answers an empty
+list; at most 1000 files are listed.
+
+Capability-gated as `walk` is: `dir` must lie within one of the
+plugin's `fs:read` (or `fs:write`) grants, else `err`.
+
+**Example — List the files directly in a directory, by name** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let text = match host_services::list_dir(&dir) {
+    Ok(paths) => paths
+        .iter()
+        .filter_map(|p| p.rsplit(['/', '\\']).next())
+        .collect::<Vec<_>>()
+        .join(","),
+    Err(e) => format!("error: {e}"),
+};
+```
+
 ### `local-utc-offset-seconds`
 
 ```wit
@@ -487,6 +580,33 @@ Ok(vec![Effect::Echo(EchoPayload {
     level: EchoLevel::Info,
     text: format!("{offset}:{utc}"),
 })])
+```
+
+### `make-dir`
+
+```wit
+make-dir: func(path: string) -> result<_, string>
+```
+
+Make the directory `path`, and any missing directories on the way to
+it: what `write-file` will not do, for a plugin that saves into a
+directory of its own that may not be there yet (its layouts, its
+templates).
+
+Gated on **`fs:write`** for `path` itself, compared as it resolves:
+a directory on the way that is a symbolic link leading out of the grant
+is refused. `path` must be absolute, with no `..`. The missing
+directories above a granted one are made too (`{project}/.lattice` for
+a grant of `{project}/.lattice/layouts`). A directory already there is
+`ok`; a file there is `err`.
+
+**Example — Make a directory of the plugin's own before saving into it** · [`crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs)
+
+```rust
+let text = match host_services::make_dir(&dir) {
+    Ok(()) => "made".to_string(),
+    Err(e) => format!("error: {e}"),
+};
 ```
 
 ### `new-uuid`
@@ -650,10 +770,19 @@ nothing the plugin could not already read. A posted open needs an
 absolute path and may not be `force`d (a background result does not
 discard unsaved edits); `open-external-uri` takes an absolute path or
 a `file://` URI without percent-escapes, and refuses anything else, a
-web page included. And `confirm`, to ask once before work only the
-job could size (its yes-action passes the same command check as a
-returned one); a dialog raised while the user types takes the next
-key, so post it only as the direct answer to a chord just pressed.
+web page included. `display-buffer` and `apply-layout` are held to
+the same reach for the files they open, and a posted layout runs no
+command pane and opens as a new tab: a layout arriving with nothing
+asked for may not rearrange the panes the user is working in. One
+exception: the first post while handling a deferral the plugin made
+from a command (see `defer`) may lay out the current tab, as the
+command could have, if it names the tab as it read it
+(`if-unchanged`), so a tab changed since is refused, not rearranged.
+`set-placement-rules` is carried too. And `confirm`, to ask once
+before work only the job could size (its yes-action passes the same
+command check as a returned one); a dialog raised while the user
+types takes the next key, so post it only as the direct answer to a
+chord just pressed.
 Anything else is replaced by a warning naming it, and the effects
 after it are dropped.
 

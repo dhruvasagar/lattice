@@ -144,6 +144,9 @@ mod highlights;
 mod comment_plugin;
 #[cfg(test)]
 mod keystroke_glyph_ratchet;
+/// The shipped `layout` plugin, driven through the real keystroke path.
+#[cfg(test)]
+mod layout_plugin;
 mod lifecycle;
 mod llm_ask;
 mod llm_context;
@@ -735,9 +738,8 @@ pub struct App {
     // `BufferFlags { listed: false, hidden: true }`. Resolve the
     // concrete handle through [`Self::popup_help`] /
     // [`Self::popup_help_mut`] -- the slot itself is just a
-    // reference into the registry. Display strategy is governed
-    // by [`lattice_core::ui::display::BufferDisplayCategory`];
-    // callers route through the private `display_buffer` helper.
+    // reference into the registry. Where a popup opens is a
+    // placement rule's call; callers route through `App::display`.
     // Phase 5.B.10: `popup_buffer` moved to
     // `editor.popup_buffer`.
     // Phase 5.B.20: `popup_back_stack` moved to

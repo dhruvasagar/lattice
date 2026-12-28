@@ -241,11 +241,7 @@ impl Editor {
     pub fn do_open_messages(&mut self) -> Vec<crate::dispatch::RendererSignal> {
         self.drain_message_events();
         let id = self.ensure_messages_buffer();
-        if self.activate_buffer(id) {
-            self.activate_buffer_state()
-        } else {
-            Vec::new()
-        }
+        self.display_buffer(id, crate::placement::source::MESSAGES)
     }
 }
 

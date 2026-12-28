@@ -310,6 +310,11 @@ impl Editor {
         boot.register_service::<lattice_mode::ActiveModesQueryHandle>(Arc::new(
             crate::active_modes_query::HostActiveModesQuery::new(render_state_arc.clone()),
         ));
+        // The tabs and panes, over the same published state, for a plugin's
+        // `layout.snapshot`. Phase A, so the loader's `install` finds it.
+        boot.register_service::<lattice_mode::LayoutQueryHandle>(Arc::new(
+            crate::layout_query::HostLayoutQuery::new(render_state_arc.clone()),
+        ));
         // CG.2/CG.7/CG.8: the foreground-cancellation slot, registered in
         // Phase A — before ANY subsystem install. Installs capture it (magit
         // and compilation key their tasks on it, `cancellation.md` §9), and
@@ -529,6 +534,11 @@ impl Editor {
         boot.modes_mut()
             .register(crate::preview::PreviewMode)
             .expect("preview-mode must register without conflict");
+        // `loading-mode`: the read-only minor on a buffer shown before its
+        // file was read (`file_open.rs`).
+        boot.modes_mut()
+            .register(crate::file_open::LoadingMode)
+            .expect("loading-mode must register without conflict");
         // MB.1 (rich minibuffer): `command-line-mode` — the major mode on
         // the synthetic `*command-line*` buffer. Host-owned; its Insert-
         // layer keymap (submit / cancel / history / completion chords)
@@ -1353,6 +1363,9 @@ impl Editor {
         // Its labels land off the actor, so they need a wake to reach the
         // screen without a keypress.
         boot.wake_on_event::<lattice_mode::modes::PdfPagesLabelled>();
+        // A slow major's loading row goes up and comes down from the mode
+        // cascade's task, off the keystroke.
+        boot.wake_on_event::<lattice_mode::BufferLoadingChanged>();
 
         // OM.A1: the sibling registry for agenda-row producers. Same shape and
         // the same reason — RCU-registered by the loader, read wait-free by
@@ -2773,6 +2786,7 @@ impl Editor {
             lsp_log_event_rx: Some(lsp_log_event_rx),
             lsp_progress_store: lsp_progress_store.clone(),
             modeline_update_rx: Some(modeline_update_rx),
+            file_opens: crate::file_open::FileOpens::default(),
             pending_apply_edit_rx: Some(lsp_apply_edit_rx),
             // I4: seat the host-drained programmatic-diff receiver + its
             // accept-path map (the sender was registered as a service above).
@@ -2936,6 +2950,12 @@ impl Editor {
         // nothing.
         editor.register_invocation_runner(
             lattice_mode::modes::ReadOnlyMode::mode_id(),
+            Editor::run_read_only_motion,
+        );
+        // A loading buffer is frozen the same way, and for a sharper reason:
+        // its text is empty until the read lands, which then replaces it.
+        editor.register_invocation_runner(
+            crate::file_open::LoadingMode::mode_id(),
             Editor::run_read_only_motion,
         );
 

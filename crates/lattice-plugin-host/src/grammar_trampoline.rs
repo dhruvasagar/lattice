@@ -166,7 +166,12 @@ fn run_callback<T>(
     let record_calls = gate.records_calls();
     let start = record_calls.then(std::time::Instant::now);
 
-    match call(bindings, store) {
+    // Every callback here runs because a user's dispatch reached it, so a
+    // deferral it makes is one the user asked for.
+    store.data_mut().in_dispatch = true;
+    let outcome = call(bindings, store);
+    store.data_mut().in_dispatch = false;
+    match outcome {
         Ok(Ok(value)) => {
             if let (Some(start), Some(tracer)) = (start, tracer.as_ref()) {
                 emit_trace(

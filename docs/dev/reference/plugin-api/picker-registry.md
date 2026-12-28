@@ -3,7 +3,7 @@
 
 # `picker-registry`
 
-**Direction:** guest calls into the host through it · **Capability:** none (pure data / dispatch) · **Worlds:** `picker-source-plugin` (imports), `project-plugin` (imports)
+**Direction:** guest calls into the host through it · **Capability:** none (pure data / dispatch) · **Worlds:** `layout-plugin` (imports), `picker-source-plugin` (imports), `project-plugin` (imports)
 
 OR.5b — the host import a picker plugin registers its sources through.
 Each registered source is then served by the plugin's `picker-source`

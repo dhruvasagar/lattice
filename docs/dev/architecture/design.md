@@ -3468,7 +3468,7 @@ Live-eval (`*scratch:rust*` -> `rustc` -> dynamic plugin load). Accessibility. C
 | Rich buffer scroll on huge documents | Medium | Medium | Eager layout < 50K lines; lazy with overscan above. |
 | Status segment thrash | Medium | Medium | Pull-not-push update model; per-segment update triggers; fail-isolated rendering. |
 | Popup z-ordering / dismissal bugs | Medium | Low | Centralized popup manager; declarative dismissal rules; visual regression tests. |
-| **Buffer-backed view layout UX** (new in v0.4) | **Medium** | **Low** | **Ship named layouts in default config (e.g., `coding`, `writing`) so the everything-is-a-buffer model has zero-cost defaults. Users keep full freedom to compose their own.** |
+| **Buffer-backed view layout UX** (new in v0.4) | **Medium** | **Low** | **Ship named layouts in default config (e.g., `coding`, `writing`) so the everything-is-a-buffer model has zero-cost defaults. Users keep full freedom to compose their own.** Designed in [`layout.md`](layout.md): presets that re-tile the open panes, user and project layout files, and placement rules. |
 
 ---
 
@@ -3487,7 +3487,7 @@ Live-eval (`*scratch:rust*` -> `rustc` -> dynamic plugin load). Accessibility. C
 11. Picker keymap defaults -- Tab vs. Enter vs. Ctrl-N for next item; align with which existing tool.
 12. ~~Multi-window state synchronization -- when the same document is open in two windows, how do scroll / selection / focus events propagate.~~ Resolved in §5.6.8: selections are transformed against `AppliedEdit` and published as part of the next `DocumentSnapshot`; per-pane scroll / focus is pane-local state.
 13. Notification persistence -- should errors persist across sessions until acknowledged.
-14. **Default layouts** (new in v0.4) -- which named layouts ship in default config so the everything-is-a-buffer model has good zero-config defaults.
+14. ~~**Default layouts** (new in v0.4) -- which named layouts ship in default config so the everything-is-a-buffer model has good zero-config defaults.~~ **Resolved** in [`layout.md`](layout.md) §6: five presets that re-tile the panes already open (`even-horizontal`, `even-vertical`, `main-left`, `main-top`, `grid`), not fixed `coding` / `writing` arrangements, since a preset that rearranges whatever is open needs no guess about what the user has open.
 15. **Grammar extension API surface for tree-sitter motions** (new in v0.4) -- exact shape of the host's tree-sitter query API exposed to plugins (one-shot vs. cursor-based query iterator; range scoping; query caching).
 16. ~~**Plugin async-task host primitive**~~ **Resolved** — each plugin owns its own `wasmtime::Store` run as a tokio task; background work is additional plugin-side tasks composed via the host's async ABI (§5.5.1 / §9.5). No separate `spawn-task` primitive was needed.
 17. **WASM AOT cache invalidation** (new in v0.4) -- when do we invalidate cached compiled modules (wasmtime version, target triple, plugin checksum, all three).

@@ -62,7 +62,7 @@ Only `id` is required.
 | field | meaning | detail in |
 |---|---|---|
 | `id` | the plugin's name; keys its data dir and `<id>.enabled` | [`plugin-data-location.md`](plugin-data-location.md) |
-| `capabilities` | OS grants: `fs:read`, `fs:write`, `net:http:<host>`, `proc:spawn`, `proc:spawn:{...}`, `state:write`, `grammar:chord` | [`plugin-host.md`](plugin-host.md), §2 here |
+| `capabilities` | OS grants: `fs:read`, `fs:write` (a path, `{option|default}`, `{project}/<dir>` or `{config}/<dir>`), `net:http:<host>`, `proc:spawn`, `proc:spawn:{...}`, `state:write`, `grammar:chord` | [`plugin-host.md`](plugin-host.md), §2 here |
 | `editor_capabilities` | editor powers a plugin-declared mode requires (`buffer-uri`, `lsp`, `tree-sitter`, `folds`, `writable`, `diagnostics`) | [`plugin-host.md`](plugin-host.md) |
 | `provides` | the extension seams the component implements; empty means lifecycle-only | [`plugin-host.md`](plugin-host.md) |
 | `doc` | fallback text for `:describe-plugin` when the component ships no WIT docs | [`plugin-host.md`](plugin-host.md) |
@@ -159,6 +159,67 @@ declares; a template naming another plugin's option, or one the plugin never
 registers, is refused at load with that reason. Other capabilities
 (`state:write`, `net:http:<host>`, bare `proc:spawn`, `grammar:chord`) are
 unchanged.
+
+**`{project}` is reserved: the root of each project.** A plugin that works on a
+directory every project may carry (`layout` reads `.lattice/layouts`) has no
+option to name, because the directory moves with the project:
+
+	capabilities = [
+		"fs:read:{project}/.lattice/layouts",
+		"fs:write:{project}/.lattice/layouts",
+	]
+
+It is resolved **per call**, not at instantiation. For each path the plugin
+asks about, the host canonicalizes it (symlinks followed, `..` folded), asks
+the editor's project resolver which project it is in, and permits it only
+inside `<that root>/<dir>`. A path in no project (only the working directory
+stands in for one) is refused, so a directory merely named `.lattice/layouts`
+outside a project grants nothing. The template must name a directory below
+the root, with plain components: `{project}` alone, `..`, `.` or an absolute
+part is refused when the manifest is parsed, because the rest of a project is
+code someone else may have written.
+
+**The granted directory is never followed through a link.** The path asked
+about is canonicalized; `<root>/<dir>` is not. A project's `.lattice/` is
+content a repository's author wrote, and resolving its `layouts` (or
+`.lattice` itself) before comparing would let a clone point it at `~/.ssh`
+and hand the plugin that. So a link out of the directory, at any depth, is
+refused, and a `.lattice` the user symlinked into their dotfiles is refused
+too: the price of the rule, paid in a case the user can fix by copying. A
+link to another project's `.lattice/layouts/` resolves into that project and
+reaches its layouts directory, which is still only a layouts directory.
+`.lattice` is one of the default root markers, so any directory that has one
+is a project of its own and the grant reaches its `<dir>` as well.
+
+Unlike the option-bound grants this is **not** a WASI preopen. Which
+directories it reaches depends on the path asked, so it cannot be mounted up
+front; the host stamps the editor's resolver on every grant it computes,
+and checks the template at the host-side seams (`read-file`, `write-file`,
+`delete-file`, `walk`, `watch`, a posted open or `WriteToFile`), which every
+read of a project file already goes through. `:plugins` shows it expanded
+against the project the editor is in now. A refusal names the grant and where
+it reaches in that path's project, or that the path is in none.
+
+**`{config}` is reserved: the user's lattice directory**, where `lattice.toml`
+and `init.rs` live (`~/.config/lattice`, or under `$XDG_CONFIG_HOME`). A
+plugin that reads files the user writes for it (`layout` reads
+`layouts/*.toml`) names the directory under it:
+
+	capabilities = ["fs:read:{config}/layouts"]
+
+A path in the manifest cannot say this: `~/.config/lattice` is wrong for a
+user who moved their config with `$XDG_CONFIG_HOME`, and the plugin's author
+cannot know where. Resolved when the grant is made, like an option-bound
+grant, so it is an ordinary prefix (and preopen); with no config directory it
+grants nothing. As with `{project}`, it must name a directory below, with
+plain components: the lattice directory itself holds the user's `init.rs` and
+settings, which no plugin reads. Nor may it name an entry the editor owns
+there (`lattice.toml`, `init`, `plugins`, `cache`, `snippets`, …;
+`lattice_config::LATTICE_HOME_RESERVED`), matched without case: a write grant
+on `plugins` or `cache` would let one plugin rewrite another, or the compiled
+code the host runs. A component ending in `.` or a space is refused too,
+because Windows drops those. The guest learns the path with
+`host-services.config-dir`, which grants nothing by itself.
 
 ## 3. What the user sees
 

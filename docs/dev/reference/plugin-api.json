@@ -1,5 +1,5 @@
 {
-  "package": "lattice:plugin-host@0.11.0",
+  "package": "lattice:plugin-host@0.12.0",
   "interfaces": [
     {
       "name": "buffer",
@@ -2072,6 +2072,26 @@
           ]
         },
         {
+          "name": "config-dir",
+          "display_name": "config-dir",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": "option<string>",
+          "signature": "config-dir: func() -> option<string>",
+          "doc": "The user's lattice directory, as a host path: where `lattice.toml`\nand `init.rs` live, `~/.config/lattice` unless `$XDG_CONFIG_HOME`\nmoves it. A plugin keeps files the user writes for it under here\n(`<config-dir>/layouts`), and names them to `read-file` and `walk`.\n\nKnowing the path grants nothing. Reaching a directory under it takes\na `fs:read:{config}/<dir>` (or `fs:write:`) capability, which names\none directory and never the lattice directory itself.\n\n`none` when no config directory resolves, or its path is not UTF-8.",
+          "examples": [
+            {
+              "id": "events-guest:host-services.config-dir",
+              "caption": "Find the files a user writes for this plugin, wherever their config directory is",
+              "source": "crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs",
+              "language": "rust",
+              "code": "// `fs:read:{config}/layouts` in the manifest is what then lets\n// `read-file` and `walk` reach them.\nlet layouts = host_services::config_dir().map(|dir| format!(\"{dir}/layouts\"));"
+            }
+          ]
+        },
+        {
           "name": "data-dir",
           "display_name": "data-dir",
           "kind": "freestanding",
@@ -2088,6 +2108,31 @@
               "source": "crates/lattice-plugin-host/tests/fixtures/events-guest/src/lib.rs",
               "language": "rust",
               "code": "// …and named to the host by its real path. No `fs:` capability\n// is needed for anything under this directory.\nlet outcome = match host_services::data_dir() {\n    Some(dir) => host_services::set_executable(&format!(\"{dir}/tool\"))\n        .map(|()| dir),\n    None => Err(\"no data dir\".to_string()),\n};"
+            }
+          ]
+        },
+        {
+          "name": "defer",
+          "display_name": "defer",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "payload",
+              "type": "list<u8>"
+            }
+          ],
+          "result": "result<_, string>",
+          "signature": "defer: func(payload: list<u8>) -> result<_, string>",
+          "doc": "Hand `payload` to this plugin's own event handler: an `on-event` with\n`event.deferred(payload)`, on the plugin's events task, after the\ncurrent call returns. For work a keystroke's command must not do\nitself (writing a file, which can take longer on a slow disk than a\ncommand's time budget allows, and would hold up the keystroke while\nit did): the command checks what it can, defers the rest, and the\nhandler does it and posts what it has to say (`post-effects`). A\ndeferral made from a command, motion or operator is one the user\nasked for, and the handler's first post may finish it in the tab the\nuser is in (`post-effects` says how far).\n\nHeard only by a plugin that subscribes to the `deferred` event kind,\nand only by this one: the host addresses it to the plugin, so another\nplugin never sees it, and no plugin can publish one, so a handler\nacting on its deferrals acts only on its own. The payload is the\nplugin's own bytes; the host does not read them. At most 4 MiB.\n\n`err` for a payload past that, or on a seam with no event bus wired\n(it would never be heard).",
+          "examples": [
+            {
+              "id": "multiseam-guest:host-services.defer",
+              "caption": "Hand slow work from a keystroke's command to this plugin's own event handler",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let text = match host_services::defer(payload.as_bytes()) {\n    Ok(()) => \"deferred\".to_string(),\n    Err(e) => format!(\"error: {e}\"),\n};"
             }
           ]
         },
@@ -2261,6 +2306,31 @@
           ]
         },
         {
+          "name": "list-dir",
+          "display_name": "list-dir",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "dir",
+              "type": "string"
+            }
+          ],
+          "result": "result<list<string>, string>",
+          "signature": "list-dir: func(dir: string) -> result<list<string>, string>",
+          "doc": "The files directly in `dir`, as absolute UTF-8 paths, sorted: a\ndirectory's own entries, for a plugin that keeps a few files of its\nown there (its layouts, its templates) rather than searching a tree.\n\nUnlike `walk`, no picker policy applies: a dotfile is listed, an\nignore file is not consulted, and a symbolic link is listed when what\nit points at is a file (reading it is still checked against the grant\nby where it leads). Subdirectories are not listed or entered. A\ndirectory that is not there holds no files, so it answers an empty\nlist; at most 1000 files are listed.\n\nCapability-gated as `walk` is: `dir` must lie within one of the\nplugin's `fs:read` (or `fs:write`) grants, else `err`.",
+          "examples": [
+            {
+              "id": "multiseam-guest:host-services.list-dir",
+              "caption": "List the files directly in a directory, by name",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let text = match host_services::list_dir(&dir) {\n    Ok(paths) => paths\n        .iter()\n        .filter_map(|p| p.rsplit(['/', '\\\\']).next())\n        .collect::<Vec<_>>()\n        .join(\",\"),\n    Err(e) => format!(\"error: {e}\"),\n};"
+            }
+          ]
+        },
+        {
           "name": "local-utc-offset-seconds",
           "display_name": "local-utc-offset-seconds",
           "kind": "freestanding",
@@ -2277,6 +2347,31 @@
               "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
               "language": "rust",
               "code": "let utc = std::time::SystemTime::now()\n    .duration_since(std::time::UNIX_EPOCH)\n    .map(|d| d.as_secs() as i64)\n    .unwrap_or(0);\nlet offset = host_services::local_utc_offset_seconds();\nOk(vec![Effect::Echo(EchoPayload {\n    level: EchoLevel::Info,\n    text: format!(\"{offset}:{utc}\"),\n})])"
+            }
+          ]
+        },
+        {
+          "name": "make-dir",
+          "display_name": "make-dir",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "path",
+              "type": "string"
+            }
+          ],
+          "result": "result<_, string>",
+          "signature": "make-dir: func(path: string) -> result<_, string>",
+          "doc": "Make the directory `path`, and any missing directories on the way to\nit: what `write-file` will not do, for a plugin that saves into a\ndirectory of its own that may not be there yet (its layouts, its\ntemplates).\n\nGated on **`fs:write`** for `path` itself, compared as it resolves:\na directory on the way that is a symbolic link leading out of the grant\nis refused. `path` must be absolute, with no `..`. The missing\ndirectories above a granted one are made too (`{project}/.lattice` for\na grant of `{project}/.lattice/layouts`). A directory already there is\n`ok`; a file there is `err`.",
+          "examples": [
+            {
+              "id": "multiseam-guest:host-services.make-dir",
+              "caption": "Make a directory of the plugin's own before saving into it",
+              "source": "crates/lattice-plugin-host/tests/fixtures/multiseam-guest/src/lib.rs",
+              "language": "rust",
+              "code": "let text = match host_services::make_dir(&dir) {\n    Ok(()) => \"made\".to_string(),\n    Err(e) => format!(\"error: {e}\"),\n};"
             }
           ]
         },
@@ -2401,7 +2496,7 @@
           ],
           "result": "result<_, string>",
           "signature": "post-effects: func(effects: list<effect>) -> result<_, string>",
-          "doc": "Hand the editor `effects` from a seam that cannot return them —\nthe events seam's `on-event` and `on-wake`, which return nothing. The\nresult of a job a plugin started (`spawn-process`, `http-download`)\narrives there, and this is how that result becomes an edit, an echo or\na buffer the user sees.\n\nThe effects go through the editor's inbound path, which wakes it: they\nare applied **without a keypress**, in the order given, as one batch.\nThey pass the same checks returned effects do — a `write-to-file`\noutside the plugin's `fs:write` grant is replaced by a warning naming\nthe grant, exactly as it would be from a command. An `apply-edit`\naddresses its buffer by id and is dropped if that buffer has closed.\n\nA post carries only what writing a result needs: `apply-edit`,\n`write-to-file` (with no `cut`, which would be taken from whatever\nbuffer has focus when the post lands), `track-range`, `untrack-range`,\n`open-synthetic-buffer` and `echo`; and, to show a file the job made\n(an export's HTML or PDF), `open-buffer` and `open-external-uri` for a\nfile inside the plugin's own `fs` grants, read or write, so it opens\nnothing the plugin could not already read. A posted open needs an\nabsolute path and may not be `force`d (a background result does not\ndiscard unsaved edits); `open-external-uri` takes an absolute path or\na `file://` URI without percent-escapes, and refuses anything else, a\nweb page included. And `confirm`, to ask once before work only the\njob could size (its yes-action passes the same command check as a\nreturned one); a dialog raised while the user types takes the next\nkey, so post it only as the direct answer to a chord just pressed.\nAnything else is replaced by a warning naming it, and the effects\nafter it are dropped.\n\nPrefer returning effects where a seam can: an effect posted here lands\nafter the current keystroke's, not inside it.\n\n`err` only when this seam has nowhere to post to (an editor that wired\nnone) — the effects are then dropped, and the plugin is told.",
+          "doc": "Hand the editor `effects` from a seam that cannot return them —\nthe events seam's `on-event` and `on-wake`, which return nothing. The\nresult of a job a plugin started (`spawn-process`, `http-download`)\narrives there, and this is how that result becomes an edit, an echo or\na buffer the user sees.\n\nThe effects go through the editor's inbound path, which wakes it: they\nare applied **without a keypress**, in the order given, as one batch.\nThey pass the same checks returned effects do — a `write-to-file`\noutside the plugin's `fs:write` grant is replaced by a warning naming\nthe grant, exactly as it would be from a command. An `apply-edit`\naddresses its buffer by id and is dropped if that buffer has closed.\n\nA post carries only what writing a result needs: `apply-edit`,\n`write-to-file` (with no `cut`, which would be taken from whatever\nbuffer has focus when the post lands), `track-range`, `untrack-range`,\n`open-synthetic-buffer` and `echo`; and, to show a file the job made\n(an export's HTML or PDF), `open-buffer` and `open-external-uri` for a\nfile inside the plugin's own `fs` grants, read or write, so it opens\nnothing the plugin could not already read. A posted open needs an\nabsolute path and may not be `force`d (a background result does not\ndiscard unsaved edits); `open-external-uri` takes an absolute path or\na `file://` URI without percent-escapes, and refuses anything else, a\nweb page included. `display-buffer` and `apply-layout` are held to\nthe same reach for the files they open, and a posted layout runs no\ncommand pane and opens as a new tab: a layout arriving with nothing\nasked for may not rearrange the panes the user is working in. One\nexception: the first post while handling a deferral the plugin made\nfrom a command (see `defer`) may lay out the current tab, as the\ncommand could have, if it names the tab as it read it\n(`if-unchanged`), so a tab changed since is refused, not rearranged.\n`set-placement-rules` is carried too. And `confirm`, to ask once\nbefore work only the job could size (its yes-action passes the same\ncommand check as a returned one); a dialog raised while the user\ntypes takes the next key, so post it only as the direct answer to a\nchord just pressed.\nAnything else is replaced by a warning naming it, and the effects\nafter it are dropped.\n\nPrefer returning effects where a seam can: an effect posted here lands\nafter the current keystroke's, not inside it.\n\n`err` only when this seam has nowhere to post to (an editor that wired\nnone) — the effects are then dropped, and the plugin is told.",
           "examples": [
             {
               "id": "events-guest:host-services.post-effects",
@@ -3275,6 +3370,146 @@
       "uses": []
     },
     {
+      "name": "layout",
+      "doc": "Guest→host: the editor's tabs and panes as they stand.\n\nWhat capture (`:layout-save`), presets (re-tiling the panes a tab has)\nand layout history start from. A plugin reads a snapshot here and acts\nthrough `apply-layout`; it never edits the pane tree directly.\n\n## As of the last frame\n\nThe answer is read from the state the host last published, the same one\nevery renderer draws from, so a call never waits on the editor and never\nblocks it. It is current to the last keystroke: a command the user just\ntyped sees the panes as they were when they typed it.\n\nSync, and available in every world.",
+      "direction": "imports",
+      "capability": "none",
+      "examples": [],
+      "functions": [
+        {
+          "name": "snapshot",
+          "display_name": "snapshot",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": "option<layout-snapshot>",
+          "signature": "snapshot: func() -> option<layout-snapshot>",
+          "doc": "The tabs and panes. `none` before the editor has drawn its first\nframe, or in a host with no editor.",
+          "examples": [
+            {
+              "id": "layout-guest:layout.snapshot",
+              "caption": "Find the file in the focused pane, and count the active tab's splits",
+              "source": "crates/lattice-plugin-host/tests/fixtures/layout-guest/src/lib.rs",
+              "language": "rust",
+              "code": "/// `tabs|active|WxH|splits|focused-path`, or `none` before the first publish.\nfn describe() -> String {\n    let Some(snapshot) = layout::snapshot() else {\n        return \"none\".to_string();\n    };\n    let Some(tab) = snapshot.tabs.get(snapshot.active_tab as usize) else {\n        return \"no-active-tab\".to_string();\n    };\n    // Each tab's tree crosses as a flat node list, root first.\n    let splits = tab\n        .nodes\n        .iter()\n        .filter(|node| matches!(node.kind, LayoutNodeKind::Split(_)))\n        .count();\n    let focused = tab\n        .panes\n        .iter()\n        .find(|pane| pane.active)\n        .and_then(|pane| pane.path.clone())\n        .unwrap_or_default();\n    format!(\n        \"{}|{}|{}x{}|{}|{}\",\n        snapshot.tabs.len(),\n        snapshot.active_tab,\n        snapshot.width,\n        snapshot.height,\n        splits,\n        focused\n    )\n}"
+            }
+          ]
+        }
+      ],
+      "types": [
+        {
+          "name": "pane-info",
+          "kind": "record",
+          "doc": "What one pane shows.",
+          "definition": "record pane-info {\n    id: u32,\n    buffer: u32,\n    name: option<string>,\n    path: option<string>,\n    major: option<string>,\n    active: bool,\n}",
+          "members": [
+            {
+              "name": "id",
+              "type": "u32",
+              "doc": "The pane, as an `existing` leaf of an applied layout names it.\nProcess-unique, so it identifies the pane in any tab."
+            },
+            {
+              "name": "buffer",
+              "type": "u32",
+              "doc": "The buffer in it."
+            },
+            {
+              "name": "name",
+              "type": "option<string>",
+              "doc": "The buffer's synthetic name (`*messages*`), for one that has one."
+            },
+            {
+              "name": "path",
+              "type": "option<string>",
+              "doc": "The buffer's file, for one that has one."
+            },
+            {
+              "name": "major",
+              "type": "option<string>",
+              "doc": "The buffer's major mode, once one is active."
+            },
+            {
+              "name": "active",
+              "type": "bool",
+              "doc": "Whether this is the tab's active pane."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "tab-snapshot",
+          "kind": "record",
+          "doc": "One tab.",
+          "definition": "record tab-snapshot {\n    id: u32,\n    shape: u64,\n    label: option<string>,\n    nodes: list<layout-node>,\n    panes: list<pane-info>,\n}",
+          "members": [
+            {
+              "name": "id",
+              "type": "u32",
+              "doc": "The tab's id: stable while the tab lives, never reused, and the\none `event.layout-changed` names. Key per-tab state on it, not on\nthe tab's position, which moves when a tab before it closes."
+            },
+            {
+              "name": "shape",
+              "type": "u64",
+              "doc": "The tab's shape stamp: it moves whenever the tab's panes change\nshape or size. With `id`, the `tab-version` to hand\n`apply-layout` as `if-unchanged` when re-arranging this tab."
+            },
+            {
+              "name": "label",
+              "type": "option<string>",
+              "doc": "The tab's own label; `none` when the tabline derives one."
+            },
+            {
+              "name": "nodes",
+              "type": "list<layout-node>",
+              "doc": "The tab's tree as `apply-layout` takes it, root first, every leaf\nan `existing` pane and the active one focused; so applying it\nback restores the shape and the sizes and touches no pane."
+            },
+            {
+              "name": "panes",
+              "type": "list<pane-info>",
+              "doc": "Each pane, in tree order."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-snapshot",
+          "kind": "record",
+          "doc": null,
+          "definition": "record layout-snapshot {\n    tabs: list<tab-snapshot>,\n    active-tab: u32,\n    width: u16,\n    height: u16,\n}",
+          "members": [
+            {
+              "name": "tabs",
+              "type": "list<tab-snapshot>",
+              "doc": "The tabs in order."
+            },
+            {
+              "name": "active-tab",
+              "type": "u32",
+              "doc": "The active tab's index into `tabs`."
+            },
+            {
+              "name": "width",
+              "type": "u16",
+              "doc": "The size, in cells, the tabs are laid out in."
+            },
+            {
+              "name": "height",
+              "type": "u16",
+              "doc": null
+            }
+          ],
+          "examples": []
+        }
+      ],
+      "uses": [
+        {
+          "name": "layout-node",
+          "from": "types",
+          "original": "layout-node"
+        }
+      ]
+    },
+    {
       "name": "llm-tools",
       "doc": "AT.5: tools a plugin offers to the LLM assistant.\n\nThe assistant's tools come from sources: lattice's own, `web`, each MCP\nserver, and with this seam each plugin that exports `llm-tools`. A tool's\ndescriptor is MCP's shape (a name, a description, a JSON Schema for the\ninput), so a plugin gets MCP's data model without its transport.\n\n## A call cannot write\n\n`call` returns data and nothing else: text for the model, and edits the\nhost applies through `lattice.edit_file`, with its project fence, staleness\ncheck and review. There is no effect list, so a plugin that wants to change\na file can only propose it. That is structural, not trusted.\n\n## The host decides whether a tool asks\n\nFrom the plugin's capability grant, never from what the plugin says about\nits tools: a plugin with no network and no process capability runs its\n`read` tools unasked and sends its proposals to review; one that holds\neither asks before every call. `llm-tool-kind` says what a tool does with\nits result, not how much it is trusted.\n\n## Where it runs\n\nOn the plugin's own actor, off the editor actor, once per model tool call.\nA call is never on the keystroke path: the assistant awaits it like any\nother tool, and a slow plugin delays its own reply and nothing else.",
       "direction": "exports",
@@ -4083,6 +4318,13 @@
           "signature": "accept: func(source: string, ctx: picker-context, routing: routing-payload) -> result<picker-accept-outcome, string>",
           "doc": "Translate the user's chosen `routing` token into a typed\n`PickerAcceptOutcome` the host applies. A mismatch is an `err` (echoed).",
           "examples": [
+            {
+              "id": "layout:picker-source.accept",
+              "caption": "Turn an accepted row back into the command it names",
+              "source": "plugins/layout/src/lib.rs",
+              "language": "rust",
+              "code": "fn accept(\n    source: String,\n    _ctx: PickerContext,\n    routing: RoutingPayload,\n) -> Result<PickerAcceptOutcome, String> {\n    if source != picker::SOURCE {\n        return Err(format!(\"layout: no picker source `{source}`\"));\n    }\n    picker::accept(routing)\n}"
+            },
             {
               "id": "picker-guest:picker-source.accept",
               "caption": "Map the routing token a row carried to the outcome the host performs",
@@ -6275,7 +6517,7 @@
         {
           "name": "command-ref",
           "kind": "record",
-          "doc": "A command for the host to run, by name, with its arguments.\n\nOB.3a: `id` must be a command's registered name, exactly — no alias, no\nex-line syntax — and one a plugin may run: a command a plugin\nregistered, or an editor command opened to plugins. Anything else is\nrefused with a warning to the user. The same holds wherever a plugin\nnames a command: `confirm`'s `yes-action`, `open-prompt`'s\n`on-submit-action`, `open-picker`'s `fill-action`, a picker row's\nrouting or `delete-command`, a transient row. The user's `init.rs` is\nexempt.",
+          "doc": "A command for the host to run, by name, with its arguments.\n\n`id` must be a command's registered name or an ex alias of one\n(`terminal` for `ex:terminal`; never ex-line syntax), and one a plugin\nmay run: a command a plugin registered, or an editor command opened to\nplugins. `terminal` is open bare; with arguments it runs them, which\ntakes `proc:spawn`. Anything else is refused with a warning to the\nuser. The same holds wherever a plugin\nnames a command: `confirm`'s `yes-action`, `open-prompt`'s\n`on-submit-action`, `open-picker`'s `fill-action`, a picker row's\nrouting or `delete-command`, a transient row. The user's `init.rs` is\nexempt.",
           "definition": "record command-ref {\n    id: string,\n    args: args,\n}",
           "members": [
             {
@@ -7435,34 +7677,125 @@
           "examples": []
         },
         {
-          "name": "display-target",
+          "name": "split-orientation",
           "kind": "enum",
-          "doc": "Where `display-buffer` makes a pane when none shows the buffer yet.\nMirrors `lattice_core::ui::pane::DisplayTarget`.",
-          "definition": "enum display-target {\n    split,\n    vsplit,\n    tab,\n}",
+          "doc": "Which way a split divides its space. Mirrors\n`lattice_core::ui::pane::SplitOrientation`.",
+          "definition": "enum split-orientation {\n    horizontal,\n    vertical,\n}",
           "members": [
             {
-              "name": "split",
+              "name": "horizontal",
               "type": null,
-              "doc": "A new pane below the active one."
+              "doc": "Children stacked top to bottom, as `<C-w>s` makes them."
             },
             {
-              "name": "vsplit",
+              "name": "vertical",
               "type": null,
-              "doc": "A new pane to the right of the active one."
-            },
-            {
-              "name": "tab",
-              "type": null,
-              "doc": "A new tab after the active one, not switched to."
+              "doc": "Children side by side, as `<C-w>v` makes them."
             }
           ],
           "examples": []
         },
         {
-          "name": "display-source",
+          "name": "edge",
+          "kind": "enum",
+          "doc": "An edge of a whole tab. Mirrors `lattice_core::ui::display::Edge`.",
+          "definition": "enum edge {\n    left,\n    right,\n    top,\n    bottom,\n}",
+          "members": [
+            {
+              "name": "left",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "right",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "top",
+              "type": null,
+              "doc": null
+            },
+            {
+              "name": "bottom",
+              "type": null,
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "size",
+          "kind": "variant",
+          "doc": "A pane's size within its parent split. Mirrors\n`lattice_core::ui::layout::Size`.",
+          "definition": "variant size {\n    fraction(f32),\n    cells(u16),\n}",
+          "members": [
+            {
+              "name": "fraction",
+              "type": "f32",
+              "doc": "A share of the parent, `0 < f < 1`. Kept as a share when the window\nresizes."
+            },
+            {
+              "name": "cells",
+              "type": "u16",
+              "doc": "Columns (in a vertical split) or rows (in a horizontal one), at\nleast one. Kept in cells when the window resizes."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "side-placement",
+          "kind": "record",
+          "doc": "`placement::side`'s fields.",
+          "definition": "record side-placement {\n    edge: edge,\n    size: option<size>,\n}",
+          "members": [
+            {
+              "name": "edge",
+              "type": "edge",
+              "doc": "The edge of the tab the pane sits along."
+            },
+            {
+              "name": "size",
+              "type": "option<size>",
+              "doc": "Its size across the edge; `none` takes the host's default share."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "placement",
+          "kind": "variant",
+          "doc": "Where a buffer is shown. Mirrors `lattice_core::ui::display::Placement`\nwithout the overlays, which only the host's help views use.",
+          "definition": "variant placement {\n    active-pane,\n    split(split-orientation),\n    side(side-placement),\n    tab,\n}",
+          "members": [
+            {
+              "name": "active-pane",
+              "type": null,
+              "doc": "In the active pane, as `:b` shows it."
+            },
+            {
+              "name": "split",
+              "type": "split-orientation",
+              "doc": "In a new pane beside the active one."
+            },
+            {
+              "name": "side",
+              "type": "side-placement",
+              "doc": "In a new pane along an edge of the whole tab, however the rest of\nit is split: a side panel."
+            },
+            {
+              "name": "tab",
+              "type": null,
+              "doc": "In a new tab after the active one, not switched to."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "display-content",
           "kind": "variant",
           "doc": "What `display-buffer` shows.",
-          "definition": "variant display-source {\n    file(string),\n    synthetic(open-synthetic-buffer-payload),\n}",
+          "definition": "variant display-content {\n    file(string),\n    synthetic(open-synthetic-buffer-payload),\n}",
           "members": [
             {
               "name": "file",
@@ -7481,17 +7814,22 @@
           "name": "display-buffer-payload",
           "kind": "record",
           "doc": null,
-          "definition": "record display-buffer-payload {\n    source: display-source,\n    target: display-target,\n}",
+          "definition": "record display-buffer-payload {\n    content: display-content,\n    placement: placement,\n    source: option<string>,\n}",
           "members": [
             {
-              "name": "source",
-              "type": "display-source",
-              "doc": null
+              "name": "content",
+              "type": "display-content",
+              "doc": "The buffer."
             },
             {
-              "name": "target",
-              "type": "display-target",
-              "doc": null
+              "name": "placement",
+              "type": "placement",
+              "doc": "Where it goes when no pane shows it and no placement rule matches."
+            },
+            {
+              "name": "source",
+              "type": "option<string>",
+              "doc": "What kind of output it is, for placement rules to match on\n(`org.export`, say). By convention the plugin's id, a dot, and a\nname; `none` is `plugin`, one source for every plugin's output."
             }
           ],
           "examples": []
@@ -7698,6 +8036,317 @@
               "name": "range",
               "type": "range",
               "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "apply-target",
+          "kind": "enum",
+          "doc": "Where `apply-layout` puts its tabs. Mirrors\n`lattice_core::ui::layout::ApplyTarget`.",
+          "definition": "enum apply-target {\n    current-tab,\n    new-tab,\n}",
+          "members": [
+            {
+              "name": "current-tab",
+              "type": null,
+              "doc": "The first tab replaces the current tab's panes; any further tabs\nopen after it."
+            },
+            {
+              "name": "new-tab",
+              "type": null,
+              "doc": "Every tab opens as a new tab after the current one."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "buffer-ref",
+          "kind": "variant",
+          "doc": "A buffer a layout pane shows, by id or by name.",
+          "definition": "variant buffer-ref {\n    id(u32),\n    name(string),\n}",
+          "members": [
+            {
+              "name": "id",
+              "type": "u32",
+              "doc": null
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "pane-content",
+          "kind": "variant",
+          "doc": "What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.",
+          "definition": "variant pane-content {\n    existing(u32),\n    buffer(buffer-ref),\n    file(string),\n    command(string),\n    synthetic(open-synthetic-buffer-payload),\n    empty,\n}",
+          "members": [
+            {
+              "name": "existing",
+              "type": "u32",
+              "doc": "A pane that exists now, by its id from `layout.snapshot`, kept with\nits cursor, scroll and history."
+            },
+            {
+              "name": "buffer",
+              "type": "buffer-ref",
+              "doc": "An open buffer."
+            },
+            {
+              "name": "file",
+              "type": "string",
+              "doc": "A file, opened as `:e` opens it. In a posted layout it must be an\nabsolute path inside the plugin's `fs` grants, as a posted open\nmust; a layout returned from a command the user ran opens what it\nnames, as that command would."
+            },
+            {
+              "name": "command",
+              "type": "string",
+              "doc": "An ex-command run with the pane focused once the layout is on\nscreen: whatever buffer it opens is the pane's."
+            },
+            {
+              "name": "synthetic",
+              "type": "open-synthetic-buffer-payload",
+              "doc": "A named synthetic buffer, with `open-synthetic-buffer`'s fields\nand meaning: made and seeded if it is not there, shown if it is.\nA mode's own view in a pane the layout chose for it."
+            },
+            {
+              "name": "empty",
+              "type": null,
+              "doc": "An empty buffer, as `:new` makes."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-pane",
+          "kind": "record",
+          "doc": "A pane of a layout.",
+          "definition": "record layout-pane {\n    content: pane-content,\n    focus: bool,\n}",
+          "members": [
+            {
+              "name": "content",
+              "type": "pane-content",
+              "doc": null
+            },
+            {
+              "name": "focus",
+              "type": "bool",
+              "doc": "Whether focus ends here. At most one pane of a tab; with none the\nfirst pane takes it."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-split",
+          "kind": "record",
+          "doc": "A split of a layout, n-ary: three columns are one split.",
+          "definition": "record layout-split {\n    orientation: split-orientation,\n    children: list<u32>,\n}",
+          "members": [
+            {
+              "name": "orientation",
+              "type": "split-orientation",
+              "doc": null
+            },
+            {
+              "name": "children",
+              "type": "list<u32>",
+              "doc": "Indices into the tab's `nodes`, first (top or left) first."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-node-kind",
+          "kind": "variant",
+          "doc": "A node of a layout tab.",
+          "definition": "variant layout-node-kind {\n    split(layout-split),\n    pane(layout-pane),\n}",
+          "members": [
+            {
+              "name": "split",
+              "type": "layout-split",
+              "doc": null
+            },
+            {
+              "name": "pane",
+              "type": "layout-pane",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-node",
+          "kind": "record",
+          "doc": "One node of a tab's tree. WIT has no recursive types, so a tree crosses\nas a flat list, root first, each split naming its children by index.",
+          "definition": "record layout-node {\n    kind: layout-node-kind,\n    size: option<size>,\n}",
+          "members": [
+            {
+              "name": "kind",
+              "type": "layout-node-kind",
+              "doc": null
+            },
+            {
+              "name": "size",
+              "type": "option<size>",
+              "doc": "Its size in its parent split; `none` shares what the sized siblings\nleave equally. Ignored on the root."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "layout-tab",
+          "kind": "record",
+          "doc": "One tab of a layout. Mirrors `lattice_core::ui::layout::TabSpec`.",
+          "definition": "record layout-tab {\n    label: option<string>,\n    nodes: list<layout-node>,\n}",
+          "members": [
+            {
+              "name": "label",
+              "type": "option<string>",
+              "doc": "The tab's label; `none` derives it from the focused buffer."
+            },
+            {
+              "name": "nodes",
+              "type": "list<layout-node>",
+              "doc": "The tree, root first. Every node but the root is some split's child\nexactly once; anything else is refused."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "tab-version",
+          "kind": "record",
+          "doc": "A tab as a `layout.snapshot` saw it: its id and shape stamp.\nMirrors `lattice_core::ui::layout::TabVersion`.",
+          "definition": "record tab-version {\n    tab: u32,\n    shape: u64,\n}",
+          "members": [
+            {
+              "name": "tab",
+              "type": "u32",
+              "doc": null
+            },
+            {
+              "name": "shape",
+              "type": "u64",
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "apply-layout-payload",
+          "kind": "record",
+          "doc": "`effect::apply-layout`'s fields.",
+          "definition": "record apply-layout-payload {\n    tabs: list<layout-tab>,\n    target: apply-target,\n    if-unchanged: option<tab-version>,\n}",
+          "members": [
+            {
+              "name": "tabs",
+              "type": "list<layout-tab>",
+              "doc": null
+            },
+            {
+              "name": "target",
+              "type": "apply-target",
+              "doc": null
+            },
+            {
+              "name": "if-unchanged",
+              "type": "option<tab-version>",
+              "doc": "Apply only if the current tab is still this one, unchanged. A\nlayout that re-arranges the panes a snapshot listed sets it from\nthat snapshot: if a pane was split off since, applying would drop\nit, so the host refuses the layout whole and says so instead."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "rule-tier",
+          "kind": "variant",
+          "doc": "Which tier a plugin's placement rules are consulted in. A project's\nrules come first, then the user's, then `init.rs`'s, then the host's\ndefaults; the first match wins. `init.rs` publishes into its own tier\nwhichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.",
+          "definition": "variant rule-tier {\n    project(string),\n    user,\n}",
+          "members": [
+            {
+              "name": "project",
+              "type": "string",
+              "doc": "A project's rules, by the project's root, an absolute path as\n`project.root-for-buffer` gives it. They place only what opens in\nthat project: a file under it, or anything else while the active\nbuffer is in it. Each root's set is its own, so publishing one\nproject's rules leaves another's in force."
+            },
+            {
+              "name": "user",
+              "type": null,
+              "doc": null
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "rule-match",
+          "kind": "record",
+          "doc": "What a placement rule matches. Every field given must match; a rule\nthat gives none is refused, since it would match every open. Mirrors\n`lattice_core::ui::display::RuleMatch`.",
+          "definition": "record rule-match {\n    source: option<string>,\n    major: option<string>,\n    name: option<string>,\n    path: option<string>,\n}",
+          "members": [
+            {
+              "name": "source",
+              "type": "option<string>",
+              "doc": "The request's source id, exactly (`terminal`, `org.export`)."
+            },
+            {
+              "name": "major",
+              "type": "option<string>",
+              "doc": "The buffer's major mode id, exactly."
+            },
+            {
+              "name": "name",
+              "type": "option<string>",
+              "doc": "A glob over the buffer's name (`*compilation*`)."
+            },
+            {
+              "name": "path",
+              "type": "option<string>",
+              "doc": "A glob over the buffer's file path, read as a `.gitignore` line:\nno `/` matches a file name anywhere, a leading `/` anchors it at\nthe root, otherwise it matches trailing components (`src/*.rs`)."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "placement-rule",
+          "kind": "record",
+          "doc": "One placement rule: where the buffers it matches go. Mirrors\n`lattice_core::ui::display::PlacementRule`.",
+          "definition": "record placement-rule {\n    matches: rule-match,\n    place: placement,\n    focus: option<bool>,\n    reuse: bool,\n}",
+          "members": [
+            {
+              "name": "matches",
+              "type": "rule-match",
+              "doc": null
+            },
+            {
+              "name": "place",
+              "type": "placement",
+              "doc": null
+            },
+            {
+              "name": "focus",
+              "type": "option<bool>",
+              "doc": "Whether focus moves to what it places, overriding the request;\n`none` keeps the request's choice."
+            },
+            {
+              "name": "reuse",
+              "type": "bool",
+              "doc": "Show it in the pane this rule last placed one in, while that pane\nis still in the tab, so repeated opens replace each other."
+            }
+          ],
+          "examples": []
+        },
+        {
+          "name": "set-placement-rules-payload",
+          "kind": "record",
+          "doc": null,
+          "definition": "record set-placement-rules-payload {\n    tier: rule-tier,\n    rules: list<placement-rule>,\n}",
+          "members": [
+            {
+              "name": "tier",
+              "type": "rule-tier",
+              "doc": null
+            },
+            {
+              "name": "rules",
+              "type": "list<placement-rule>",
+              "doc": "In the order they are tried."
             }
           ],
           "examples": []
@@ -8727,7 +9376,7 @@
           "name": "effect",
           "kind": "variant",
           "doc": "Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;\n`Many`/`Global`/`AppAction` are absent by design (see the note above).",
-          "definition": "variant effect {\n    none,\n    declined,\n    edits(list<applied-edit>),\n    apply-edit(apply-edit-payload),\n    write-to-file(write-to-file-payload),\n    selection-change(selection-set),\n    cursor-move(position),\n    confirm(confirm-payload),\n    open-prompt(open-prompt-payload),\n    open-transient(open-transient-payload),\n    yank(yank-payload),\n    enter-mode(modal-state),\n    save-buffer(option<string>),\n    quit-editor(quit-payload),\n    open-buffer(open-buffer-payload),\n    open-buffer-at(open-buffer-at-payload),\n    open-external-uri(string),\n    open-buffer-at-column(open-buffer-at-column-payload),\n    spawn-terminal(spawn-terminal-payload),\n    terminal-input(list<u8>),\n    set-option(string),\n    set-local-option(string),\n    set-global-option(string),\n    clear-search-highlight,\n    set-colorscheme(string),\n    echo(echo-payload),\n    show-diagnostics-popup(list<tuple<string, u8>>),\n    lsp(lsp-request),\n    echo-registers,\n    echo-marks,\n    substitute(substitute-payload),\n    delete-current-line,\n    describe-command(describe-command-payload),\n    describe-buffer,\n    apropos(string),\n    describe-key(string),\n    list-keymap,\n    buffer-next,\n    buffer-prev,\n    list-buffers,\n    open-buffer-picker,\n    open-picker(open-picker-payload),\n    buffer-delete(bool),\n    open-file-tree(option<string>),\n    close-file-tree,\n    open-oil(option<string>),\n    describe-option(string),\n    describe-element(string),\n    list-options,\n    describe-plugin-api(option<string>),\n    list-plugin-apis,\n    export-plugin-api(option<string>),\n    list-commands,\n    describe-plugin(string),\n    list-plugins,\n    open-hover(string),\n    dismiss-popup,\n    dismiss-popup-named(string),\n    open-popup(open-popup-payload),\n    open-help-topic(option<string>),\n    list-diagnostics,\n    next-diagnostic,\n    prev-diagnostic,\n    open-lsp-log(option<string>),\n    open-messages,\n    open-dashboard,\n    toggle-lsp-trace(string),\n    open-lsp-trace-log(option<string>),\n    lsp-status,\n    lsp-server-log-listing,\n    lsp-restart(string),\n    lsp-progress-cancel(option<string>),\n    lsp-expand-region,\n    lsp-shrink-region,\n    set-lsp-log-level(set-lsp-log-level-payload),\n    lsp-log-clear(option<string>),\n    lsp-document-symbol,\n    lsp-workspace-symbol(string),\n    lsp-incoming-calls,\n    lsp-outgoing-calls,\n    lsp-supertypes,\n    lsp-subtypes,\n    lsp-moniker,\n    lsp-code-lens,\n    lsp-color-presentation,\n    lsp-format,\n    lsp-format-range,\n    lsp-signature-help,\n    lsp-complete,\n    lsp-rename(string),\n    lsp-code-action(code-action-request),\n    expand-snippet(range),\n    expand-snippet-over(expand-snippet-over-payload),\n    reload-snippets,\n    describe-events,\n    describe-diff,\n    diff-open,\n    diff-off(bool),\n    diffthis,\n    diffsplit(diffsplit-payload),\n    diff-get-cmd(option<u32>),\n    diff-put-cmd(option<u32>),\n    diff-accept,\n    diff-reject,\n    diff-accept-all,\n    diff-reject-all,\n    close-session-diffs(close-session-diffs-payload),\n    close-all-session-diffs(u64),\n    next-hunk,\n    prev-hunk,\n    describe-event(string),\n    list-modes,\n    describe-mode(string),\n    describe-active-modes,\n    describe-active-bindings,\n    describe-option-resolution(string),\n    customize(option<string>),\n    tutor(option<u32>),\n    toggle-mode(string),\n    app-action(app-effect),\n    record-jump,\n    open-ai-log(option<string>),\n    open-synthetic-buffer(open-synthetic-buffer-payload),\n    focus-buffer(u32),\n    invoke-command(command-ref),\n    track-range(track-range-payload),\n    untrack-range(untrack-range-payload),\n    insert-snippet(insert-snippet-payload),\n    display-buffer(display-buffer-payload),\n    form(form-outcome),\n    form-settled(form-settled-payload),\n}",
+          "definition": "variant effect {\n    none,\n    declined,\n    edits(list<applied-edit>),\n    apply-edit(apply-edit-payload),\n    write-to-file(write-to-file-payload),\n    selection-change(selection-set),\n    cursor-move(position),\n    confirm(confirm-payload),\n    open-prompt(open-prompt-payload),\n    open-transient(open-transient-payload),\n    yank(yank-payload),\n    enter-mode(modal-state),\n    save-buffer(option<string>),\n    quit-editor(quit-payload),\n    open-buffer(open-buffer-payload),\n    open-buffer-at(open-buffer-at-payload),\n    open-external-uri(string),\n    open-buffer-at-column(open-buffer-at-column-payload),\n    spawn-terminal(spawn-terminal-payload),\n    terminal-input(list<u8>),\n    set-option(string),\n    set-local-option(string),\n    set-global-option(string),\n    clear-search-highlight,\n    set-colorscheme(string),\n    echo(echo-payload),\n    show-diagnostics-popup(list<tuple<string, u8>>),\n    lsp(lsp-request),\n    echo-registers,\n    echo-marks,\n    substitute(substitute-payload),\n    delete-current-line,\n    describe-command(describe-command-payload),\n    describe-buffer,\n    apropos(string),\n    describe-key(string),\n    list-keymap,\n    buffer-next,\n    buffer-prev,\n    list-buffers,\n    open-buffer-picker,\n    open-picker(open-picker-payload),\n    buffer-delete(bool),\n    open-file-tree(option<string>),\n    close-file-tree,\n    open-oil(option<string>),\n    describe-option(string),\n    describe-element(string),\n    list-options,\n    describe-plugin-api(option<string>),\n    list-plugin-apis,\n    export-plugin-api(option<string>),\n    list-commands,\n    describe-plugin(string),\n    list-plugins,\n    open-hover(string),\n    dismiss-popup,\n    dismiss-popup-named(string),\n    open-popup(open-popup-payload),\n    open-help-topic(option<string>),\n    list-diagnostics,\n    next-diagnostic,\n    prev-diagnostic,\n    open-lsp-log(option<string>),\n    open-messages,\n    open-dashboard,\n    toggle-lsp-trace(string),\n    open-lsp-trace-log(option<string>),\n    lsp-status,\n    lsp-server-log-listing,\n    lsp-restart(string),\n    lsp-progress-cancel(option<string>),\n    lsp-expand-region,\n    lsp-shrink-region,\n    set-lsp-log-level(set-lsp-log-level-payload),\n    lsp-log-clear(option<string>),\n    lsp-document-symbol,\n    lsp-workspace-symbol(string),\n    lsp-incoming-calls,\n    lsp-outgoing-calls,\n    lsp-supertypes,\n    lsp-subtypes,\n    lsp-moniker,\n    lsp-code-lens,\n    lsp-color-presentation,\n    lsp-format,\n    lsp-format-range,\n    lsp-signature-help,\n    lsp-complete,\n    lsp-rename(string),\n    lsp-code-action(code-action-request),\n    expand-snippet(range),\n    expand-snippet-over(expand-snippet-over-payload),\n    reload-snippets,\n    describe-events,\n    describe-diff,\n    diff-open,\n    diff-off(bool),\n    diffthis,\n    diffsplit(diffsplit-payload),\n    diff-get-cmd(option<u32>),\n    diff-put-cmd(option<u32>),\n    diff-accept,\n    diff-reject,\n    diff-accept-all,\n    diff-reject-all,\n    close-session-diffs(close-session-diffs-payload),\n    close-all-session-diffs(u64),\n    next-hunk,\n    prev-hunk,\n    describe-event(string),\n    list-modes,\n    describe-mode(string),\n    describe-active-modes,\n    describe-active-bindings,\n    describe-option-resolution(string),\n    customize(option<string>),\n    tutor(option<u32>),\n    toggle-mode(string),\n    app-action(app-effect),\n    record-jump,\n    open-ai-log(option<string>),\n    open-synthetic-buffer(open-synthetic-buffer-payload),\n    focus-buffer(u32),\n    invoke-command(command-ref),\n    track-range(track-range-payload),\n    untrack-range(untrack-range-payload),\n    insert-snippet(insert-snippet-payload),\n    display-buffer(display-buffer-payload),\n    form(form-outcome),\n    form-settled(form-settled-payload),\n    apply-layout(apply-layout-payload),\n    set-placement-rules(set-placement-rules-payload),\n}",
           "members": [
             {
               "name": "none",
@@ -9372,7 +10021,7 @@
             {
               "name": "display-buffer",
               "type": "display-buffer-payload",
-              "doc": "Show a buffer in a pane other than the active one and leave focus\nwhere it is: emacs's `display-buffer`, where the opens are\n`switch-to-buffer`. For output that lands while the user works\nelsewhere, as an export finishing after its chord does; a window\nthat moved under the keys would lose them. A pane already showing\nthe buffer, in any tab, is left as it is; a synthetic buffer also\nreuses a non-active pane whose major is its `mode-id`; otherwise a\npane is made at `target`. A posted `file` must be an absolute path\ninside the plugin's `fs` grants, as a posted open must. Appended\nlast so existing variant indices do not move."
+              "doc": "Show a buffer in a pane other than the active one and leave focus\nwhere it is: emacs's `display-buffer`, where the opens are\n`switch-to-buffer`. For output that lands while the user works\nelsewhere, as an export finishing after its chord does; a window\nthat moved under the keys would lose them. A pane already showing\nthe buffer, in any tab, is left as it is; otherwise the first\nplacement rule matching the request places it, else `placement`\ndoes, and a synthetic buffer reuses a non-active pane whose major\nis its `mode-id` before a new one is made. A posted `file` must be an absolute path\ninside the plugin's `fs` grants, as a posted open must. Appended\nlast so existing variant indices do not move."
             },
             {
               "name": "form",
@@ -9383,6 +10032,16 @@
               "name": "form-settled",
               "type": "form-settled-payload",
               "doc": "A pending submit finished, or a question a body asked was answered\nand acted on. Names its buffer, because by then the user may be\nanywhere."
+            },
+            {
+              "name": "apply-layout",
+              "type": "apply-layout-payload",
+              "doc": "Replace the current tab's panes, or open new tabs, with a layout in\none step: no frame shows it half built. Nothing is closed; a buffer\nthat loses its pane stays open. A pane whose content cannot be shown\ngets an empty buffer and the rest still applies; a malformed tree is\nrefused whole, with the reason echoed. Appended last so existing\nvariant indices do not move."
+            },
+            {
+              "name": "set-placement-rules",
+              "type": "set-placement-rules-payload",
+              "doc": "Publish this plugin's placement rules for one tier, replacing the\nset it last published there; an empty list leaves it none. The\nhost matches them on every open, natively, never calling the\nplugin. A set with a rule that does not compile (a bad glob, a\nrule matching nothing) is refused whole and echoed, the previous\nset staying in force. The publisher is the plugin itself, and its\nsets go when it unloads. Appended last so existing variant\nindices do not move."
             }
           ],
           "examples": []
@@ -10769,7 +11428,7 @@
           "name": "event-kind",
           "kind": "enum",
           "doc": "Mirrors `lattice_protocol::EventKind` — the discriminator a subscription\nfilters on. Each arm pairs 1:1 with an `event` variant arm.",
-          "definition": "enum event-kind {\n    document-opened,\n    document-closed,\n    before-save,\n    document-saved,\n    document-changed,\n    selections-changed,\n    modal-mode-changed,\n    before-quit,\n    option-changed,\n    major-entered,\n    major-exiting,\n    minor-activated,\n    minor-deactivated,\n    plugin,\n    pre-plugin-loaded,\n    plugin-loaded,\n    plugin-unloaded,\n    files-changed,\n    job-progress,\n    job-output,\n    job-finished,\n}",
+          "definition": "enum event-kind {\n    document-opened,\n    document-closed,\n    before-save,\n    document-saved,\n    document-changed,\n    selections-changed,\n    modal-mode-changed,\n    before-quit,\n    option-changed,\n    major-entered,\n    major-exiting,\n    minor-activated,\n    minor-deactivated,\n    plugin,\n    pre-plugin-loaded,\n    plugin-loaded,\n    plugin-unloaded,\n    files-changed,\n    job-progress,\n    job-output,\n    job-finished,\n    layout-changed,\n    deferred,\n}",
           "members": [
             {
               "name": "document-opened",
@@ -10875,6 +11534,16 @@
               "name": "job-finished",
               "type": null,
               "doc": "LH.0: a host job this plugin started has ended, one way or the\nother."
+            },
+            {
+              "name": "layout-changed",
+              "type": null,
+              "doc": "A tab's panes changed shape or size, or show other buffers."
+            },
+            {
+              "name": "deferred",
+              "type": null,
+              "doc": "Work this plugin handed itself with `host-services.defer`."
             }
           ],
           "examples": []
@@ -11175,7 +11844,7 @@
           "name": "event",
           "kind": "variant",
           "doc": "Mirrors `lattice_protocol::Event` (owned; delivered to `on-event`). Each\nmulti-field arm carries an explicit payload record (the `effect` mirror\nprecedent); ids cross as `u64`, paths as `string` (a non-UTF-8 path is a\ntyped boundary error, never lossy). Text-bearing arms (`document-opened`)\ncarry the initial content the native event already clones for observers.",
-          "definition": "variant event {\n    document-opened(event-document-opened),\n    document-closed(u64),\n    before-save(event-document-path),\n    document-saved(event-document-path),\n    document-changed(event-document-changed),\n    selections-changed(event-selections-changed),\n    modal-mode-changed(event-modal-mode-changed),\n    before-quit,\n    option-changed(event-option-changed),\n    major-entered(event-mode-lifecycle),\n    major-exiting(event-mode-lifecycle),\n    minor-activated(event-mode-lifecycle),\n    minor-deactivated(event-mode-lifecycle),\n    plugin(event-plugin),\n    pre-plugin-loaded(string),\n    plugin-loaded(event-plugin-lifecycle),\n    plugin-unloaded(event-plugin-lifecycle),\n    files-changed(list<string>),\n    job-progress(event-job-progress),\n    job-output(event-job-output),\n    job-finished(event-job-finished),\n}",
+          "definition": "variant event {\n    document-opened(event-document-opened),\n    document-closed(u64),\n    before-save(event-document-path),\n    document-saved(event-document-path),\n    document-changed(event-document-changed),\n    selections-changed(event-selections-changed),\n    modal-mode-changed(event-modal-mode-changed),\n    before-quit,\n    option-changed(event-option-changed),\n    major-entered(event-mode-lifecycle),\n    major-exiting(event-mode-lifecycle),\n    minor-activated(event-mode-lifecycle),\n    minor-deactivated(event-mode-lifecycle),\n    plugin(event-plugin),\n    pre-plugin-loaded(string),\n    plugin-loaded(event-plugin-lifecycle),\n    plugin-unloaded(event-plugin-lifecycle),\n    files-changed(list<string>),\n    job-progress(event-job-progress),\n    job-output(event-job-output),\n    job-finished(event-job-finished),\n    layout-changed(u32),\n    deferred(list<u8>),\n}",
           "members": [
             {
               "name": "document-opened",
@@ -11281,6 +11950,16 @@
               "name": "job-finished",
               "type": "event-job-finished",
               "doc": "LH.0: a host job ended. Exactly one per id a host-service returned\n— a cancelled job reports here too, as `err(\"cancelled\")` — so a\nplugin can drive a state machine off it without a timeout.\n\nOne arm for every kind of job, deliberately. A plugin keys its state\nby the id and already knows what it started; and a new arm per kind\nwould be a breaking change to this variant each time the host\nlearned to do one more long-running thing."
+            },
+            {
+              "name": "layout-changed",
+              "type": "u32",
+              "doc": "A tab's panes changed shape or size (a split, a close, a resize, an\napplied layout) or show other buffers. Carries the tab's id. At\nmost one per tab per keystroke, and `layout.snapshot` already has\nthe change, and once for a tab when it opens, with its first\narrangement. The cursor, scrolling, focus and zoom are not\nchanges to a layout."
+            },
+            {
+              "name": "deferred",
+              "type": "list<u8>",
+              "doc": "What this plugin handed itself with `host-services.defer`, as it\nhanded it. Only ever this plugin's own: another plugin's is never\ndelivered here, and no plugin can publish one."
             }
           ],
           "examples": []
@@ -11977,6 +12656,7 @@
       "doc": "The world a completion-source plugin implements: it exports `completion-source`\nand imports the capability-gated `host-services` (`walk`, PH7.4b) a source may\nuse (e.g. a path-completion source). A second `bindgen!` reuses the `plugin`\nworld's generated `types` + `host-services` via `with:` so the crossed values\nare the SAME Rust types the boundary round-trips.",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "project",
         "types"
@@ -11992,8 +12672,10 @@
       "doc": "The world a config/options plugin implements. Imports the `config` register +\nread API; exports `register-options` (the host calls it once to drive\ndeclaration — the guest invokes the imported `register-option` inside it, the\n`register-events` precedent). Synchronous: registration only records into the\n`ConfigRegistry` (no async, off any hot path).",
       "imports": [
         "config",
+        "layout",
         "logging",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12017,6 +12699,7 @@
       "doc": "The world a context-provider plugin implements. Imports `tree-sitter` so the\nhost-owned `tree-snapshot` / `node` / `query` resources are in scope for the\n`borrow<>` parameter above (the `grammar-plugin` precedent), and\n`host-services` for the walk seam a provider may want. **Async** — the\nproducer is off the render path, so a 7th `bindgen!` reuses the `plugin`\nworld's generated `types` + `host-services` via `with:` so crossed values are\nthe SAME Rust types the boundary round-trips (`boundary_context.rs`).",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "project",
         "tree-sitter",
@@ -12033,8 +12716,10 @@
       "doc": "The world a dashboard-contributing plugin implements.\n\n`register-dashboard-sections` runs ONCE at load and declares ids;\n`render-section` runs on every compose, for each id the guest declared.\nBoth are synchronous — see the interface docs for why.",
       "imports": [
         "dashboard",
+        "layout",
         "logging",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12079,6 +12764,7 @@
       "doc": "The world a decoration-provider plugin implements: it exports `decorations`\nand imports the capability-gated `host-services` (`walk`, PH7.4b) a provider\nmay use (e.g. a git-gutter source reading the repo). **Async** (event delivery\nis off the render path, like picker/completion): a 6th `bindgen!` reuses the\n`plugin` world's generated `types` + `host-services` via `with:` so crossed\nvalues are the SAME Rust types the boundary round-trips (`boundary_decoration.rs`).",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "project",
         "types"
@@ -12136,6 +12822,7 @@
       "imports": [
         "events",
         "host-services",
+        "layout",
         "logging",
         "multibuffer-view-registry",
         "project",
@@ -12229,8 +12916,10 @@
       "doc": "The world a help-contributing plugin implements. Imports the `help`\nregistration API; exports `register-help-topics`, which the host calls\nonce to drive declaration (the `theme-plugin` / `register-theme-elements`\nprecedent, and the `config-plugin` / `register-options` precedent before\nit).",
       "imports": [
         "help",
+        "layout",
         "logging",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12254,8 +12943,10 @@
       "doc": "The world a keymap-registration plugin implements. Imports the `keymap`\nregister API; exports `register-keymap` (the host calls it once to drive\nregistration — the guest invokes the imported `register-binding` inside it,\nthe `register-options` / `register-events` precedent). Async (registration is\noff any hot path); the `keymap` host func itself is a synchronous, non-trapping\n`bool` return.",
       "imports": [
         "keymap",
+        "layout",
         "logging",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12279,8 +12970,10 @@
       "doc": "The world a language-contributing plugin implements. Imports the\n`language` registration API; exports `register-languages`, which the host\ncalls once to drive declaration — the `help-plugin` / `register-help-topics`\nprecedent, shape for shape.",
       "imports": [
         "language",
+        "layout",
         "logging",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12293,6 +12986,141 @@
           "params": [],
           "result": null,
           "signature": "register-languages: func()",
+          "doc": null,
+          "examples": []
+        }
+      ],
+      "import_functions": []
+    },
+    {
+      "name": "layout-plugin",
+      "doc": "The `layout` bundled plugin's world.\n\nArranges a tab's panes: presets that re-tile the panes a tab has, layout\nfiles, and cycling through them. Design: `docs/dev/architecture/layout.md`.\n\nThe seams, and why each is here:\n  - **grammar**: the `:layout*` ex-commands, whose effects (an\n    `apply-layout`) are returned rather than posted. `apply-ex-command`\n    takes a `borrow<document>` and an optional `borrow<tree-snapshot>`, so\n    `buffer` and `tree-sitter` are imported for the signature; the plugin\n    reads the document only to check a held pane's text.\n  - **layout**: `snapshot`, the tabs and panes a preset re-tiles.\n  - **modes / config / help**: `layout-mode`, which owns the commands'\n    key, the `layout.*` options, and `:help layout`.\n  - **host-services / project**: reading layout files (`config-dir`,\n    `list-dir`, `read-file`), and the active buffer's project for its\n    `.lattice/layouts`. No `logging`: the plugin's commands run on the\n    synchronous grammar linker, which does not carry it.\n  - **picker-registry / picker-source**: the `layouts` picker a bare\n    `:layout` opens, over the presets and the layout files.",
+      "imports": [
+        "buffer",
+        "config",
+        "events",
+        "grammar",
+        "help",
+        "host-services",
+        "layout",
+        "modes",
+        "picker-registry",
+        "project",
+        "tree-sitter",
+        "types"
+      ],
+      "exports": [
+        "grammar-callbacks",
+        "picker-source"
+      ],
+      "export_functions": [
+        {
+          "name": "register-grammar",
+          "display_name": "register-grammar",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-grammar: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-modes",
+          "display_name": "register-modes",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-modes: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-options",
+          "display_name": "register-options",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-options: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-help-topics",
+          "display_name": "register-help-topics",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-help-topics: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-picker-sources",
+          "display_name": "register-picker-sources",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-picker-sources: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "register-events",
+          "display_name": "register-events",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [],
+          "result": null,
+          "signature": "register-events: func()",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "on-event",
+          "display_name": "on-event",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "handler",
+              "type": "u32"
+            },
+            {
+              "name": "ev",
+              "type": "event"
+            }
+          ],
+          "result": null,
+          "signature": "on-event: func(handler: u32, ev: event)",
+          "doc": null,
+          "examples": []
+        },
+        {
+          "name": "on-wake",
+          "display_name": "on-wake",
+          "kind": "freestanding",
+          "resource": null,
+          "async": false,
+          "params": [
+            {
+              "name": "id",
+              "type": "wake-id"
+            }
+          ],
+          "result": null,
+          "signature": "on-wake: func(id: wake-id)",
           "doc": null,
           "examples": []
         }
@@ -12410,6 +13238,7 @@
       "doc": "The world an `llm-tools` plugin implements.\n\nIt imports what a tool plausibly needs to answer: `host-services` to read\nfiles through the host (`read-file`, `walk`), `project` to know which\nproject it is answering for, and `logging`. A plugin that reads its own\noptions gets them on this seam's store too.",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "project",
         "types"
@@ -12425,6 +13254,7 @@
       "doc": "The world an inline-media provider implements.\n\nMirrors `decorations-plugin`: exports the producer, imports the\ncapability-gated host services a scan might need. Async, because\nproduction is off the render path.",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "project",
         "types"
@@ -12439,9 +13269,11 @@
       "name": "modes-plugin",
       "doc": "The world a mode-declaring plugin implements. Imports the `modes` register\nAPI; exports `register-modes` (the host calls it once to drive declaration —\nthe guest invokes the imported `register-mode` inside it, the\n`register-grammar` / `register-events` precedent). Synchronous.",
       "imports": [
+        "layout",
         "logging",
         "modes",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12465,6 +13297,7 @@
       "doc": "The world a multibuffer-view plugin implements.\n\n`host-services` is imported because a pull view's answer usually comes from\nsomewhere — a plugin store, a file it reads under its own grant. Nothing\nhere requires it: a view computing its excerpts from data it already holds\ncalls nothing.",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "multibuffer-view-registry",
         "project",
@@ -12494,6 +13327,7 @@
       "doc": "The world a picker-source plugin implements: it exports `picker-source` and\nimports the host seams it needs — the `buffer` `document` resource (the host\nimplements `HostDocument`; this `init(doc)` signature is what finally wires\nthe resource, deferred since PH7.3c) and the capability-gated `host-services`\n(`walk`, PH7.4b). A second `bindgen!` reuses the `plugin` world's generated\n`types` + `host-services` via `with:` so the crossed values are the SAME Rust\ntypes the boundary round-trips.",
       "imports": [
         "host-services",
+        "layout",
         "logging",
         "picker-registry",
         "project",
@@ -12524,6 +13358,7 @@
       "imports": [
         "buffer",
         "host-services",
+        "layout",
         "logging",
         "project",
         "types",
@@ -12562,9 +13397,11 @@
       "name": "plugin-manager-plugin",
       "doc": "The world a config plugin (`init.rs`) implements when it declares plugins.\n\nDeliberately a *separate* world from the fixture worlds that came before it\nrather than an extra import on one of them: a plugin that only contributes\na grammar has no business holding the `require` capability, and worlds are\nhow that stays true by construction.",
       "imports": [
+        "layout",
         "logging",
         "plugin-manager",
-        "project"
+        "project",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12593,6 +13430,7 @@
         "grammar",
         "help",
         "host-services",
+        "layout",
         "modes",
         "picker-registry",
         "project",
@@ -12790,6 +13628,7 @@
       "doc": "The world an scanned-excerpt-source plugin implements.\n\n`extensions` is called ONCE at load and cached; `begin` then `scan` are\ncalled per scan, `scan` once per matching file in walk order.",
       "imports": [
         "config",
+        "layout",
         "logging",
         "project",
         "scanned-excerpt-source",
@@ -12900,9 +13739,11 @@
       "name": "sign-plugin",
       "doc": "The world a sign-contributing plugin implements. Imports the `signs`\nregistration API; exports `register-signs`, which the host calls once to\ndrive declaration (the `theme-plugin` / `config-plugin` precedent).\nSynchronous work behind an async export: registration only records into the\nregistry and is off every hot path.",
       "imports": [
+        "layout",
         "logging",
         "project",
-        "signs"
+        "signs",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12925,9 +13766,11 @@
       "name": "theme-plugin",
       "doc": "The world a theme-contributing plugin implements. Imports the `theme`\nregistration API; exports `register-theme-elements`, which the host calls\nonce to drive declaration (the `config-plugin` / `register-options`\nprecedent). Synchronous work behind an async export: registration only\nrecords into the registry and is off every hot path.",
       "imports": [
+        "layout",
         "logging",
         "project",
-        "theme"
+        "theme",
+        "types"
       ],
       "exports": [],
       "export_functions": [
@@ -12950,6 +13793,7 @@
       "name": "transient-source-plugin",
       "doc": "The world a transient-source plugin implements.\n\nIt exports `transient-source` and imports the host seams a builder plausibly\nneeds to decide its rows — `config` is absent deliberately: a plugin that\nreads its own options declares the `config` seam separately and both drain\ninto the same component.",
       "imports": [
+        "layout",
         "logging",
         "project",
         "types"

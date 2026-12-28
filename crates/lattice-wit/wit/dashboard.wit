@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// CR.4: plugin-contributed dashboard sections.
 ///
@@ -143,6 +143,7 @@ world dashboard-plugin {
     /// chose, not one imposed on a keypress. A "recent projects" section is
     /// the obvious first consumer.
     import project;
+    import layout;
 
     export register-dashboard-sections: func();
 

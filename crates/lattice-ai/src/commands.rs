@@ -43,6 +43,9 @@ pub fn register_ai_log_command(registry: &mut CommandRegistry) {
             surface_form: SurfaceForm::Keyword,
         },
     );
+    // Opened to plugins: it opens the log a plugin may already ask for with
+    // `open-ai-log`, which is what lets a layout's command pane hold it.
+    registry.allow_plugin_invocation("ai-log");
 }
 
 #[cfg(test)]

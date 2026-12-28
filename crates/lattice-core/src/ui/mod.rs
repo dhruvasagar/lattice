@@ -9,6 +9,7 @@
 
 pub mod display;
 pub mod icons;
+pub mod layout;
 pub mod pane;
 pub mod popup;
 pub mod tab;

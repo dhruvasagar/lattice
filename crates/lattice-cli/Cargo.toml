@@ -148,6 +148,8 @@ assets = [
     ["../../runtime/plugins/lighthouse/.source", "usr/share/lattice/plugins/lighthouse/.source", "644"],
     ["../../runtime/plugins/refactor/refactor.wasm", "usr/share/lattice/plugins/refactor/refactor.wasm", "644"],
     ["../../runtime/plugins/refactor/.source", "usr/share/lattice/plugins/refactor/.source", "644"],
+    ["../../runtime/plugins/layout/layout.wasm", "usr/share/lattice/plugins/layout/layout.wasm", "644"],
+    ["../../runtime/plugins/layout/.source", "usr/share/lattice/plugins/layout/.source", "644"],
 ]
 
 [dev-dependencies]

@@ -273,10 +273,10 @@ you had. Previews never touch the file on disk — dismissing leaves
 everything as it was.
 
 **Where accepts land.** By default a picked buffer or location
-opens in the active pane. `:set picker.result.display=split-h` (or
-`split-v`) makes every picker accept open in a new sibling pane
-instead; the per-accept `<C-s>` / `<C-v>` / `<C-t>` chords override
-it for one pick.
+opens in the active pane. A placement rule matching
+`source = "picker.result"` makes every accept open somewhere else (a
+split, a side pane, a tab); the per-accept `<C-s>` / `<C-v>` / `<C-t>`
+chords override it for one pick.
 
 **Pasting.** Your terminal's paste shortcut fills the query. A
 multi-line paste becomes one line — each line break turns into a
@@ -397,7 +397,6 @@ than refusing to open.
 | `picker.mru.cap-per-namespace` | `1000` | Max history entries per source before the lowest-frecency one is evicted. |
 | `picker.mru.persist` | `true` | Write the index to disk between runs. |
 | `picker.display` | `minibuffer` | `minibuffer` (vertico-style, list above the `:` line) or `popup` (centred overlay). Also governs [transient-mode menus](help:magit-transient) — magit's dispatch menu, its confirmation dialogs, and any future which-key-style overlay built on the same picker substrate — which used to always render as a popup regardless of this setting; they now honor it like every other picker surface. |
-| `picker.result.display` | `active-pane` | Where an accepted buffer/location opens (`active-pane`, `split-h`, `split-v`). |
 | `picker.grep.backend` | `auto` | Grep binary: `auto` picks the first of `rg` / `ag` / `grep` on `PATH`; or force one by name. |
 | `picker.grep.max-hits` | `2000` | Cap on hits surfaced per `:picker grep`. |
 

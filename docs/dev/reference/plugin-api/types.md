@@ -3,7 +3,7 @@
 
 # `types`
 
-**Direction:** shared types only (not called directly) · **Capability:** none (pure data / dispatch) · **Worlds:** `auto-pair-plugin` (imports), `comment-plugin` (imports), `completion-source-plugin` (imports), `context-plugin` (imports), `decorations-plugin` (imports), `events-plugin` (imports), `grammar-plugin` (imports), `lighthouse-plugin` (imports), `llm-tools-plugin` (imports), `media-plugin` (imports), `multibuffer-view-plugin` (imports), `picker-source-plugin` (imports), `plugin` (imports), `project-plugin` (imports), `refactor-plugin` (imports), `scanned-excerpt-source-plugin` (imports), `transient-source-plugin` (imports), `treesitter-context-plugin` (imports)
+**Direction:** shared types only (not called directly) · **Capability:** none (pure data / dispatch) · **Worlds:** `auto-pair-plugin` (imports), `comment-plugin` (imports), `completion-source-plugin` (imports), `config-plugin` (imports), `context-plugin` (imports), `dashboard-plugin` (imports), `decorations-plugin` (imports), `events-plugin` (imports), `grammar-plugin` (imports), `help-plugin` (imports), `keymap-plugin` (imports), `language-plugin` (imports), `layout-plugin` (imports), `lighthouse-plugin` (imports), `llm-tools-plugin` (imports), `media-plugin` (imports), `modes-plugin` (imports), `multibuffer-view-plugin` (imports), `picker-source-plugin` (imports), `plugin` (imports), `plugin-manager-plugin` (imports), `project-plugin` (imports), `refactor-plugin` (imports), `scanned-excerpt-source-plugin` (imports), `sign-plugin` (imports), `theme-plugin` (imports), `transient-source-plugin` (imports), `treesitter-context-plugin` (imports)
 
 Shared boundary records/variants — the owned, WIT-serializable mirrors of
 the native grammar + picker/completion types (plugin-host.md §4). Every
@@ -22,7 +22,7 @@ command mirror (§4.1) and cross as a typed error until then.
 
 _(none — a shared type interface)_
 
-## Types (172)
+## Types (190)
 
 ### variant `arg-value`
 
@@ -442,10 +442,12 @@ record command-ref {
 
 A command for the host to run, by name, with its arguments.
 
-OB.3a: `id` must be a command's registered name, exactly — no alias, no
-ex-line syntax — and one a plugin may run: a command a plugin
-registered, or an editor command opened to plugins. Anything else is
-refused with a warning to the user. The same holds wherever a plugin
+`id` must be a command's registered name or an ex alias of one
+(`terminal` for `ex:terminal`; never ex-line syntax), and one a plugin
+may run: a command a plugin registered, or an editor command opened to
+plugins. `terminal` is open bare; with arguments it runs them, which
+takes `proc:spawn`. Anything else is refused with a warning to the
+user. The same holds wherever a plugin
 names a command: `confirm`'s `yes-action`, `open-prompt`'s
 `on-submit-action`, `open-picker`'s `fill-action`, a picker row's
 routing or `delete-command`, a transient row. The user's `init.rs` is
@@ -1325,29 +1327,97 @@ behaviour exactly.
   is capture-specific. Naming the minor here is what keeps those
   chords off every other org buffer.
 
-### enum `display-target`
+### enum `split-orientation`
 
 ```wit
-enum display-target {
-    split,
-    vsplit,
+enum split-orientation {
+    horizontal,
+    vertical,
+}
+```
+
+Which way a split divides its space. Mirrors
+`lattice_core::ui::pane::SplitOrientation`.
+
+**Cases**
+
+- `horizontal` — Children stacked top to bottom, as `<C-w>s` makes them.
+- `vertical` — Children side by side, as `<C-w>v` makes them.
+
+### enum `edge`
+
+```wit
+enum edge {
+    left,
+    right,
+    top,
+    bottom,
+}
+```
+
+An edge of a whole tab. Mirrors `lattice_core::ui::display::Edge`.
+
+### variant `size`
+
+```wit
+variant size {
+    fraction(f32),
+    cells(u16),
+}
+```
+
+A pane's size within its parent split. Mirrors
+`lattice_core::ui::layout::Size`.
+
+**Cases**
+
+- `fraction`: `f32` — A share of the parent, `0 < f < 1`. Kept as a share when the window
+  resizes.
+- `cells`: `u16` — Columns (in a vertical split) or rows (in a horizontal one), at
+  least one. Kept in cells when the window resizes.
+
+### record `side-placement`
+
+```wit
+record side-placement {
+    edge: edge,
+    size: option<size>,
+}
+```
+
+`placement::side`'s fields.
+
+**Fields**
+
+- `edge`: [`edge`](#enum-edge) — The edge of the tab the pane sits along.
+- `size`: `option<size>` — Its size across the edge; `none` takes the host's default share.
+
+### variant `placement`
+
+```wit
+variant placement {
+    active-pane,
+    split(split-orientation),
+    side(side-placement),
     tab,
 }
 ```
 
-Where `display-buffer` makes a pane when none shows the buffer yet.
-Mirrors `lattice_core::ui::pane::DisplayTarget`.
+Where a buffer is shown. Mirrors `lattice_core::ui::display::Placement`
+without the overlays, which only the host's help views use.
 
 **Cases**
 
-- `split` — A new pane below the active one.
-- `vsplit` — A new pane to the right of the active one.
-- `tab` — A new tab after the active one, not switched to.
+- `active-pane` — In the active pane, as `:b` shows it.
+- `split`: [`split-orientation`](#enum-split-orientation) — In a new pane beside the active one.
+- `side`: [`side-placement`](#record-side-placement) — In a new pane along an edge of the whole tab, however the rest of
+  it is split: a side panel.
+- `tab` — In a new tab after the active one, not switched to.
 
-### variant `display-source`
+### variant `display-content`
 
 ```wit
-variant display-source {
+variant display-content {
     file(string),
     synthetic(open-synthetic-buffer-payload),
 }
@@ -1365,15 +1435,19 @@ What `display-buffer` shows.
 
 ```wit
 record display-buffer-payload {
-    source: display-source,
-    target: display-target,
+    content: display-content,
+    placement: placement,
+    source: option<string>,
 }
 ```
 
 **Fields**
 
-- `source`: [`display-source`](#variant-display-source)
-- `target`: [`display-target`](#enum-display-target)
+- `content`: [`display-content`](#variant-display-content) — The buffer.
+- `placement`: [`placement`](#variant-placement) — Where it goes when no pane shows it and no placement rule matches.
+- `source`: `option<string>` — What kind of output it is, for placement rules to match on
+  (`org.export`, say). By convention the plugin's id, a dot, and a
+  name; `none` is `plugin`, one source for every plugin's output.
 
 ### record `spawn-terminal-payload`
 
@@ -1536,6 +1610,267 @@ snippet picker's rows carry it) and the text to expand it around.
 
 - `snippet`: `string`
 - `range`: [`range`](#record-range)
+
+### enum `apply-target`
+
+```wit
+enum apply-target {
+    current-tab,
+    new-tab,
+}
+```
+
+Where `apply-layout` puts its tabs. Mirrors
+`lattice_core::ui::layout::ApplyTarget`.
+
+**Cases**
+
+- `current-tab` — The first tab replaces the current tab's panes; any further tabs
+  open after it.
+- `new-tab` — Every tab opens as a new tab after the current one.
+
+### variant `buffer-ref`
+
+```wit
+variant buffer-ref {
+    id(u32),
+    name(string),
+}
+```
+
+A buffer a layout pane shows, by id or by name.
+
+### variant `pane-content`
+
+```wit
+variant pane-content {
+    existing(u32),
+    buffer(buffer-ref),
+    file(string),
+    command(string),
+    synthetic(open-synthetic-buffer-payload),
+    empty,
+}
+```
+
+What a layout pane shows. Mirrors `lattice_core::ui::layout::PaneContent`.
+
+**Cases**
+
+- `existing`: `u32` — A pane that exists now, by its id from `layout.snapshot`, kept with
+  its cursor, scroll and history.
+- `buffer`: [`buffer-ref`](#variant-buffer-ref) — An open buffer.
+- `file`: `string` — A file, opened as `:e` opens it. In a posted layout it must be an
+  absolute path inside the plugin's `fs` grants, as a posted open
+  must; a layout returned from a command the user ran opens what it
+  names, as that command would.
+- `command`: `string` — An ex-command run with the pane focused once the layout is on
+  screen: whatever buffer it opens is the pane's.
+- `synthetic`: [`open-synthetic-buffer-payload`](#record-open-synthetic-buffer-payload) — A named synthetic buffer, with `open-synthetic-buffer`'s fields
+  and meaning: made and seeded if it is not there, shown if it is.
+  A mode's own view in a pane the layout chose for it.
+- `empty` — An empty buffer, as `:new` makes.
+
+### record `layout-pane`
+
+```wit
+record layout-pane {
+    content: pane-content,
+    focus: bool,
+}
+```
+
+A pane of a layout.
+
+**Fields**
+
+- `content`: [`pane-content`](#variant-pane-content)
+- `focus`: `bool` — Whether focus ends here. At most one pane of a tab; with none the
+  first pane takes it.
+
+### record `layout-split`
+
+```wit
+record layout-split {
+    orientation: split-orientation,
+    children: list<u32>,
+}
+```
+
+A split of a layout, n-ary: three columns are one split.
+
+**Fields**
+
+- `orientation`: [`split-orientation`](#enum-split-orientation)
+- `children`: `list<u32>` — Indices into the tab's `nodes`, first (top or left) first.
+
+### variant `layout-node-kind`
+
+```wit
+variant layout-node-kind {
+    split(layout-split),
+    pane(layout-pane),
+}
+```
+
+A node of a layout tab.
+
+**Cases**
+
+- `split`: [`layout-split`](#record-layout-split)
+- `pane`: [`layout-pane`](#record-layout-pane)
+
+### record `layout-node`
+
+```wit
+record layout-node {
+    kind: layout-node-kind,
+    size: option<size>,
+}
+```
+
+One node of a tab's tree. WIT has no recursive types, so a tree crosses
+as a flat list, root first, each split naming its children by index.
+
+**Fields**
+
+- `kind`: [`layout-node-kind`](#variant-layout-node-kind)
+- `size`: `option<size>` — Its size in its parent split; `none` shares what the sized siblings
+  leave equally. Ignored on the root.
+
+### record `layout-tab`
+
+```wit
+record layout-tab {
+    label: option<string>,
+    nodes: list<layout-node>,
+}
+```
+
+One tab of a layout. Mirrors `lattice_core::ui::layout::TabSpec`.
+
+**Fields**
+
+- `label`: `option<string>` — The tab's label; `none` derives it from the focused buffer.
+- `nodes`: `list<layout-node>` — The tree, root first. Every node but the root is some split's child
+  exactly once; anything else is refused.
+
+### record `tab-version`
+
+```wit
+record tab-version {
+    tab: u32,
+    shape: u64,
+}
+```
+
+A tab as a `layout.snapshot` saw it: its id and shape stamp.
+Mirrors `lattice_core::ui::layout::TabVersion`.
+
+### record `apply-layout-payload`
+
+```wit
+record apply-layout-payload {
+    tabs: list<layout-tab>,
+    target: apply-target,
+    if-unchanged: option<tab-version>,
+}
+```
+
+`effect::apply-layout`'s fields.
+
+**Fields**
+
+- `tabs`: `list<layout-tab>`
+- `target`: [`apply-target`](#enum-apply-target)
+- `if-unchanged`: `option<tab-version>` — Apply only if the current tab is still this one, unchanged. A
+  layout that re-arranges the panes a snapshot listed sets it from
+  that snapshot: if a pane was split off since, applying would drop
+  it, so the host refuses the layout whole and says so instead.
+
+### variant `rule-tier`
+
+```wit
+variant rule-tier {
+    project(string),
+    user,
+}
+```
+
+Which tier a plugin's placement rules are consulted in. A project's
+rules come first, then the user's, then `init.rs`'s, then the host's
+defaults; the first match wins. `init.rs` publishes into its own tier
+whichever it names here. Mirrors `lattice_core::ui::display::RuleTier`.
+
+**Cases**
+
+- `project`: `string` — A project's rules, by the project's root, an absolute path as
+  `project.root-for-buffer` gives it. They place only what opens in
+  that project: a file under it, or anything else while the active
+  buffer is in it. Each root's set is its own, so publishing one
+  project's rules leaves another's in force.
+- `user`
+
+### record `rule-match`
+
+```wit
+record rule-match {
+    source: option<string>,
+    major: option<string>,
+    name: option<string>,
+    path: option<string>,
+}
+```
+
+What a placement rule matches. Every field given must match; a rule
+that gives none is refused, since it would match every open. Mirrors
+`lattice_core::ui::display::RuleMatch`.
+
+**Fields**
+
+- `source`: `option<string>` — The request's source id, exactly (`terminal`, `org.export`).
+- `major`: `option<string>` — The buffer's major mode id, exactly.
+- `name`: `option<string>` — A glob over the buffer's name (`*compilation*`).
+- `path`: `option<string>` — A glob over the buffer's file path, read as a `.gitignore` line:
+  no `/` matches a file name anywhere, a leading `/` anchors it at
+  the root, otherwise it matches trailing components (`src/*.rs`).
+
+### record `placement-rule`
+
+```wit
+record placement-rule {
+    matches: rule-match,
+    place: placement,
+    focus: option<bool>,
+    reuse: bool,
+}
+```
+
+One placement rule: where the buffers it matches go. Mirrors
+`lattice_core::ui::display::PlacementRule`.
+
+**Fields**
+
+- `matches`: [`rule-match`](#record-rule-match)
+- `place`: [`placement`](#variant-placement)
+- `focus`: `option<bool>` — Whether focus moves to what it places, overriding the request;
+  `none` keeps the request's choice.
+- `reuse`: `bool` — Show it in the pane this rule last placed one in, while that pane
+  is still in the tab, so repeated opens replace each other.
+
+### record `set-placement-rules-payload`
+
+```wit
+record set-placement-rules-payload {
+    tier: rule-tier,
+    rules: list<placement-rule>,
+}
+```
+
+**Fields**
+
+- `tier`: [`rule-tier`](#variant-rule-tier)
+- `rules`: `list<placement-rule>` — In the order they are tried.
 
 ### enum `form-outcome`
 
@@ -2194,6 +2529,8 @@ variant effect {
     display-buffer(display-buffer-payload),
     form(form-outcome),
     form-settled(form-settled-payload),
+    apply-layout(apply-layout-payload),
+    set-placement-rules(set-placement-rules-payload),
 }
 ```
 
@@ -2382,9 +2719,10 @@ Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;
   `switch-to-buffer`. For output that lands while the user works
   elsewhere, as an export finishing after its chord does; a window
   that moved under the keys would lose them. A pane already showing
-  the buffer, in any tab, is left as it is; a synthetic buffer also
-  reuses a non-active pane whose major is its `mode-id`; otherwise a
-  pane is made at `target`. A posted `file` must be an absolute path
+  the buffer, in any tab, is left as it is; otherwise the first
+  placement rule matching the request places it, else `placement`
+  does, and a synthetic buffer reuses a non-active pane whose major
+  is its `mode-id` before a new one is made. A posted `file` must be an absolute path
   inside the plugin's `fs` grants, as a posted open must. Appended
   last so existing variant indices do not move.
 - `form`: [`form-outcome`](#enum-form-outcome) — What a form's submit or discard cleanup did, reported among the
@@ -2395,6 +2733,20 @@ Mirrors `lattice_grammar::effect::Effect` (§4.4). Every arm is pure data;
 - `form-settled`: [`form-settled-payload`](#record-form-settled-payload) — A pending submit finished, or a question a body asked was answered
   and acted on. Names its buffer, because by then the user may be
   anywhere.
+- `apply-layout`: [`apply-layout-payload`](#record-apply-layout-payload) — Replace the current tab's panes, or open new tabs, with a layout in
+  one step: no frame shows it half built. Nothing is closed; a buffer
+  that loses its pane stays open. A pane whose content cannot be shown
+  gets an empty buffer and the rest still applies; a malformed tree is
+  refused whole, with the reason echoed. Appended last so existing
+  variant indices do not move.
+- `set-placement-rules`: [`set-placement-rules-payload`](#record-set-placement-rules-payload) — Publish this plugin's placement rules for one tier, replacing the
+  set it last published there; an empty list leaves it none. The
+  host matches them on every open, natively, never calling the
+  plugin. A set with a rule that does not compile (a bad glob, a
+  rule matching nothing) is refused whole and echoed, the previous
+  set staying in force. The publisher is the plugin itself, and its
+  sets go when it unloads. Appended last so existing variant
+  indices do not move.
 
 ### variant `arg-kind`
 
@@ -3537,6 +3889,8 @@ enum event-kind {
     job-progress,
     job-output,
     job-finished,
+    layout-changed,
+    deferred,
 }
 ```
 
@@ -3581,6 +3935,8 @@ filters on. Each arm pairs 1:1 with an `event` variant arm.
   subprocess's lines.
 - `job-finished` — LH.0: a host job this plugin started has ended, one way or the
   other.
+- `layout-changed` — A tab's panes changed shape or size, or show other buffers.
+- `deferred` — Work this plugin handed itself with `host-services.defer`.
 
 ### record `event-filter`
 
@@ -3831,6 +4187,8 @@ variant event {
     job-progress(event-job-progress),
     job-output(event-job-output),
     job-finished(event-job-finished),
+    layout-changed(u32),
+    deferred(list<u8>),
 }
 ```
 
@@ -3888,6 +4246,15 @@ carry the initial content the native event already clones for observers.
   by the id and already knows what it started; and a new arm per kind
   would be a breaking change to this variant each time the host
   learned to do one more long-running thing.
+- `layout-changed`: `u32` — A tab's panes changed shape or size (a split, a close, a resize, an
+  applied layout) or show other buffers. Carries the tab's id. At
+  most one per tab per keystroke, and `layout.snapshot` already has
+  the change, and once for a tab when it opens, with its first
+  arrangement. The cursor, scrolling, focus and zoom are not
+  changes to a layout.
+- `deferred`: `list<u8>` — What this plugin handed itself with `host-services.defer`, as it
+  handed it. Only ever this plugin's own: another plugin's is never
+  delivered here, and no plugin can publish one.
 
 ### enum `gutter-diff-kind`
 

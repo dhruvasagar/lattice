@@ -3,7 +3,7 @@
 
 # `picker-source`
 
-**Direction:** guest implements this interface · **Capability:** none (pure data / dispatch) · **Worlds:** `picker-source-plugin` (exports), `project-plugin` (exports)
+**Direction:** guest implements this interface · **Capability:** none (pure data / dispatch) · **Worlds:** `layout-plugin` (exports), `picker-source-plugin` (exports), `project-plugin` (exports)
 
 Mirrors `PickerSourceGenerator` (`lattice_picker::source`). A WASM picker
 plugin *exports* this interface to serve the sources it declared through
@@ -31,6 +31,21 @@ accept: func(source: string, ctx: picker-context, routing: routing-payload) -> r
 
 Translate the user's chosen `routing` token into a typed
 `PickerAcceptOutcome` the host applies. A mismatch is an `err` (echoed).
+
+**Example — Turn an accepted row back into the command it names** · [`plugins/layout/src/lib.rs`](../../../../plugins/layout/src/lib.rs)
+
+```rust
+fn accept(
+    source: String,
+    _ctx: PickerContext,
+    routing: RoutingPayload,
+) -> Result<PickerAcceptOutcome, String> {
+    if source != picker::SOURCE {
+        return Err(format!("layout: no picker source `{source}`"));
+    }
+    picker::accept(routing)
+}
+```
 
 **Example — Map the routing token a row carried to the outcome the host performs** · [`crates/lattice-plugin-host/tests/fixtures/picker-guest/src/lib.rs`](../../../../crates/lattice-plugin-host/tests/fixtures/picker-guest/src/lib.rs)
 

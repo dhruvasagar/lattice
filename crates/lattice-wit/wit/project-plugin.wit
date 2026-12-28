@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// The `project` bundled plugin's world (PC.4).
 ///
@@ -42,6 +42,7 @@ world project-plugin {
     import buffer;
     import tree-sitter;
     import project;
+    import layout;
     import host-services;
     import events;
     import picker-registry;

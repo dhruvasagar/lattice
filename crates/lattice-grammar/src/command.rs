@@ -339,18 +339,34 @@ pub struct CommandSpec {
     /// machinery reads this to set per-call budgets. v1 is purely
     /// declarative -- no runtime enforcement yet.
     pub latency_class: LatencyClass,
-    /// OB.3a: may a plugin name this command for the host to run? Always
-    /// `true` in effect for a command a plugin registered; for a native one,
-    /// `false` until its owner calls
-    /// [`CommandRegistry::allow_plugin_invocation`](crate::CommandRegistry::allow_plugin_invocation).
-    pub plugin_invokable: bool,
+    /// May a plugin name this native command for the host to run? Closed
+    /// until its owner opens it
+    /// ([`CommandRegistry::allow_plugin_invocation`](crate::CommandRegistry::allow_plugin_invocation)).
+    /// A command a plugin registered is governed by the plugin host's own
+    /// rules, not this.
+    pub plugin_access: PluginAccess,
+}
+
+/// How far a native command is open to plugins.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PluginAccess {
+    /// Only the user, and their `init.rs`, may run it.
+    #[default]
+    Closed,
+    /// Any plugin may name it, with any arguments.
+    Open,
+    /// Any plugin may name it bare; its arguments are a program it runs
+    /// (`:terminal cargo watch`), so naming it with arguments takes the
+    /// right to spawn one, which the plugin host checks.
+    SpawnsWithArgs,
 }
 
 impl CommandSpec {
-    /// OB.3a: may a plugin name this command? A plugin's own, or a native
-    /// one its owner opened.
+    /// May a plugin name this command at all? A plugin's own, or a native
+    /// one its owner opened, whether or not with arguments.
     pub fn plugin_may_invoke(&self) -> bool {
-        self.plugin_invokable || matches!(self.source.layer, crate::source::SourceLayer::Plugin(_))
+        self.plugin_access != PluginAccess::Closed
+            || matches!(self.source.layer, crate::source::SourceLayer::Plugin(_))
     }
 }
 

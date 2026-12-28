@@ -47,10 +47,10 @@ body:
   - type: dropdown
     id: plugins
     attributes:
-      label: Does `:plugins` list auto-pair, treesitter-context, project and comment as `bundled`?
+      label: Does `:plugins` list auto-pair, treesitter-context, project, comment, lighthouse, refactor and layout as `bundled`?
       description: If not, that is its own bug and it hides others.
       options:
-        - "Yes, all three"
+        - "Yes, all seven"
         - "No, the list is empty or incomplete"
         - "Haven't checked"
     validations:

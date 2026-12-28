@@ -1,4 +1,4 @@
-package lattice:plugin-host@0.11.0;
+package lattice:plugin-host@0.12.0;
 
 /// The `keymap` guest→host binding-registration seam (PL8.D.1).
 ///
@@ -56,5 +56,6 @@ world keymap-plugin {
     /// the guest asks — so core never depends on a plugin being alive.
     /// Inert for guests that don't call it.
     import project;
+    import layout;
     export register-keymap: func();
 }

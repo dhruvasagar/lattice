@@ -317,8 +317,8 @@ impl App {
         // effects / signals / next_actions, or `consumed` the action, or a
         // popup is up. The App-side drains + tail below preserve the
         // original ordering exactly (effects' `do_*` handlers must run
-        // before the tail so e.g. `OpenBufferAt`'s active-doc switch lands
-        // before `ensure_cursor_visible` clamps).
+        // before the tail so e.g. a picker or a prompt they open is in
+        // place before `ensure_cursor_visible` clamps).
         // 5.5.G.23: drain any effects the host queued (e.g. from
         // host-side `Editor::run_invocation` producing
         // `Effect::SaveBuffer` / `Effect::OpenBuffer` / etc.). The host
@@ -1204,51 +1204,6 @@ impl App {
             // `Editor::handle_effect` (so it works on the off-keystroke inbound
             // tick path); the peer arm is retired → grouped no-op below.
             Effect::QuitEditor { force, scope } => self.do_quit(force, scope),
-            Effect::OpenBuffer { path, force } => self.do_edit(path, force),
-            // M.10.3 bug fix (2026-06-03): atomic open-and-position.
-            // `do_edit` first (active doc switches to the file),
-            // THEN set selections (cursor lands at the matched
-            // row/byte in the new active doc on the next render).
-            // Splitting the two through `OpenBuffer` +
-            // `SelectionChange` failed because the host-side
-            // SelectionChange arm runs synchronously against the
-            // still-active multibuffer; this variant performs
-            // both writes against the post-do_edit active doc.
-            // CD.2: one host body (`Editor::open_buffer_at`) seeds a new
-            // file, activates the minor and lands — and reveals — the cursor.
-            // The GPUI peer and the off-renderer drain call the same method.
-            Effect::OpenBufferAt {
-                path,
-                position,
-                force,
-                content,
-                activate_minor,
-            } => {
-                let outcome = self.mutate_editor_with(move |e| {
-                    e.open_buffer_at(
-                        path,
-                        position,
-                        force,
-                        content.as_deref(),
-                        activate_minor.as_deref(),
-                    )
-                });
-                self.handle_do_edit_outcome(outcome);
-            }
-            // LM.0: open in a target pane. Same host body as OpenBufferAt,
-            // preceded by the picker-accept split sequence. GPUI peer runs
-            // the identical pair.
-            Effect::OpenInTarget {
-                path,
-                position,
-                target,
-            } => {
-                let outcome = self.mutate_editor_with(move |e| {
-                    e.prepare_open_target_pane(target);
-                    e.open_buffer_at(path, position, false, None, None)
-                });
-                self.handle_do_edit_outcome(outcome);
-            }
             // 5.5.E.7.5: `Substitute` migrated to
             // `Editor::handle_effect`; routed through the grouped
             // no-op above.
@@ -1299,9 +1254,7 @@ impl App {
             // `Editor::handle_effect`; emits `BufferActivated` for the
             // post-activation tail. Routed through the grouped no-op
             // below.
-            Effect::OpenFileTree { root } => self.do_open_file_tree(root),
             Effect::CloseFileTree => self.dismiss_file_tree(),
-            Effect::OpenOil { dir } => self.do_open_oil(dir),
             // LM.2: in-place re-list / toggle. Peer-applied like OpenOil;
             // the host applier owns the reload + rope rewrite, the mode
             // handler (LM.3/LM.4) owns the decision.
@@ -1340,34 +1293,43 @@ impl App {
                 placement,
                 focus,
             } => self.open_popup_named(&name, &mode_id, placement, focus),
-            Effect::OpenHelpTopic { topic } => self.do_open_help_topic(topic.as_deref()),
             // 5.5.F.7: `ListDiagnostics` migrated to
             // `Editor::handle_effect`; routed through the grouped
             // no-op below.
             Effect::NextDiagnostic => self.do_next_diagnostic(),
             Effect::PrevDiagnostic => self.do_prev_diagnostic(),
-            Effect::OpenLspLog { server_id } => self.do_open_lsp_log(server_id.as_deref()),
-            Effect::OpenAiLog { session } => self.do_open_ai_log(session.as_deref()),
             // 3W.4: host-applied in `handle_effect`, so a `Many` that opens
             // a synthetic buffer and then acts on it runs in order.
             Effect::OpenSyntheticBuffer { .. }
             | Effect::OpenSyntheticBufferAt { .. }
             | Effect::ReloadConfig
-            | Effect::DisplayBuffer { .. } => {}
+            | Effect::DisplayBuffer { .. }
+            | Effect::ApplyLayout { .. }
+            | Effect::SetPlacementRules { .. }
+            | Effect::WithdrawPlacementRules { .. }
+            // Host-applied in `handle_effect`, in effect order, so each lands
+            // in the pane focused when it is applied.
+            | Effect::OpenBuffer { .. }
+            | Effect::OpenBufferAt { .. }
+            | Effect::OpenInTarget { .. }
+            | Effect::OpenMessages
+            | Effect::OpenFileTree { .. }
+            | Effect::OpenOil { .. }
+            | Effect::OpenHelpTopic { .. }
+            | Effect::OpenLspLog { .. }
+            | Effect::OpenLspTraceLog { .. }
+            | Effect::OpenAiLog { .. }
+            | Effect::Tutor { .. } => {}
             // PI.2b: dump the plugin-API catalog into a savable buffer.
             Effect::ExportPluginApi { format } => {
                 self.mutate_editor(move |e| e.do_export_plugin_api(format.as_deref()))
             }
-            Effect::OpenMessages => self.do_open_messages(),
             // DB.2: host-applied via handle_effect (like DiffOpen); the
             // peer has nothing to do.
             Effect::OpenDashboard => {}
             // LS.4: host-applied in `handle_effect`, like the dashboard.
             Effect::OpenOilSource { .. } | Effect::InTarget { .. } => {}
             Effect::ToggleLspTrace { server_id } => self.do_toggle_lsp_trace(&server_id),
-            Effect::OpenLspTraceLog { server_id } => {
-                self.do_open_lsp_trace_log(server_id.as_deref())
-            }
             Effect::LspStatus => self.do_lsp_status(),
             // EP.4: the manual pull. Host-resident like the feed itself.
             Effect::LspDiagnosticsToErrorList => self.do_lsp_diagnostics_to_error_list(),
@@ -1418,7 +1380,6 @@ impl App {
             // 5.5.F.6: `ListModes` / `DescribeMode` / `Customize`
             // migrated to `Editor::handle_effect`; routed through
             // the grouped no-op below.
-            Effect::Tutor { lesson } => self.do_tutor(lesson),
             // 5.5.G.24: AppEffect router migrated to
             // `Editor::apply_app_effect`. Host either mutates editor
             // fields directly (`AbsorbOperatorPrefix`) or pushes a
@@ -1487,26 +1448,9 @@ impl App {
             RendererSignal::LspConfigChanged(server_id) => {
                 self.fan_out_did_change_configuration(&server_id);
             }
-            // 5.5.F.1: a host-side `do_*` arm built a HelpContent
-            // and wants the renderer to surface it under a given
-            // category. Route through `display_buffer` (the
-            // renderer's existing dispatch: resolve category to a
-            // `BufferDisplay` preference, then route popup / pane
-            // / split). `display_buffer` returns the registered
-            // BufferId for `ActivePane` / `Split` displays so
-            // future host slices can mirror it back through a
-            // dedicated signal; today's callers (ListBuffers,
-            // DescribeBuffer) don't need the id back so we discard.
-            RendererSignal::DisplayBuffer(req) => {
-                let lattice_host::dispatch::DisplayBufferRequest { content, category } = *req;
-                self.display_buffer(content, category);
-            } // 5.5.F.5.5: `BufferActivated` retired. The Bucket-A
-              // `visible_highlights` / `pane_highlights` cache clear
-              // lives on `Editor` as plain field writes, so the
-              // post-activation tail (`activate_buffer_state`) runs
-              // entirely host-side; cascading mode-lifecycle signals
-              // stream into the `handle_effect` outcome and fan out
-              // through this same match.
+            // A host-side producer wants output shown where the host
+            // chooses; the host places it by the placement rules.
+            RendererSignal::DisplayBuffer(req) => self.display(*req),
         }
     }
 
@@ -1701,6 +1645,9 @@ fn effect_mutates_or_yanks(effect: &Effect) -> bool {
         | Effect::OpenOilSource { .. }
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         | Effect::ChangeDir(_)
         | Effect::PrintWorkingDir
         | Effect::PrintProjectRoot => false,
@@ -1881,6 +1828,9 @@ fn effect_mutates(effect: &Effect) -> bool {
         | Effect::OpenOilSource { .. }
         | Effect::InTarget { .. }
         | Effect::DisplayBuffer { .. }
+        | Effect::ApplyLayout { .. }
+        | Effect::SetPlacementRules { .. }
+        | Effect::WithdrawPlacementRules { .. }
         | Effect::ChangeDir(_)
         | Effect::PrintWorkingDir
         | Effect::PrintProjectRoot => false,
@@ -2005,32 +1955,27 @@ mod tests {
     /// other half — the peer picking the queue up beside the tick's signals,
     /// through the same arms a keystroke's effects go through.
     ///
-    /// The effect queued here has to be one the TUI's arms still own.
-    /// `OpenSyntheticBuffer` used to be, and this test queued it; since
-    /// `9475063d` the host's `handle_effect` opens synthetic buffers itself
-    /// (so a `Many` that opens one and then acts on it runs in order), and
-    /// the TUI's arm is a deliberate no-op. A queued copy of one has already
-    /// been opened by the time it is queued, so it was testing a state
-    /// production no longer produces. `OpenBuffer` is still renderer-owned
-    /// (`do_edit`), as the host's peer-conformance scenario uses too.
+    /// The effect queued here has to be one the TUI's arms still own. The
+    /// opens of a buffer are host-applied (`handle_effect` runs them before
+    /// anything is queued, and the TUI's arms for them are no-ops), so a
+    /// queued open would test a state production no longer produces. A
+    /// prompt is still the peer's to open.
     #[test]
     fn a_queued_renderer_effect_is_applied_on_the_next_drain() {
-        let dir = crate::app::test_helpers::fresh_path_workspace("queued-effect");
-        let path = dir.join("queued.txt");
-        std::fs::write(&path, "from an off-renderer path\n").expect("temp file writes");
-
         let mut a = app_with("scratch\n", 10);
-        a.editor.pending_renderer_effects.push(Effect::OpenBuffer {
-            path: Some(path.clone()),
-            force: false,
+        a.editor.pending_renderer_effects.push(Effect::OpenPrompt {
+            prompt: "Decision: ".to_string(),
+            initial: String::new(),
+            on_submit_action: "queued-answer".to_string(),
+            buffer_name: None,
+            completion: None,
         });
 
         a.drain_async_pending();
 
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
-            a.editor.document.text(),
-            "from an off-renderer path\n",
+            a.editor.pending_prompt_submit_action.as_deref(),
+            Some("queued-answer"),
             "the queued effect reached the TUI's own arms"
         );
         assert!(

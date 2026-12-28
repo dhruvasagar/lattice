@@ -20,8 +20,13 @@ use lattice_mode::{
 
 use super::{Outcome, TutorSession};
 
-/// `<CR>` in a lesson: the next lesson from the lesson card, declined
-/// everywhere else.
+/// `<CR>` in a lesson: the next lesson from the lesson card, and nothing
+/// everywhere else, as in any buffer (Normal `<CR>` has no builtin binding).
+///
+/// It consumes the chord rather than declining it: what lies under the
+/// tutor's layer is the section view's own major, a multibuffer, whose
+/// `<CR>` jumps to the source. Here the source is the raw lesson, and
+/// landing in it leaves the lesson being played.
 pub const ACTION_CARD_NEXT: &str = "action:tutor-card-next";
 
 /// Whether the lesson card is showing, kept on the section view. The view is
@@ -81,7 +86,7 @@ impl Mode for TutorMode {
                 Some(if on_card {
                     Effect::AppAction(AppEffect::TutorAdvance)
                 } else {
-                    Effect::Declined
+                    Effect::None
                 })
             }),
         }]
@@ -113,7 +118,7 @@ fn keymap_entries() -> &'static [KeymapEntry] {
             },
             keymap_entry! {
                 mode: Normal, chord: "<CR>",
-                doc: "On the lesson card, open the next lesson; otherwise the usual motion",
+                doc: "On the lesson card, open the next lesson",
                 cmd: Some(ACTION_CARD_NEXT)
             },
         ]

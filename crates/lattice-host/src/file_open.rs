@@ -882,7 +882,7 @@ impl Editor {
             buffer,
             Arc::new(lattice_cells::HeaderlineProvider::new(
                 LOADING_HEADERLINE_PROVIDER_ID,
-                Arc::new(crate::dispatch::FixedHeaderline(text)),
+                Arc::new(lattice_cells::FixedHeaderline(text)),
             )),
         );
     }

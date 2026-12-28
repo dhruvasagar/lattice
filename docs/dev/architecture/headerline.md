@@ -355,6 +355,56 @@ them.
 
 No special headerline plumbing. It's just another virtual-row producer.
 
+## 8a. A buffer still loading: the placeholder row
+
+A synthetic buffer is shown the moment it is created, and its owner fills
+it from `on_activate`: magit runs `git status`, blame walks history, a
+plugin's mode asks its guest. Until then the buffer is blank, and a blank
+pane says nothing about whether anything is happening. Most owners have a
+headerline of their own, but it has nothing to say until the work lands
+(magit's renders nothing while it has no fields, so the row does not appear
+and vanish around an empty bar).
+
+**The rule.** While a buffer with no file has a major whose `on_activate`
+has not resolved, and it has gone on longer than a grace (150 ms, below
+which a row that appears and goes is a flash rather than news), the buffer
+shows one headerline row: `loading <buffer name>…`. It goes when the
+activation resolves, whether it worked or not.
+
+**Where it lives.** In the mode cascade (`lattice-mode`'s registry), which
+is where the activation is awaited, so every major gets it however it is
+declared: a native mode, a core plugin's, an external plugin's. No owner
+opts in, nothing crosses the plugin API, and a new slow view cannot forget
+it. A buffer with a file is left alone: its text is the file's, shown at
+once, and a slow open has its own row (`async-open.md` §6).
+
+**The placeholder yields.** A provider marks itself a *placeholder*
+(`VirtualRowProvider::placeholder`). The virtual-rows worker draws a
+placeholder's rows only while no other provider on the buffer draws a
+sticky row. So the moment the owner's own headerline renders (magit
+publishes its branch row just before it writes the text), it takes the
+placeholder's place in the same frame, in the same row: nothing below it
+moves, and the two never stack. An owner with progress to report says so
+on its own row and the placeholder steps aside for it.
+
+**The wake.** The row is shown and removed from the cascade's task, off
+the keystroke. Each publishes `BufferLoadingChanged`, which the host wakes
+on (`wake_on_event`), so the row appears and goes without a key pressed.
+
+**Rejected: each owner draws its own.** Magit's shared headerline could say
+`loading…` while it has no fields, covering its fifteen views, and blame,
+`*plugin-trace*` and the agent log could each be given the same. That is
+the same behaviour copied per owner, which is how one of them ends up
+without it unnoticed, and a plugin's mode would get nothing unless its
+author thought of it. Dhruva's call, 2026-12-28.
+
+**Not covered:** an owner that returns from `on_activate` and fills the
+buffer later from a task of its own (the agent log's seed, the plugin
+trace's). Its activation is over before its text arrives, so the cascade
+has nothing to wait on. Such an owner reports its own progress. And any
+sticky row counts as the buffer's own headerline, so a form's key-hint row,
+if it is up before the form's major has activated, hides the placeholder.
+
 ## 9. Open questions
 
 - **Per-buffer headerline masking.** Should a multibuffer view allow

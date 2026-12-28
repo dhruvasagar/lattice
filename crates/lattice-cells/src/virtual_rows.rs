@@ -556,6 +556,14 @@ pub trait VirtualRowProvider: Send + Sync + std::fmt::Debug {
     fn immediate(&self) -> bool {
         false
     }
+
+    /// Does this provider stand in for a headerline the buffer does not have
+    /// yet? A placeholder's rows are drawn only while no other provider on
+    /// the buffer draws a sticky row, so the buffer's own headerline takes
+    /// its place in the same row, and the two never stack.
+    fn placeholder(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

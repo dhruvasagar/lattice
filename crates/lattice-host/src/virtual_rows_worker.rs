@@ -411,8 +411,23 @@ pub fn recompute_buffer(
     state.last_fingerprints.insert(buffer_id, fingerprint);
 
     let mut rows: Vec<VirtualRow> = Vec::new();
+    let mut placeholders = Vec::new();
     for p in &provider_snap {
-        rows.extend(p.collect());
+        if p.placeholder() {
+            placeholders.push(p);
+        } else {
+            rows.extend(p.collect());
+        }
+    }
+    // A placeholder stands in for the buffer's own headerline, and steps
+    // aside the moment it draws.
+    if !rows
+        .iter()
+        .any(|r| r.kind == lattice_cells::VirtualRowKind::Sticky)
+    {
+        for p in placeholders {
+            rows.extend(p.collect());
+        }
     }
 
     let publish_version = state.next_publish_version;
@@ -919,6 +934,98 @@ mod tests {
         // Second wake: identical fingerprint → CacheHit.
         let d2 = recompute(&mut state, &rs, &reg);
         assert_eq!(d2, WorkerDecision::CacheHit);
+    }
+
+    /// A headerline with nothing to say until `shown` is set, as an owner's
+    /// is before its work lands.
+    struct Arriving {
+        shown: std::sync::atomic::AtomicBool,
+    }
+
+    impl lattice_cells::Headerline for Arriving {
+        fn version(&self) -> u64 {
+            u64::from(self.shown.load(std::sync::atomic::Ordering::SeqCst))
+        }
+
+        fn render(&self) -> Option<lattice_cells::HeaderlineRow> {
+            self.shown
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| lattice_cells::HeaderlineRow {
+                    cells: vec![lattice_cells::Cell::with_codepoint('B' as u32)].into(),
+                    bg: None,
+                })
+        }
+    }
+
+    fn texts(cell: &ArcSwap<VirtualRowMatrix>) -> Vec<String> {
+        cell.load_full()
+            .rows
+            .iter()
+            .map(|r| {
+                r.cells
+                    .iter()
+                    .filter_map(|c| char::from_u32(c.codepoint))
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fixed_headerline_replaced_under_its_id_is_published_again() {
+        let mut state = VirtualRowsWorkerState::new();
+        let cell = Arc::new(ArcSwap::from_pointee(VirtualRowMatrix::empty()));
+        let rs = rs_with_single_pane("a\n", cell.clone());
+        let reg = VirtualRowProviderRegistry::new();
+        let fixed = |text: &str| -> Arc<dyn VirtualRowProvider> {
+            Arc::new(lattice_cells::HeaderlineProvider::new(
+                7,
+                Arc::new(lattice_cells::FixedHeaderline(text.into())),
+            ))
+        };
+        reg.register(ACTIVE, fixed("loading"));
+        let _ = recompute(&mut state, &rs, &reg);
+        reg.unregister(ACTIVE, 7);
+        reg.register(ACTIVE, fixed("could not read"));
+        assert_eq!(recompute(&mut state, &rs, &reg), WorkerDecision::Recomputed);
+        assert_eq!(texts(&cell), ["could not read"]);
+    }
+
+    #[test]
+    fn a_placeholder_headerline_gives_way_to_the_buffers_own() {
+        for placeholder_first in [true, false] {
+            let mut state = VirtualRowsWorkerState::new();
+            let cell = Arc::new(ArcSwap::from_pointee(VirtualRowMatrix::empty()));
+            let rs = rs_with_single_pane("a\nb\n", cell.clone());
+            let reg = VirtualRowProviderRegistry::new();
+            let own = Arc::new(Arriving {
+                shown: std::sync::atomic::AtomicBool::new(false),
+            });
+            let placeholder: Arc<dyn VirtualRowProvider> =
+                Arc::new(lattice_cells::HeaderlineProvider::placeholder(
+                    1,
+                    Arc::new(lattice_cells::FixedHeaderline("loading".into())),
+                ));
+            let owner: Arc<dyn VirtualRowProvider> =
+                Arc::new(lattice_cells::HeaderlineProvider::new(2, own.clone()));
+            if placeholder_first {
+                reg.register(ACTIVE, placeholder.clone());
+                reg.register(ACTIVE, owner.clone());
+            } else {
+                reg.register(ACTIVE, owner.clone());
+                reg.register(ACTIVE, placeholder.clone());
+            }
+
+            let _ = recompute(&mut state, &rs, &reg);
+            assert_eq!(texts(&cell), ["loading"], "nothing else to show yet");
+
+            own.shown.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = recompute(&mut state, &rs, &reg);
+            assert_eq!(
+                texts(&cell),
+                ["B"],
+                "the buffer's own headerline takes the row, not a second one"
+            );
+        }
     }
 
     #[test]

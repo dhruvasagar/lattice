@@ -8313,7 +8313,7 @@ impl Editor {
                 buffer,
                 std::sync::Arc::new(lattice_cells::HeaderlineProvider::new(
                     REVIEW_HEADERLINE_PROVIDER_ID,
-                    std::sync::Arc::new(FixedHeaderline(text)),
+                    std::sync::Arc::new(lattice_cells::FixedHeaderline(text)),
                 )),
             );
         }
@@ -47902,29 +47902,6 @@ fn display_file_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
-}
-
-/// A fixed one-line headerline: the review prompt for as long as a diff is
-/// open, a loading buffer's status. Its text never changes, so its version
-/// never moves; a new text is a new provider.
-pub(crate) struct FixedHeaderline(pub(crate) String);
-
-impl lattice_cells::Headerline for FixedHeaderline {
-    fn version(&self) -> u64 {
-        1
-    }
-
-    fn render(&self) -> Option<lattice_cells::HeaderlineRow> {
-        let cells: Vec<lattice_cells::Cell> = self
-            .0
-            .chars()
-            .map(|ch| lattice_cells::Cell::with_codepoint(ch as u32))
-            .collect();
-        Some(lattice_cells::HeaderlineRow {
-            cells: cells.into(),
-            bg: None,
-        })
-    }
 }
 
 /// 5.5.G.23.cmdline: longest common prefix across a candidate set.

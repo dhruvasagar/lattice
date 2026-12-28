@@ -90,6 +90,12 @@ impl PendingLspRequest {
             })
             .is_ok()
     }
+
+    /// Whether the request has ended: answered and the answer handled,
+    /// failed, or cancelled.
+    pub fn has_ended(&self) -> bool {
+        self.state.load(Ordering::Acquire) == ENDED
+    }
 }
 
 impl Drop for PendingLspRequest {

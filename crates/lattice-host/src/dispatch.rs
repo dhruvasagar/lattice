@@ -9984,6 +9984,11 @@ impl Editor {
     /// no-op touches are suppressed by the fingerprint gate before any reload.
     fn apply_pending_autoread_for_active(&mut self) -> Vec<RendererSignal> {
         let id = self.document_buffer_id;
+        // A read of the file is out: its change waits for the fill, which
+        // stores what was read for the gate below to compare against.
+        if self.is_loading(id) {
+            return Vec::new();
+        }
         let Some(change) = self.autoread_pending.remove(&id) else {
             return Vec::new();
         };
@@ -18335,25 +18340,16 @@ impl Editor {
                     );
                     return DoEditOutcome::Failed;
                 }
-                // M.0 (2026-05-31): slot-replacement model — a
-                // reload opens a fresh buffer from disk and swaps the
-                // active slot to it. 2026-06-03 fix: under that model
-                // the OLD buffer lingered in the registry, so every
-                // `:e!` left a duplicate of the same file in `:ls` /
-                // `:b`. Reload is a *refresh*, not a new listing, so
-                // remove the abandoned old buffer after the swap —
-                // unless another pane still shows it (then it's a
-                // live buffer and dropping it would orphan that pane).
+                // A presented file reloads by opening a fresh buffer from
+                // disk and swapping the active slot to it. The abandoned
+                // buffer is removed after the swap, so `:ls` does not list
+                // the file twice, unless another pane still shows it.
                 let old_id = self.document_buffer_id;
-                // 2026-06-03: `:e!` is a refresh, not a jump — preserve
-                // the cursor (and scroll, so the row keeps its screen
-                // position). `open_fresh_into_active_slot` resets both to
-                // ZERO for the brand-new-file case; capture here and
-                // restore after the swap, clamped to the freshly-loaded
-                // content (the file may have shrunk on disk).
+                // `:e!` is a refresh, not a jump: the cursor and scroll are
+                // restored after the swap, clamped to the new content.
                 let saved_cursor = self.cursor;
                 let saved_scroll = self.scroll;
-                // PF.5: a PRESENTED file reopens as one empty line, and its
+                // A PRESENTED file reopens as one empty line, and its
                 // major writes the real text later (a PDF's page labels,
                 // read off the actor). Restored against one line, the cursor
                 // would clamp to page 1 and the scroll to the top: every
@@ -18365,6 +18361,13 @@ impl Editor {
                     .load()
                     .presenting_major_for_path(&target)
                     .is_some();
+                // A text file is read again into the buffer it is in, which
+                // keeps its id, its modes and its cursor, and is read off the
+                // actor as any open is (`file_open.rs`). A presented file's
+                // major writes its text its own way, so it reopens below.
+                if !presented {
+                    return self.reload_in_place(old_id, target);
+                }
                 let carried = presented.then(|| self.document.text());
                 let outcome = self.open_fresh_into_active_slot(
                     target,

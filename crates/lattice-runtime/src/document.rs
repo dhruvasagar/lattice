@@ -323,6 +323,21 @@ pub trait Document: Send + Sync + 'static + std::fmt::Debug {
         Pending::ready(Ok(()))
     }
 
+    /// Take `loaded`, a document read on another thread, as this one's
+    /// content ([`lattice_core::Document::fill`]): the buffer keeps its id,
+    /// its versions move on, and it is clean, with no undo. The host reads a
+    /// file into a buffer this way when the buffer was shown before its file
+    /// was read, and when the file is read again (`:e!`).
+    ///
+    /// Default: refused. Only a kind whose text is a file's can be filled
+    /// from one; a composed view (the multibuffer) has no file of its own.
+    fn fill(&self, loaded: lattice_core::Document) -> Pending<()> {
+        let _ = loaded;
+        Pending::ready(Err(crate::pending::RuntimeError::Core(
+            lattice_core::CoreError::Cancelled,
+        )))
+    }
+
     /// Open an undo-coalescing group so a run of edits (a vim insert
     /// session: `i`/`a`/`o`/`cw` .. `<Esc>`) collapses into a single
     /// undo unit until [`Self::end_undo_group`]. Fire-and-forget:

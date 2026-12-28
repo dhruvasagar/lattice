@@ -154,12 +154,21 @@ pub(crate) fn unread_refusal() -> lattice_runtime::RuntimeError {
     )))
 }
 
-/// A buffer shown before its file was read.
+/// A buffer waiting for its file: shown before the file was read, or being
+/// read again (`:e!`).
 struct Loading {
-    buffer: BufferId,
-    handle: lattice_runtime::RopeDocumentHandle,
     read: FileRead,
+    opening: Opening,
+}
+
+/// What a read is for, and what to do with it when it lands.
+struct Opening {
+    buffer: BufferId,
+    handle: Arc<dyn lattice_runtime::Document>,
     path: PathBuf,
+    /// The file is read again into a buffer that holds its earlier text,
+    /// rather than into one shown empty before its first read.
+    reload: bool,
     /// Text for a file that turns out not to exist yet (`do_edit_seeded`).
     seed: Option<String>,
     /// Where a jump into the buffer asked the cursor to go; the last one
@@ -257,7 +266,10 @@ impl Editor {
 
     /// Whether `buffer` is still waiting for its file.
     pub fn is_loading(&self, buffer: BufferId) -> bool {
-        self.file_opens.loading.iter().any(|l| l.buffer == buffer)
+        self.file_opens
+            .loading
+            .iter()
+            .any(|l| l.opening.buffer == buffer)
     }
 
     /// Whether `buffer` does not hold its file's text: still loading, or its
@@ -273,7 +285,7 @@ impl Editor {
     /// Hold `target` for `buffer`'s fill if it is still loading. `false` when
     /// it is not, and the caller lands the cursor itself.
     pub(crate) fn hold_cursor_for_fill(&mut self, buffer: BufferId, target: CursorTarget) -> bool {
-        match self.loading_mut(buffer) {
+        match self.unfilled_mut(buffer) {
             Some(loading) => {
                 loading.cursor = Some(target);
                 true
@@ -285,7 +297,7 @@ impl Editor {
     /// Hold `minor` for `buffer`'s fill if it is still loading. `false` when
     /// it is not, and the caller activates it itself.
     pub(crate) fn hold_minor_for_fill(&mut self, buffer: BufferId, minor: ModeId) -> bool {
-        match self.loading_mut(buffer) {
+        match self.unfilled_mut(buffer) {
             Some(loading) => {
                 if !loading.minors.contains(&minor) {
                     loading.minors.push(minor);
@@ -296,11 +308,15 @@ impl Editor {
         }
     }
 
-    fn loading_mut(&mut self, buffer: BufferId) -> Option<&mut Loading> {
+    /// The opening of `buffer` if it is waiting for its first text. A buffer
+    /// being read again has its earlier text and its modes, so a jump lands
+    /// in it at once and the fill clamps the cursor to the new text.
+    fn unfilled_mut(&mut self, buffer: BufferId) -> Option<&mut Opening> {
         self.file_opens
             .loading
             .iter_mut()
-            .find(|loading| loading.buffer == buffer)
+            .map(|loading| &mut loading.opening)
+            .find(|opening| opening.buffer == buffer && !opening.reload)
     }
 
     /// Start reading `path` off the actor, under this editor's grace period,
@@ -368,19 +384,74 @@ impl Editor {
         self.syntax = None;
         self.last_parsed_text_version = self.document.text_version();
         self.file_opens.loading.push(Loading {
-            buffer: id,
-            handle,
             read,
-            path: target.clone(),
-            seed: seed.map(str::to_string),
-            cursor: None,
-            minors: Vec::new(),
+            opening: Opening {
+                buffer: id,
+                handle: Arc::new(handle),
+                path: target.clone(),
+                reload: false,
+                seed: seed.map(str::to_string),
+                cursor: None,
+                minors: Vec::new(),
+            },
         });
         let mut signals = self.activate_mode_by_id(id, LoadingMode::mode_id());
         self.show_loading_headerline(id, format!("loading {}…", file_name(&target)));
         signals.extend(self.activate_buffer_state());
         self.set_message(EchoLevel::Info, format!("\"{}\" loading", target.display()));
         signals
+    }
+
+    /// Read `target` again into `buffer`, the focused buffer showing it, as
+    /// `:e!` does: the buffer keeps its id, its modes and its cursor, and the
+    /// file's text replaces what it held. A read that lands within the grace
+    /// finishes before this returns, as a reload always has. One that does
+    /// not leaves the earlier text showing, read-only, with a headerline that
+    /// says it is being read again, until the read lands.
+    pub(crate) fn reload_in_place(
+        &mut self,
+        buffer: BufferId,
+        target: PathBuf,
+    ) -> crate::dispatch::DoEditOutcome {
+        use crate::dispatch::DoEditOutcome;
+        let Some(handle) = self.buffers.document_handle(buffer) else {
+            return DoEditOutcome::Failed;
+        };
+        // A buffer whose first read failed has no text of the file's to go
+        // back to: read again, it is opened as it would have been, and if
+        // this read fails too it stays read-only.
+        let reload = !self.is_unread(buffer);
+        let opening = Opening {
+            buffer,
+            handle,
+            path: target.clone(),
+            reload,
+            seed: None,
+            cursor: None,
+            minors: Vec::new(),
+        };
+        match self.start_file_read(target.clone()).wait() {
+            Waited::Ready(result) => match self.fill_loading(opening, *result) {
+                Some(signals) => DoEditOutcome::Reloaded(signals),
+                None => DoEditOutcome::Failed,
+            },
+            Waited::Pending(read) => {
+                self.file_opens.loading.push(Loading { read, opening });
+                let mut signals = self.activate_mode_by_id(buffer, LoadingMode::mode_id());
+                let says = if reload {
+                    format!("reading {} again…", file_name(&target))
+                } else {
+                    format!("loading {}…", file_name(&target))
+                };
+                self.show_loading_headerline(buffer, says);
+                signals.extend(self.activate_buffer_state());
+                self.set_message(
+                    EchoLevel::Info,
+                    format!("\"{}\" reloading", target.display()),
+                );
+                DoEditOutcome::Reloaded(signals)
+            }
+        }
     }
 
     /// Fill every loading buffer whose read has landed. Called from the
@@ -399,39 +470,51 @@ impl Editor {
         }
         let mut signals = Vec::new();
         for (loading, result) in landed {
-            signals.extend(self.fill_loading(loading, result));
+            signals.extend(
+                self.fill_loading(loading.opening, result)
+                    .unwrap_or_default(),
+            );
         }
         signals
     }
 
-    /// Give a loading buffer the document its read produced, then do what an
-    /// open does once it has the text.
-    fn fill_loading(&mut self, loading: Loading, result: ReadResult) -> Vec<RendererSignal> {
-        let Loading {
+    /// Give a buffer the document its read produced, then do what an open,
+    /// or a reload, does once it has the text. `None` when the read or the
+    /// fill failed, which has been said.
+    fn fill_loading(
+        &mut self,
+        opening: Opening,
+        result: ReadResult,
+    ) -> Option<Vec<RendererSignal>> {
+        let Opening {
             buffer,
             handle,
             path,
+            reload,
             seed,
             cursor,
             minors,
-            ..
-        } = loading;
+        } = opening;
         // Closed while it loaded: the read has nowhere to go.
-        if self.buffers.kind_of(buffer).is_none() {
-            return Vec::new();
-        }
+        self.buffers.kind_of(buffer)?;
         let mut read = match result {
             Ok(read) => read,
             Err(e) => {
-                // The buffer stays, read-only, and says why it is empty. A
-                // writable empty buffer here would let the first `:w`
-                // overwrite a file that could not be read.
                 self.set_message(EchoLevel::Error, format!("open error: {e}"));
-                self.show_loading_headerline(
-                    buffer,
-                    format!("could not read {}: {e}", file_name(&path)),
-                );
-                return Vec::new();
+                if reload {
+                    // The earlier text is still the file's, as last read:
+                    // the buffer goes back to it, writable.
+                    self.leave_loading(buffer);
+                } else {
+                    // The buffer stays, read-only, and says why it is empty.
+                    // A writable empty buffer here would let the first `:w`
+                    // overwrite a file that could not be read.
+                    self.show_loading_headerline(
+                        buffer,
+                        format!("could not read {}: {e}", file_name(&path)),
+                    );
+                }
+                return None;
             }
         };
         if let Some(text) = seed.filter(|t| read.is_new && !t.is_empty())
@@ -445,15 +528,23 @@ impl Editor {
             text,
             fingerprint,
         } = read;
+        // What the buffer held, for the change a reload announces. Empty for
+        // a first read, so nothing is copied.
+        let earlier = if reload { handle.text() } else { String::new() };
         if let Err(e) = lattice_runtime::block_on(handle.fill(document)) {
             tracing::warn!(path = %path.display(), "filling a loaded buffer failed: {e}");
             self.set_message(EchoLevel::Error, format!("open error: {e}"));
-            return Vec::new();
+            return None;
         }
-        self.virtual_row_providers
-            .unregister(buffer, LOADING_HEADERLINE_PROVIDER_ID);
-        let mut signals = self.deactivate_mode_by_id(buffer, LoadingMode::mode_id());
-        let snapshot = lattice_runtime::Document::snapshot(&handle);
+        let mut signals = self.leave_loading(buffer);
+        if reload {
+            // A conflict autoread was holding open is settled by reading the
+            // file again. A change it saw while the read was out stays
+            // pending: the fingerprint just stored decides whether the file
+            // moved on after the read.
+            self.autoread_conflict_open.remove(&buffer);
+        }
+        let snapshot = handle.snapshot();
         let version = snapshot.text_version;
         let snapshot_id = snapshot.id;
         let snapshot_version = snapshot.version;
@@ -477,6 +568,11 @@ impl Editor {
             self.clamp_cursor_to_active_buffer();
             signals.extend(self.activate_buffer_state());
             self.resync_hlsearch_to_active_buffer();
+            if reload {
+                // The cursor stays where it was, clamped to a file that may
+                // have shrunk, and in view.
+                self.ensure_cursor_visible();
+            }
         } else {
             // Shown elsewhere or nowhere: its syntax waits in its own slot,
             // where showing it finds it, and so does its major, which
@@ -497,35 +593,52 @@ impl Editor {
             signals.extend(self.activate_mode_by_id(buffer, minor));
         }
         if let Some(target) = cursor {
-            self.land_held_cursor(buffer, &handle, target);
+            self.land_held_cursor(buffer, handle.as_ref(), target);
         }
-        // The text changed from empty to the file's, as any edit would
-        // change it, so what follows the buffer's text (a diff against it,
-        // an excerpt of it) sees the file and not the empty text it saw.
+        // The text changed from what the buffer held (nothing, on a first
+        // read) to the file's, as any edit would change it, so what follows
+        // the buffer's text (a diff against it, an excerpt of it, on a reload
+        // its language server) sees the file.
+        let change = lattice_protocol::event::AppliedEdit {
+            original_range: lattice_protocol::position::Range {
+                start: lattice_protocol::position::Position::ZERO,
+                end: crate::dispatch::end_of_text(&earlier),
+            },
+            inserted_range: lattice_protocol::position::Range {
+                start: lattice_protocol::position::Position::ZERO,
+                end: crate::dispatch::end_of_text(&text),
+            },
+            replaced_text: earlier,
+            inserted_text: text.clone(),
+        };
         self.event_bus
             .publish(lattice_protocol::Event::DocumentChanged {
                 id: snapshot_id,
                 path: Some(path.clone()),
                 version: snapshot_version,
-                edits: vec![lattice_protocol::event::AppliedEdit {
-                    original_range: lattice_protocol::position::Range::empty(
-                        lattice_protocol::position::Position::ZERO,
-                    ),
-                    inserted_range: lattice_protocol::position::Range {
-                        start: lattice_protocol::position::Position::ZERO,
-                        end: crate::dispatch::end_of_text(&text),
-                    },
-                    replaced_text: String::new(),
-                    inserted_text: text.clone(),
-                }],
+                edits: vec![change.clone()],
             });
-        // From the read's text, unless activating the modes changed it.
-        if lattice_runtime::Document::snapshot(&handle).text_version == version {
+        if reload {
+            // A server that has the file open is told its text changed; it
+            // was not opened again.
+            if self.lsp_mode_enabled_for(buffer) {
+                self.event_bus
+                    .publish_typed(lattice_lsp::LspDocumentChanged {
+                        id: snapshot_id,
+                        path: Some(path.clone()),
+                        version: snapshot_version,
+                        edits: vec![change],
+                    });
+            }
+        } else if handle.snapshot().text_version == version {
+            // From the read's text, unless activating the modes changed it.
             self.publish_document_opened_text(buffer, Some(path.clone()), version, text);
         } else {
-            self.publish_document_opened(buffer, &handle);
+            self.publish_document_opened(buffer, handle.as_ref());
         }
-        let message = if is_new {
+        let message = if reload {
+            format!("\"{}\" reloaded", path.display())
+        } else if is_new {
             format!("\"{}\" [New]", path.display())
         } else {
             format!("\"{}\" opened", path.display())
@@ -533,7 +646,18 @@ impl Editor {
         self.set_message(EchoLevel::Info, message);
         self.push_recent_file(&path);
         self.refresh_autoread_watcher();
-        signals
+        Some(signals)
+    }
+
+    /// Take `buffer` out of loading: its headerline and its read-only mode
+    /// go, if it has them (a reload that lands in time never had them).
+    fn leave_loading(&mut self, buffer: BufferId) -> Vec<RendererSignal> {
+        if !self.is_unread(buffer) {
+            return Vec::new();
+        }
+        self.virtual_row_providers
+            .unregister(buffer, LOADING_HEADERLINE_PROVIDER_ID);
+        self.deactivate_mode_by_id(buffer, LoadingMode::mode_id())
     }
 
     /// Land a cursor a jump asked for while `buffer` loaded, wherever the
@@ -546,10 +670,10 @@ impl Editor {
     fn land_held_cursor(
         &mut self,
         buffer: BufferId,
-        handle: &lattice_runtime::RopeDocumentHandle,
+        handle: &dyn lattice_runtime::Document,
         target: CursorTarget,
     ) {
-        let position = target.resolve(&lattice_runtime::Document::snapshot(handle).buffer);
+        let position = target.resolve(&handle.snapshot().buffer);
         let focused = buffer == self.document_buffer_id
             && matches!(self.active_buffer, lattice_core::BufferKind::Document)
             && self.pane_tree.active().buffer_id == buffer;

@@ -26,7 +26,8 @@ would notice it.
 | LY.4b.2 | Read off the actor with a bounded wait; the loading buffer and its fill | host | ✅ |
 | LY.4b.3 | Callers on a loading buffer: held cursor, deferred minors | host | ✅ |
 | LY.4b.4 | Layouts read their files at once, under one deadline | host | ✅ |
-| LY.4b.5 | `:e!` re-reads in place | host | 📝 |
+| LY.4b.5 | `:e!` re-reads in place | runtime, host | ✅ |
+| LY.4b.6 | Autoread's content check reads off the actor | host | 📝 |
 | LY.5a | One placement vocabulary, one entry point, rule table | core, grammar, host, ai, plugin-host | ✅ |
 | LY.5b | The ten display categories become sources; options retired | core, host, config, help, both peers | ✅ |
 | LY.5c | Remaining host-chosen opens, `Side`, `reuse`, audit | host, core | ✅ |
@@ -248,6 +249,29 @@ timer). Carved into five slices:
   after it, so reading one open at a time leaves the first loading.
 - **LY.4b.5:** `:e!` re-reads into the same buffer through `fill`, marked
   loading meanwhile, instead of a fresh buffer and id.
+  **Landed 2026-12-28.** `Document::fill` is on the runtime's `Document`
+  trait (refused by default; the rope handle delegates), so the host fills
+  the buffer through the registry's handle. `reload_in_place` waits the
+  grace like an open; a slow read leaves the earlier text up, read-only,
+  under `reading <file> again…`. The fill replaces the text as one
+  `DocumentChanged` (and `LspDocumentChanged` under `lsp-mode`) instead of a
+  second `DocumentOpened`. A failed re-read returns the buffer to its
+  earlier text, writable. Presented files keep the fresh-buffer reopen.
+  Mutations: the old path hangs on a slow re-read (the watchdog fires);
+  announcing an open, or keeping a failed re-read read-only, each fail a
+  test. Review (Sonnet) found four, all fixed and tested: re-reading a
+  buffer whose first read failed took reload rules, so a second failure
+  made the empty buffer writable (now first-read rules, `DocumentOpened` on
+  success); autoread acted on a buffer mid-read (it now waits, and its
+  change survives the fill so a write made during the read is not lost); a
+  jump into a buffer being re-read was held and then dropped (it lands at
+  once now). The pipe tests turn autoread off: its check reads on the actor.
+- **LY.4b.6:** autoread's content gate (`apply_pending_autoread_for_active`)
+  reads the changed file with `read_to_string` on the actor, so a change to
+  a slow file holds the editor up as an open used to. The read moves to the
+  reader thread; the gate (same content, clean reload, dirty conflict)
+  runs when it lands, without marking the buffer loading, since a dirty
+  buffer is being typed in. Then the pipe tests can leave autoread on.
 
 ## LY.5a — One placement vocabulary, one entry point, rule table
 

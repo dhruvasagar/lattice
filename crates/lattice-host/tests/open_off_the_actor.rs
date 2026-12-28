@@ -47,6 +47,13 @@ impl Drop for Watchdog {
 fn editor() -> Editor {
     let mut editor = Editor::boot(CoreDocument::from_text("scratch\n"));
     editor.viewport_height = 20;
+    // Autoread compares a changed file's text with what was read, and reads
+    // it on the editor's thread to do so: a pipe the watcher saw appear would
+    // block that read. The one test about autoread turns it back on.
+    editor
+        .config
+        .set_typed::<lattice_config::core_options::Autoread>(false)
+        .unwrap();
     editor
 }
 
@@ -790,4 +797,289 @@ async fn a_file_a_placement_rule_opens_is_read_off_the_actor_too() {
     feed(&path, b"exported\n");
     landed(&mut editor, id).await;
     assert_eq!(editor.document.text(), "exported\n");
+}
+
+/// Open `path`, a regular file holding `text`, then put a pipe where it was,
+/// so the next read of the path waits for [`feed`].
+fn open_then_slow(editor: &mut Editor, path: &Path, text: &str) -> BufferId {
+    std::fs::write(path, text).unwrap();
+    let _ = editor.do_edit(Some(path.to_path_buf()), false);
+    let id = editor.active_pane_buffer_id();
+    assert!(!editor.is_loading(id));
+    std::fs::remove_file(path).unwrap();
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "mkfifo failed");
+    id
+}
+
+#[tokio::test]
+async fn a_slow_reload_keeps_the_buffer_and_its_text_until_the_file_arrives() {
+    let _watchdog =
+        Watchdog::start("a_slow_reload_keeps_the_buffer_and_its_text_until_the_file_arrives");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lib.rs");
+    let mut editor = editor();
+    let id = open_then_slow(&mut editor, &path, "a\nb\nc\nd\n");
+    editor.cursor = lattice_protocol::position::Position::new(2, 0);
+    editor.set_open_grace(Duration::ZERO);
+
+    let outcome = editor.do_edit(None, true);
+    assert!(matches!(outcome, DoEditOutcome::Reloaded(_)));
+    assert_eq!(editor.active_pane_buffer_id(), id, "the buffer it was in");
+    assert_eq!(
+        editor.document.text(),
+        "a\nb\nc\nd\n",
+        "the earlier text stays up"
+    );
+    assert!(
+        read_only(&editor, id),
+        "an edit now would be lost to the read"
+    );
+    assert!(
+        says(&editor, id, "reading lib.rs again"),
+        "{:?}",
+        rows(&editor, id)
+    );
+    assert_eq!(major(&editor, id).as_deref(), Some("rust-mode"));
+
+    feed(&path, b"w\nx\ny\nz\nq\n");
+    landed(&mut editor, id).await;
+
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(editor.document.text(), "w\nx\ny\nz\nq\n");
+    assert!(!editor.document.dirty(), "a read is not an edit");
+    assert!(!read_only(&editor, id));
+    assert!(!says(&editor, id, "again"), "{:?}", rows(&editor, id));
+    assert_eq!(major(&editor, id).as_deref(), Some("rust-mode"));
+    assert_eq!(editor.cursor.line, 2, "a reload is not a jump");
+    let echo = editor.last_message.as_ref().map(|m| m.text.clone());
+    assert!(
+        echo.as_deref().is_some_and(|t| t.ends_with("reloaded")),
+        "{echo:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_is_announced_as_a_change_not_as_a_second_open() {
+    let _watchdog = Watchdog::start("a_reload_is_announced_as_a_change_not_as_a_second_open");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "before\n").unwrap();
+    let mut editor = editor();
+    let _ = editor.do_edit(Some(path.clone()), false);
+    let id = editor.active_pane_buffer_id();
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    editor.event_bus.subscribe(
+        lattice_runtime::EventFilter::kinds(vec![
+            lattice_protocol::event::EventKind::DocumentChanged,
+            lattice_protocol::event::EventKind::DocumentOpened,
+        ]),
+        lattice_runtime::SubscriptionTarget::Channel(tx),
+    );
+
+    std::fs::write(&path, "after\n").unwrap();
+    // Read within its grace: finished when it returns.
+    let outcome = editor.do_edit(None, true);
+    assert!(matches!(outcome, DoEditOutcome::Reloaded(_)));
+    assert_eq!(editor.active_pane_buffer_id(), id, "the buffer it was in");
+    assert_eq!(editor.document.text(), "after\n");
+
+    let (mut changed, mut opened) = (false, false);
+    while let Ok(event) = events.try_recv() {
+        match event {
+            lattice_protocol::Event::DocumentChanged { edits, .. } => {
+                changed |= edits
+                    .iter()
+                    .any(|e| e.replaced_text == "before\n" && e.inserted_text == "after\n");
+            }
+            lattice_protocol::Event::DocumentOpened { .. } => opened = true,
+            _ => {}
+        }
+    }
+    assert!(changed, "the whole text is replaced by the file's");
+    assert!(!opened, "the buffer was not opened again");
+}
+
+#[tokio::test]
+async fn a_reload_whose_read_fails_goes_back_to_the_text_it_had() {
+    let _watchdog = Watchdog::start("a_reload_whose_read_fails_goes_back_to_the_text_it_had");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let mut editor = editor();
+    let id = open_then_slow(&mut editor, &path, "kept\n");
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.do_edit(None, true);
+    assert!(editor.is_loading(id));
+
+    feed(&path, b"\xff\xfe not utf-8");
+    landed(&mut editor, id).await;
+
+    assert_eq!(editor.document.text(), "kept\n");
+    assert!(
+        !read_only(&editor, id),
+        "the text is the file's as last read, so it may be edited"
+    );
+    assert!(!says(&editor, id, "again"), "{:?}", rows(&editor, id));
+    let echo = editor.last_message.as_ref().map(|m| m.text.clone());
+    assert!(
+        echo.as_deref().is_some_and(|t| t.starts_with("open error")),
+        "{echo:?}"
+    );
+}
+
+#[tokio::test]
+async fn reading_again_a_file_that_could_not_be_read_opens_it_or_stays_read_only() {
+    let _watchdog =
+        Watchdog::start("reading_again_a_file_that_could_not_be_read_opens_it_or_stays_read_only");
+    let dir = tempfile::tempdir().unwrap();
+    let path = pipe(dir.path(), "lib.rs");
+    let mut editor = editor();
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.do_edit(Some(path.clone()), false);
+    let id = editor.active_pane_buffer_id();
+    feed(&path, b"\xff\xfe not utf-8");
+    landed(&mut editor, id).await;
+    assert!(read_only(&editor, id));
+
+    // Read again and failed again: still nothing of the file's to write.
+    let _ = editor.do_edit(None, true);
+    feed(&path, b"\xff\xfe still not");
+    landed(&mut editor, id).await;
+    assert_eq!(editor.document.text(), "");
+    assert!(
+        read_only(&editor, id),
+        "a `:w` now would overwrite the file with nothing"
+    );
+    assert!(
+        says(&editor, id, "could not read lib.rs"),
+        "{:?}",
+        rows(&editor, id)
+    );
+
+    // Read again and it works: opened, as the first read would have been.
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    editor.event_bus.subscribe(
+        lattice_runtime::EventFilter::kinds(vec![
+            lattice_protocol::event::EventKind::DocumentOpened,
+        ]),
+        lattice_runtime::SubscriptionTarget::Channel(tx),
+    );
+    let _ = editor.do_edit(None, true);
+    assert!(
+        says(&editor, id, "loading lib.rs"),
+        "{:?}",
+        rows(&editor, id)
+    );
+    feed(&path, b"fn main() {}\n");
+    landed(&mut editor, id).await;
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(editor.document.text(), "fn main() {}\n");
+    assert!(!read_only(&editor, id));
+    assert_eq!(major(&editor, id).as_deref(), Some("rust-mode"));
+    assert!(
+        matches!(
+            events.try_recv(),
+            Ok(lattice_protocol::Event::DocumentOpened { .. })
+        ),
+        "what follows open files is told this one opened"
+    );
+}
+
+#[tokio::test]
+async fn a_forced_reload_drops_unsaved_edits_in_the_same_buffer() {
+    let _watchdog = Watchdog::start("a_forced_reload_drops_unsaved_edits_in_the_same_buffer");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "on disk\n").unwrap();
+    let mut editor = editor();
+    let _ = editor.do_edit(Some(path.clone()), false);
+    let id = editor.active_pane_buffer_id();
+    press(&mut editor, "Ochanged<Esc>");
+    assert!(editor.document.dirty());
+
+    assert!(matches!(editor.do_edit(None, false), DoEditOutcome::Failed));
+    assert!(matches!(
+        editor.do_edit(None, true),
+        DoEditOutcome::Reloaded(_)
+    ));
+    assert_eq!(editor.active_pane_buffer_id(), id);
+    assert_eq!(editor.document.text(), "on disk\n");
+    assert!(!editor.document.dirty(), "the buffer is the file again");
+}
+
+#[tokio::test]
+async fn a_jump_into_a_file_being_read_again_lands_at_once() {
+    let _watchdog = Watchdog::start("a_jump_into_a_file_being_read_again_lands_at_once");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let mut editor = editor();
+    let text: String = (0..10).map(|i| format!("line {i}\n")).collect();
+    let id = open_then_slow(&mut editor, &path, &text);
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.do_edit(None, true);
+    assert!(editor.is_loading(id));
+
+    let _ = editor.jump_to_file_line_col(&path, 4, 0);
+    assert_eq!(editor.cursor.line, 4, "the text it lands in is there");
+
+    feed(&path, lines(40));
+    landed(&mut editor, id).await;
+    assert_eq!(editor.cursor.line, 4, "and the read keeps it");
+}
+
+#[tokio::test]
+async fn autoread_waits_for_a_read_that_is_out() {
+    let _watchdog = Watchdog::start("autoread_waits_for_a_read_that_is_out");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    let mut editor = editor();
+    editor
+        .config
+        .set_typed::<lattice_config::core_options::Autoread>(true)
+        .unwrap();
+    let id = open_then_slow(&mut editor, &path, "before\n");
+    editor.set_open_grace(Duration::ZERO);
+    let _ = editor.do_edit(None, true);
+
+    // The change a watcher would report while the read is out. Acting on it
+    // now would read the slow file on the editor's thread.
+    editor.autoread_pending.insert(
+        id,
+        lattice_host::autoread::AutoreadChange {
+            path: path.clone(),
+            kind: lattice_host::autoread::AutoreadChangeKind::Modified,
+        },
+    );
+    let _ = editor.drain_autoread_changes();
+    assert!(
+        editor.autoread_pending.contains_key(&id),
+        "the change waits for the read"
+    );
+
+    // The read gets "after", and the file is written again once it has:
+    // the change autoread holds is that later write. The watcher is stopped
+    // first, so nothing reports the write again and the held change is the
+    // only word of it.
+    if let Some(watcher) = editor.autoread_watcher.take() {
+        watcher.shutdown();
+    }
+    editor.autoread_changes = None;
+    let fifo = path.clone();
+    std::thread::spawn(move || std::fs::write(fifo, b"after\n").unwrap())
+        .join()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, "later\n").unwrap();
+    landed(&mut editor, id).await;
+    // The fill stored what it read; the held change, weighed against that,
+    // reads the file again.
+    landed(&mut editor, id).await;
+    assert_eq!(
+        editor.document.text(),
+        "later\n",
+        "a write made while the read was out is not lost"
+    );
 }

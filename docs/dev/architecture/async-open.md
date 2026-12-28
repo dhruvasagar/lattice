@@ -215,6 +215,22 @@ returns `NotText` as before, which is what lets `gf` hand the file to the
 system's opener, but one that learns it later can only say so in the
 buffer.
 
+**A reload** (`:e!`, and autoread's reload of a clean buffer) reads the
+file again into the buffer it is in, through the same read and the same
+fill. The buffer keeps its id, its modes and its cursor, clamped to the file
+if it shrank. While the read is out the buffer shows the text it had,
+read-only, with a headerline that says it is being read again: an edit made
+then would be lost to the fill. The fill is announced as a `DocumentChanged`
+that replaces the earlier text with the file's, and a language server that
+has the file open is told its text changed; nothing is opened a second time.
+A re-read that fails leaves the earlier text, which is still the file as
+last read, and the buffer writable again. A buffer whose first read failed
+has no such text, so reading it again is an open: it stays read-only if
+this read fails too. A jump into a buffer being read again lands at once,
+in the text it has, and the fill clamps it. Autoread waits for the read,
+and a change it saw meanwhile is weighed against what was read. A file a major presents (an image,
+a PDF) is read its own way, so it still reopens into a fresh buffer.
+
 **What stays on the actor:** the `stat` that tells a directory from a file,
 and, at fill time, the synchronous parse of a file up to 128 KiB and the two
 events that carry the whole text, `DocumentChanged` and `DocumentOpened`,

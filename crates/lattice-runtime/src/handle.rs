@@ -525,6 +525,10 @@ impl crate::document::Document for RopeDocumentHandle {
         RopeDocumentHandle::mark_clean(self)
     }
 
+    fn fill(&self, loaded: lattice_core::Document) -> Pending<()> {
+        RopeDocumentHandle::fill(self, loaded)
+    }
+
     fn begin_undo_group(&self) {
         RopeDocumentHandle::begin_undo_group(self)
     }

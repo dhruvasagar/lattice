@@ -398,10 +398,19 @@ the same behaviour copied per owner, which is how one of them ends up
 without it unnoticed, and a plugin's mode would get nothing unless its
 author thought of it. Dhruva's call, 2026-12-28.
 
+**One row per buffer, owned by the latest activation.** A major replaced
+while it loads no longer describes the buffer, so the replacing
+activation takes the earlier row down as it starts, and the earlier one,
+when it ends, leaves alone whatever row is up by then.
+
 **Not covered:** an owner that returns from `on_activate` and fills the
 buffer later from a task of its own (the agent log's seed, the plugin
 trace's). Its activation is over before its text arrives, so the cascade
-has nothing to wait on. Such an owner reports its own progress. And any
+has nothing to wait on. A plugin's mode is always this case: its
+`on_activate` is the host's and returns at once, and the guest fills the
+buffer after. A minor's fill (magit blame, which also sits on a file
+buffer) is outside it too. Covering them takes a signal from the owner
+that spans its own work, which for a plugin is a WIT addition. And any
 sticky row counts as the buffer's own headerline, so a form's key-hint row,
 if it is up before the form's major has activated, hides the placeholder.
 

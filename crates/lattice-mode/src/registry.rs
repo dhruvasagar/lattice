@@ -966,7 +966,22 @@ impl ModeRegistry {
                     services.clone(),
                 )
                 .with_implied_by(step.implied_by);
-                match step.entry.on_activate_dyn(ctx).await {
+                let activation = step.entry.on_activate_dyn(ctx);
+                // A major is what fills a synthetic buffer: past a grace, the
+                // buffer says it is loading until the activation resolves.
+                let activated = match step.kind {
+                    ModeKind::Major => {
+                        crate::loading_row::activating(
+                            activation,
+                            &services,
+                            &events_for_task,
+                            lattice_core::BufferId(buffer.0 as u32),
+                        )
+                        .await
+                    }
+                    ModeKind::Minor => activation.await,
+                };
+                match activated {
                     Ok(guard) => {
                         // try_insert validates that no
                         // deactivate (or later activate)

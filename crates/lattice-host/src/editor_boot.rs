@@ -1363,6 +1363,9 @@ impl Editor {
         // Its labels land off the actor, so they need a wake to reach the
         // screen without a keypress.
         boot.wake_on_event::<lattice_mode::modes::PdfPagesLabelled>();
+        // A slow major's loading row goes up and comes down from the mode
+        // cascade's task, off the keystroke.
+        boot.wake_on_event::<lattice_mode::BufferLoadingChanged>();
 
         // OM.A1: the sibling registry for agenda-row producers. Same shape and
         // the same reason — RCU-registered by the loader, read wait-free by

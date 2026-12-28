@@ -183,6 +183,7 @@ pub mod inbound;
 pub use lattice_keymap::keymap_entry;
 pub mod language_server;
 pub mod layout_query;
+pub mod loading_row;
 pub mod locals;
 pub mod mode;
 pub mod modeline;
@@ -268,6 +269,7 @@ pub use crate::language_server::{
     LanguageServerRegistrar, LanguageServerRegistrarHandle, LanguageServerSpec,
 };
 pub use crate::layout_query::{LayoutQuery, LayoutQueryHandle};
+pub use crate::loading_row::BufferLoadingChanged;
 pub use crate::locals::{
     BufferLocal, BufferLocals, BufferScopeDir, BufferScopeSource, BufferScopeSourceRegistry,
     BufferScopeSourceRegistryHandle, LocalDescriptor,

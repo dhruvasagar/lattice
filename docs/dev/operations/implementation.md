@@ -7695,7 +7695,7 @@ advances on its own, and the score is vimgolf-style par, drawn in diamonds.
 Design: [`../architecture/tutor-mode.md`](../architecture/tutor-mode.md).
 Slice plan: [`slice-plans/archive/tutor.md`](slice-plans/archive/tutor.md).
 
-## Layouts (LY, 2026-12-23 → 2026-12-25 — 🚧 built on `layouts`; LY.4b waits on a design choice, the API publish on Dhruva)
+## Layouts (LY, 2026-12-23 → 2026-12-28 — 🚧 built on `layouts`; the API publish is Dhruva's)
 
 A bundled `layout` plugin (`layout-mode`) that re-tiles the open panes with
 presets, applies layouts the user wrote or captured
@@ -7724,10 +7724,32 @@ Slice plan: [`slice-plans/layout.md`](slice-plans/layout.md).
   the site's page body for a bundled plugin), pointed to from `buffers.md`
   and `core-plugins.md`. The plugin API moves to 0.12.0.
 
-**Open:** LY.4b (opening files off the actor) has a design note,
-[`../architecture/async-open.md`](../architecture/async-open.md), waiting on
-Dhruva's choice of option. The 0.12.0 publish is Dhruva's. LY.15 and LY.16
-are deferred, to session persistence and to design §11 respectively.
+- LY.4b.1–LY.4b.6: files open off the editor's thread, option (C) of
+  [`../architecture/async-open.md`](../architecture/async-open.md). A read
+  gets a short grace (8 ms); past it the buffer shows `loading x…` and is
+  filled when the text lands. `:e`, a layout's files (read together, under
+  one grace), a jump into a file still loading, `:e!` (re-read into the
+  same buffer) and autoread all go through it.
+
+**Open:** the 0.12.0 publish is Dhruva's. LY.15 and LY.16 are deferred, to
+session persistence and to design §11 respectively.
+
+## Loading placeholder (LP, 2026-12-28 — 🚧 built on `layouts`)
+
+A view slow to build says so. A buffer with no file whose major takes over
+150 ms to activate (`C-x g` on a large repository) shows `loading <name>…`
+as a placeholder headerline, which the view's own headerline replaces, and
+which goes when the activation resolves.
+Design: [`../architecture/headerline.md`](../architecture/headerline.md) §8a.
+Slice plan: [`slice-plans/loading-placeholder.md`](slice-plans/loading-placeholder.md).
+
+- LP.1: a placeholder row yields to any other sticky row on its buffer.
+- LP.2: the mode cascade shows and removes it, and the host wakes on the
+  change.
+
+**Open:** LP.3 ⛔, owners that fill after activation returns (plugin views,
+blame, the agent log, the plugin trace) need a signal of their own, which
+for plugins is a WIT addition.
 
 ---
 

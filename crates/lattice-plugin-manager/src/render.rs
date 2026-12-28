@@ -1425,7 +1425,8 @@ mod tests {
             Capability::FsWriteProject(within),
         ];
         s.project_root = Some(std::path::PathBuf::from("/work/app"));
-        let out = render_status(&[s.clone()]);
+        // The reach is a native path, so Windows spells it with `\`.
+        let out = render_status(&[s.clone()]).replace('\\', "/");
         assert!(
             out.contains("fs:read /work/app/.lattice/layouts (this project; the same in each)"),
             "{out}"

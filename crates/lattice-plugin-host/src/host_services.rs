@@ -1230,6 +1230,8 @@ mod tests {
             fx.root.clone(),
         ] {
             let err = read_within_grant(&grant, s(&path)).unwrap_err();
+            // The reach is a native path, so Windows spells it with `\`.
+            let err = err.replace('\\', "/");
             assert!(
                 err.contains("{project}/.lattice/layouts")
                     && err.contains("proj/.lattice/layouts in this project"),

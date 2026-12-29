@@ -5,6 +5,9 @@ file**. A bare `:layout` opens a picker over all of them, each with what it
 is; a file that does not read is listed with why. A bare `:layout-tab` opens
 the same picker over the layout files.
 
+This is the full reference. [Layouts](help:layouts) is the guide: worked
+examples, and what to do first.
+
 ## Presets
 
 A preset re-tiles the panes the tab already has. Nothing is opened or

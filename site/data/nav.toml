@@ -86,11 +86,12 @@ docs = [
 [[section]]
 slug = "navigation"
 title = "Navigating your project"
-description = "Buffers and panes, the file views, finding anything with the picker and project search, and viewing images and PDFs."
+description = "Buffers and panes, arranging them as layouts, the file views, finding anything with the picker and project search, and viewing images and PDFs."
 [[section.group]]
 title = "Buffers & files"
 docs = [
   "buffers",
+  "layouts",
   "loading-mode",
   "jump-list-mode",
   "change-list-mode",
@@ -506,6 +507,7 @@ docs = [
 "troubleshooting-keys" = "When a key does nothing"
 "init"                 = "init.rs"
 "buffers"              = "Buffers & panes"
+"layouts"              = "Layouts"
 "loading-mode"         = "A file still loading"
 "picker"               = "Picker & marginalia"
 "modeline"             = "Modeline"

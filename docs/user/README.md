@@ -106,6 +106,7 @@ same surface).
 | magit — hunk chords        | [`magit-hunk-mode`](help:magit-hunk-mode) | ✅      |
 | magit — entry chords       | [`magit-global-mode`](help:magit-global-mode) | ✅      |
 | Magit transient menus      | [`magit-transient`](help:magit-transient) | ✅      |
+| Layouts & where buffers open | [`layouts`](help:layouts)              | ✅      |
 | Display & layout           | [`display`](help:display)                | ✅      |
 | Line numbers               | [`line-numbers-mode`](help:line-numbers-mode) | ✅      |
 | Relative line numbers      | [`relative-line-numbers-mode`](help:relative-line-numbers-mode) | ✅      |

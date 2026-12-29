@@ -695,7 +695,8 @@ export!(Component);
 
 A placement rule says where the editor puts a buffer it opens itself: the file
 tree, `*compilation*`, help. Write fixed rules in `layouts/rules.toml`, which
-needs no code (`:help layout` has the format and every `source`). Publish them
+needs no code: see [Layouts](help:layouts#say-where-the-editor-opens-things),
+and `:help layout` for the full format and every `source`. Publish them
 from `init.rs` when you would rather compute them.
 
 They are published by posting an effect, so `wit/init.wit` needs one more

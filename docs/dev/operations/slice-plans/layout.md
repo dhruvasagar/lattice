@@ -45,7 +45,7 @@ would notice it.
 | LY.12a | A project's rules are scoped to its root | core, wit, host, plugin-host | ✅ |
 | LY.12b | Rules from files | plugins/layout | ✅ |
 | LY.13 | Layout history | plugins/layout, plugin-host, host, protocol, wit | ✅ |
-| LY.14 | User docs, API version, release notes (publish is Dhruva's) | docs, wit | 🚧 |
+| LY.14 | User docs, API version, release notes (publish is Dhruva's) | docs, wit | ✅ |
 | LY.15 | Recreate synthetic buffers from a capture | host | ⛔ deferred to session persistence |
 | LY.16 | Apply a project's layout when it opens | plugins/layout | ⛔ deferred (design §11) |
 
@@ -871,7 +871,14 @@ and not maintained, so it gains no row; the Layouts section there is
 updated instead. The API goes to **0.12.0**: lattice-wit, lattice-plugin-sdk
 and its derive, the WIT package, the README and guide pins, and the
 lockfiles of the bundled plugins and test guests. LY.8 changed records a
-plugin sends, so this is a new generation. Stays 🚧 until Dhruva publishes.
+plugin sends, so this is a new generation. Published to crates.io 2026-12-28.
+
+**`docs/user/layouts.md` added 2026-12-29 after all**, as a guide: with only
+the plugin's page, nothing in the site's docs sidebar or the user-docs index
+led to layouts. To keep the two from drifting, the guide holds the tasks and
+worked examples, and the manual stays the only full reference (every file
+key, every `source`, how a pane is chosen). It also carries what neither did:
+which layout changes a diff survives.
 
 ## Afterwards
 

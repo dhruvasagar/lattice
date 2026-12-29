@@ -55,7 +55,8 @@ buffer's change list ([`change-list-mode`](help:change-list-mode)).
 
 ### Arranging a tab
 
-The bundled `layout` plugin (`:help layout`) arranges a whole tab at once.
+The bundled `layout` plugin arranges a whole tab at once; the guide is
+[Layouts and where buffers open](help:layouts).
 `:layout main-left` re-tiles the panes you have as a preset and
 `<C-w><Space>` cycles through presets. A layout file says what each pane
 shows, `:layout-save` keeps the tab as one, and `:layout-undo` puts the

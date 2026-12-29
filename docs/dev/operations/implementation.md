@@ -7722,7 +7722,8 @@ Slice plan: [`slice-plans/layout.md`](slice-plans/layout.md).
   `rules.toml` (a project's scoped to its root), and layout undo/redo.
 - LY.14: the user manual is the plugin's own (`plugins/layout/doc/layout.md`,
   the site's page body for a bundled plugin), pointed to from `buffers.md`
-  and `core-plugins.md`. The plugin API moves to 0.12.0.
+  and `core-plugins.md`, with `docs/user/layouts.md` as the guide to it. The
+  plugin API moves to 0.12.0, published 2026-12-28.
 
 - LY.4b.1–LY.4b.6: files open off the editor's thread, option (C) of
   [`../architecture/async-open.md`](../architecture/async-open.md). A read
@@ -7731,8 +7732,8 @@ Slice plan: [`slice-plans/layout.md`](slice-plans/layout.md).
   one grace), a jump into a file still loading, `:e!` (re-read into the
   same buffer) and autoread all go through it.
 
-**Open:** the 0.12.0 publish is Dhruva's. LY.15 and LY.16 are deferred, to
-session persistence and to design §11 respectively.
+**Open:** LY.15 and LY.16 are deferred, to session persistence and to design
+§11 respectively.
 
 ## Loading placeholder (LP, 2026-12-28 — 🚧 built on `layouts`)
 

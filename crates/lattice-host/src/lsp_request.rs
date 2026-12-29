@@ -261,14 +261,16 @@ mod tests {
     /// A task that panics still ends its request, or the feature would wait
     /// for it until the text changed.
     #[tokio::test]
-    #[allow(clippy::panic, reason = "the panic is what is being tested")]
     async fn a_panic_ends_the_request() {
         let woken = Arc::new(Notify::new());
         let (go, ready) = tokio::sync::oneshot::channel::<()>();
         let pending =
             PendingLspRequest::spawn(BUFFER, 1, Arc::clone(&woken), |_token| async move {
                 ready.await.expect("told to go");
-                panic!("a decoder bug");
+                // Unwinds as a panic does, without the hook. The hook prints a
+                // backtrace first, and reading the debug info for one can take
+                // longer than the wait below.
+                std::panic::resume_unwind(Box::new("a decoder bug"));
             });
         assert!(pending.is_waiting_for(BUFFER, 1, true));
         go.send(()).expect("the task is waiting");

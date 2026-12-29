@@ -9957,7 +9957,7 @@ impl Editor {
             }
             self.autoread_changes = Some(rx);
             for mut change in changes {
-                if let Some(id) = self.find_document_by_canonical_path(&change.path) {
+                if let Some(id) = self.find_document_by_watched_path(&change.path) {
                     // The change is to the buffer's file, by the name the
                     // buffer has for it. The watcher's is the resolved path,
                     // and a reload from that would rename a buffer opened
@@ -9972,15 +9972,21 @@ impl Editor {
         self.apply_pending_autoread_for_active()
     }
 
-    /// Resolve a (canonical, watcher-emitted) path to an open document buffer.
-    /// Compares raw paths first, then canonical forms — stored buffer paths may
-    /// not be canonical, while the watcher always emits canonical paths.
-    fn find_document_by_canonical_path(&self, path: &std::path::Path) -> Option<BufferId> {
-        let canon = std::fs::canonicalize(path).ok();
+    /// The open document buffer a watcher-reported path is for. The watcher
+    /// reports a resolved directory joined with the file's name, while a
+    /// buffer keeps the path it was opened by, so the two are compared in the
+    /// watcher's form. Only the directory is resolved: the file itself may be
+    /// gone, and a delete has to find its buffer too.
+    fn find_document_by_watched_path(&self, path: &std::path::Path) -> Option<BufferId> {
+        let watched_form = |p: &std::path::Path| {
+            let dir = std::fs::canonicalize(p.parent()?).ok()?;
+            Some(dir.join(p.file_name()?))
+        };
+        let watched = watched_form(path);
         self.buffers.document_ids_sorted().into_iter().find(|&id| {
-            self.buffers.document_path(id).is_some_and(|bp| {
-                bp == path || (canon.is_some() && std::fs::canonicalize(&bp).ok() == canon)
-            })
+            self.buffers
+                .document_path(id)
+                .is_some_and(|bp| bp == path || (watched.is_some() && watched_form(&bp) == watched))
         })
     }
 
@@ -56483,6 +56489,46 @@ mod tests {
 
         assert_ne!(e.document_buffer_id, before, "reloaded into a fresh buffer");
         assert_eq!(e.buffers.document_path(e.document_buffer_id), Some(path));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A deleted file has no path left to resolve, so the report is matched
+    /// by its directory and name: a file opened through a symlinked directory
+    /// warns as any other does.
+    #[cfg(unix)]
+    #[test]
+    fn autoread_warns_of_a_delete_behind_a_symlinked_directory() {
+        let dir =
+            std::env::temp_dir().join(format!("lattice-ar4-symlink-rm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let path = dir.join("link").join("f.txt");
+        std::fs::write(&path, "v1\n").unwrap();
+        let mut e = crate::editor::Editor::boot(lattice_core::Document::from_text("scratch"));
+        e.do_edit(Some(path.clone()), false);
+        e.last_message = None;
+
+        // Stands in for the real watcher, so the one change is this one.
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        e.autoread_changes = Some(rx);
+        let reported = std::fs::canonicalize(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        tx.send(crate::autoread::AutoreadChange {
+            path: reported,
+            kind: crate::autoread::AutoreadChangeKind::Deleted,
+        })
+        .unwrap();
+        let _ = e.drain_autoread_changes();
+
+        assert_eq!(e.document.text(), "v1\n", "buffer content kept on delete");
+        let message = e.last_message.as_ref().expect("the delete is reported");
+        assert_eq!(message.level, EchoLevel::Warn);
+        assert!(
+            message.text.contains(&path.display().to_string()),
+            "names the file as it was opened: {}",
+            message.text
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

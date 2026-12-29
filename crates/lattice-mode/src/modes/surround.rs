@@ -981,24 +981,23 @@ mod tests {
         assert_eq!(close_pos, Position::new(0, 6)); // ')'
     }
 
+    /// The scan is linear in the line. The line is long enough that a linear
+    /// scan and a quadratic one differ by orders of magnitude, and the limit
+    /// sits between them, so a busy machine cannot make one look like the
+    /// other. How fast the scan is, is not something this can say.
     #[test]
-    fn find_surround_pair_large_line_performance() {
-        // Worst-case: scan a long line with no matching pair.
-        let line = "x".repeat(10_000);
-        let buf = Buffer::from_text(&line);
-        let cursor = buf.position_to_byte(Position::new(0, 5000)).unwrap();
-        let cursor_pos = buf.byte_to_position(cursor).unwrap();
+    fn find_surround_pair_scans_a_long_line_in_linear_time() {
+        let buf = Buffer::from_text(&"x".repeat(1_000_000));
         let start = std::time::Instant::now();
-        let _ = find_surround_pair(&buf, cursor_pos, '"');
+        // No pair to find, so nothing ends the scan early.
+        assert_eq!(
+            find_surround_pair(&buf, Position::new(0, 500_000), '"'),
+            None
+        );
         let elapsed = start.elapsed();
-        // A linear scan of 10k chars is well under 1ms; a quadratic one is
-        // tens of ms or more. The bound sits at 5ms because this is a debug
-        // build under the parallel runner, and a shared Windows CI runner
-        // measured 1.46ms — a 1ms bound failed on noise, not on the scan.
         assert!(
-            elapsed.as_micros() < 5000,
-            "find_surround_pair on 10k chars took {:?}",
-            elapsed
+            elapsed < std::time::Duration::from_secs(20),
+            "scanning 1M chars took {elapsed:?}"
         );
     }
 }

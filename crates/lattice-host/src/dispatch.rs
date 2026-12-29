@@ -9976,17 +9976,16 @@ impl Editor {
     /// reports a resolved directory joined with the file's name, while a
     /// buffer keeps the path it was opened by, so the two are compared in the
     /// watcher's form. Only the directory is resolved: the file itself may be
-    /// gone, and a delete has to find its buffer too.
+    /// gone, and a delete has to find its buffer too. The name is compared
+    /// first, so only buffers that share it cost a trip to the disk.
     fn find_document_by_watched_path(&self, path: &std::path::Path) -> Option<BufferId> {
-        let watched_form = |p: &std::path::Path| {
-            let dir = std::fs::canonicalize(p.parent()?).ok()?;
-            Some(dir.join(p.file_name()?))
-        };
-        let watched = watched_form(path);
+        let dir_of = |p: &std::path::Path| std::fs::canonicalize(p.parent()?).ok();
+        let dir = dir_of(path);
         self.buffers.document_ids_sorted().into_iter().find(|&id| {
-            self.buffers
-                .document_path(id)
-                .is_some_and(|bp| bp == path || (watched.is_some() && watched_form(&bp) == watched))
+            self.buffers.document_path(id).is_some_and(|bp| {
+                bp == path
+                    || (bp.file_name() == path.file_name() && dir.is_some() && dir_of(&bp) == dir)
+            })
         })
     }
 
@@ -56319,6 +56318,9 @@ mod tests {
         kind: crate::autoread::AutoreadChangeKind,
     ) {
         let id = e.document_buffer_id;
+        // The change under test is this one: the real watcher's reports of
+        // the same file would replace it, if they came in time.
+        e.autoread_changes = None;
         e.autoread_pending.insert(
             id,
             crate::autoread::AutoreadChange {

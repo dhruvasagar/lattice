@@ -87,7 +87,18 @@ echoes the path passed to `watch()`. Watching the *canonical* dir — and keying
 dir→basenames map by it — makes the event-parent lookup match on both. Downstream:
 AR.3 may pass raw parent dirs (the watcher canonicalizes), but AR.4 must
 canonicalize when mapping a change's (canonical) path back to a `BufferId`, since
-stored buffer paths may not be canonical.
+stored buffer paths may not be canonical. It canonicalizes the *directory* and
+compares the name, as the watcher does: a deleted file has no path of its own left
+to resolve. The change is then held under the buffer's path, so a reload, a warning
+or a resolver names the file as the user opened it.
+
+**The gap before a watch starts.** The OS reports only what changes after a watch
+is in place, and the watch is asked for after the file is read, on another thread.
+A write in between has no event. So once the watcher has installed its watches it
+reports each newly watched file once, itself. The fingerprint gate (§4) compares
+that report with the `stat` taken before the read and drops it, for one `stat`, when
+nothing changed. A file that is not on disk is not reported, since for a new file's
+buffer that is the expected state.
 
 ## 4. Self-write suppression — the correctness keystone
 

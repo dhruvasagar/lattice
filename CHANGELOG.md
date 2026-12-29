@@ -15,6 +15,7 @@
 - **`<C-w>=` sizes panes as vim does when splits are mixed.** It gave every pane an equal area, so with a pane beside a column of two, the lone pane got a third of the width. It now makes panes equal width across each row of columns and equal height down each column of rows, so the lone pane gets half, and the two in the column split it evenly. Panes split one way only are equal as before.
 
 ### Fixed
+- **A file changed just after you opened it is reloaded too.** Autoread starts watching a file a moment after reading it, and a change in that moment was never noticed. Each file is now checked once when its watch starts.
 - **Deleting a file you opened through a symlinked folder is reported.** The "no longer available on disk (buffer kept)" warning never came for one, on macOS for anything under `/tmp`, so nothing said the buffer held the only copy.
 - **A picture or PDF opened through a symlinked folder keeps its name when it changes on disk.** The reload used the path the file watcher reports, which has links resolved, so the buffer was renamed to the real location (on macOS, `/tmp/…` became `/private/tmp/…`). Every reload, warning and conflict diff now uses the path you opened the file by.
 - **`<CR>` in a tutor lesson no longer leaves the lesson.** Away from the lesson card it jumped out of the section you were playing into the lesson's raw text. It now does nothing there, as in any buffer, and still opens the next lesson from the card.

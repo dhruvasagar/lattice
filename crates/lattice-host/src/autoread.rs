@@ -216,6 +216,12 @@ impl AutoreadWatcherTask {
     /// per new dir, drop watches for dirs no longer wanted. Both `notify` calls
     /// are sync, so wrap them in `block_in_place` to avoid stalling the LSP
     /// runtime's reactor for sibling tasks.
+    ///
+    /// Each file that was not watched before is then reported once. The OS
+    /// reports only what changes after its watch starts, and the host read the
+    /// file before asking for the watch, so a change in between has no event
+    /// to announce it. The host's fingerprint gate drops the report, for one
+    /// `stat`, when nothing changed.
     fn sync(&mut self, target: HashMap<PathBuf, HashSet<String>>) {
         // Canonicalize dir keys so they match the paths `notify` reports.
         // macOS FSEvents resolves symlinks (`/var` → `/private/var`, and the
@@ -261,7 +267,29 @@ impl AutoreadWatcherTask {
                 }
             }
         }
-        self.watches = target;
+        let before = std::mem::replace(&mut self.watches, target);
+        tokio::task::block_in_place(|| self.report_newly_watched(&before));
+    }
+
+    /// Report every watched file missing from `before`. One that is not on
+    /// disk is left out: a new file's buffer has nothing to reload, and must
+    /// not be told its file is gone.
+    fn report_newly_watched(&self, before: &HashMap<PathBuf, HashSet<String>>) {
+        for (dir, names) in &self.watches {
+            let known = before.get(dir);
+            for name in names {
+                if known.is_some_and(|known| known.contains(name)) {
+                    continue;
+                }
+                let path = dir.join(name);
+                if path.exists() {
+                    let _ = self.change_tx.send(AutoreadChange {
+                        path,
+                        kind: AutoreadChangeKind::Modified,
+                    });
+                }
+            }
+        }
     }
 
     /// Filter one event to the watched basenames and emit a change per match.
@@ -333,40 +361,72 @@ mod tests {
         assert!(!path_is_watched(Path::new("/proj/other/main.rs"), &watches));
     }
 
-    #[test]
-    fn watcher_emits_change_on_external_write() {
-        use std::time::Duration;
-        let dir = temp_path("watch-integ");
+    /// How long a watcher that reports nothing is given before a test fails
+    /// rather than hangs. No test waits this long when the watcher works.
+    const REPORT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// A directory holding `watched.txt`, by its resolved path, which is how
+    /// the watcher reports it.
+    fn watched_file(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = temp_path(tag);
         std::fs::create_dir_all(&dir).unwrap();
-        // Canonicalize so the expected path matches what notify reports
-        // (macOS FSEvents resolves the temp dir's symlink); the watcher
-        // canonicalizes its keys the same way.
         let dir = std::fs::canonicalize(&dir).unwrap();
         let file = dir.join("watched.txt");
         std::fs::write(&file, "v1\n").unwrap();
+        (dir, file)
+    }
 
+    fn watch_of(dir: &Path, names: &[&str]) -> HashMap<PathBuf, HashSet<String>> {
+        let names = names.iter().map(|n| (*n).to_string()).collect();
+        HashMap::from([(dir.to_path_buf(), names)])
+    }
+
+    fn next_change(rx: &mut mpsc::UnboundedReceiver<AutoreadChange>) -> AutoreadChange {
+        lattice_runtime::block_on(async { tokio::time::timeout(REPORT_LIMIT, rx.recv()).await })
+            .expect("the watcher reported a change")
+            .expect("change channel open")
+    }
+
+    /// The OS says nothing of a change made before its watch started, so a
+    /// file is reported when its watch is in place, whether or not it changed.
+    #[test]
+    fn a_file_is_reported_once_its_watch_is_in_place() {
+        let (dir, file) = watched_file("watch-initial");
         let (handle, mut rx) =
             spawn_autoread_watcher_task(std::sync::Arc::new(tokio::sync::Notify::new()))
                 .expect("spawn watcher");
-        let mut names = HashSet::new();
-        names.insert("watched.txt".to_string());
-        let mut watches = HashMap::new();
-        watches.insert(dir.clone(), names);
-        handle.sync(watches);
+        handle.sync(watch_of(&dir, &["watched.txt", "not-written-yet.txt"]));
 
-        // Let the Sync command install the OS watch before writing.
-        std::thread::sleep(Duration::from_millis(300));
-        std::fs::write(&file, "v2-changed\n").unwrap();
+        let change = next_change(&mut rx);
+        assert_eq!(change.path, file);
+        assert_eq!(change.kind, AutoreadChangeKind::Modified);
 
-        let got = lattice_runtime::block_on(async move {
-            tokio::time::timeout(Duration::from_secs(5), rx.recv()).await
-        });
+        // A file added to a directory already watched is new to the watcher
+        // too: until now it filtered that name out.
+        let second = dir.join("second.txt");
+        std::fs::write(&second, "v1\n").unwrap();
+        handle.sync(watch_of(&dir, &["watched.txt", "second.txt"]));
+        // macOS may still be reporting the first file's creation.
+        while next_change(&mut rx).path != second {}
         handle.shutdown();
         std::fs::remove_dir_all(&dir).ok();
+    }
 
-        let change = got
-            .expect("watcher emitted a change before the timeout")
-            .expect("change channel open");
+    #[test]
+    fn watcher_emits_change_on_external_write() {
+        let (dir, file) = watched_file("watch-integ");
+        let (handle, mut rx) =
+            spawn_autoread_watcher_task(std::sync::Arc::new(tokio::sync::Notify::new()))
+                .expect("spawn watcher");
+        handle.sync(watch_of(&dir, &["watched.txt"]));
+        // The first report says the watch is in place, so the write that
+        // follows is one the OS has to announce.
+        let _ = next_change(&mut rx);
+        std::fs::write(&file, "v2-changed\n").unwrap();
+
+        let change = next_change(&mut rx);
+        handle.shutdown();
+        std::fs::remove_dir_all(&dir).ok();
         assert_eq!(change.path, file);
         assert_eq!(change.kind, AutoreadChangeKind::Modified);
     }
@@ -375,44 +435,33 @@ mod tests {
     ///
     /// `drain_autoread_changes` runs inside `run_tick_pending`, which in
     /// production is reached two ways: the tail of `App::apply` (i.e. the
-    /// next keystroke) and the actor's `async_landed` select arm. Before
-    /// this test the watcher fired neither, so a `git checkout` (or any
-    /// external edit) sat in the channel until the user happened to press
-    /// a key — the "it works, but only after I hit something" failure mode.
+    /// next keystroke) and the actor's `async_landed` select arm. Without the
+    /// wake a `git checkout` (or any external edit) sits in the channel until
+    /// the user happens to press a key.
     ///
-    /// Asserting on `rx.recv()` alone does NOT catch that: the change is
-    /// genuinely in the channel either way. The wake is the thing under
-    /// test, so the wake is what this asserts — and it deliberately does
-    /// not touch the receiver, since draining would mask a missing wake.
+    /// The change is in the channel either way, so a test that only receives
+    /// it does not catch a missing wake. This one asserts on the wake.
     #[test]
     fn watcher_wakes_the_editor_on_external_write() {
-        use std::time::Duration;
-        let dir = temp_path("watch-wake");
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
-        let file = dir.join("watched.txt");
-        std::fs::write(&file, "v1\n").unwrap();
-
+        let (dir, file) = watched_file("watch-wake");
         let wake = std::sync::Arc::new(tokio::sync::Notify::new());
         let (handle, _rx) =
             spawn_autoread_watcher_task(std::sync::Arc::clone(&wake)).expect("spawn watcher");
-        let mut names = HashSet::new();
-        names.insert("watched.txt".to_string());
-        let mut watches = HashMap::new();
-        watches.insert(dir.clone(), names);
-        handle.sync(watches);
-
-        std::thread::sleep(Duration::from_millis(300));
+        let woken = || {
+            lattice_runtime::block_on(async {
+                tokio::time::timeout(REPORT_LIMIT, wake.notified()).await
+            })
+            .is_ok()
+        };
+        handle.sync(watch_of(&dir, &["watched.txt"]));
+        assert!(woken(), "a watch in place reports its file");
         std::fs::write(&file, "v2-changed\n").unwrap();
 
-        let woke = lattice_runtime::block_on(async move {
-            tokio::time::timeout(Duration::from_secs(5), wake.notified()).await
-        });
+        let woke = woken();
         handle.shutdown();
         std::fs::remove_dir_all(&dir).ok();
-
         assert!(
-            woke.is_ok(),
+            woke,
             "external write must wake the editor; without it the reload \
              waits for the next keystroke",
         );

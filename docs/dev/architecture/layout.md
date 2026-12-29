@@ -1,7 +1,8 @@
 # Layouts
 
-**Status:** 📝 designed, not started. Slice plan:
-[`slice-plans/layout.md`](../operations/slice-plans/layout.md).
+**Status:** ✅ built, in plugin API 0.12.0; §11 lists what is deferred. Slice
+plan: [`slice-plans/layout.md`](../operations/slice-plans/layout.md). User
+guide: [`layouts.md`](../../user/layouts.md).
 
 Arrange a tab's panes from a description instead of by hand: a preset that
 re-tiles the panes already open, a layout the user wrote or captured, and
@@ -47,7 +48,10 @@ The rules are the one people use every day, and they are what answers "no
 docks" honestly: the file tree can *behave* like a docked panel (opens on
 the left, 30 columns, stays 30 columns) while still being a buffer in a pane.
 
-## 2. What exists, and what is missing
+## 2. What existed, and what was missing
+
+This section describes the editor before this feature, the gap the rest of
+the document fills.
 
 The pane tree is binary splits with a ratio each
 (`lattice-core/src/ui/pane.rs`, `PaneNode`), held per tab in `TabSlot`

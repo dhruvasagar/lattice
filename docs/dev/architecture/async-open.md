@@ -1,7 +1,7 @@
 # Opening files off the actor
 
-**Status:** decided 2026-12-25: option (C), with the grace period as a
-bounded wait (§6). Slices `LY.4b.1`–`LY.4b.5` in
+**Status:** ✅ built: option (C), decided 2026-12-25, with the grace period as
+a bounded wait (§6). Slices `LY.4b.1`–`LY.4b.6` in
 `docs/dev/operations/slice-plans/layout.md`.
 
 ## 1. The problem

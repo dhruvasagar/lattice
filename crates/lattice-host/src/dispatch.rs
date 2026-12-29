@@ -9956,8 +9956,15 @@ impl Editor {
                 changes.push(change);
             }
             self.autoread_changes = Some(rx);
-            for change in changes {
+            for mut change in changes {
                 if let Some(id) = self.find_document_by_canonical_path(&change.path) {
+                    // The change is to the buffer's file, by the name the
+                    // buffer has for it. The watcher's is the resolved path,
+                    // and a reload from that would rename a buffer opened
+                    // through a symlink.
+                    if let Some(path) = self.buffers.document_path(id) {
+                        change.path = path;
+                    }
                     self.autoread_pending.insert(id, change);
                 }
             }
@@ -56441,6 +56448,41 @@ mod tests {
             "not reported unreadable: {:?}",
             e.last_message
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The watcher reports resolved paths, so for a file opened through a
+    /// symlinked directory the reported path is not the buffer's. The reload
+    /// keeps the name the user opened it by. macOS's temp dir is such a
+    /// directory; the link here makes the case the same on every Unix.
+    #[cfg(unix)]
+    #[test]
+    fn autoread_reload_keeps_the_path_the_buffer_was_opened_by() {
+        let dir = std::env::temp_dir().join(format!("lattice-ar4-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let path = dir.join("link").join("diagram.png");
+        std::fs::write(&path, [0x89, 0x50, 0x4e, 0x47, 0xff]).unwrap();
+        let mut e = crate::editor::Editor::boot(lattice_core::Document::from_text("scratch"));
+        e.do_edit(Some(path.clone()), false);
+        let before = e.document_buffer_id;
+
+        // Stands in for the real watcher, so the one change is this one.
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        e.autoread_changes = Some(rx);
+        std::fs::write(&path, [0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]).unwrap();
+        let reported = std::fs::canonicalize(&path).unwrap();
+        assert_ne!(reported, path, "the link resolves elsewhere");
+        tx.send(crate::autoread::AutoreadChange {
+            path: reported,
+            kind: crate::autoread::AutoreadChangeKind::Modified,
+        })
+        .unwrap();
+        let _ = e.drain_autoread_changes();
+
+        assert_ne!(e.document_buffer_id, before, "reloaded into a fresh buffer");
+        assert_eq!(e.buffers.document_path(e.document_buffer_id), Some(path));
         std::fs::remove_dir_all(&dir).ok();
     }
 
